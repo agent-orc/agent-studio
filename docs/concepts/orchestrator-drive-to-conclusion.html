@@ -3704,6 +3704,13 @@
           <td>The digest recorded the link text while skipping the target's contents. Resolving only the final target could also miss a link in a skipped directory.</td>
           <td>The checkpoint validates each link's immediate target. Links into skipped directories settle as inconclusive after a simulated restart, retaining finished command evidence.</td>
         </tr>
+        <tr id="case-auto-tag-one-shot-integration-recovery">
+          <td>2026-11-28</td>
+          <td><code>AGT-4445</code><br><span class="small">auto-tag-one-shot-integration-recovery</span></td>
+          <td>Delivery <code>9b8cb039a900</code> stopped at <code>merge-into-develop</code> when the net-change replay conflicted in two one-shot files. No CLI crash was reported.</td>
+          <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
+          <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
