@@ -248,7 +248,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Operator API reference: routes for the operator agent, cross-project batch triage and next safe member operation (AGT-3462 OP-4) | [operations/operator-api.md](../operations/operator-api.md) |
 | studio-op operator CLI: connection files and environment, board commands, bulk creation, why and watch, three worked examples, watcher lease, acceptance and exit codes (AGT-3462 OP-8, AGT-4066) | [operations/setup/studio-op.md](../operations/setup/studio-op.md) |
 | Installation connectivity manifest, resolved ports and single RunnerLinks owner (I04) | [operations/setup/connectivity-manifest.md](../operations/setup/connectivity-manifest.md) |
-| Structure view: observed hosts without a manifest, placement file apart from connectivity, facts per node and link, live deltas (AGT-3954) | [operations/setup/structure-placement.md](../operations/setup/structure-placement.md) |
+| Structure view: observed hosts, placement file, live deltas, work placement matrix and Task Server modes (AGT-3954, AGT-4411) | [operations/setup/structure-placement.md](../operations/setup/structure-placement.md) |
 | Live structure view: the prototype the owner chose on 24 November 2026, kept as a reference copy for the product view (AGT-4024) | [live-structure-canvas/reference/owner-choice-2026-11-24/README.md](../live-structure-canvas/reference/owner-choice-2026-11-24/README.md) |
 | Contributor source-build setup | [operations/setup/contributor-setup.md](../operations/setup/contributor-setup.md) |
 | Update Service operations: loopback bind, owner-only trigger token file, allowed Studio origins, forced triggers (AGT-3713) | [operations/setup/update-service.md](../operations/setup/update-service.md) |
