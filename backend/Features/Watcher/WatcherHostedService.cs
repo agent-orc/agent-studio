@@ -48,6 +48,7 @@ public sealed class WatcherHostedService : BackgroundService
     private readonly TimeProvider _time;
     private readonly PersonaSweepCoordinator? _personas;
     private readonly PersonaOccurrenceService? _occurrences;
+    private readonly InstallationModelWatch? _modelWatch;
     private readonly AgentStudio.Magazine.WeeklyIssueService? _weeklyIssues;
     private readonly AgentStudio.Magazine.PresenterDeckService? _presenterDecks;
 
@@ -68,7 +69,7 @@ public sealed class WatcherHostedService : BackgroundService
         TimeProvider? time = null,
         PersonaSweepCoordinator? personas = null, PersonaOccurrenceService? occurrences = null,
         AgentStudio.Magazine.WeeklyIssueService? weeklyIssues = null,
-        AgentStudio.Magazine.PresenterDeckService? presenterDecks = null)
+        AgentStudio.Magazine.PresenterDeckService? presenterDecks = null, InstallationModelWatch? modelWatch = null)
     {
         _probes = probes;
         _engine = engine;
@@ -83,6 +84,7 @@ public sealed class WatcherHostedService : BackgroundService
         _logger = logger;
         _time = time ?? TimeProvider.System;
         _personas = personas;
+        _modelWatch = modelWatch;
         _occurrences = occurrences;
         _weeklyIssues = weeklyIssues;
         _presenterDecks = presenterDecks;
@@ -161,6 +163,11 @@ public sealed class WatcherHostedService : BackgroundService
                 }
             }
             catch (Exception ex) { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+
+        if (_modelWatch is not null)
+            try { await _modelWatch.SweepAsync(nowUtc, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Installation model watch sweep failed"); }
 
         if (_weeklyIssues is not null)
             try { await _weeklyIssues.ComposeDueAllAsync(nowUtc, ct); }
