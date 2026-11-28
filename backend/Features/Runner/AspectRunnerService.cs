@@ -645,13 +645,14 @@ public sealed class AspectRunnerService
     {
         if (!string.IsNullOrWhiteSpace(promptOverride))
         {
-            return _prompts.UseProjectOverride(
+            var overridden = _prompts.UseProjectOverride(
                 def.PromptTemplate,
                 promptOverride,
                 new PromptCallContext(
                     inputs.Project,
                     pipelineStepId ?? $"aspect-{def.Id}",
                     model));
+            return inputs.IsReportReview ? overridden + "\n\n" + BuildReportReviewEvidence(inputs) : overridden;
         }
         var values = new Dictionary<string, string?>
         {
@@ -684,10 +685,14 @@ public sealed class AspectRunnerService
             if (string.Equals(def.Id, "code-quality", StringComparison.OrdinalIgnoreCase))
                 values["code_quality_checklist"] = _prompts.RenderCodeQualityChecklist(context);
 
-            return _prompts.Render(
+            var rendered = _prompts.Render(
                 def.PromptTemplate,
                 values,
                 context);
+            return inputs.IsReportReview && (!rendered.Contains(inputs.ResultsInventory, StringComparison.Ordinal)
+                || !rendered.Contains(inputs.StatusSummary, StringComparison.Ordinal))
+                ? rendered + "\n\n" + BuildReportReviewEvidence(inputs)
+                : rendered;
         }
         catch (Exception ex)
         {
@@ -697,6 +702,23 @@ public sealed class AspectRunnerService
             return BuildInlineFallbackPrompt(def, inputs);
         }
     }
+
+    private static string BuildReportReviewEvidence(AspectRunInputs inputs) =>
+        $"""
+        {inputs.CardMode}
+
+        ## Delivery acceptance scope
+        {inputs.AcceptanceScope}
+
+        ## Task brief
+        {inputs.TaskBody}
+
+        ## Delivery summary and runner record
+        {inputs.StatusSummary}
+
+        ## Results inventory and excerpts
+        {inputs.ResultsInventory}
+        """;
 
     private static string BuildInlineFallbackPrompt(AspectDefinition def, AspectRunInputs inputs)
     {
@@ -719,6 +741,12 @@ public sealed class AspectRunnerService
         sb.AppendLf(inputs.TaskBody);
         sb.AppendLf("```");
         sb.AppendLf();
+        if (inputs.IsReportReview)
+        {
+            sb.AppendLf("## Delivery summary and runner record");
+            sb.AppendLf(inputs.StatusSummary);
+            sb.AppendLf();
+        }
         sb.AppendLf("## Recent log");
         sb.AppendLf("```");
         sb.AppendLf(inputs.RecentLog);
@@ -1016,6 +1044,7 @@ public sealed record AspectRunInputs(
     /// tests that build inputs positionally keep compiling.
     /// </summary>
     public string ResultsInventory { get; init; } = string.Empty;
+    internal bool IsReportReview { get; init; }
 
     /// <summary>
     /// One-line framing of the card's execution mode (coding vs read-only

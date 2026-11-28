@@ -31,6 +31,12 @@ public static class ResultsInventory
     private const int ReviewMaximumExcerpts = 12;
     private const int ReviewMaximumExcerptChars = 4_000;
     private const int ReviewMaximumTextChars = 24_000;
+    private const int ReportMaximumExcerptChars = 12_000;
+    private const int ReportMaximumTextChars = 64_000;
+    private static readonly HashSet<string> ReportTextDeliverables = new(StringComparer.Ordinal)
+    {
+        "article.md", "article.json", "cards.json", "deliverables.md",
+    };
 
     /// <summary>Extensions we treat as small text artefacts worth excerpting inline.</summary>
     private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -58,7 +64,21 @@ public static class ResultsInventory
         string jobFolderPath,
         bool newestFirst = false,
         IReadOnlySet<string>? excerptExclusions = null)
+        => RenderForReview(jobFolderPath, newestFirst, excerptExclusions, reportDelivery: false, out _);
+
+    internal static string RenderReportDelivery(string jobFolderPath, IReadOnlySet<string> excerptExclusions,
+        out bool hasReadableFile)
+        => RenderForReview(jobFolderPath, newestFirst: true, excerptExclusions, reportDelivery: true,
+            out hasReadableFile);
+
+    private static string RenderForReview(
+        string jobFolderPath,
+        bool newestFirst,
+        IReadOnlySet<string>? excerptExclusions,
+        bool reportDelivery,
+        out bool hasReadableFile)
     {
+        hasReadableFile = false;
         if (string.IsNullOrWhiteSpace(jobFolderPath))
             return "No results/ folder (job folder path unavailable).";
         var root = Path.Combine(jobFolderPath, "results");
@@ -67,19 +87,23 @@ public static class ResultsInventory
         {
             if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
                 return "results/ folder is a link; evidence withheld.";
-            var files = SafeFiles(root).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+            var files = SafeFiles(root, ignoreInaccessible: reportDelivery)
+                .OrderBy(path => path, StringComparer.Ordinal).ToArray();
             if (files.Length == 0) return "results/ folder present but empty.";
 
-            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var digest = reportDelivery ? null : IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var lines = new StringBuilder();
-            foreach (var file in files)
+            if (digest is not null)
             {
-                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                var size = new FileInfo(file).Length;
-                using var stream = File.OpenRead(file);
-                var fileHash = SHA256.HashData(stream);
-                digest.AppendData(Encoding.UTF8.GetBytes(relative + "\0" + size + "\0"));
-                digest.AppendData(fileHash);
+                foreach (var file in files)
+                {
+                    var relative = RelativePath(root, file);
+                    var size = new FileInfo(file).Length;
+                    using var stream = File.OpenRead(file);
+                    var fileHash = SHA256.HashData(stream);
+                    digest.AppendData(Encoding.UTF8.GetBytes(relative + "\0" + size + "\0"));
+                    digest.AppendData(fileHash);
+                }
             }
             // The digest stays in ordinal order; only the listed order changes.
             var listed = newestFirst
@@ -90,49 +114,84 @@ public static class ResultsInventory
                 : $"results/ folder contains {files.Length} file(s):");
             for (var i = 0; i < listed.Length && i < ReviewMaximumFiles; i++)
             {
-                var relative = Path.GetRelativePath(root, listed[i]).Replace('\\', '/');
-                lines.AppendLf($"- results/{CredentialRedactor.Redact(relative)} ({new FileInfo(listed[i]).Length} bytes)");
+                var relative = CredentialRedactor.Redact(RelativePath(root, listed[i]));
+                try
+                {
+                    lines.AppendLf($"- results/{relative} ({new FileInfo(listed[i]).Length} bytes)");
+                }
+                catch (Exception ex) when (reportDelivery && ex is (IOException or UnauthorizedAccessException))
+                {
+                    lines.AppendLf($"- results/{relative} (size unavailable)");
+                }
             }
             if (files.Length > ReviewMaximumFiles)
                 lines.AppendLf(newestFirst
                     ? $"- ... and {files.Length - ReviewMaximumFiles} older file(s) not listed."
                     : $"- ... and {files.Length - ReviewMaximumFiles} more file(s).");
             if (newestFirst) AppendFolders(lines, root, listed);
-            lines.AppendLf($"results/ content SHA-256: {Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()}");
+            if (digest is not null)
+                lines.AppendLf($"results/ content SHA-256: {Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()}");
 
-            var remaining = ReviewMaximumTextChars;
+            var remaining = reportDelivery ? ReportMaximumTextChars : ReviewMaximumTextChars;
             var excerpted = 0;
-            foreach (var file in listed)
+            var unreadable = 0;
+            var excerptOrder = reportDelivery
+                ? listed.OrderByDescending(file => ReportTextDeliverables.Contains(RelativePath(root, file)))
+                : listed.AsEnumerable();
+            foreach (var file in excerptOrder)
             {
                 if (excerpted == ReviewMaximumExcerpts || remaining == 0) break;
-                if (excerptExclusions is not null
-                    && excerptExclusions.Contains(Path.GetRelativePath(root, file).Replace('\\', '/'))) continue;
+                var relative = RelativePath(root, file);
+                if (excerptExclusions?.Contains(relative) == true) continue;
                 var extension = Path.GetExtension(file);
-                if (!TextExtensions.Contains(extension) || extension.Equals(".svg", StringComparison.OrdinalIgnoreCase)
-                    || extension.Equals(".html", StringComparison.OrdinalIgnoreCase)) continue;
-                var limit = Math.Min(ReviewMaximumExcerptChars, remaining);
-                var raw = extension.Equals(".log", StringComparison.OrdinalIgnoreCase)
-                    ? BoundedFileRead.ReadTailText(file, (limit + 1) * 4, out _)
-                    : BoundedFileRead.ReadHeadText(file, (limit + 1) * 4);
-                var truncated = raw.Length > limit || new FileInfo(file).Length > (limit + 1) * 4;
-                var selected = raw.Length > limit
-                    ? extension.Equals(".log", StringComparison.OrdinalIgnoreCase) ? raw[^limit..] : raw[..limit]
-                    : raw;
-                if (string.IsNullOrWhiteSpace(selected)) continue;
-                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
-                lines.AppendLf();
-                lines.AppendLf($"{(extension.Equals(".log", StringComparison.OrdinalIgnoreCase) ? "Tail" : "Head")} of results/{CredentialRedactor.Redact(relative)}:");
-                lines.AppendLf(CredentialRedactor.Redact(selected.Trim()));
-                if (truncated) lines.AppendLf("... (truncated; inspect the named artifact for more)");
-                remaining -= selected.Length;
-                excerpted++;
+                var canExcerpt = TextExtensions.Contains(extension)
+                    && !extension.Equals(".svg", StringComparison.OrdinalIgnoreCase)
+                    && (reportDelivery || !extension.Equals(".html", StringComparison.OrdinalIgnoreCase));
+                try
+                {
+                    if (!canExcerpt)
+                    {
+                        if (reportDelivery && !hasReadableFile)
+                        {
+                            using var stream = File.OpenRead(file);
+                            hasReadableFile = stream.ReadByte() >= 0;
+                        }
+                        continue;
+                    }
+                    var limit = Math.Min(reportDelivery && ReportTextDeliverables.Contains(relative)
+                        ? ReportMaximumExcerptChars : ReviewMaximumExcerptChars, remaining);
+                    var tail = extension.Equals(".log", StringComparison.OrdinalIgnoreCase);
+                    var raw = tail
+                        ? BoundedFileRead.ReadTailText(file, (limit + 1) * 4, out _)
+                        : BoundedFileRead.ReadHeadText(file, (limit + 1) * 4);
+                    var truncated = raw.Length > limit || new FileInfo(file).Length > (limit + 1) * 4;
+                    if (reportDelivery && extension.Equals(".html", StringComparison.OrdinalIgnoreCase))
+                        raw = ReportContentReviewService.ReportText(raw);
+                    var selected = raw.Length > limit ? tail ? raw[^limit..] : raw[..limit] : raw;
+                    if (string.IsNullOrWhiteSpace(selected)) continue;
+                    hasReadableFile = true;
+                    lines.AppendLf();
+                    lines.AppendLf($"{(tail ? "Tail" : "Head")} of results/{CredentialRedactor.Redact(relative)}:");
+                    lines.AppendLf(CredentialRedactor.Redact(selected.Trim()));
+                    if (truncated) lines.AppendLf("... (truncated; inspect the named artifact for more)");
+                    remaining -= selected.Length;
+                    excerpted++;
+                }
+                catch (Exception ex) when (reportDelivery && ex is (IOException or UnauthorizedAccessException))
+                {
+                    if (++unreadable <= ReviewMaximumExcerpts)
+                        lines.AppendLf($"Could not read results/{CredentialRedactor.Redact(relative)}.");
+                }
             }
+            if (unreadable > ReviewMaximumExcerpts)
+                lines.AppendLf($"Could not read {unreadable - ReviewMaximumExcerpts} more result file(s).");
             if (excerpted == ReviewMaximumExcerpts || remaining == 0)
                 lines.AppendLf("Results text excerpt budget reached; other listed artifacts were not opened.");
             return lines.ToString().TrimEnd();
         }
         catch (Exception)
         {
+            hasReadableFile = false;
             return "results/ folder present but could not be read.";
         }
     }
@@ -157,23 +216,27 @@ public static class ResultsInventory
                 : "."));
     }
 
-    private static IEnumerable<string> SafeFiles(string root)
+    private static IEnumerable<string> SafeFiles(string root, bool ignoreInaccessible)
     {
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = ignoreInaccessible,
+        };
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.Count > 0)
         {
             var directory = pending.Pop();
-            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", options))
             {
-                if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0) continue;
-                if (Directory.Exists(entry))
+                if (entry is DirectoryInfo)
                 {
-                    if (directory == root && Path.GetFileName(entry).Equals("history", StringComparison.OrdinalIgnoreCase))
+                    if (directory == root && entry.Name.Equals("history", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    pending.Push(entry);
+                    pending.Push(entry.FullName);
                 }
-                else if (File.Exists(entry)) yield return entry;
+                else yield return entry.FullName;
             }
         }
     }
