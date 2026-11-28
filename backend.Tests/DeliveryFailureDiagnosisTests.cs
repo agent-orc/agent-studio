@@ -681,6 +681,58 @@ public sealed class DeliveryFailureDiagnosisTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData(false, false, DeliveryFailureDiagnosis.Environment, "Pass", false)]
+    [InlineData(false, true, DeliveryFailureDiagnosis.Environment, "Pass", false)]
+    [InlineData(true, false, DeliveryFailureDiagnosis.Environment, "Pass", false)]
+    [InlineData(true, true, DeliveryFailureDiagnosis.Environment, "Pass", false)]
+    [InlineData(false, false, DeliveryFailureDiagnosis.Product, "ReviewInfra", false)]
+    [InlineData(false, true, DeliveryFailureDiagnosis.Product, "ReviewInfra", false)]
+    [InlineData(true, false, DeliveryFailureDiagnosis.Product, "ReviewInfra", false)]
+    [InlineData(true, true, DeliveryFailureDiagnosis.Product, "ReviewInfra", false)]
+    [InlineData(true, true, DeliveryFailureDiagnosis.Environment, "ReviewInfra", true)]
+    public void Repeat_only_new_failure_is_not_a_reproduced_candidate_assertion(
+        bool candidateOnlyFailure, bool sharedRepeatFailure, string classification, string expected, bool originalRepeated)
+    {
+        var candidate = FailedCommand("verify-repeat-only", classification, false) with
+        {
+            FileName = "dotnet", Arguments = ["test", "runner.Tests/Synthetic.csproj"],
+            BaselineSha = "base", BaselineExitCode = 1,
+            InitialFailures = candidateOnlyFailure ? ["Product.Tests.A", "Product.Tests.B"] : ["Product.Tests.B"],
+            NewFailures = originalRepeated ? ["Product.Tests.A", "Product.Tests.C"] : ["Product.Tests.C"],
+            PreExistingFailures = ["Product.Tests.B"],
+            Diagnosis = new(classification, 0.9,
+                [ReviewUnattributedTestFailurePolicy.EvidencePrefix + "failure sets vary"]),
+        };
+        var clean = candidate with
+        {
+            Phase = "clean-repeat", WorkspaceRole = "clean-repeat", Diagnosis = null,
+            InitialFailures = originalRepeated ? ["Product.Tests.A", "Product.Tests.B", "Product.Tests.C"]
+                : sharedRepeatFailure ? ["Product.Tests.B", "Product.Tests.C"] : ["Product.Tests.C"],
+        };
+        var productClaim = classification == DeliveryFailureDiagnosis.Product;
+        var requiresProof = productClaim || originalRepeated;
+        Assert.Equal(requiresProof, ReviewRepeatFilterPolicy.RequiresAssertionProof(candidate, clean));
+        var report = EmptyReport("Pass") with
+        {
+            Commands = [candidate, clean],
+            Verdicts = [new("build-tests", productClaim ? "block" : "concerns", classification,
+                "failure sets vary", "command:verify-repeat-only", Diagnosis: candidate.Diagnosis)],
+        };
+        var plan = new ReviewPlanDto([new("verify-repeat-only", "build-tests", "dotnet", candidate.Arguments,
+            CompareToBaseline: true)], []);
+
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(report, plan);
+
+        Assert.Equal(expected, settled.Outcome);
+        Assert.Equal(requiresProof ? DeliveryFailureDiagnosis.FirstOccurrence : classification,
+            Assert.Single(settled.Verdicts).Diagnosis?.Classification);
+        Assert.Equal(candidate.InitialFailures, Assert.Single(settled.Commands, item => item.WorkspaceRole == "candidate").InitialFailures);
+        Assert.Equal(clean.InitialFailures, Assert.Single(settled.Commands, item => item.WorkspaceRole == "clean-repeat").InitialFailures);
+        Assert.Equal(expected, AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(settled, plan).Outcome);
+    }
+
+    [Theory]
     [InlineData(ReviewBaselineModes.ExitStatus, false, "IntegrationBranchDefect")]
     [InlineData(ReviewBaselineModes.TestFailures, false, "Pass")]
     [InlineData(ReviewBaselineModes.TestFailures, true, "ReviewInfra")]

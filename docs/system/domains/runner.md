@@ -38,6 +38,31 @@ evidence in a relocated store. Live copies can exceed the target. Host filesyste
 telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
 hold names free space and the preparation footprint in the card and Operations.
 
+## Clean context storage
+
+The coding daemon's startup and five-minute storage sweep inventories task
+homes under the host's clean-context root. The Task Server returns only matching
+hashes for completed or archived cards the runner has run through the
+[runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
+Idle homes expire
+after two days, allowing an overnight continuation and a working-day delay.
+The sweep preserves reserved slots and checks Linux process bindings and worker
+launch locks before moving a home out of circulation. The detached worker
+checks the session under its clean-home lease before applying the compact
+resume prompt and resume limits. If eviction wins before that check, it starts
+a fresh session from the durable worktree with the full card prompt and normal
+run limits, and the runner records the fresh session in the continuation ledger.
+The host storage report
+shows the number of homes and their logical file size even on healthy disks.
+Provider auth and model probes reuse their provider's dedicated home. Each
+invocation releases its lease when it finishes, allowing later sweeps to reclaim
+expired task homes that share its lock stripe.
+
+The same sweep checks the M1 pilot preparation cache in the user data directory.
+It reclaims unbound per-run copies after the existing 24-hour orphan window and
+includes their bytes in the preparation-copy footprint. Published entries and
+preparation locks remain available to the cache.
+
 ## Dispatch overlap admission, DS-0 and AGT-4037
 
 Both the local pickup in `ProjectRunner` and the remote claim in
@@ -162,8 +187,8 @@ Selected working decision: dynamic placement D2 option A, one supervised host
 agent per physical machine with coding and review adapters. The AGT-3019 D5
 option A allocation remains the single host budget; this slice consumes the
 DP-S1 shadow admission contract and does not activate a new placement policy.
-The host agent starts with both roles disabled. A role is enabled only after
-its old daemon has acknowledged a claim barrier, every persisted attempt has
+The host agent starts with its roles disabled. Coding and review are enabled
+after their old daemon has acknowledged a claim barrier, every persisted attempt has
 reached a fenced terminal or cleanup state, and that daemon process has exited.
 The role adapter runs the existing `RemoteRunnerDaemon` or
 `RemoteReviewDaemon` in a child process with its original runner identity,
@@ -177,6 +202,31 @@ or protocol mismatch holds that adapter until a host-agent restart. See the
 for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
 cgroup executor.
+
+### Gate adapter
+
+The optional `gate` block starts the existing `RemoteGateDaemon` in its own
+child process after `host-agent enable-role <config> gate`. It uses a separate
+gate runner ID and state directory on the same physical host and Task Server
+as the coding and review adapters. The installation owner issues a one-time
+gate join token. The credential is bound to the gate role and its host's
+project policy. The gate daemon uses the same capability registry as the other
+roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
+`gate:source-bundle`.
+
+On Linux the supervisor compares the device and inode of state directories to
+detect bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path.
+
+The host inventory projects both durable gate claims, including the post-merge
+lane. A role drain closes new admission after any request already in flight,
+lets leased work and cleanup finish, then disables the role after the child
+exits with a matching zero-attempt acknowledgement. Use the
+[gate enrollment and canary runbook](../../operations/remote-hosts.md#enrol-a-gate-adapter-and-run-a-merge-canary)
+to try one project's merge gate under `RemoteGate:Transport=canary` and return
+to the bridge. The bridge remains the default. Existing claimed workers with
+a coding or review credential must follow the
+[credential upgrade steps](../../operations/remote-hosts.md#upgrade-an-existing-claimed-gate-worker).
 
 ## Dynamic placement work container executor, DP-S3
 
@@ -406,7 +456,19 @@ built-in catalogue is used only when the server supplies no route. Each verdict 
 the local credential generation and advertised as `model-acceptance:<provider>:<model>`.
 When a CLI authenticates through a store without readable generation metadata,
 the probe uses the daemon session as its generation and rechecks accepted models
-every 6 hours. Inconclusive verdicts retry after 10 minutes. The daemon starts
+every 6 hours. Inconclusive verdicts retry after 10 minutes. A launch refusal
+without an explicit account restriction expires after 15 minutes, the same
+backoff as temporary model capacity. A successful request for the same model
+and login replaces the refusal. Explicit account restrictions survive until a
+credential or catalogue change, or successful use of the model.
+
+An explicit usage-window refusal holds the provider login until reset, including
+when earlier requests are still running.
+When the refusal omits its deadline, the runner uses the exhausted window in
+the subscription reading, then a ten-minute retry if neither supplies a time.
+The quota lease shares fresh readings with other polling daemons on that
+subscription. A changed reset time or lower used share releases the quota
+wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
@@ -428,6 +490,10 @@ fallback does not hold the card once quota admission can use its primary route.
 The claim hold matches the route handed to the runner: a required mechanical
 route, an operator-selected continuation, a provider-refusal sibling, or the
 stored primary. A refused primary does not hide a card using another route.
+Coding advertisements reconcile recorded Ready-card model waits even when
+slots are full. The board dates a dispatch wait from the first matching
+refusal. The operator decision feed groups recorded waits for a configured
+model on the only coding host into one item with the held-card count.
 
 The deploy contract for backend features that require an agent-host release is
 [`runner-release-requirements.json`](../../../contracts/TaskServer.Contracts/runner-release-requirements.json).
@@ -1303,8 +1369,18 @@ unreported claim expires with its lease and is queued again.
   AGT-2985 the slot used the lease id, so Stable 0.9.3 rejected every
   production completion with continuation evidence. The legacy-plane contract
   test (`backend.Tests/LegacyRunnerCompletionContractTests.cs`) and the
-  deployment scenario's legacy-plane step keep that path under a gate. A resumed round stops at 300 seconds or the
-  1,211,213-token observation threshold. Semantic conflicts and invalid
+  deployment scenario's legacy-plane step keep that path under a gate. A resumed round stops at 300 charged seconds or the
+  1,211,213-token observation threshold. On a worker with cgroup v2 CPU pressure
+  accounting, charged duration excludes that worker group's `cpu.pressure` full
+  stall intervals. It includes provider, I/O and tool waits. Logs name the measure
+  and report wall seconds and excluded CPU wait. Without that counter, the log
+  explicitly records the existing wall-clock fallback. A pressure-observation fault
+  switches subsequent intervals to wall-clock charging without resetting the budget.
+  Diagnostic write failures cannot expire the watchdog or stop the live CLI.
+  Lower card limits and caller cancellation still apply. A claim carrying a
+  mechanical recovery delta or a mechanical fallback reason requires a pinned
+  base. The runner prepares the exact ref and SHA with the current integration
+  tip before starting the CLI. Semantic conflicts and invalid
   sessions return to Ready for a policy-qualified fresh claim. The original
   task prompt is never resent on the resume path.
   Both automatic integration recovery (`IntegrationAgentRoundService`, including

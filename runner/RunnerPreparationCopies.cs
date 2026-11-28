@@ -1,12 +1,13 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
 /// <summary>Owns the writable preparation copies in this runner's work directory.</summary>
-internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerStateStore state, Action<string> log)
+internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerStateStore state, Action<string> log,
+    string? legacyPilotCacheRoot = null)
 {
     internal const long DefaultMaxBytes = 20_000_000_000;
     private const string ReleasePending = ".release-pending";
@@ -29,6 +30,13 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
 
     private static string RunsFor(string workDir, PersistedRunnerSlot slot) =>
         Runs(GitWorkspace.CachePathForProject(workDir, slot.ProjectId));
+
+    internal static string? ResolveLegacyPilotCacheRoot()
+    {
+        var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
+        return Path.IsPathFullyQualified(data) ? Path.Combine(data, "agent-studio", "cache", "agent-studio-m1-pilot") : null;
+    }
 
     internal static string? RootFor(string workDir, PersistedRunnerSlot slot)
     {
@@ -62,7 +70,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         if (slot.PreparationCopyId is null || RootFor(workDir, slot) is not { } path
             || Directory.GetParent(path) is not { Exists: true } runs || !IsLink(runs)) return;
 
-        var physicalWork = PhysicalDirectory(Path.GetFullPath(workDir))
+        var physicalWork = HostProcessBindings.ResolveDirectory(Path.GetFullPath(workDir))
             ?? throw new IOException($"Cannot resolve the runner work directory '{workDir}'.");
         var copy = Directory.CreateDirectory(path);
         if (IsLink(copy)) throw new IOException($"Preparation copy '{path}' is a directory link.");
@@ -82,10 +90,10 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         try
         {
             var runs = new DirectoryInfo(RunsFor(workDir, slot));
-            var marker = runs.Exists && IsLink(runs) && PhysicalDirectory(Path.GetFullPath(workDir)) is { } physicalWork
+            var marker = runs.Exists && IsLink(runs) && HostProcessBindings.ResolveDirectory(Path.GetFullPath(workDir)) is { } physicalWork
                 ? ReleasePending + "-" + OwnerKey(physicalWork)
                 : ReleasePending;
-            TryRelease(path, ProcessReferences([path]).Contains(path), marker, log);
+            TryRelease(path, HostProcessBindings.Find([path]).Contains(path), marker, log);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -177,7 +185,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
             var limit = disk is { TotalBytes: > 0 }
                 ? Math.Min(options.PreparationCopiesMaxBytes, (long)(disk.TotalBytes * 0.15m))
                 : options.PreparationCopiesMaxBytes;
-            Interlocked.Exchange(ref _bytes, Sweep(options.WorkDir, state.LoadAll, limit, startup, log));
+            Interlocked.Exchange(ref _bytes, Sweep(options.WorkDir, state.LoadAll, limit, startup, log, legacyPilotCacheRoot));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -185,63 +193,80 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         }
     }
 
-    public async Task MonitorAsync(CancellationToken stop)
+    public async Task MonitorAsync(RunnerCleanContexts cleanContexts, CancellationToken stop)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
         try
         {
-            while (await timer.WaitForNextTickAsync(stop)) Sweep(startup: false);
+            while (await timer.WaitForNextTickAsync(stop))
+            {
+                Sweep(startup: false);
+                await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, stop);
+            }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
     internal static long Sweep(string workDir, Func<IReadOnlyList<PersistedRunnerSlot>> slots,
-        long limit, bool startup, Action<string> log)
+        long limit, bool startup, Action<string> log, string? legacyPilotCacheRoot = null, DateTime? nowUtc = null)
     {
-        if (PhysicalDirectory(Path.GetFullPath(workDir)) is not { } physicalWork) return 0;
-        var work = new DirectoryInfo(physicalWork);
-        if (!work.Exists) return 0;
-        var stores = new Dictionary<string, bool>(Paths);
-        foreach (var project in work.EnumerateDirectories().Prepend(work))
+        var physicalWork = HostProcessBindings.ResolveDirectory(Path.GetFullPath(workDir));
+        var stores = new Dictionary<string, (bool Linked, bool Legacy)>(Paths);
+        if (physicalWork is not null)
         {
-            var cache = new DirectoryInfo(Runs(project.FullName));
-            if (!cache.Exists || new[] { project, cache.Parent!.Parent!, cache.Parent }.Any(IsLink)) continue;
-            if (PhysicalDirectory(cache.FullName) is not { } physicalRuns) continue;
-            // Prefer a direct store if another project also links to it.
-            if (!IsLink(cache)) stores[physicalRuns] = false;
-            else stores.TryAdd(physicalRuns, true);
+            var work = new DirectoryInfo(physicalWork);
+            foreach (var project in work.EnumerateDirectories().Prepend(work))
+            {
+                var cache = new DirectoryInfo(Runs(project.FullName));
+                if (!cache.Exists || new[] { project, cache.Parent!.Parent!, cache.Parent }.Any(IsLink)) continue;
+                if (HostProcessBindings.ResolveDirectory(cache.FullName) is not { } physicalRuns) continue;
+                // Prefer a direct store if another project also links to it.
+                if (!IsLink(cache)) stores[physicalRuns] = (false, false);
+                else stores.TryAdd(physicalRuns, (true, false));
+            }
+        }
+        if (legacyPilotCacheRoot is not null && OperatingSystem.IsLinux())
+        {
+            var runs = Path.Combine(legacyPilotCacheRoot, ProjectPreparationCacheSweep.RunsDirectoryName);
+            if (TaskCleanContextStore.IsPhysicalDirectory(runs))
+            {
+                // Keep this store's ownership checks if a project already points to it.
+                stores.TryAdd(Path.GetFullPath(runs), (false, true));
+            }
         }
 
         var copies = stores.SelectMany(store => new DirectoryInfo(store.Key).EnumerateDirectories()
             .Where(dir => Guid.TryParseExact(dir.Name, "N", out _) && !IsLink(dir))
-            .Select(dir => (Directory: dir, Linked: store.Value))).ToArray();
+            .Select(dir => (Directory: dir, store.Value.Linked, store.Value.Legacy))).ToArray();
         if (copies.Length == 0) return 0;
         // A slot reserves its unique id before creating any files. Reading the slots
         // after listing candidates closes the race with a concurrently starting attempt.
         var referenced = slots().Select(slot => RootFor(workDir, slot)).OfType<string>()
-            .Select(path => PhysicalDirectory(path) ?? path).ToHashSet(Paths);
-        var owner = OwnerKey(physicalWork);
+            .Select(path => HostProcessBindings.ResolveDirectory(path) ?? path).ToHashSet(Paths);
+        var owner = physicalWork is null ? null : OwnerKey(physicalWork);
         var ownedPending = ReleasePending + "-" + owner;
-        var roots = new List<(DirectoryInfo Directory, long Bytes, bool Pending, string PendingMarker)>();
-        foreach (var (dir, linked) in copies)
+        var roots = new List<(DirectoryInfo Directory, long Bytes, bool Pending, string PendingMarker, bool Legacy)>();
+        foreach (var (dir, linked, legacy) in copies)
         {
             var marker = linked ? ownedPending : ReleasePending;
             // Old builds wrote an unscoped marker only after selecting a copy for release.
-            var pending = HasMarker(dir.FullName, ownedPending) || HasMarker(dir.FullName, ReleasePending);
+            var pending = HasMarker(dir.FullName, ReleasePending)
+                || (owner is not null && HasMarker(dir.FullName, ownedPending));
             if (linked && !pending && !referenced.Contains(dir.FullName)
                 && !HasMarker(dir.FullName, OwnerMarkerPrefix + owner)) continue;
-            roots.Add((dir, Measure(dir), pending, marker));
+            roots.Add((dir, Measure(dir), pending, marker, legacy));
         }
 
         var total = roots.Sum(root => root.Bytes);
-        if (!startup && total <= limit && !roots.Any(root => root.Pending)) return total;
-        var candidates = roots.Where(root => !referenced.Contains(root.Directory.FullName))
+        var legacyCutoff = (nowUtc ?? DateTime.UtcNow) - ProjectPreparationCacheSweep.DefaultRunRootRetention;
+        var candidates = roots.Where(root => !referenced.Contains(root.Directory.FullName)
+                && (root.Pending || (root.Legacy ? root.Directory.LastWriteTimeUtc <= legacyCutoff : startup || total > limit)))
             .OrderBy(root => root.Directory.LastWriteTimeUtc).ThenBy(root => root.Directory.FullName, Paths).ToArray();
         if (candidates.Length == 0) return total;
-        var processReferences = ProcessReferences(candidates.Select(root => root.Directory.FullName).ToArray());
-        foreach (var (dir, bytes, pending, marker) in candidates)
+        var processReferences = HostProcessBindings.Find(candidates.Select(root => root.Directory.FullName).ToArray());
+        foreach (var (dir, bytes, pending, marker, legacy) in candidates)
         {
-            if (!pending && !startup && total <= limit) continue;
+            if (!legacy && !pending && !startup && total <= limit) continue;
             if (!TryRelease(dir.FullName, processReferences.Contains(dir.FullName), marker, log)) continue;
             total -= bytes;
             log($"preparation-copy-removed path={dir.FullName} bytes={bytes}");
@@ -249,7 +274,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         return total;
     }
 
-    private static long Measure(DirectoryInfo root)
+    internal static long Measure(DirectoryInfo root)
     {
         long bytes = 0;
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -265,158 +290,8 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         return bytes;
     }
 
-    // On Linux realpath(path, NULL) resolves all symlinked ancestors. The string
-    // return marshaller copies and frees the buffer allocated by libc.
-    [DllImport("libc", EntryPoint = "realpath")]
-    [return: MarshalAs(UnmanagedType.LPUTF8Str)]
-    private static extern string? RealPath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, nint buffer);
-
     private static bool IsSameDirectory(string first, string second) =>
         Paths.Equals(first, second)
-        || (PhysicalDirectory(first) is { } physical && Paths.Equals(physical, PhysicalDirectory(second)));
+        || (HostProcessBindings.ResolveDirectory(first) is { } physical && Paths.Equals(physical, HostProcessBindings.ResolveDirectory(second)));
 
-    private static string? PhysicalDirectory(string path)
-    {
-        if (OperatingSystem.IsLinux()) return RealPath(path, 0);
-        var directory = new DirectoryInfo(path);
-        if (!directory.Exists) return null;
-        if (directory.Parent is { } parent)
-        {
-            if (PhysicalDirectory(parent.FullName) is not { } physicalParent) return null;
-            directory = new DirectoryInfo(Path.Combine(physicalParent, directory.Name));
-        }
-        return directory.ResolveLinkTarget(returnFinalTarget: true) is { } target
-            ? PhysicalDirectory(target.FullName)
-            : directory.FullName;
-    }
-
-    private static IEnumerable<string> TraversedPaths(string path)
-    {
-        // A binding can depend on a copy even when a symlink inside it leads back out.
-        // Visit each component, including those expanded from symlink targets.
-        const int linuxSymlinkLimit = 40;
-        var directory = "/";
-        var links = 0;
-        while (path.Length > 0)
-        {
-            path = path.TrimStart('/');
-            var separator = path.IndexOf('/');
-            var component = separator < 0 ? path : path[..separator];
-            path = separator < 0 ? "" : path[(separator + 1)..];
-            if (component is "" or ".") continue;
-            if (component == "..")
-            {
-                directory = Path.GetDirectoryName(directory) ?? "/";
-                continue;
-            }
-
-            var entry = Path.Combine(directory, component);
-            yield return entry;
-            if (new FileInfo(entry).LinkTarget is { } target)
-            {
-                if (++links > linuxSymlinkLimit) yield break;
-                if (target.StartsWith('/')) directory = "/";
-                path = path.Length == 0 ? target : target + "/" + path;
-                continue;
-            }
-
-            // A cache subdirectory may not exist yet. Its existing ancestors
-            // have already been checked.
-            if (path.Length > 0 && !Directory.Exists(entry)) yield break;
-            directory = entry;
-        }
-    }
-
-    // A child can exec with a clean environment and keep its cwd, file descriptors
-    // or mapped package files. Read procfs once per batch and retain only copy roots.
-    private static HashSet<string> ProcessReferences(string[] candidates)
-    {
-        var referenced = new HashSet<string>(Paths);
-        if (!OperatingSystem.IsLinux()) return referenced;
-        // Keep the configured spelling as well as the physical path reported by kernel links.
-        var spellings = new List<(string Prefix, string Root)>();
-        foreach (var root in candidates)
-        {
-            var physical = RealPath(root, 0);
-            if (physical is null)
-            {
-                referenced.Add(root); // Retry when we can check the physical path.
-                continue;
-            }
-            spellings.Add((root, root));
-            if (physical != root) spellings.Add((physical, root));
-        }
-        if (spellings.Count == 0) return referenced;
-        // Skip parsing large maps that contain no candidate directory.
-        // Include physical parents because .runs itself can be a symlink.
-        var runsDirectories = spellings.Select(s => Path.GetDirectoryName(s.Prefix)!).Distinct().ToArray();
-        foreach (var process in Directory.EnumerateDirectories("/proc"))
-        {
-            if (!int.TryParse(Path.GetFileName(process), out _)) continue;
-            foreach (var path in ProcessPaths(process, runsDirectories))
-            {
-                foreach (var (prefix, root) in spellings)
-                {
-                    if (path.StartsWith(prefix, StringComparison.Ordinal)
-                        && (path.Length == prefix.Length || path[prefix.Length] == '/'))
-                        referenced.Add(root);
-                }
-                if (referenced.Count == candidates.Length) return referenced;
-            }
-        }
-        return referenced;
-    }
-
-    private static IEnumerable<string> ProcessPaths(string process, string[] runsDirectories)
-    {
-        foreach (var supplied in ProcessSuppliedPaths(process))
-        {
-            yield return Path.GetFullPath(supplied);
-            foreach (var path in TraversedPaths(supplied)) yield return path;
-        }
-
-        if (new DirectoryInfo(Path.Combine(process, "cwd")).LinkTarget is { } cwd) yield return cwd;
-        if (new FileInfo(Path.Combine(process, "exe")).LinkTarget is { } exe) yield return exe;
-        string[] descriptors;
-        try { descriptors = Directory.GetFileSystemEntries(Path.Combine(process, "fd")); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { descriptors = []; }
-        foreach (var descriptor in descriptors)
-            if (new FileInfo(descriptor).LinkTarget is { } target) yield return target;
-
-        // A loader can close the descriptor once it has mapped the file.
-        var maps = ReadProcFile(process, "maps");
-        if (!runsDirectories.Any(maps.Contains)) yield break;
-        using var lines = new StringReader(maps);
-        while (lines.ReadLine() is { } line)
-        {
-            var start = line.IndexOf('/');
-            if (start >= 0) yield return line[start..];
-        }
-    }
-
-    private static IEnumerable<string> ProcessSuppliedPaths(string process)
-    {
-        var environment = ReadProcFile(process, "environ");
-        foreach (var entry in environment.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var split = entry.IndexOf('=');
-            if (split > 0 && CacheVariables.Contains(entry[..split], StringComparer.OrdinalIgnoreCase)
-                && Path.IsPathFullyQualified(entry[(split + 1)..]))
-                yield return entry[(split + 1)..];
-        }
-
-        // Some tools receive a package or browser path as an argument and open it later.
-        var arguments = ReadProcFile(process, "cmdline");
-        foreach (var argument in arguments.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var value = argument.StartsWith('-') ? argument[(argument.IndexOf('=') + 1)..] : argument;
-            if (Path.IsPathFullyQualified(value)) yield return value;
-        }
-    }
-
-    private static string ReadProcFile(string process, string name)
-    {
-        try { return File.ReadAllText(Path.Combine(process, name)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return string.Empty; }
-    }
 }
