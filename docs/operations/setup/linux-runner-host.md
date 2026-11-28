@@ -65,11 +65,19 @@ Gate, post, and integration role images do not need this change.
 
 The authenticated host channel uses `POST /api/v1/runners/{runnerId}/quota/claim`
 with `instanceId`, `provider`, and a SHA-256 `subscriptionKey`. A granted claim
-returns a `probeId`. The same runner submits `PUT
-/api/v1/runners/{runnerId}/quota/report` with that probe ID, the actual
-`observedAt`, CLI version, plan, parsed window labels, used percentages and reset
-times, or a short error. The route requires the matching runner identity and
-provider capability; read-only keys cannot report. The 90-second probe lease
+returns a `probeId` and the Task Server's canonical `subscriptionKey` for
+[quota grouping](../../system/domains/runner.md#native-provider-account-bindings-agt-4401).
+The same runner submits `PUT /api/v1/runners/{runnerId}/quota/report` with that
+`probeId`, the same `instanceId` and `provider`, and the exact
+`subscriptionKey` from the original claim request. Use the original request key
+even when the canonical key in the claim response differs. A report with a
+mismatched key returns HTTP 409 (`quota-report-rejected`). Task Server stores
+the reading under the canonical key.
+
+The report includes the actual `observedAt` and either the parsed quota
+reading (CLI version, plan, window labels, used percentages and reset times)
+or a short error. The route requires the matching runner identity and provider
+capability; read-only keys cannot report. The 90-second probe lease
 prevents concurrent reads, and the 600-second reading TTL prevents a probe per
 host. Studio reads the Task Server's parsed readings through its internal
 `GET /api/v1/quota/readings` sync. No terminal transcript, token or account
