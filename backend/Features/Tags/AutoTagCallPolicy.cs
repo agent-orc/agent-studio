@@ -99,36 +99,14 @@ public sealed class AutoTagCallBudget(IConfiguration configuration, TimeProvider
         && failure.RequestedRoute?.Cli == attempt.RequestedRoute.Cli
         && failure.RequestedRoute?.Model == attempt.RequestedRoute.Model;
 
-    public IReadOnlySet<string> DueFailedKeys(string project, IEnumerable<TagMaintenanceItem> items,
-        Func<TagMaintenanceItem, AutoTagAttempt?> prepare)
-    {
-        Dictionary<string, AutoTagFailure> failures;
-        lock (_gate) failures = Read().Failures;
-        return items.Where(item =>
-            failures.TryGetValue(Key(project, item), out var failure)
-            && (!Deterministic(failure.Outcome) && _clock.GetUtcNow() - failure.At >= AutoTagCallPolicy.FailureDelay
-                || (failure.RequestedRoute == null
-                    ? failure.Fingerprint != AutoTagCallPolicy.ContentFingerprint(item)
-                    : prepare(item) is { } attempt && !SameRequest(failure, attempt))))
-            .Select(item => item.Kind + ":" + item.Id).ToHashSet(StringComparer.Ordinal);
-    }
-
-    public bool HasQuarantinedEscalation(string project, TagMaintenanceItem item, AutoTagAttempt attempt)
-    {
-        lock (_gate)
-        {
-            var failure = Read().Failures.GetValueOrDefault(Key(project, item));
-            return failure?.RequestedRoute?.ThinkingLevel == "high"
-                && Deterministic(failure.Outcome) && SameRequest(failure, attempt);
-        }
-    }
-
     public void CheckBackoff(string project, TagMaintenanceItem item, AutoTagAttempt? attempt)
     {
         lock (_gate)
         {
             var failure = Read().Failures.GetValueOrDefault(Key(project, item));
             if (failure == null) return;
+            if (attempt == null && failure.RequestedRoute != null && Deterministic(failure.Outcome))
+                throw new AutoTagAdmissionDeniedException(AutoTagDenial.Quarantined);
             if (failure.Outcome == AutoTagOutcome.PromptLimit && attempt != null && SameRequest(failure, attempt))
                 throw new AutoTagAdmissionDeniedException(AutoTagDenial.Quarantined);
             if (!Deterministic(failure.Outcome)
