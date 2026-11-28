@@ -18,9 +18,11 @@ priced subtotal covers only calls with a resolved dated tariff and sufficient
 evidence. The token subtotal and unpriced token coverage include the same known
 counters on partial responses. When the inclusive prompt count is absent, only
 reported cached input contributes on the input side. A known prompt count
-without a cache split is shown as unclassified input. Reasoning stays within
-output. A response's exact token total remains null until both prompt and
-output are known, and the query counts such responses as incomplete usage.
+without a cache split is shown as unclassified input. When the output count
+is absent, reported reasoning contributes a lower bound to the output and
+known token subtotals. Otherwise output already includes reasoning. A
+response's exact token total remains null until both prompt and output are
+known, and the query counts such responses as incomplete usage.
 
 A Task Server management principal can post a validated historical batch to
 `POST /api/v1/management/model-calls/{project}/historical-import`. Use

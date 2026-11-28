@@ -314,16 +314,18 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
         AND ($run IS NULL OR c.run = $run)
         """;
 
-    // Prompt is inclusive of cache. Use cache alone only if the prompt counter is absent.
-    private const string KnownTokens = """
-        CASE WHEN COALESCE(r.prompt_tokens, r.cached_input, r.output) IS NOT NULL
-             THEN COALESCE(r.prompt_tokens, r.cached_input, 0) + COALESCE(r.output, 0) END
+    // Cache and reasoning are subsets. Use them as lower bounds when the corresponding totals are absent.
+    private const string KnownInput = "COALESCE(r.prompt_tokens, r.cached_input)";
+    private const string KnownOutput = "COALESCE(r.output, r.reasoning)";
+    private static readonly string KnownTokens = $"""
+        CASE WHEN COALESCE({KnownInput}, {KnownOutput}) IS NOT NULL
+             THEN COALESCE({KnownInput}, 0) + COALESCE({KnownOutput}, 0) END
         """;
 
     private static readonly string Totals = $"""
         COUNT(*), COALESCE(SUM({KnownTokens}), 0),
         COUNT(CASE WHEN r.kind = 'wait' THEN 1 END), COUNT(CASE WHEN r.kind = 'status' THEN 1 END),
-        COALESCE(SUM(r.fresh_input), 0), COALESCE(SUM(r.cached_input), 0), COALESCE(SUM(r.output), 0),
+        COALESCE(SUM(r.fresh_input), 0), COALESCE(SUM(r.cached_input), 0), COALESCE(SUM({KnownOutput}), 0),
         COUNT(r.usd_nanos), COALESCE(SUM(CASE WHEN r.usd_nanos IS NULL THEN {KnownTokens} END), 0),
         COUNT(*) - COUNT(r.total_tokens), SUM(r.usd_nanos),
         COALESCE(SUM(CASE WHEN r.cached_input IS NULL THEN r.prompt_tokens END), 0)
