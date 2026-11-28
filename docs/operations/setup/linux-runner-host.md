@@ -3851,10 +3851,10 @@ A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
 with its diagnostic. Codex routes that may inspect the delivery checkout
 require the proof. This includes concept-fit, which reads the full Dossier
-even when the prompt includes excerpts. A planned material-only aspect
-can declare `requiresCheckoutReads: false`. Existing plans default to
-requiring proof for their Codex aspects. Model fallback still observes the
-configured model and review correctness rules.
+even when the prompt includes excerpts, and any other aspect that explicitly
+declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
+when the probe fails. Checkout-reading aspects can fall back to an eligible
+provider such as Claude within the configured model and review correctness rules.
 
 If a review command reports a bubblewrap permission error, the executor
 repeats this probe before reporting the host as unable to read the checkout.
@@ -3863,27 +3863,91 @@ include the same error text.
 
 [OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
 describes nested Linux sandbox requirements. Use the nested sandbox option.
-For Docker on AppArmor hosts, adapt the [review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
-to the service names in the host's review Compose project. The override
-uses a named, enforced AppArmor profile and a file-backed seccomp profile
-specific to those services. Derive these from the host runtime's existing
-profiles. Permit unprivileged user namespaces and the nested mount, namespace
-and loopback setup bubblewrap needs. On AppArmor systems where the probe
-reports `Failed RTM_NEWADDR`, check the kernel audit log for the capability
-denied in the child user namespace. Scope any allowance for `net_admin` to
-that namespace and the review sandbox profile. On native Linux review services
-apply the equivalent confined executable/profile policy for the Codex helper.
-Keep the engine's other syscall restrictions and the review container's
-existing non-root user, mounts, network restrictions and capability drops.
-Codex's inner sandbox continues to enforce read-only filesystem access and
-restricted command networking. Keep the host and other services on their
-existing profiles.
+For Docker on AppArmor hosts, derive a pair of profiles for the exact engine
+version and review image. Test with a disposable copy of the review service,
+using the same service UID, capability drops, mounts and network settings,
+with no task-server or provider credentials. Use the harmless probe above
+as its command. Record the base profile versions and the final diffs so they
+can be reviewed and regenerated on engine or image upgrades.
 
-Apply the override through the review host's Compose configuration after
-draining claims. Render the effective Compose configuration and rerun the
-probe in the recreated service before returning it to review duty. Restart
-the daemon to pick up a repaired sandbox. A failed probe keeps checkout-reading
-Codex review off the host while another eligible host or provider can serve it.
+1. **Copy the current profiles.** Record the engine version with
+   `docker version --format '{{.Server.Version}}'` and identify the service's
+   settings with `docker inspect --format '{{json .HostConfig.SecurityOpt}}' <container>`.
+   Start from those profile sources. For Docker defaults, use the AppArmor
+   template and seccomp JSON shipped with that engine release. For versions
+   that vendor [Moby profiles](https://github.com/moby/profiles), use the
+   revision pinned by the engine source. Render the AppArmor template with
+   the engine's host-specific substitutions. For AppArmor ABI 3.0 on
+   Ubuntu, the rendered header includes `abi <abi/3.0>,` and
+   `#include <tunables/global>`, with `#include <abstractions/base>` inside
+   the profile. Use the daemon's AppArmor label for its signal peer. Set
+   the profile name and self-peer references to `studio-review-codex`.
+   Keep the daemon's profile and defaults in place.
+   [Docker AppArmor documentation](https://docs.docker.com/engine/security/apparmor/).
+2. **Derive the AppArmor changes from the probe's audit records.** Start the
+   disposable service with the copied profiles in enforce mode. After each
+   probe, check `sudo journalctl -k --since '5 minutes ago' -g 'apparmor="DENIED"'`
+   for records naming the test profile and the probe process. Where the ABI
+   supports user namespace mediation and the denial is for namespace
+   creation, add `userns,` to the copied profile. The Docker default has
+   an explicit `deny mount,` rule. If it blocks bubblewrap, replace that
+   blanket deny in the copy with allow rules limited to the mount operations,
+   filesystem types, flags and paths in the probe's denials. Unlisted mounts
+   remain denied. For example, for an audited proc mount at `/newroot/proc/`,
+   use `mount fstype=proc -> /newroot/proc/,`. Use the actual path and
+   options from your audit records. Reload the copy after each edit with
+   `sudo apparmor_parser -r /etc/apparmor.d/studio-review-codex`.
+3. **Derive the seccomp changes from the failed syscalls.** In the disposable
+   service, trace the probe with
+   `strace -f -e trace=clone,clone3,unshare,setns,mount,umount2,pivot_root`
+   prefixed to the Codex command. Correlate failures with kernel audit
+   records and the baseline seccomp rules. An `EPERM` alone can also come
+   from AppArmor or a kernel capability check. For a confirmed seccomp
+   denial, add a `SCMP_ACT_ALLOW` entry for that syscall and the observed
+   scalar flags. For example, if `unshare(CLONE_NEWUSER)` is denied by the
+   baseline, append the entry below to its `syscalls` array. Preserve its
+   default action, other entries, architecture checks and the `clone3`
+   fallback to `clone` where present. Limit mount operations by path in
+   AppArmor, since seccomp cannot match pathname arguments.
+   [Docker seccomp documentation](https://docs.docker.com/engine/security/seccomp/).
+
+```json
+{
+  "names": ["unshare"],
+  "action": "SCMP_ACT_ALLOW",
+  "args": [{"index": 0, "value": 268435456, "op": "SCMP_CMP_EQ"}]
+}
+```
+
+For `Failed RTM_NEWADDR`, check whether the audit log shows a denial of
+`net_admin` during bubblewrap's loopback setup. Where the review profile
+itself denies that capability, check whether it has an explicit
+`deny capability net_admin,` rule. To allow the operation in the review
+profile, remove that deny and add `capability net_admin,` only if the
+profile has no existing capability allowance. AppArmor permits the use of
+the capability, while the kernel grants it in the child user namespace,
+which must own the new network namespace. Keep `NET_ADMIN` and `SYS_ADMIN`
+out of the outer container's capabilities. If an inherited
+filter or host policy still prohibits the nested sandbox, keep checkout-reading
+reviews routed to an eligible host or provider. For native Linux review
+services, apply the same audit-driven approach to the service's executable
+profile and keep the service's other isolation settings in place.
+
+Load the tested profile on the review host and have the operator merge the
+[review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+into the review service after draining claims. Use the actual service name
+as the key under `services` in the override. Replace any earlier AppArmor
+and seccomp entries for this service and retain its other security options. Set
+`REVIEW_CODEX_APPARMOR_PROFILE=studio-review-codex` and
+`REVIEW_CODEX_SECCOMP_PROFILE` to the absolute path of the derived JSON file
+on the machine running Compose. Render the effective config with
+`docker compose config` using both Compose files. Recreate the review service,
+verify the named profile is in enforce mode with `sudo aa-status`, and rerun
+the probe under the service UID before returning the host to review duty.
+The daemon advertises the repaired capability on startup. Codex continues to
+enforce read-only filesystem access and restricted command networking inside
+the container, which retains its outer AppArmor and seccomp profiles,
+non-root user, mounts, network restrictions and capability drops.
 
 ### Review image rollout retention
 

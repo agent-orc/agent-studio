@@ -346,12 +346,14 @@ clone. See
 
 ## Checkout access for Codex aspects
 
-The plan's optional `requiresCheckoutReads` field defaults to true for
-agent aspects. Concept-fit always reads the delivery checkout. A lease using
-Codex for one of these aspects requires a fresh `review:codex-checkout-read`
-advertisement from the executor's current instance. The capability follows the
-selected provider, so the authored step digest remains valid after a
-permitted provider fallback.
+An agent aspect declares checkout access with `requiresCheckoutReads: true`.
+Concept-fit always reads the delivery checkout, including in older plans that
+omit the field. Other aspects with the field absent or false can use Codex
+without a checkout-read proof. A checkout-reading aspect routed to Codex
+requires a fresh `review:codex-checkout-read` advertisement from the executor's
+current instance. When that proof is missing, routing can select an eligible
+provider such as Claude without changing the authored step digest. If neither
+route is eligible on that executor, its claim scan continues to later reviews.
 
 A denied bubblewrap namespace setup can fail a tool call while the Codex
 process exits successfully. A matching diagnostic in a failed command event
