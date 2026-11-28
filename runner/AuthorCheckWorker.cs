@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
-internal sealed class AuthorCheckWorker(TaskServerClient client, PostWorkHostOptions options, string baseRepository)
+internal sealed class AuthorCheckWorker(
+    TaskServerClient client, PostWorkHostOptions options, string baseRepository, TimeProvider? clock = null)
 {
     private static readonly PostWorkStep Build = new("author-check-build", "dotnet", [], 1200);
 
@@ -14,13 +16,22 @@ internal sealed class AuthorCheckWorker(TaskServerClient client, PostWorkHostOpt
 
     public async Task<PostWorkClaimRequest> AdvertiseAsync(PostWorkClaimRequest request, string stateDir, CancellationToken ct)
     {
-        var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(stateDir))!);
+        long freeBytes;
+        try
+        {
+            var staging = Directory.CreateDirectory(Path.Combine(stateDir, "post-work"));
+            freeBytes = new DriveInfo(staging.FullName).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return request;
+        }
         var image = await PostWorkProcess.RunAsync(options.ContainerRuntime, ["image", "inspect", "--format", "{{.Id}}", options.Image!],
             stateDir, TimeSpan.FromSeconds(5), ct);
         return image.ExitCode == 0 && Directory.Exists(baseRepository)
             ? request with
             {
-                AcceptAuthorCheck = true, AuthorCheckImage = options.Image, AuthorCheckDiskFreeBytes = drive.AvailableFreeSpace,
+                AcceptAuthorCheck = true, AuthorCheckImage = options.Image, AuthorCheckDiskFreeBytes = freeBytes,
             }
             : request;
     }
@@ -39,45 +50,61 @@ internal sealed class AuthorCheckWorker(TaskServerClient client, PostWorkHostOpt
         int? exit = null;
         try
         {
-            Directory.CreateDirectory(directory);
-            if (work.Profile.Image != options.Image || work.Profile.HalfCores != lease.GrantHalfCores)
-                throw new InvalidDataException("The host's author-check image or grant differs from the approved profile.");
-            var bundle = Path.Combine(directory, "source.bundle");
-            await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, lost.Token);
-            await AuthorCheckGit.VerifyAndMaterializeAsync(baseRepository, directory, work.Snapshot, lost.Token);
-            // Refresh authority after import, immediately before a command can start.
-            var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), lost.Token);
-            SetLocalDeadline(renewed.ExpiresAt);
-            exit = await BuildAsync(work.Profile, lease, directory, output, lost.Token);
-            status = exit switch { 0 => "passed", 124 or 137 => "timed-out", 125 or 126 or 127 => "unavailable", _ => "failed" };
-        }
-        catch (OperationCanceledException) when (lost.IsCancellationRequested) { status = "unavailable"; }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TaskServerException or System.ComponentModel.Win32Exception)
-        {
-            output.Add(Encoding.UTF8.GetBytes(ex is InvalidDataException ? ex.Message + "\n" : "Author-check infrastructure failed.\n"));
-            status = "unavailable";
+            try
+            {
+                Directory.CreateDirectory(directory);
+                if (work.Profile.Image != options.Image || work.Profile.HalfCores != lease.GrantHalfCores)
+                    throw new InvalidDataException("The host's author-check image or grant differs from the approved profile.");
+                var bundle = Path.Combine(directory, "source.bundle");
+                await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, lost.Token);
+                await AuthorCheckGit.VerifyAndMaterializeAsync(baseRepository, directory, work.Snapshot, lost.Token);
+                // Refresh authority after import, immediately before a command can start.
+                var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), lost.Token);
+                SetLocalDeadline(renewed.ExpiresAt);
+                exit = await BuildAsync(work.Profile, lease, directory, output, lost.Token);
+                status = exit switch { 0 => "passed", 124 or 137 => "timed-out", 125 or 126 or 127 => "unavailable", _ => "failed" };
+            }
+            catch (OperationCanceledException) when (lost.IsCancellationRequested)
+            {
+                await RecoverAsync(lease, directory, CancellationToken.None);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+                or TaskServerException or HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
+            {
+                output.Add(Encoding.UTF8.GetBytes(ex is InvalidDataException ? ex.Message + "\n" : "Author-check infrastructure failed.\n"));
+                status = "unavailable";
+            }
+
+            var (log, omitted, redacted) = output.Complete();
+            var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted);
+            await SaveSettlementAsync(directory, report);
+            while (!await CleanupAsync(lease, directory, CancellationToken.None))
+                await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
+
+            while (true)
+            {
+                try
+                {
+                    await FinishAsync(lease, directory, report, lost.Token);
+                    return;
+                }
+                catch (Exception ex) when (IsTransient(ex, lost.Token))
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
+                }
+            }
         }
         finally
         {
             await stopRenewal.CancelAsync();
             try { await renew; }
             catch (OperationCanceledException) when (stopRenewal.IsCancellationRequested) { }
-            if (!await CleanupAsync(lease, directory, CancellationToken.None))
-                throw new IOException("Author-check container cleanup needs retry.");
         }
-        if (lost.IsCancellationRequested)
-        {
-            using var release = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await ReleaseContainedAsync(lease, release.Token);
-            return;
-        }
-        var (log, omitted, redacted) = output.Complete();
-        await client.SettleAuthorCheckAsync(lease.AttemptId,
-            new(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted), lost.Token);
 
         void SetLocalDeadline(DateTime expiry)
         {
-            var remaining = expiry - DateTime.UtcNow - safetyMargin;
+            var remaining = expiry - (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime - safetyMargin;
             lost.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
         }
 
@@ -92,6 +119,10 @@ internal sealed class AuthorCheckWorker(TaskServerClient client, PostWorkHostOpt
                         new(authority, AuthorCheckProtocol.LeaseSeconds), stopRenewal.Token);
                     SetLocalDeadline(renewed.ExpiresAt);
                 }
+                catch (Exception ex) when (IsTransient(ex, stopRenewal.Token))
+                {
+                    // Keep the last confirmed deadline while retrying the heartbeat.
+                }
                 catch (Exception) when (!stopRenewal.IsCancellationRequested)
                 {
                     await lost.CancelAsync();
@@ -104,10 +135,66 @@ internal sealed class AuthorCheckWorker(TaskServerClient client, PostWorkHostOpt
     private static PostWorkAuthority Authority(PostWorkLease lease)
         => new(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
 
-    public Task ReleaseContainedAsync(PostWorkLease lease, CancellationToken ct)
-        => client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, Authority(lease), ct);
+    public async Task RecoverAsync(PostWorkLease lease, string directory, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        ct = timeout.Token;
+        if (!await CleanupAsync(lease, directory, ct))
+            throw new IOException("Author-check recovery could not confirm cleanup.");
+        var path = SettlementPath(directory);
+        AuthorCheckSettlement? report = null;
+        if (File.Exists(path))
+        {
+            await using var file = File.OpenRead(path);
+            report = await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct)
+                ?? throw new InvalidDataException("The saved author-check report is empty.");
+        }
+        await FinishAsync(lease, directory, report, ct);
+    }
 
-    public async Task<bool> CleanupAsync(PostWorkLease lease, string directory, CancellationToken ct)
+    private static bool IsTransient(Exception ex, CancellationToken ct)
+        => !ct.IsCancellationRequested && (ex is HttpRequestException or OperationCanceledException
+            || ex is TaskServerException { StatusCode: 408 or 429 or >= 500 });
+
+    private static string SettlementPath(string directory) => directory + ".settlement.json";
+
+    private static async Task SaveSettlementAsync(string directory, AuthorCheckSettlement report)
+    {
+        var path = SettlementPath(directory);
+        var temporary = path + ".tmp";
+        var streamOptions = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
+        if (OperatingSystem.IsLinux())
+            streamOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (var file = new FileStream(temporary, streamOptions))
+            await JsonSerializer.SerializeAsync(file, report);
+        File.Move(temporary, path);
+    }
+
+    private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
+    {
+        var authority = Authority(lease);
+        if (report is not null)
+        {
+            if (report.Authority != authority)
+                throw new InvalidDataException("The saved author-check report belongs to another claim.");
+            try
+            {
+                await client.SettleAuthorCheckAsync(lease.AttemptId, report, ct);
+                File.Delete(SettlementPath(directory));
+                return;
+            }
+            catch (TaskServerException ex) when (ex.StatusCode is 404 or 409)
+            {
+                // The server may already have committed the result, or one of the fences expired.
+            }
+        }
+        await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, authority, ct);
+        File.Delete(SettlementPath(directory));
+        File.Delete(SettlementPath(directory) + ".tmp");
+    }
+
+    private async Task<bool> CleanupAsync(PostWorkLease lease, string directory, CancellationToken ct)
     {
         var name = PostWorkContainerCommand.Name(lease, Build);
         await PostWorkProcess.RunAsync(options.ContainerRuntime, ["rm", "-f", name],

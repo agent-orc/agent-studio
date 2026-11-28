@@ -56,7 +56,7 @@ public sealed class AuthorCheckGitTests
         finally { temporary.Delete(recursive: true); }
     }
 
-    private static async Task<string> Git(string path, params string[] args)
+    internal static async Task<string> Git(string path, params string[] args)
     {
         var start = new ProcessStartInfo("git")
         {

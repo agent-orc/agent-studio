@@ -259,11 +259,7 @@ public sealed class PostWorkDaemon
         // subject is then reclaimed under a newer fence.
         var workDirectory = WorkDirectory(lease);
         if (lease.SubjectId.StartsWith("ac_", StringComparison.Ordinal) && AuthorCheckWorker is { } worker)
-        {
-            if (!await worker.CleanupAsync(lease, workDirectory, ct))
-                throw new IOException("Author-check recovery could not confirm cleanup.");
-            await worker.ReleaseContainedAsync(lease, ct);
-        }
+            await worker.RecoverAsync(lease, workDirectory, ct);
         else
             await _executor.CleanupAsync(lease, workDirectory, ct);
         _log($"post-work recovered attempt={lease.AttemptId} fence={lease.Fence}; cleaned and left to the authority");
