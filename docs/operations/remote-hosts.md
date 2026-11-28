@@ -396,7 +396,7 @@ On Ubuntu, install the base tools and the agent host dependencies:
 sudo apt-get update
 sudo apt-get install -y git curl build-essential
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -415,16 +415,16 @@ Coding daemon calls the fixed `agent-runner-deploy update-clis` allowlist entry.
 The helper can install only the pinned Codex and Claude packages, probes version,
 login status, and models in staging, switches atomically, and restores the old
 prefix if activation fails. Success and failure are host events. Drift produces
-one feed alarm after 24 hours.
+one feed alarm after more than one hour.
 
-For the Codex CLI `0.166.0` release, keep Claude Code at `2.1.305`:
+The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On `agent-runner-01`, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
-   `0.166.0` and restarting the units. Active attempts finish during the drain.
-2. On KORI, publish the new `runner/Dockerfile` image for each distributed
-   review container. Drain its review claims (`studio-op host drain
+   both CLIs and restarting the units. Active attempts finish during the drain.
+2. On KORI, build the pinned review image through the networked deploy for each
+   KORI review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports
    `drained` before replacing the container; resume it with `studio-op host
    resume <client-id>` once the new container is verified. A drained container
@@ -531,13 +531,13 @@ settlement moves the card first). The client re-reads in both cases, and review
 facts are never withheld with the card's Git facts after a lane move.
 
 Root SSH with
-`/usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305` is an emergency
+`/usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332` is an emergency
 fallback only. Drain first, verify both role rows have zero active slots, and
 retain the `agent-runner-deploy` journal entry as incident evidence. Do not run
 an unpinned global npm update on a managed host. If the helper is unavailable
 during an incident, the 2026-09-12 fallback is a root SSH session followed by
-the exact pinned `npm install --global @openai/codex@0.166.0
-@anthropic-ai/claude-code@2.1.305`, explicit version checks, and both service
+the exact pinned `npm install --global @openai/codex@0.172.0
+@anthropic-ai/claude-code@2.1.332`, explicit version checks, and both service
 restarts. That path has no staged rollback and must be recorded as an incident.
 
 Provision Claude authentication in the wizard, or afterward with **Sign in
