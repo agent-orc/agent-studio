@@ -16,7 +16,8 @@ Detached Linux coding workers use the project setting `statusCommandIntervalSeco
 `PUT /api/projects/{project}/status-command-interval` on Studio or
 `PUT /api/v1/studio/projects/{project}/status-command-interval` on Task Server.
 The request is `{"seconds": 0}` to disable or `{"seconds": null}` to restore the
-default. A new claim takes the current setting. Same-attempt worker restarts share
+default. New claims and permit acceptances take the current setting. Replaying a
+newly accepted permit returns the same interval. Same-attempt worker restarts share
 the original attempt's counters and last status command times.
 
 The guard recognizes fixed read-only utilities in simple pipelines and command

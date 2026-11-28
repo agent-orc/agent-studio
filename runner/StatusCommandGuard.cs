@@ -28,7 +28,7 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
         {
             SignalRecordingCliSpawner.AddArguments(start.ArgumentList, ["--settings", ClaudeSettings]);
         }
-        else
+        else if (cliType == CliSelection.CodexCli)
         {
             // Run before the tool starts its command deadline and leave Bash initialization to Codex.
             var command = HookCommand;
@@ -53,7 +53,9 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
 
     public static StatusCommandGuard? Prepare(DetachedJobSpec spec, string cliType, Action<string, string> append)
     {
-        if (spec.StatusGuardDirectory is not { } directory || spec.StatusCommandIntervalSeconds <= 0)
+        if (cliType is not (CliSelection.ClaudeCli or CliSelection.CodexCli)
+            || spec.StatusGuardDirectory is not { } directory
+            || spec.StatusCommandIntervalSeconds <= 0)
             return null;
         if (!OperatingSystem.IsLinux() || !File.Exists(Python))
         {

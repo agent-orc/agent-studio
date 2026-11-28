@@ -229,6 +229,22 @@ public sealed class StatusCommandGuardTests : IDisposable
             CliSelection.CodexCli, (_, _) => { }));
     }
 
+    [Theory]
+    [InlineData("copilot")]
+    [InlineData("gemini")]
+    public void Other_providers_keep_their_command_line_and_shell_environment(string cliType)
+    {
+        var spec = Spec(cliType, 180);
+        Assert.Null(StatusCommandGuard.Prepare(spec, cliType, (_, _) => { }));
+        Assert.False(Directory.Exists(spec.StatusGuardDirectory));
+
+        var start = new ProcessStartInfo(cliType) { ArgumentList = { "--prompt", "Do the work" } };
+        start.Environment["BASH_ENV"] = "/existing/startup.sh";
+        new StatusCommandGuard(spec.StatusGuardDirectory!, 180).Apply(start, cliType);
+        Assert.Equal(["--prompt", "Do the work"], start.ArgumentList);
+        Assert.Equal("/existing/startup.sh", start.Environment["BASH_ENV"]);
+    }
+
     [Fact]
     public void Run_summary_roundtrips_and_uses_all_observed_calls_as_the_denominator()
     {

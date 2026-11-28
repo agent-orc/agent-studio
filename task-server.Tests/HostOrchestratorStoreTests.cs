@@ -37,6 +37,7 @@ public sealed class HostOrchestratorStoreTests
             capacity: new HostCapacityDto(2, 2, 0, 0, 2));
         var available = await first.AcceptHostReportAsync("runner-a", report1, "runner-a", default);
         var permit = Assert.Single(available.AvailableWork);
+        await first.SetStatusCommandIntervalAsync(project.ProjectId, new(0), "test", default);
 
         var acceptance = await first.AcceptWorkPermitAsync(
             permit.PermitId,
@@ -51,15 +52,21 @@ public sealed class HostOrchestratorStoreTests
             "runner-a",
             default);
         Assert.Equal("accepted", acceptance.Status);
+        Assert.Equal(0, acceptance.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, acceptance.MechanicalDelta?.DeliverySha);
         Assert.Equal("pending-mechanical-continuation", acceptance.MechanicalFreshRoute?.Reason);
         Assert.Equal("gpt-5.6-terra", acceptance.MechanicalFreshRoute?.Model);
-        var replay = await first.AcceptWorkPermitAsync(
+        await first.SetStatusCommandIntervalAsync(project.ProjectId, new(60), "test", default);
+        var replayStore = Store(temp.Path);
+        await replayStore.InitializeAsync();
+        var replay = await replayStore.AcceptWorkPermitAsync(
             permit.PermitId,
             new WorkPermitAcceptRequest(
                 HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
                 available.AcceptedSequence, available.PolicyVersion, "accept-once"),
             "runner-a", default);
+        Assert.Equal("replayed", replay.Status);
+        Assert.Equal(0, replay.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, replay.MechanicalDelta?.DeliverySha);
         Assert.Equal(acceptance.MechanicalFreshRoute, replay.MechanicalFreshRoute);
         Assert.Equal(2, acceptance.PostProcessingPlan.Count);

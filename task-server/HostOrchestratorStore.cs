@@ -264,11 +264,13 @@ public sealed partial class TaskServerStore
             var authorityDeadline = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
             var containmentStepExecutionId = $"pst_01_{Guid.NewGuid():N}";
             var resultStepExecutionId = $"pst_02_{Guid.NewGuid():N}";
+            var statusCommandInterval = await ReadStatusCommandIntervalAsync(connection, transaction, projectId, ct)
+                ?? StatusCommandInterval.DefaultSeconds;
             await ExecuteAsync(connection, """
                 INSERT INTO fence_counters(task_id, last_fence) VALUES ($task, $fence)
                 ON CONFLICT(task_id) DO UPDATE SET last_fence = excluded.last_fence;
-                INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at)
-                VALUES ($run, $task, 'running', $runner, $fence, $now, $now);
+                INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at, status_command_interval_seconds)
+                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $status_command_interval);
                 INSERT INTO leases(task_id, lease_id, run_id, runner_id, instance_id, fence, acquired_at, expires_at, status)
                 VALUES ($task, $lease, $run, $runner, $instance, $fence, $now, $deadline, 'active');
                 UPDATE tasks SET state = '3-progress', version = version + 1, updated_at = $now
@@ -294,6 +296,7 @@ public sealed partial class TaskServerStore
                 ("$lease", leaseId),
                 ("$now", Iso(now)),
                 ("$deadline", Iso(authorityDeadline)),
+                ("$status_command_interval", statusCommandInterval),
                 ("$key", request.IdempotencyKey),
                 ("$permit", permitId),
                 ("$containment_step", containmentStepExecutionId),
@@ -652,10 +655,12 @@ public sealed partial class TaskServerStore
                     ?? throw new InvalidOperationException("Accepted permit has no lease.");
         TaskDto task;
         RunDto run;
+        int? statusCommandInterval;
         await using (var command = Command(connection, """
             SELECT t.id, t.project_id, t.task_key, t.title, t.state, t.version, t.created_at, t.updated_at, t.body,
                    t.archive_state, t.archived_at,
-                   r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at
+                   r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at,
+                   r.status_command_interval_seconds
               FROM runs r JOIN tasks t ON t.id = r.task_id
              WHERE r.id = $run;
             """, transaction, ("$run", runId)))
@@ -672,6 +677,7 @@ public sealed partial class TaskServerStore
                 Parse(reader.GetString(14)),
                 reader.IsDBNull(15) ? null : Parse(reader.GetString(15)),
                 reader.IsDBNull(16) ? null : Parse(reader.GetString(16)));
+            statusCommandInterval = reader.IsDBNull(17) ? null : reader.GetInt32(17);
         }
 
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
@@ -706,7 +712,9 @@ public sealed partial class TaskServerStore
             ContinuationBaseRef: baseRef ?? mechanicalBase.Ref,
             ContinuationBaseSha: baseSha ?? mechanicalBase.Sha,
             ContinuationBaseReason: baseRef is null ? null : baseReason,
-            FollowUp: followUp);
+            FollowUp: followUp,
+            StatusCommandIntervalSeconds: statusCommandInterval
+                ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
     }
 
     private static async Task<PostStepPlanDto> ReadPostStepAsync(
