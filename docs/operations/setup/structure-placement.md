@@ -244,3 +244,14 @@ returns `nodes`, `links`, `revision`, `generatedAt` and `schemaVersion` (3). The
 
 Observed hosts show in the workspace picture. A project or environment excerpt
 stays declaration driven.
+
+## Where work runs
+
+Open **Operations → Structure → Where work runs** to compare the kinds of work
+each host can take. Containers and services contribute to their enclosing
+execution host. Use the project selector to see which coding runners match a
+project's execution location and host policy. The matrix uses current
+registrations, available telemetry, and gate transport settings. A specific
+job can require additional capabilities. Review claim-load limits appear when the host reports them. If an older
+standalone Task Server cannot report its placement modes, the view shows them
+as unreported.

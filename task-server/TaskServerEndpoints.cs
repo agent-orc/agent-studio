@@ -1266,6 +1266,12 @@ public static class TaskServerEndpoints
 
         var management = api.MapGroup("/management")
             .RequireTaskServerScope(TaskServerScopes.Management);
+        management.MapGet("/work-placement-modes", (IOptions<TaskServerOptions> configured) =>
+        {
+            var options = configured.Value;
+            return Results.Ok(new WorkPlacementModesDto(options.DynamicPlacementMode, options.GateAdmissionMode,
+                options.AttemptCredentialCanaryEnabled));
+        });
         management.MapGet("/principals", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListPrincipalsAsync(ct)));
         management.MapPost("/principals", async (

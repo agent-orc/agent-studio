@@ -1,3 +1,5 @@
+import { WorkPlacementComponent } from '../work-placement/work-placement.component';
+import { PLACEMENT_COPY, placementLanguage } from '../work-placement/work-placement.copy';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, HostListener, OnDestroy, Type, afterNextRender, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe, NgComponentOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -35,7 +37,7 @@ let instances = 0;
 @Component({
   selector: 'app-structure-view',
   standalone: true,
-  imports: [DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [DatePipe, DisclosureMarkerComponent, NgComponentOutlet, SegmentedControlComponent, StatusIndicatorComponent, WorkPlacementComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './structure-view.component.html',
   styleUrl: './structure-view.component.scss',
@@ -51,6 +53,8 @@ export class StructureViewComponent implements OnDestroy {
   readonly hostOnly = input(false);
   /** The Operations tab offers the live canvas (AGT-4024); embedded uses keep the classic drawing. */
   readonly liveCanvas = input(false);
+  readonly workPlacement = signal(false);
+  readonly placementCopy = PLACEMENT_COPY[placementLanguage()];
   readonly mode = signal<'live' | 'classic'>('classic');
   readonly modeOptions = [{ value: 'live', label: 'Live' }, { value: 'classic', label: 'Classic' }] as const;
   /** Layers and focus of the live canvas as the address carried them when the view opened. */
