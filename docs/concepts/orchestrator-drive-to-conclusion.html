@@ -387,6 +387,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4429-older-brief-offer">
+          <td>2026-11-28</td>
+          <td><code>AGT-4429</code><br><span class="small">older-brief-offer-refusal</span></td>
+          <td>No CLI crashed. A completed remote run reached Escalated with a retained older-brief delivery. The decision route twice refused the current completed attempt.</td>
+          <td>The decision route queried the workspace key, while the claim was recorded under the card's public key. The continue queue also appended the next instruction to the authored prompt.</td>
+          <td>The operator recovered by queueing a new round. The decision route now uses the claim identity, and a queued instruction travels through the next claim while the active run keeps its brief.</td>
+        </tr>
         <tr id="case-agt-4429-review-command-output">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">review-command-output</span></td>
