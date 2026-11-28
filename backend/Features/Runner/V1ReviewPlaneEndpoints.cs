@@ -3907,9 +3907,7 @@ public static class V1ReviewPlaneEndpoints
         IEnumerable<ReviewAttemptDto> pending, IConfiguration configuration,
         IEnumerable<CliModelRouteProfile>? profiles = null)
     {
-        var hostDefault = ReviewAspectModelPolicy.ResolveDefault(
-            configuration[ReviewAspectModelPolicy.CliSetting] ?? PipelineStepModelDefaults.DefaultCli,
-            configuration[ReviewAspectModelPolicy.ModelSetting]);
+        var hostDefault = ReviewAspectModelPolicy.ResolveHost(configuration);
         var routes = new List<Contract.ConfiguredModelRouteDto>
         {
             new(hostDefault.CliType, hostDefault.Model),
