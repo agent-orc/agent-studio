@@ -550,6 +550,11 @@ probe group. If an observed identity is unchanged, refreshing the native
 credential updates the generation and retains the account window. A confirmation
 without an observed digest is tied to its native generation.
 
+The quota claim response exposes the canonical `subscriptionKey` used for
+grouping. The runner sends the original claim request's `subscriptionKey`
+when reporting the probe. See the
+[quota reporting API](../../operations/setup/linux-runner-host.md#subscription-quota-reporting).
+
 `GET /api/v1/management/provider-account-bindings` returns the active role
 bindings with their confidence, routing digest, and revision. The Owner
 confirms an unresolved observation through
