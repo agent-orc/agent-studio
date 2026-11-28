@@ -66,6 +66,12 @@ returns these errors in its JSON `error` field:
 | `401 host-key-required` | The request lacks a valid key for this runner. |
 | `403 host-key-write-access-denied` | A valid read key requested write access. This replaces `write-access-denied` in the local profile. |
 
+The `host-key-required` response also includes `appConnected`. Studio marks the
+host as connected but not ready when the runner reports a missing or invalid
+key and either the App is connected or the host has a key file configured.
+A read key refusal for a coding host also blocks readiness. Check the host key
+shown in the readiness reason and follow the installation steps above.
+
 ## Give a host access in a networked profile
 
 Hosts present their service credential, so no key is needed.

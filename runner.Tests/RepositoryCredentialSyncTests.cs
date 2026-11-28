@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -75,7 +76,6 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
 
     [Theory]
     [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, "Check RUNNER_REPOSITORY_KEY_FILE", null)]
-    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.HostKeyWriteDenied, "Check RUNNER_REPOSITORY_KEY_FILE", null)]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.NoAccess, "has no repository access", "read and push")]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, "has read-only repository access", "read and push")]
     [InlineData("review", HttpStatusCode.Forbidden, RepositoryCredentialErrors.NoAccess, "has no repository access", "read")]
@@ -103,6 +103,56 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         server.Respond(HttpStatusCode.NoContent);
         await sync.SyncOnceAsync(default);
         Assert.Null(sync.AccessRefusal);
+    }
+
+    [Theory]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, false, false, false)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, null, true, true)]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.HostKeyWriteDenied, null, true, true)]
+    public async Task A_local_key_refusal_blocks_readiness_when_the_host_uses_app_credentials(
+        string role, HttpStatusCode status, string error, bool? appConnected, bool hasKey, bool blocksReadiness)
+    {
+        var keyFile = hasKey ? Path.Combine(_root, "host.key") : null;
+        if (keyFile is not null)
+        {
+            File.WriteAllText(keyFile, NewToken());
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        var log = new List<string>();
+        var (sync, server) = Build(role, keyFile, log.Add);
+        var options = Options(role, keyFile);
+        var repository = Credential("https://github.com/owner/site.git", NewToken(),
+            role == "coding" ? RepositoryAccess.Write : RepositoryAccess.Read);
+        server.Respond([repository]);
+        await sync.SyncOnceAsync(default);
+
+        server.Respond(status, error, appConnected);
+        await sync.SyncOnceAsync(default);
+
+        var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
+            repositoryAccessRefusal: sync.AccessRefusal), item => item.Key == CapabilityProtocol.RepositoryCredentialAccess);
+        Assert.Equal(blocksReadiness ? "unavailable" : "ready", capability.Status);
+        Assert.False(File.Exists(RepositoryCredentialPaths.GitStore(StateDir, role)));
+        Assert.Contains("Check RUNNER_REPOSITORY_KEY_FILE", log[^1], StringComparison.Ordinal);
+        if (blocksReadiness)
+        {
+            Assert.Contains(error == RepositoryCredentialErrors.HostKeyRequired
+                ? "requires a valid repository host key" : "may only read repositories", capability.Detail, StringComparison.Ordinal);
+            Assert.Equal($"repository-credentials refused status={(int)status}. {capability.Detail}", log[^1]);
+        }
+        else
+            Assert.Null(capability.Detail);
+
+        server.Respond([repository]);
+        await sync.SyncOnceAsync(default);
+
+        var recovered = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
+            repositoryAccessRefusal: sync.AccessRefusal), item => item.Key == CapabilityProtocol.RepositoryCredentialAccess);
+        Assert.Equal("ready", recovered.Status);
+        Assert.Null(recovered.Detail);
+        Assert.True(File.Exists(RepositoryCredentialPaths.GitStore(StateDir, role)));
     }
 
     [Fact]
@@ -599,10 +649,12 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         public string? LastBody { get; private set; }
         public string? LastAuthorization { get; private set; }
 
-        public void Respond(HttpStatusCode status, string? error = null)
+        public void Respond(HttpStatusCode status, string? error = null, bool? appConnected = null)
         {
             _status = status;
-            _body = error is null ? null : JsonSerializer.Serialize(new { error });
+            _body = error is null ? null : appConnected is null
+                ? JsonSerializer.Serialize(new { error })
+                : JsonSerializer.Serialize(new { error, appConnected });
         }
 
         public void RespondRaw(string body)

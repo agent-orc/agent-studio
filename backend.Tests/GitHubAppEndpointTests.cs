@@ -120,6 +120,33 @@ public sealed class GitHubAppEndpointTests(GitHubAppEndpointTests.LocalHost loca
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("host-key-required", body.GetProperty("error").GetString());
+        Assert.False(body.GetProperty("appConnected").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_missing_local_key_reports_that_the_app_is_connected()
+    {
+        var host = new LocalHost();
+        await host.InitializeAsync();
+        try
+        {
+            using var client = host.CreateClient();
+            await host.Services.GetRequiredService<IGitHubAppVault>().SaveConnectionAsync(
+                new GitHubAppConnection(1, "slug", "name", "client-id", "owner", "https://github.com/apps/slug",
+                    DateTime.UnixEpoch, "owner", ["contents"], []), default);
+
+            using var response = await client.SendAsync(Ask(RepositoryAccess.Read, null, NewRunnerId()));
+
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("host-key-required", body.GetProperty("error").GetString());
+            Assert.True(body.GetProperty("appConnected").GetBoolean());
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
     }
 
     [Fact]

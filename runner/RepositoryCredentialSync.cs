@@ -175,14 +175,15 @@ public sealed class RepositoryCredentialSync(
                 Clear();
                 return TimeSpan.FromSeconds(GitHubAppBroker.HostRefreshSeconds);
             }
-            _accessRefusal = null;
             if (response is null)
             {
                 Clear();
+                _accessRefusal = null;
                 Report("no-app", "no GitHub App reaches a repository of this host");
                 return TimeSpan.FromSeconds(GitHubAppBroker.HostRefreshSeconds);
             }
             Write(response.Credentials);
+            _accessRefusal = null;
             Report("ready:" + response.Credentials.Count, $"repositories={response.Credentials.Count} access={Access}");
             return TimeSpan.FromSeconds(Math.Clamp(response.RefreshAfterSeconds, 60, 900));
         }
@@ -206,9 +207,23 @@ public sealed class RepositoryCredentialSync(
             RepositoryCredentialErrors.WriteDenied => "This runner's credential has read-only repository access.",
             _ => null,
         };
-        // A temporary authentication failure does not erase a known scope refusal.
+        // A temporary authentication failure does not erase a known repository refusal.
         string detail;
-        if (refusal is not null)
+        if (exception.ErrorCode is RepositoryCredentialErrors.HostKeyRequired or RepositoryCredentialErrors.HostKeyWriteDenied)
+        {
+            var readOnly = exception.ErrorCode == RepositoryCredentialErrors.HostKeyWriteDenied;
+            var problem = readOnly
+                ? "This host key may only read repositories."
+                : "This host requires a valid repository host key.";
+            detail = $"{problem} Check {RunnerOptions.RepositoryKeyFileVariable} for a host key with permission to {required}.";
+            // Local hosts also poll on installations that use Git credentials outside the App.
+            // Older servers omit the App state, so use the host's key configuration there.
+            if (readOnly || exception.RepositoryAppConnected == true || !string.IsNullOrWhiteSpace(options.RepositoryKeyFile))
+                _accessRefusal = detail;
+            else if (exception.RepositoryAppConnected == false)
+                _accessRefusal = null;
+        }
+        else if (refusal is not null)
         {
             var grant = client.UsesStandaloneTaskServer
                 ? "Re-enroll this host with a Task Server coding enrollment that grants repository write access, then install the new credential."
@@ -217,9 +232,7 @@ public sealed class RepositoryCredentialSync(
             _accessRefusal = detail;
         }
         else
-            detail = exception.ErrorCode is RepositoryCredentialErrors.HostKeyRequired or RepositoryCredentialErrors.HostKeyWriteDenied
-                ? $"Check {RunnerOptions.RepositoryKeyFileVariable} for a host key with permission to {required}."
-                : "Check this host's runner credential.";
+            detail = "Check this host's runner credential.";
         Report($"refused:{exception.StatusCode}:{exception.ErrorCode}", $"refused status={exception.StatusCode}. {detail}");
     }
 

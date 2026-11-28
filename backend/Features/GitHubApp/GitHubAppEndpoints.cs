@@ -44,7 +44,7 @@ public static class GitHubAppEndpoints
 
         app.MapPost("/api/v1/runners/{runnerId}/repository-credentials", (string runnerId, RepositoryCredentialsRequest request,
             HttpContext context, GitHubAppBroker broker, GitHubAppHostKeys hostKeys, AccessSecurityStore security,
-            IConfiguration configuration, AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) => Run(context, async () =>
+            IConfiguration configuration, AgentStudio.Registry.ProjectRegistry projects, IGitHubAppVault vault, CancellationToken ct) => Run(context, async () =>
         {
             var access = RepositoryAccess.Normalize(request.Access);
             if (access is null)
@@ -57,7 +57,12 @@ public static class GitHubAppEndpoints
             {
                 granted = hostKeys.Granted(runnerId, ReadBearer(context));
                 if (granted is null)
-                    return Error(StatusCodes.Status401Unauthorized, RepositoryCredentialErrors.HostKeyRequired, "A repository host key is required.");
+                    return Results.Json(new
+                    {
+                        error = RepositoryCredentialErrors.HostKeyRequired,
+                        message = "A repository host key is required.",
+                        appConnected = await vault.LoadConnectionAsync(ct) is not null,
+                    }, statusCode: StatusCodes.Status401Unauthorized);
             }
             else
             {

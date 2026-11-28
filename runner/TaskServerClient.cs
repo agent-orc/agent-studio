@@ -1174,7 +1174,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", TryReadApiErrorCode(body, repositoryCredentials: true));
+            var error = TryReadError<RepositoryCredentialError>(body);
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
+            {
+                RepositoryAppConnected = error?.AppConnected,
+            };
         }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.GitHubApp.RepositoryCredentialsResponse>(
@@ -2563,19 +2567,19 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal static TimeSpan EffectiveRequestTimeout(int configuredSeconds)
         => TimeSpan.FromSeconds(Math.Clamp(configuredSeconds, 1, 90));
 
-    private sealed record RepositoryCredentialError(string? Error);
+    private sealed record RepositoryCredentialError(string? Error, bool? AppConnected);
 
-    private static string? TryReadApiErrorCode(string response, bool repositoryCredentials = false)
+    private static string? TryReadApiErrorCode(string response) => TryReadError<Contract.ApiError>(response)?.Code;
+
+    private static T? TryReadError<T>(string response)
     {
         try
         {
-            return repositoryCredentials
-                ? JsonSerializer.Deserialize<RepositoryCredentialError>(response, TaskServerContractJson)?.Error
-                : JsonSerializer.Deserialize<Contract.ApiError>(response, TaskServerContractJson)?.Code;
+            return JsonSerializer.Deserialize<T>(response, TaskServerContractJson);
         }
         catch (JsonException)
         {
-            return null;
+            return default;
         }
     }
 
@@ -2592,6 +2596,7 @@ public sealed class TaskServerException(int statusCode, string message, string? 
     })
 {
     public int StatusCode { get; } = statusCode;
+    internal bool? RepositoryAppConnected { get; init; }
     public string? ErrorCode { get; } = statusCode switch
     {
         413 => "ProxyBodyLimitExceeded",
