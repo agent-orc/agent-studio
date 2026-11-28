@@ -56,6 +56,8 @@ public sealed class CredentialInventoryEndpointTests
             var security = factory.Services.GetRequiredService<AccessSecurityStore>();
             var account = security.CreateServiceAccount(new CreateServiceAccountRequest("inventory-service", null), "owner-a");
             var issued = security.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest("inventory-token", null), "owner-a");
+            var (runner, credential, runnerSecret) = security.EnrollRunner(security.CreateEnrollment(
+                new("inventory-runner", [RunnerScopes.Claim], null, null, [])).Code);
             var settings = factory.Services.GetRequiredService<SecretBackendSettings>();
             await settings.SaveAsync(new SecretBackendBinding("workspace", "vault", "https://vault.example.invalid", "secret",
                 null, null, "WI_TEST_UNSET_TOKEN_" + Guid.NewGuid().ToString("N")), default);
@@ -91,6 +93,8 @@ public sealed class CredentialInventoryEndpointTests
             Assert.DoesNotContain(value[..12], json);
             Assert.DoesNotContain(issued.Secret, json);
             Assert.DoesNotContain(issued.Secret[..12], json);
+            Assert.DoesNotContain(runnerSecret, json);
+            Assert.DoesNotContain(runnerSecret[..12], json);
             Assert.DoesNotContain("secretHash", json);
             using var document = JsonDocument.Parse(json);
             var items = document.RootElement.GetProperty("items").EnumerateArray().ToArray();
@@ -98,6 +102,9 @@ public sealed class CredentialInventoryEndpointTests
             Assert.Contains(items, item => item.GetProperty("kind").GetString() == "service_account_token");
             Assert.Contains(items, item => item.GetProperty("label").GetString() == "DEPLOY_ACCESS");
             Assert.All(items, item => Assert.True(item.TryGetProperty("lifetimeClass", out _)));
+            var runnerItem = Assert.Single(items, item =>
+                item.GetProperty("id").GetString() == $"service-identity:{runner.Id}:{credential.Id}");
+            Assert.Equal(security.RunnerRenewalEnabled, runnerItem.GetProperty("renewal").GetProperty("enabled").GetBoolean());
             var operations = document.RootElement.GetProperty("gitHubOperations");
             var recorded = Assert.Single(operations.GetProperty("receipts").EnumerateArray());
             Assert.Equal("active", recorded.GetProperty("state").GetString());

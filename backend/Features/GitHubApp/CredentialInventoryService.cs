@@ -32,7 +32,8 @@ public sealed class CredentialInventoryService(IServiceProvider services, IConfi
             var app = await client.GetFromJsonAsync<GitHubAppStatus>("/api/v1/management/github-app", deadline.Token)
                 ?? throw new InvalidOperationException("Task Server returned no App metadata.");
             appCoverage.Add(GitHubOperationReceiptStore.Coverage("Task Server", app));
-            var appItems = LocalCredentialInventory.Project(new(app, [], new SecretListing([], []), [], [], []), now).Items;
+            var appItems = LocalCredentialInventory.Project(new(app, [], new SecretListing([], []),
+                security.ListRunners(), [], [], security.RunnerRenewalEnabled), now).Items;
             var supplemental = LocalCredentialInventory.Supplemental(await secrets.ListAsync(null, ct),
                 security.ReadIamSnapshot(), backends.All(), now);
             inventory = inventory with { Items = [.. inventory.Items, .. appItems, .. supplemental] };
