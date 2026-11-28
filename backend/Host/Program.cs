@@ -718,6 +718,7 @@ builder.Services.AddSingleton<OperatorReviewRequeueService>();
 // folds the per-task chip signal onto accepted cards (O(projects), no per-card git).
 builder.Services.AddSingleton<PublishTargetService>();
 builder.Services.AddSingleton<TaskPublishableService>();
+builder.Services.AddSingleton<GitHubPublishClient>();
 builder.Services.AddSingleton<PublishActionService>();
 builder.Services.AddHttpClient("structure-registry", client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddSingleton<AgentStudio.Management.StructureLibraryService>();
@@ -1572,8 +1573,10 @@ builder.Services.AddSingleton(sp => new WatcherLeaseService(
     sp.GetRequiredService<OperatorDecisionOptions>(), sp.GetRequiredService<OperatorDecisionLog>(),
     sp.GetRequiredService<ControlPlaneAuditLog>(), sp.GetRequiredService<TimeProvider>(),
     sp.GetService<ILogger<WatcherLeaseService>>()));
+builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostModelFactSource>();
 builder.Services.AddSingleton<CapacityIdleTracker>();
 builder.Services.AddSingleton<CodingCapacityService>();
+builder.Services.AddSingleton<CodingCapacityWaitReader>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => sp.GetRequiredService<CodingCapacityService>());
 builder.Services.AddSingleton<OverlapPredictionLedger>();
 builder.Services.AddSingleton<OverlapDispatchGuard>();
@@ -1605,12 +1608,14 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorBlo
     task => sp.GetRequiredService<AgentStudio.Pipeline.PipelineExecutionLog>().Read(task.FolderPath)?.Steps
         .LastOrDefault(step => step.StepId == AgentStudio.Pipeline.PipelineCatalogue.MergeIntoDevelopStepId)));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorProviderLimitFactSource(
-    sp.GetRequiredService<ProviderLimitRegistry>(), sp.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>()));
+    sp.GetRequiredService<ProviderLimitRegistry>(), sp.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>(),
+    sp.GetRequiredService<AgentStudio.Cli.QuotaService>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGateHostFactSource(
     sp.GetRequiredService<AgentStudio.Pipeline.GateHostOutageMonitor>(),
     sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
+builder.Services.AddSingleton<OperatorPressureReader>();
 // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorDeployFactSource(
     sp.GetRequiredService<AgentStudio.Quota.WorkspaceQuotaService>(), sp.GetRequiredService<ProjectRegistry>(),
@@ -1634,6 +1639,8 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
     sp.GetRequiredService<HealthCheckStore>(),
     () => sp.GetRequiredService<TaskScannerService>().GetWatchPaths().Select(path => path.Name),
     (project, cardId) => sp.GetRequiredService<EnvironmentHealthService>().CardKey(project, cardId)));
+builder.Services.AddSingleton<OperatorAttentionDismissals>();
+builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());
@@ -2620,14 +2627,8 @@ workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache);
     }
 }
 
-// Best-effort Codex model-catalog warm-up (AGT-2025). Publishing the detected
-// default (gpt-5.6-* when the installed CLI advertises it) into
-// ModelMetadataRegistry makes new-task creation resolve the current default
-// before the first UI catalog fetch. Fire-and-forget so a slow or absent codex
-// CLI never delays boot; discovery's own disk-cache TTL means a warm cache
-// skips the PTY spawn, and any failure just leaves the gpt-5.5 baseline in
-// place. Skipped under the test host and when explicitly opted out so the
-// integration suite never spawns a real codex process.
+// Warm the local Codex catalogue for local execution diagnostics. The standard
+// route and the execution-host catalogue are independent of this probe.
 if (!app.Environment.IsEnvironment("Test")
     && !app.Environment.IsEnvironment("Testing")
     && !publicDemoExecutionProfile

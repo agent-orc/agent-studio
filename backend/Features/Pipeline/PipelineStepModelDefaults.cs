@@ -1,13 +1,15 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Pipeline;
 
 /// <summary>Built-in pipeline routes shared by preview and runtime.</summary>
 public static class PipelineStepModelDefaults
 {
     public const string DefaultCli = CliTypes.Codex;
-    public const string SupportModel = ModelIds.Gpt62Sol;
-    public const string SupportThinkingLevel = "low";
-    public const string QualityModel = ModelIds.Gpt62Sol;
-    public const string QualityThinkingLevel = "medium";
+    public const string SupportModel = CodexRoutingPolicy.StandardModel;
+    public const string SupportThinkingLevel = CodexRoutingPolicy.ProviderDefaultThinkingLevel;
+    public const string QualityModel = CodexRoutingPolicy.StandardModel;
+    public const string QualityThinkingLevel = CodexRoutingPolicy.StandardThinkingLevel;
 
     /// <summary>The built-in model for a step that exposes model configuration.</summary>
     public static string? RuntimeDefaultFor(PipelineStep step) => step.Kind switch

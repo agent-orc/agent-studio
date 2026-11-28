@@ -87,26 +87,23 @@ public sealed class ModelFamilyResolverTests : IDisposable
     }
 
     [Fact]
-    public void GptMiniCompatibilityFamily_ResolvesToLunaReplacement()
+    public void GptMiniCompatibilityFamily_ResolvesToStandardCodex()
     {
-        Assert.Equal(ModelIds.Gpt56Luna, ModelFamilyResolver.Resolve(ModelFamilies.GptMini));
+        Assert.Equal(ModelIds.Gpt62Sol, ModelFamilyResolver.Resolve(ModelFamilies.GptMini));
     }
 
     [Fact]
-    public void GptFlagship_FallsBackToGpt55_WhenNothingDetected()
+    public void GptFlagship_UsesGpt62Sol_WhenNothingDetected()
     {
         ModelMetadataRegistry.SetDetectedCodexDefault(null);
-        Assert.Equal(ModelIds.Gpt55, ModelFamilyResolver.Resolve(ModelFamilies.GptFlagship));
+        Assert.Equal(ModelIds.Gpt62Sol, ModelFamilyResolver.Resolve(ModelFamilies.GptFlagship));
     }
 
     [Fact]
-    public void GptFlagship_FollowsLiveCodexDetection_SameAsDefaultForCli()
+    public void GptFlagship_UsesStandardCodexDespiteLocalDiscovery()
     {
-        // gpt-flagship is a thin alias over the already-live Codex detection
-        // layer, so it must stay in lockstep with DefaultForCli rather than
-        // duplicating the mechanism.
         ModelMetadataRegistry.SetDetectedCodexDefault(ModelIds.Gpt56Sol);
-        Assert.Equal(ModelIds.Gpt56Sol, ModelFamilyResolver.Resolve(ModelFamilies.GptFlagship));
+        Assert.Equal(ModelIds.Gpt62Sol, ModelFamilyResolver.Resolve(ModelFamilies.GptFlagship));
         Assert.Equal(
             ModelMetadataRegistry.DefaultForCli(CliTypes.Codex),
             ModelFamilyResolver.Resolve(ModelFamilies.GptFlagship));

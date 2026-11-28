@@ -23,6 +23,14 @@ fallback and service principal. Host registry observations supply custody
 metadata only; never paste credentials or token prefixes into metadata fields.
 The Studio inventory also includes deploy secrets and external-store tokens.
 
+Studio-enrolled runner credentials renew automatically over HTTPS by default.
+Each role's token file and its containing directory must be writable by that
+role's service user. The inventory shows the current expiry, last and next
+renewal, failure reason and any refused reuse of a superseded credential.
+Use Settings > Access to disable renewal for one role. See
+[Automatic credential renewal](networked-task-server.md#automatic-credential-renewal)
+for the installation switch, rollover, and recovery after missed expiry.
+
 Every entry is marked `short-lived` or `long-lived`. A refreshable CLI login is
 long-lived even if its current access token expires in minutes. A principal
 bootstrapped from a file without expiry remains allowed and shows `none`.
@@ -932,38 +940,43 @@ or runner service. An `unknown` badge never produces sign-in guidance.
 Run this procedure from an independently trusted, operator-controlled checkout
 and build environment. The checkout, publish output, and approval source must
 not be writable by the `agent` service account. On an existing host, complete
-[Release approval migration](#release-approval-migration) before the hardening
-step, which installs and enables the privileged work launcher.
+[Release approval migration](#release-approval-migration) first. The source
+promotion block installs and enables the privileged work launcher only after
+publishing succeeds.
 
 ```bash
-git clone <origin> agent-taskboard && cd agent-taskboard
-(
-  set -euo pipefail
+git clone <origin> agent-taskboard && cd agent-taskboard && (
+  set -uo pipefail
+  release_time="$(date -u +%Y%m%dT%H%M%SZ)" || exit
+  release_revision="$(git rev-parse --short=12 HEAD)" || exit
+  release_id="$release_time-$release_revision"
+  staging_root="$(mktemp -d)" || exit
+  dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root" || exit
+  printf '%s\n' "$release_id" >"$staging_root/release-id" || exit
   # Run this from the trusted operator checkout before every promotion.
-  sudo ./scripts/harden-agent-runner-host.sh --apply
-  release_id="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short=12 HEAD)"
-  staging_root="$(mktemp -d)"
-  dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root"
-  printf '%s\n' "$release_id" >"$staging_root/release-id"
+  sudo ./scripts/harden-agent-runner-host.sh --apply || exit
 
   # Approve the complete trusted publisher output, before copying to incoming.
-  release_digest="$(sudo /usr/local/sbin/agent-runner-deploy --release-digest "$staging_root")"
-  approval_file="$(mktemp)"
-  printf '%s\n' "$release_digest" >"$approval_file"
-  sudo install -d -o root -g root -m 0755 /etc/agent-host /etc/agent-host/release-approvals
+  release_digest="$(sudo /usr/local/sbin/agent-runner-deploy --release-digest "$staging_root")" || exit
+  approval_file="$(mktemp)" || exit
+  printf '%s\n' "$release_digest" >"$approval_file" || exit
+  sudo install -d -o root -g root -m 0755 /etc/agent-host /etc/agent-host/release-approvals || exit
   sudo install -o root -g root -m 0644 "$approval_file" \
-    "/etc/agent-host/release-approvals/$release_id.sha256"
+    "/etc/agent-host/release-approvals/$release_id.sha256" || exit
 
   incoming_root=/var/lib/agent-runner/deploy/incoming
-  sudo test -z "$(sudo find "$incoming_root" -mindepth 1 -print -quit)"
+  incoming_entry="$(sudo find "$incoming_root" -mindepth 1 -print -quit)" || exit
+  [[ -z "$incoming_entry" ]] || exit
   # Read trusted output as the operator; write the upload as the service user.
-  tar -C "$staging_root" -cf - . | sudo -u agent tar -C "$incoming_root" -xf -
+  tar -C "$staging_root" -cf - . | sudo -u agent tar -C "$incoming_root" -xf - || exit
   sudo /usr/local/sbin/agent-runner-deploy
 )
 ```
 
-Run this block together. The subshell stops if publishing or digest generation
-fails, before an approval can be installed or a release promoted.
+Run this block together. Each step checks its exit status explicitly, so the
+block also stops on failure when used in a shell conditional. A publish failure
+stops before hardening or approval installation. A digest failure stops before
+approval installation.
 
 The approval is one lowercase SHA-256 digest line, in
 `/etc/agent-host/release-approvals/<release-id>.sha256`, owned by `root:root`
@@ -1093,23 +1106,24 @@ being promoted.
 
    ```bash
    (
-     set -euo pipefail
-     active_release="$(readlink -f /opt/agent-host/current)"
-     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "$active_release"
+     set -uo pipefail
+     active_release="$(readlink -f /opt/agent-host/current)" || exit
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "$active_release" || exit
      # Repeat for each real, retained rollback release directory.
-     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "/opt/agent-host/releases/<rollback-id>"
-     sudo ./scripts/harden-agent-runner-host.sh --apply
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "/opt/agent-host/releases/<rollback-id>" || exit
+     sudo ./scripts/harden-agent-runner-host.sh --apply || exit
      sudo /usr/local/sbin/agent-runner-deploy --verify-release "$active_release"
    )
    ```
 
-   Run this block together. The subshell stops at the first failed command,
-   including release-path resolution or verification, before launcher
-   installation can proceed. Verification is silent on success and exits
-   nonzero on refusal. A refused tree needs investigation or restoration from
-   trusted publisher output; do not edit its approval to match unexplained host
-   changes. If installation or the final installed-verifier check fails, keep
-   admission paused and resolve that failure before continuing.
+   Run this block together. Explicit exit checks preserve the verification
+   precondition even inside a shell conditional. Both release verifications
+   must succeed before launcher installation can proceed. Verification is
+   silent on success and exits nonzero on refusal. Investigate a refused tree
+   or restore it from trusted publisher output. Keep its existing approval
+   while investigating unexplained changes. If installation or the final
+   installed-verifier check fails, keep admission paused and resolve that
+   failure before continuing.
 4. Resume admission only after the installed verifier succeeds and the existing
    work-container canary verifies launcher admission. Keep approval files for
    every active, detached-worker, or rollback release as long as that release is
@@ -3715,6 +3729,64 @@ Review test commands also write TRX alongside verbose console output; the
 runner retains compressed TRX and a compact per-class timing summary with the
 review evidence.
 
+
+### Codex read-only sandbox on review hosts
+
+The Review Executor runs Codex aspects with the CLI's read-only sandbox.
+At startup it uses the configured Codex executable to read a temporary
+file under that sandbox. The startup probe makes no provider request.
+Run the same check as the service user, inside the actual review container
+for a container deployment:
+
+```sh
+probe_dir=$(mktemp -d)
+(
+  cd "$probe_dir" || exit 1
+  printf '%s' codex-review-checkout-read > probe.txt
+  timeout 20s codex -c 'sandbox_mode="read-only"' sandbox linux -- /bin/cat probe.txt
+)
+probe_exit=$?
+rm -r -- "$probe_dir"
+test "$probe_exit" -eq 0
+```
+
+A working host prints `codex-review-checkout-read` and advertises
+`review:codex-checkout-read` as ready. A permission failure is advertised
+with its diagnostic. Codex routes that may inspect the delivery checkout
+require the proof. This includes concept-fit, which reads the full Dossier
+even when the prompt includes excerpts. A planned material-only aspect
+can declare `requiresCheckoutReads: false`. Existing plans default to
+requiring proof for their Codex aspects. Model fallback still observes the
+configured model and review correctness rules.
+
+If a review command reports a bubblewrap permission error, the executor
+repeats this probe before reporting the host as unable to read the checkout.
+The probe uses a runner-owned file because ordinary command output can
+include the same error text.
+
+[OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
+describes nested Linux sandbox requirements. Use the nested sandbox option.
+For Docker on AppArmor hosts, adapt the [review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+to the service names in the host's review Compose project. The override
+uses a named, enforced AppArmor profile and a file-backed seccomp profile
+specific to those services. Derive these from the host runtime's existing
+profiles. Permit unprivileged user namespaces and the nested mount, namespace
+and loopback setup bubblewrap needs. On AppArmor systems where the probe
+reports `Failed RTM_NEWADDR`, check the kernel audit log for the capability
+denied in the child user namespace. Scope any allowance for `net_admin` to
+that namespace and the review sandbox profile. On native Linux review services
+apply the equivalent confined executable/profile policy for the Codex helper.
+Keep the engine's other syscall restrictions and the review container's
+existing non-root user, mounts, network restrictions and capability drops.
+Codex's inner sandbox continues to enforce read-only filesystem access and
+restricted command networking. Keep the host and other services on their
+existing profiles.
+
+Apply the override through the review host's Compose configuration after
+draining claims. Render the effective Compose configuration and rerun the
+probe in the recreated service before returning it to review duty. Restart
+the daemon to pick up a repaired sandbox. A failed probe keeps checkout-reading
+Codex review off the host while another eligible host or provider can serve it.
 
 ### Review image rollout retention
 

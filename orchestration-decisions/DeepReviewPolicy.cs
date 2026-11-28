@@ -38,9 +38,9 @@ public sealed record DeepReviewDecision(
 public static class DeepReviewPolicy
 {
     public const int MaximumDeepRounds = 3;
-    public const string Model = CodexCliRelease.Gpt62Sol;
-    public const string CriticalModel = CodexCliRelease.Gpt62Astra;
-    public const string DefaultThinkingLevel = "medium";
+    public const string Model = CodexRoutingPolicy.StandardModel;
+    public const string CriticalModel = CodexRoutingPolicy.StrongModel;
+    public const string DefaultThinkingLevel = CodexRoutingPolicy.StandardThinkingLevel;
     public const string CriticalThinkingLevel = "xhigh";
     private const string CardRiskCritical = "card-risk-critical";
     private const string CriticalTouchedArea = "critical-touched-area";

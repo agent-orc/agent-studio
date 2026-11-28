@@ -1,3 +1,4 @@
+using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Shared;
 using AgentStudio.Tags;
@@ -192,12 +193,8 @@ public sealed class WatcherProposalDraftingService
         }
     }
 
-    // Drafts can be generated offline. Launch still requires host acceptance.
-    private static readonly CliModelCatalog FallbackCatalogue = new()
-    {
-        Models = [ModelMetadataRegistry.ToCliModelInfo(
-            ModelMetadataRegistry.Find(ModelIds.Gpt62Sol)! with { Available = true }, CliTypes.Codex)],
-    };
+    // Proposal drafting uses the policy catalogue without starting a local CLI.
+    private static readonly CliModelCatalog FallbackCatalogue = CodexModelDiscovery.FallbackCatalog();
 
     private static string BuildTitle(WatcherCase watcherCase) =>
         $"[Watcher] {DetectorClassLabel(watcherCase.DetectorClass)}: {Truncate(watcherCase.LastSummary, 80)}";

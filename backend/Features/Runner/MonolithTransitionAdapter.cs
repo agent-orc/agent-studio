@@ -60,9 +60,9 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
-    public static bool IntegrationConflictAdmission(string card, string target, DateTimeOffset at,
+    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
         IReadOnlyList<string>? paths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => IntegrationConflictPolicy.MayIntegrate(card, target, at, paths, reservations);
+        => IntegrationConflictPolicy.BlockingReservations(card, target, at, paths, reservations);
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
@@ -638,6 +638,9 @@ public static class MonolithTransitionAdapter
 
     public static string? ReviewFollowUpPolicyExtractFindingSection(string? reportBody)
         => ReviewFollowUpPolicy.ExtractFindingSection(reportBody);
+
+    public static bool ReviewCheckoutFailedOnHost(string? classification, string? failedHost, string claimingHost)
+        => ReviewCheckoutRetryPolicy.FailedOnHost(classification, failedHost, claimingHost);
 
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);
