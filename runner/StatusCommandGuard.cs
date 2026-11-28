@@ -1,17 +1,26 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
-internal sealed class StatusCommandGuard(string directory)
+internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
 {
     private const string Python = "/usr/bin/python3";
+    private const int HookTimeoutSeconds = 200;
+    private const string CodexHookKey = "/<session-flags>/config.toml:pre_tool_use:0:0";
+    private static readonly JsonSerializerOptions HookIdentityJson = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
     private string ScriptPath => Path.Combine(directory, "status_guard.py");
     private string DatabasePath => Path.Combine(directory, "calls.sqlite3");
-    internal string BashEnvironment => Path.Combine(directory, "bash-env.sh");
     private string ClaudeSettings => Path.Combine(directory, "claude-hooks.json");
+    private string HookCommand => $"{Python} -I -B {Quote(ScriptPath)} bash-hook {Quote(DatabasePath)} "
+        + intervalSeconds.ToString(CultureInfo.InvariantCulture);
 
     public void Apply(ProcessStartInfo start, string cliType)
     {
@@ -21,20 +30,26 @@ internal sealed class StatusCommandGuard(string directory)
         }
         else
         {
-            // Apply the startup file to exec tools only. Inheriting BASH_ENV
-            // at CLI startup would change how Codex captures its shell snapshot.
-            start.ArgumentList.Insert(0, "shell_environment_policy.set.BASH_ENV=" + JsonSerializer.Serialize(BashEnvironment));
+            // Run before the tool starts its command deadline and leave Bash initialization to Codex.
+            var command = HookCommand;
+            var definition = "hooks.PreToolUse=[{matcher=\"Bash\", hooks=[{type=\"command\", command="
+                + JsonSerializer.Serialize(command, HookIdentityJson) + $", timeout={HookTimeoutSeconds}}}]}}]";
+            // Codex 0.166.0 hashes the normalized hook declaration as sorted, compact JSON.
+            // Scope trust to this declaration and leave all other hook trust checks in place.
+            var identity = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                event_name = "pre_tool_use",
+                hooks = new[] { new { @async = false, command, timeout = HookTimeoutSeconds, type = "command" } },
+                matcher = "Bash",
+            }, HookIdentityJson);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(identity));
+            var trust = $"hooks.state={{\"{CodexHookKey}\"={{trusted_hash=\"sha256:{hash}\"}}}}";
+            start.ArgumentList.Insert(0, trust);
+            start.ArgumentList.Insert(0, "--config");
+            start.ArgumentList.Insert(0, definition);
             start.ArgumentList.Insert(0, "--config");
         }
     }
-
-    public static int WaitCapSeconds(string cliType) => CliSelection.NormalizeCliType(cliType) switch
-    {
-        // Claude's native hook runs before Bash's own per-call timer.
-        CliSelection.ClaudeCli => 180,
-        // Codex unified exec can yield a session; its one-shot tool has a 10 s deadline.
-        _ => 8,
-    };
 
     public static StatusCommandGuard? Prepare(DetachedJobSpec spec, string cliType, Action<string, string> append)
     {
@@ -46,18 +61,13 @@ internal sealed class StatusCommandGuard(string directory)
             return null;
         }
 
-        var guard = new StatusCommandGuard(directory);
+        var guard = new StatusCommandGuard(directory, spec.StatusCommandIntervalSeconds);
         try
         {
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.WriteAllText(guard.ScriptPath, Resource("status_guard.py"));
-            var interval = spec.StatusCommandIntervalSeconds.ToString(CultureInfo.InvariantCulture);
-            var cap = WaitCapSeconds(cliType).ToString(CultureInfo.InvariantCulture);
             if (cliType == CliSelection.ClaudeCli)
             {
-                // Claude rebuilds the Bash tool environment after startup, so an
-                // inherited BASH_ENV is seen by its snapshot probe, but not its tool.
-                var command = $"{Python} -I -B {Quote(guard.ScriptPath)} claude-hook {Quote(guard.DatabasePath)} {interval} {cap}";
                 File.WriteAllText(guard.ClaudeSettings, JsonSerializer.Serialize(new
                 {
                     hooks = new
@@ -65,16 +75,10 @@ internal sealed class StatusCommandGuard(string directory)
                         PreToolUse = new[] { new
                         {
                             matcher = "Bash",
-                            hooks = new[] { new { type = "command", command, timeout = 200 } },
+                            hooks = new[] { new { type = "command", command = guard.HookCommand, timeout = HookTimeoutSeconds } },
                         } },
                     },
                 }));
-            }
-            else
-            {
-                File.WriteAllText(guard.BashEnvironment, Resource("bash-env.sh")
-                    .Replace("INTERVAL", interval, StringComparison.Ordinal)
-                    .Replace("CAP", cap, StringComparison.Ordinal));
             }
             return guard;
         }

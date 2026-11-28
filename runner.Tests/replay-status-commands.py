@@ -97,7 +97,7 @@ if __name__ == "__main__":
     attempts = read_attempts(args.log)
     assert attempts and any(attempts), "The log contains no Codex Bash tool starts"
     measured = [
-        {"attempt": index, **replay(calls, 180, 8)}
+        {"attempt": index, **replay(calls, 180, GUARD["WAIT_CAP_SECONDS"])}
         for index, calls in enumerate(attempts, 1) if calls
     ]
     assert any(row["delayedCalls"] > 0 and

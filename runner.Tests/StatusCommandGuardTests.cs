@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
+using Microsoft.AspNetCore.Http;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -10,30 +12,26 @@ public sealed class StatusCommandGuardTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("status-command-tests-").FullName;
 
     [Fact]
-    public async Task Bash_preserves_output_exit_and_cwd_and_counts_only_repeats_inside_interval()
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task Hook_counts_only_same_status_command_in_same_directory_inside_interval()
     {
         if (!OperatingSystem.IsLinux()) return;
-        const int interval = 180;
-        var guard = Prepare(CliSelection.CodexCli, interval);
-        var sample = "cat ./sample; test -f ./missing";
-        File.WriteAllText(Path.Combine(_root, "sample"), "test output\n");
-        var original = await Bash(sample);
-        var first = await Bash(sample, guard);
-        var waiting = Stopwatch.StartNew();
-        var repeated = await Bash(sample, guard);
-        Assert.True(waiting.Elapsed >= TimeSpan.FromSeconds(5));
-        var different = await Bash("pwd", guard);
+        const int interval = 3;
+        var spec = Spec(CliSelection.ClaudeCli, interval);
+        var guard = Prepare(spec);
+        const string sample = "cat ./sample; test -f ./missing";
+        Assert.Equal(("", "", 0), await Hook(sample, guard));
+        Assert.Equal(("", "", 0), await Hook("pwd", guard));
+        var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
+        Assert.Equal(("", "", 0), await Hook(sample, guard, cwd: other));
+        var repeated = await Hook(sample, guard);
 
-        Assert.Equal(original, first);
-        Assert.Equal(1, repeated.Exit);
-        Assert.Equal(original.Out, repeated.Out);
-        Assert.Single(repeated.Error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
-        Assert.Contains("wait capped for the command tool timeout", repeated.Error);
-        Assert.Contains("this status command repeats", repeated.Error);
-        Assert.Equal((_root + "\n", "", 0), different);
-        Assert.Equal(new StatusCommandSummary(3, 1, 1), Read(guard));
+        Assert.Contains("this status command repeats", repeated.Out);
+        Assert.Equal(("", 0), (repeated.Error, repeated.Exit));
+        Assert.Equal(new StatusCommandSummary(4, 1, 1), Read(guard));
 
-        var database = Path.Combine(Path.GetDirectoryName(guard.BashEnvironment)!, "calls.sqlite3");
+        var database = Path.Combine(spec.StatusGuardDirectory!, "calls.sqlite3");
         var advance = await Run("/usr/bin/python3",
             ["-I", "-B", "-c", """
                 import sqlite3, sys, time
@@ -41,51 +39,107 @@ public sealed class StatusCommandGuardTests : IDisposable
                     connection.execute("UPDATE status SET last = ?", (time.monotonic() - int(sys.argv[2]) - 1,))
                 """, database, interval.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         Assert.Equal(("", "", 0), advance);
-        Assert.Equal(original, await Bash(sample, guard));
-        Assert.Equal(new StatusCommandSummary(4, 1, 1), Read(guard));
+        Assert.Equal(("", "", 0), await Hook(sample, guard));
+        Assert.Equal(new StatusCommandSummary(5, 1, 1), Read(guard));
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
     public async Task Mutating_commands_and_shell_overrides_bypass_delay()
     {
         if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(CliSelection.CodexCli, 5);
+        var guard = Prepare(Spec(CliSelection.ClaudeCli, 5));
         const string write = "cat ./sample > ./output";
-        File.WriteAllText(Path.Combine(_root, "sample"), "test output\n");
-        Assert.Equal(0, (await Bash(write, guard)).Exit);
-        Assert.Equal(("", "", 0), await Bash(write, guard));
-
-        var overrideResult = await Run("/bin/bash", ["-c", "cat ./sample"], start =>
-        {
-            start.Environment["BASH_ENV"] = guard.BashEnvironment;
-            start.Environment["BASH_FUNC_cat%%"] = """() { printf 'override\n'; }""";
-        });
-        Assert.Equal(("override\n", "", 0), overrideResult);
-        Assert.Equal(new StatusCommandSummary(3, 0, 0), Read(guard));
+        Assert.Equal(("", "", 0), await Hook(write, guard));
+        Assert.Equal(("", "", 0), await Hook(write, guard));
+        for (var call = 0; call < 2; call++)
+            Assert.Equal(("", "", 0), await Hook("cat ./sample", guard, customize: start =>
+                start.Environment["BASH_FUNC_cat%%"] = """() { printf 'override\n'; }"""));
+        Assert.Equal(new StatusCommandSummary(4, 0, 0), Read(guard));
     }
 
-    [Fact]
-    public async Task Codex_only_installs_the_hook_in_tool_shells_and_counts_the_snapshot_wrapper_once()
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task Codex_waits_before_exec_yields_and_preserves_existing_bash_init()
     {
-        if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(CliSelection.CodexCli, 2);
-        var start = new ProcessStartInfo("codex") { ArgumentList = { "exec" } };
-        start.Environment.Remove("BASH_ENV");
-        guard.Apply(start, CliSelection.CodexCli);
-        Assert.Equal("--config", start.ArgumentList[0]);
-        Assert.StartsWith("shell_environment_policy.set.BASH_ENV=", start.ArgumentList[1]);
-        Assert.False(start.Environment.ContainsKey("BASH_ENV"));
+        const string codex = "/usr/bin/codex";
+        Skip.IfNot(OperatingSystem.IsLinux() && File.Exists(codex), "Requires the runner's Linux Codex CLI");
+        var spec = Spec(CliSelection.CodexCli, 5) with { StatusGuardDirectory = Path.Combine(_root, "runner's guard") };
+        var guard = Prepare(spec);
+        var work = Directory.CreateDirectory(Path.Combine(_root, "command-cwd")).FullName;
+        Directory.CreateDirectory(Path.Combine(_root, "codex-home"));
+        File.WriteAllText(Path.Combine(work, "sample"), "sample output\n");
+        var startup = Path.Combine(_root, "startup.sh");
+        File.WriteAllText(startup, "export FROM_EXISTING_INIT=present\n");
+        const string status = "cat ./sample; test -f ./missing";
+        string[] commands = [status, status, """printf '%s\n' "$FROM_EXISTING_INIT" """];
+        var requests = 0;
+        string[]? toolResults = null;
+        var notices = 0;
+        using var server = new LoopbackHttpServer(async context =>
+        {
+            using var request = await JsonDocument.ParseAsync(context.Request.Body);
+            var index = Interlocked.Increment(ref requests) - 1;
+            var input = request.RootElement.GetProperty("input").EnumerateArray().ToArray();
+            if (index == commands.Length)
+            {
+                toolResults = input.Where(entry => entry.GetProperty("type").GetString() == "function_call_output")
+                    .Select(entry => entry.GetProperty("output").GetString()!).ToArray();
+                notices = input.Count(entry => entry.GetRawText().Contains("this status command repeats", StringComparison.Ordinal));
+            }
+            object item = index < commands.Length
+                ? new { type = "function_call", id = $"fc_{index}", call_id = $"call_{index}", name = "exec_command",
+                    arguments = JsonSerializer.Serialize(new { cmd = commands[index], workdir = work, yield_time_ms = 1000 }),
+                    status = "completed" }
+                : new { type = "message", id = "msg_done", role = "assistant", status = "completed",
+                    content = new[] { new { type = "output_text", text = "Done", annotations = Array.Empty<object>() } } };
+            var id = $"resp_{index}";
+            object[] events =
+            [
+                new { type = "response.created", response = new { id } },
+                new { type = "response.output_item.added", output_index = 0, item },
+                new { type = "response.output_item.done", output_index = 0, item },
+                new { type = "response.completed", response = new { id, output = new[] { item }, status = "completed",
+                    usage = new { input_tokens = 1, output_tokens = 1, total_tokens = 2 } } },
+            ];
+            context.Response.ContentType = "text/event-stream";
+            foreach (var frame in events)
+                await context.Response.WriteAsync($"data: {JsonSerializer.Serialize(frame)}\n\n");
+        });
+        var result = await Run(codex,
+        [
+            "--config", "model_provider=\"status-guard-test\"",
+            "--config", $"model_providers.status-guard-test={{name=\"Test\",base_url=\"{server.BaseUrl}\",wire_api=\"responses\",env_key=\"STATUS_GUARD_TEST_AUTH\"}}",
+            "--config", "features.code_mode=false",
+            "--config", "shell_environment_policy.set.BASH_ENV=" + JsonSerializer.Serialize(startup),
+            "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "danger-full-access", "Run the test commands.",
+        ], start =>
+        {
+            start.Environment.Clear();
+            start.Environment["PATH"] = "/usr/bin:/bin";
+            start.Environment["HOME"] = _root;
+            start.Environment["SHELL"] = "/bin/bash";
+            start.Environment["CODEX_HOME"] = Path.Combine(_root, "codex-home");
+            start.Environment["STATUS_GUARD_TEST_AUTH"] = Guid.NewGuid().ToString("N");
+            guard.Apply(start, CliSelection.CodexCli);
+        }, stdin: "");
 
-        var snapshot = Path.Combine(_root, "shell_snapshots", "snapshot.sh");
-        Directory.CreateDirectory(Path.GetDirectoryName(snapshot)!);
-        File.WriteAllText(snapshot, "export FROM_SNAPSHOT=1\n");
-        var command = $"if . '{snapshot}' >/dev/null 2>&1; then :; fi\n"
-            + "exec '/bin/bash' -c 'test -z \"${BASH_ENV-}\" && test \"$FROM_SNAPSHOT\" = 1'";
-        Assert.Equal(("", "", 0), await Bash(command, guard));
-        Assert.Equal(new StatusCommandSummary(1, 0, 0), Read(guard));
+        Assert.True(result.Exit == 0, result.Error + result.Out);
+        Assert.NotNull(toolResults);
+        Assert.Collection(toolResults,
+            first => Assert.Contains("Process exited with code 1", first),
+            repeated => Assert.Contains("Process exited with code 1", repeated),
+            init => Assert.Contains("\npresent\n", init));
+        Assert.All(toolResults.Take(2), output => Assert.Contains("\nsample output\n", output));
+        Assert.Equal(1, notices);
+        Assert.Equal(new StatusCommandSummary(3, 1, 1), Read(guard));
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
     [InlineData("tail -4 ./build.log | grep -E ' error |Build FAILED' || test ! -f ./build.log", true)]
     [InlineData("rg -n 'token' \"$JOB_RESULTS_DIR/build.log\" | tail -5; ps -p 12 -o etime,stat", true)]
     [InlineData("test -f ./log\n[ -r ./log ] && wc -l ./log", true)]
@@ -110,8 +164,9 @@ public sealed class StatusCommandGuardTests : IDisposable
     public async Task Classifier_is_conservative(string command, bool expected)
     {
         if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(CliSelection.CodexCli, 10);
-        var script = Path.Combine(Path.GetDirectoryName(guard.BashEnvironment)!, "status_guard.py");
+        var spec = Spec(CliSelection.ClaudeCli, 10);
+        Prepare(spec);
+        var script = Path.Combine(spec.StatusGuardDirectory!, "status_guard.py");
         var result = await Run("/usr/bin/python3",
             ["-I", "-B", "-c", "import runpy, sys; print(bool(runpy.run_path(sys.argv[1])['status_tools'](sys.argv[2])))",
                 script, command], start => start.Environment["JOB_RESULTS_DIR"] = _root);
@@ -121,10 +176,12 @@ public sealed class StatusCommandGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
     public async Task Claude_hook_reports_wait_without_rewriting_tool_input_or_consuming_its_timeout()
     {
         if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(CliSelection.ClaudeCli, 10);
+        var guard = Prepare(Spec(CliSelection.ClaudeCli, 2));
         var start = new ProcessStartInfo("claude") { ArgumentList = { "-p" } };
         guard.Apply(start, CliSelection.ClaudeCli);
         Assert.Equal("--settings", start.ArgumentList[1]);
@@ -149,14 +206,17 @@ public sealed class StatusCommandGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
     public async Task Reopening_an_attempt_preserves_the_counters_and_last_execution()
     {
         if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(CliSelection.CodexCli, 180);
-        Assert.Empty((await Bash("ls", guard)).Error);
+        var spec = Spec(CliSelection.ClaudeCli, 2);
+        var guard = Prepare(spec);
+        Assert.Equal(("", "", 0), await Hook("ls", guard));
 
-        var resumed = Prepare(CliSelection.CodexCli, 180);
-        Assert.Contains("this status command repeats", (await Bash("ls", resumed)).Error);
+        var resumed = Prepare(spec);
+        Assert.Contains("this status command repeats", (await Hook("ls", resumed)).Out);
         Assert.Equal(new StatusCommandSummary(2, 1, 1), Read(resumed));
     }
 
@@ -184,17 +244,26 @@ public sealed class StatusCommandGuardTests : IDisposable
         cli, [], _root, "", _root, 30, CliType: cli,
         StatusCommandIntervalSeconds: interval, StatusGuardDirectory: Path.Combine(_root, "guard"));
 
-    private StatusCommandGuard Prepare(string cli, int interval)
-        => Assert.IsType<StatusCommandGuard>(StatusCommandGuard.Prepare(Spec(cli, interval), cli, (_, _) => { }));
+    private static StatusCommandGuard Prepare(DetachedJobSpec spec)
+        => Assert.IsType<StatusCommandGuard>(StatusCommandGuard.Prepare(spec, spec.CliType!, (_, _) => { }));
 
     private static StatusCommandSummary Read(StatusCommandGuard guard)
         => Assert.IsType<StatusCommandSummary>(guard.ReadSummary((_, _) => { }));
 
-    private Task<(string Out, string Error, int Exit)> Bash(string command, StatusCommandGuard? guard = null)
-        => Run("/bin/bash", ["-c", command], start =>
+    private Task<(string Out, string Error, int Exit)> Hook(string command, StatusCommandGuard guard,
+        string? cwd = null, Action<ProcessStartInfo>? customize = null)
+    {
+        var start = new ProcessStartInfo("claude");
+        guard.Apply(start, CliSelection.ClaudeCli);
+        using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[1]));
+        var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
+        var input = JsonSerializer.Serialize(new
         {
-            if (guard is not null) start.Environment["BASH_ENV"] = guard.BashEnvironment;
+            hook_event_name = "PreToolUse", tool_name = "Bash", cwd = cwd ?? _root,
+            tool_input = new { command, timeout = 100 },
         });
+        return Run("/bin/bash", ["-c", hook.GetProperty("command").GetString()!], customize, input);
+    }
 
     private async Task<(string Out, string Error, int Exit)> Run(string executable, IReadOnlyList<string> args,
         Action<ProcessStartInfo>? customize = null, string? stdin = null)

@@ -13,6 +13,7 @@ import time
 
 TOOLS = frozenset("tail head cat rg grep ls test [ ps pgrep date wc pwd".split())
 BUILTINS = frozenset(("test", "[", "pwd"))
+WAIT_CAP_SECONDS = 180
 OPERATORS = frozenset((";", "\n", "|", "&&", "||"))
 # Keep quoted text and shell operators distinct. Exclude shell expansion syntax
 # except for plain, quoted paths rooted at a worker-provided absolute directory.
@@ -117,16 +118,17 @@ def status_tools(command):
     return {words[0] for words in stages}
 
 
-def trusted_tools(shell_types):
+def trusted_tools():
     trusted = set()
-    for line in shell_types.splitlines():
-        fields = line.split(" ", 1)
-        if len(fields) != 2:
+    for name in TOOLS:
+        if f"BASH_FUNC_{name}%%" in os.environ:
             continue
-        name, path = fields
-        if (path == "builtin" and name in BUILTINS
+        path = shutil.which(name) or ""
+        if (name in BUILTINS
                 or path in ("/bin/" + name, "/usr/bin/" + name)
-                or name == "rg" and re.fullmatch(r"/opt/agent-cli/releases/[^ ]+/codex-path/rg", path)):
+                or name == "rg" and re.fullmatch(
+                    r"/opt/agent-cli/releases/[^/]+/(?:node_modules/@openai/codex-linux-x64/"
+                    r"vendor/x86_64-unknown-linux-musl/)?codex-path/rg", path)):
             trusted.add(name)
     return trusted
 
@@ -154,26 +156,22 @@ def record(database, command_key, interval, cap):
     return delay, capped
 
 
-def main(database, interval, cap, command):
-    return guard(database, int(interval), int(cap), command, os.getcwd(), trusted_tools(sys.stdin.read()))
-
-
-def guard(database, interval, cap, command, cwd, trusted, cap_name="command tool"):
+def guard(database, interval, command, cwd):
     tools = status_tools(command)
     key = None
-    if tools and tools <= trusted and not (
+    if tools and tools <= trusted_tools() and not (
             "rg" in tools and os.environ.get("RIPGREP_CONFIG_PATH")
             or "grep" in tools and os.environ.get("GREP_OPTIONS")):
         key = hashlib.sha256(os.fsencode(cwd) + b"\0" + os.fsencode(command)).digest()
-    delay, capped = record(database, key, interval, cap)
+    delay, capped = record(database, key, interval, WAIT_CAP_SECONDS)
     if delay > 0:
         time.sleep(delay)
-        limit = f" (wait capped for the {cap_name} timeout)" if capped else ""
+        limit = " (wait capped for the provider hook timeout)" if capped else ""
         return f"waited {math.ceil(delay)} s{limit}: this status command repeats; wait for the process instead (see AGENTS.md)"
     return ""
 
 
-def claude_hook(database, interval, cap):
+def pre_tool_use(database, interval):
     event = json.load(sys.stdin)
     if event.get("hook_event_name") != "PreToolUse" or event.get("tool_name") != "Bash":
         return
@@ -181,11 +179,7 @@ def claude_hook(database, interval, cap):
     cwd = event.get("cwd")
     if not isinstance(command, str) or not isinstance(cwd, str):
         return
-    shell_types = "\n".join(
-        name + " " + ("builtin" if name in BUILTINS else (shutil.which(name) or ""))
-        for name in TOOLS
-    )
-    notice = guard(database, int(interval), int(cap), command, cwd, trusted_tools(shell_types), "provider hook")
+    notice = guard(database, int(interval), command, cwd)
     if notice:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": notice}}))
 
@@ -197,12 +191,8 @@ if __name__ == "__main__":
                 print(*connection.execute(
                     "SELECT COUNT(*), COALESCE(SUM(delayed), 0), COALESCE(SUM(repeated), 0) FROM calls"
                 ).fetchone())
-        elif len(sys.argv) == 5 and sys.argv[1] == "claude-hook":
-            claude_hook(*sys.argv[2:])
-        else:
-            notice = main(*sys.argv[1:])
-            if notice:
-                print(notice)
+        elif len(sys.argv) == 4 and sys.argv[1] == "bash-hook":
+            pre_tool_use(*sys.argv[2:])
     except (OSError, sqlite3.Error, ValueError):
         # Telemetry is best effort. The original command still runs.
         sys.exit(1)

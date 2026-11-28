@@ -21,11 +21,12 @@ the original attempt's counters and last status command times.
 
 The guard recognizes fixed read-only utilities in simple pipelines and command
 lists. It keys on exact command text and working directory and stores only the
-digest and counters. Codex sets `BASH_ENV` through its tool environment policy.
-Claude Code starts the guard
-through a `PreToolUse` Bash hook before the Bash tool timeout. The configured
-interval may exceed the wait cap for the provider. Each delayed command reports
-the wait and whether it was capped. Interactive chat leaves the guard off.
+digest and counters. Codex and Claude Code run the guard through a `PreToolUse`
+Bash hook before the tool starts the command. Codex trusts the exact worker
+hook definition for the session and leaves Bash startup to the CLI. The guard
+waits at most 180 seconds within the provider's 200-second hook budget.
+Each delayed command gets one notice through the provider's hook context,
+including whether the wait was capped. Interactive chat leaves the guard off.
 
 Runner logs and run completion projections report observed command calls,
 delayed calls and the share of all observed calls that repeated an eligible
