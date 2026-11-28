@@ -171,9 +171,13 @@ public sealed class WorkspaceExportTests
         Assert.Equal("github.com/example/source", write.Fetch?.Repository);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     [Trait("Category", "Git")]
-    public async Task Acknowledged_workspace_push_is_replayed_after_inventory_write_fails_and_service_restarts()
+    public async Task Acknowledged_workspace_push_survives_journal_or_inventory_failure(
+        bool blockJournal, bool blockInventory)
     {
         using var temp = new TempDirectory();
         var (store, remote, clone, _, _) = await SeedRepositoryAsync(temp.Path);
@@ -184,7 +188,10 @@ public sealed class WorkspaceExportTests
             CREATE TRIGGER reject_workspace_observation BEFORE INSERT ON github_write_observations
             BEGIN SELECT RAISE(ABORT, 'simulated inventory write failure'); END;
             """;
-        await command.ExecuteNonQueryAsync();
+        if (blockInventory) await command.ExecuteNonQueryAsync();
+        var journal = Path.Combine(store.DataDirectory, "workspace-push.pending.json");
+        var stagingPath = journal + ".tmp";
+        if (blockJournal) Directory.CreateDirectory(stagingPath);
 
         var userInfo = Guid.NewGuid().ToString("N");
         var pushes = 0;
@@ -203,17 +210,30 @@ public sealed class WorkspaceExportTests
         });
         var status = new WorkspaceExportStatus();
         var job = Job(store, status, clone, push: true, git, evidence: true);
-        await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+        if (blockInventory)
+            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+        else
+            await job.RunOnceAsync(default);
         var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
         Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
-        var before = await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
-        Assert.Empty(before.GitHubOperations!.Writes);
-        var journal = Path.Combine(store.DataDirectory, "workspace-push.pending.json");
-        var staged = await File.ReadAllTextAsync(journal);
-        Assert.DoesNotContain(userInfo, staged);
-
-        command.CommandText = "DROP TRIGGER reject_workspace_observation;";
-        await command.ExecuteNonQueryAsync();
+        Assert.True(status.Current.LastPushSucceeded);
+        if (blockJournal) Assert.False(File.Exists(journal));
+        if (blockJournal && blockInventory)
+        {
+            Directory.Delete(stagingPath);
+            // The original batch is staged on the next cycle before any Git work.
+            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+        }
+        string? staged = null;
+        if (blockInventory)
+        {
+            var before = await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+            Assert.Empty(before.GitHubOperations!.Writes);
+            staged = await File.ReadAllTextAsync(journal);
+            Assert.DoesNotContain(userInfo, staged);
+            command.CommandText = "DROP TRIGGER reject_workspace_observation;";
+            await command.ExecuteNonQueryAsync();
+        }
         var reopened = TaskArtifactsContentTests.Store(Path.Combine(temp.Path, "store"));
         await reopened.InitializeAsync();
         var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
@@ -232,13 +252,16 @@ public sealed class WorkspaceExportTests
         Assert.DoesNotContain(userInfo, JsonSerializer.Serialize(inventory));
         Assert.False(File.Exists(journal));
 
-        // Restart after the transaction committed but before the journal was removed.
-        await File.WriteAllTextAsync(journal, staged);
-        await restarted.RunOnceAsync(default);
-        var replayed = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
-        Assert.Equal(observation, Assert.Single(replayed.GitHubOperations!.Writes));
-        Assert.Equal(1, pushes);
-        Assert.False(File.Exists(journal));
+        if (staged is not null)
+        {
+            // Restart after the transaction committed but before the journal was removed.
+            await File.WriteAllTextAsync(journal, staged);
+            await restarted.RunOnceAsync(default);
+            var replayed = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+            Assert.Equal(observation, Assert.Single(replayed.GitHubOperations!.Writes));
+            Assert.Equal(1, pushes);
+            Assert.False(File.Exists(journal));
+        }
     }
 
     [Fact]

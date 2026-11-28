@@ -8,10 +8,16 @@ namespace AgentStudio.TaskServer;
 public sealed partial class TaskServerStore
 {
     private string PendingWorkspacePushPath => Path.Combine(DataDirectory, "workspace-push.pending.json");
+    private IReadOnlyList<GitHubWriteObservation>? _unstagedWorkspacePush;
 
-    // WorkspaceExportHostedService is the sole writer. Publish the sanitized batch before
-    // touching SQLite so a retry never depends on Git still having commits ahead.
-    internal void StageWorkspacePush(IReadOnlyList<GitHubWriteObservation> observations)
+    // The export loop replays pending evidence before starting another push.
+    internal Task RecordWorkspacePushAsync(IReadOnlyList<GitHubWriteObservation> observations, CancellationToken ct)
+    {
+        _unstagedWorkspacePush = observations;
+        return ReplayWorkspacePushAsync(ct);
+    }
+
+    private void StageWorkspacePush(IReadOnlyList<GitHubWriteObservation> observations)
     {
         var pending = PendingWorkspacePushPath;
         var temporary = pending + ".tmp";
@@ -25,6 +31,23 @@ public sealed partial class TaskServerStore
 
     internal async Task ReplayWorkspacePushAsync(CancellationToken ct)
     {
+        if (_unstagedWorkspacePush is { } unstaged)
+        {
+            try
+            {
+                StageWorkspacePush(unstaged);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // The push has already happened. Try the database even if the service is stopping.
+                // If this also fails, retain the sanitized batch for the next cycle.
+                await PersistWorkspacePushAsync(unstaged, CancellationToken.None);
+                _unstagedWorkspacePush = null;
+                return;
+            }
+            _unstagedWorkspacePush = null;
+        }
+
         var pending = PendingWorkspacePushPath;
         byte[] payload;
         try
@@ -37,9 +60,14 @@ public sealed partial class TaskServerStore
         }
         var observations = JsonSerializer.Deserialize<GitHubWriteObservation[]>(payload)
             ?? throw new InvalidDataException("Workspace push observations are missing.");
+        await PersistWorkspacePushAsync(observations, ct);
+        File.Delete(pending);
+    }
+
+    private async Task PersistWorkspacePushAsync(IReadOnlyList<GitHubWriteObservation> observations, CancellationToken ct)
+    {
         await InWriteTransactionAsync((connection, transaction) =>
             RecordGitHubWritesAsync(connection, transaction, observations, ct), ct);
-        File.Delete(pending);
     }
 
     private static async Task RecordGitHubWritesAsync(SqliteConnection connection, SqliteTransaction transaction,
