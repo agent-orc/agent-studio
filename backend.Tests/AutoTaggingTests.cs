@@ -156,6 +156,112 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
         });
     }
 
+    [Fact]
+    public void GoldenSetProjectionPreservesReferenceLabelsAndReducesPromptVolume()
+    {
+        var (golden, context, classifier) = CreateGoldenReplay(live: false);
+        foreach (var kind in golden.Items.GroupBy(reference => reference.Kind))
+        {
+            var baselineChars = 0;
+            var normalChars = 0;
+            var shortlisted = 0;
+            var referencesCovered = 0;
+            var missingLabels = 0;
+            foreach (var reference in kind)
+            {
+                var item = new TagMaintenanceItem("Agent Studio", reference.Kind, reference.Id, reference.Title,
+                    [], reference.Text, true);
+                var baseline = classifier.Prepare(item.Project, item, context, "low", false, fullCatalogue: true);
+                var normal = classifier.Prepare(item.Project, item, context, "low", false);
+                Assert.All(reference.Tags, tag => Assert.Contains(tag, baseline.AllowedTags));
+                baselineChars += baseline.PromptCharacters;
+                normalChars += normal.PromptCharacters;
+                shortlisted += normal.Shortlisted ? 1 : 0;
+                var missing = reference.Tags.Count(tag => !normal.AllowedTags.Contains(tag));
+                missingLabels += missing;
+                referencesCovered += missing == 0 ? 1 : 0;
+            }
+            output.WriteLine($"{kind.Key}: {referencesCovered}/{kind.Count()} full reference sets in normal input, "
+                + $"{missingLabels} excluded reference tags, {shortlisted} shortlisted, "
+                + $"{baselineChars} baseline characters, {normalChars} normal characters.");
+            Assert.Equal(kind.Count(), referencesCovered);
+            Assert.True(shortlisted > 0);
+            Assert.True(normalChars < baselineChars);
+        }
+    }
+
+    [Fact]
+    public void MatchingUsesWholeTagsAndGlossarySynonymsAndWidensForSparseOrUncertainInput()
+    {
+        var (_, context, classifier) = CreateGoldenReplay(live: false);
+        var item = Item with { Title = "Delivery chain testing", Text = "" };
+        var normal = classifier.Prepare(item.Project, item, context, "low", false);
+        Assert.True(normal.Shortlisted);
+        Assert.Contains("delivery-chain", normal.AllowedTags);
+        Assert.Contains("testing", normal.AllowedTags);
+        Assert.DoesNotContain("retention", normal.AllowedTags);
+
+        var high = classifier.Prepare(item.Project, item, context, "high", false);
+        Assert.Equal(normal.Fingerprint, high.Fingerprint);
+        Assert.Contains("retention", high.AllowedTags);
+        Assert.True(high.PromptCharacters > normal.PromptCharacters);
+
+        var sparse = classifier.Prepare(item.Project, item with { Title = "Deliverability" }, context, "low", false);
+        Assert.False(sparse.Shortlisted);
+        Assert.Contains("retention", sparse.AllowedTags);
+
+        context.Glossaries["retention"] =
+        [
+            new() { Term = "one", Definition = "First", Synonyms = ["albatross"] },
+            new() { Term = "two", Definition = "Second", Synonyms = ["blackbird"] },
+            new() { Term = "three", Definition = "Third", Synonyms = ["chaffinch"] },
+        ];
+        var glossary = classifier.Prepare(item.Project, item with { Title = "Albatross blackbird chaffinch" },
+            context, "low", false);
+        Assert.True(glossary.Shortlisted);
+        Assert.Contains("retention", glossary.AllowedTags);
+        Assert.DoesNotContain("delivery-chain", glossary.AllowedTags);
+    }
+
+    [Fact]
+    public void LegacyPendingResultKeepsItsSerializedEventIdentity()
+    {
+        var item = new AutoTagResult("card", "existing", "tagged", ["delivery-chain"], 0.9, DateTimeOffset.UnixEpoch);
+        var legacy = TagMaintenancePolicy.Encode(new
+        {
+            item.Kind, item.Id, item.Status, item.Tags, item.Confidence, item.At,
+            item.AreaTags, item.FacetTags, item.ThinkingLevel, item.Reason,
+        });
+        var replay = JsonSerializer.Deserialize<AutoTagResult>(legacy, TagMaintenancePolicy.Json);
+        Assert.Equal(legacy, TagMaintenancePolicy.Encode(replay));
+    }
+
+    [Fact]
+    public void ReceiptFingerprintChangesWithEffectiveEvidenceAndIgnoresBodyBeyondTheBound()
+    {
+        var (_, context, classifier) = CreateGoldenReplay(live: false, out var tags, out var settings);
+        var item = Item with { Text = new string('x', 4000) + "Original tail" };
+        string Digest(TagMaintenanceItem candidate) =>
+            classifier.Prepare(candidate.Project, candidate, context, "low", false).Fingerprint;
+        var expected = Digest(item);
+
+        Assert.Equal(expected, Digest(item with { Text = new string('x', 4000) + "Edited tail", Active = false }));
+        Assert.NotEqual(expected, Digest(item with { Title = "New title" }));
+        Assert.NotEqual(expected, Digest(item with { Text = "a" + item.Text }));
+        Assert.NotEqual(expected, Digest(item with { Id = "other" }));
+        Assert.NotEqual(expected, Digest(item with { Kind = "wiki" }));
+        Assert.NotEqual(expected, Digest(item with { Project = "Another project" }));
+
+        context.Glossaries["retention"] = [new() { Term = "a term", Definition = "A definition" }];
+        var glossaryChanged = Digest(item);
+        Assert.NotEqual(expected, glossaryChanged);
+        tags.Create("receipt-test", "Receipt test", null, "New classification vocabulary");
+        var catalogueChanged = Digest(item);
+        Assert.NotEqual(glossaryChanged, catalogueChanged);
+        settings.SetPipelineStep(item.Project, AutoTagClassifier.StepId, new() { Model = ModelIds.ClaudeSonnet46 });
+        Assert.NotEqual(catalogueChanged, Digest(item));
+    }
+
     [SkippableFact]
     [Trait("Category", "MachineBound")]
     public async Task LiveGoldenSetReplayReportsQualityAndProviderUsage()
@@ -200,7 +306,11 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
             output.WriteLine($"{group.Key}: {group.Count()} attempts.");
     }
 
-    private static (TagGoldenSet Golden, TagMaintenanceSnapshot Context, AutoTagClassifier Classifier) CreateGoldenReplay(bool live)
+    private static (TagGoldenSet Golden, TagMaintenanceSnapshot Context, AutoTagClassifier Classifier) CreateGoldenReplay(bool live) =>
+        CreateGoldenReplay(live, out _, out _);
+
+    private static (TagGoldenSet Golden, TagMaintenanceSnapshot Context, AutoTagClassifier Classifier) CreateGoldenReplay(
+        bool live, out TagRegistryService tags, out ProjectSettingsService settings)
     {
         var root = new DirectoryInfo(Directory.GetCurrentDirectory());
         while (root != null && !File.Exists(Path.Combine(root.FullName, "docs", "quality", "tagging-golden-set", "items.json")))
@@ -213,8 +323,8 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
         var golden = JsonSerializer.Deserialize<TagGoldenSet>(
             File.ReadAllText(Path.Combine(root.FullName, "docs", "quality", "tagging-golden-set", "items.json")),
             TagMaintenancePolicy.Json)!;
-        var tags = new TagRegistryService(NullLogger<TagRegistryService>.Instance, config);
-        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        tags = new TagRegistryService(NullLogger<TagRegistryService>.Instance, config);
+        settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
         var areas = new AreaRegistryService(tags, settings);
         var context = ProposedGlossaryContext.Apply("Agent Studio",
             new TagMaintenanceSnapshot(tags.GetAll().ToList(), areas.List("Agent Studio").Select(area => area.Id).ToList(),
