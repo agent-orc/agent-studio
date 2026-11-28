@@ -23,6 +23,14 @@ fallback and service principal. Host registry observations supply custody
 metadata only; never paste credentials or token prefixes into metadata fields.
 The Studio inventory also includes deploy secrets and external-store tokens.
 
+Studio-enrolled runner credentials renew automatically over HTTPS by default.
+Each role's token file and its containing directory must be writable by that
+role's service user. The inventory shows the current expiry, last and next
+renewal, failure reason and any refused reuse of a superseded credential.
+Use Settings > Access to disable renewal for one role. See
+[Automatic credential renewal](networked-task-server.md#automatic-credential-renewal)
+for the installation switch, rollover, and recovery after missed expiry.
+
 Every entry is marked `short-lived` or `long-lived`. A refreshable CLI login is
 long-lived even if its current access token expires in minutes. A principal
 bootstrapped from a file without expiry remains allowed and shows `none`.
@@ -932,38 +940,43 @@ or runner service. An `unknown` badge never produces sign-in guidance.
 Run this procedure from an independently trusted, operator-controlled checkout
 and build environment. The checkout, publish output, and approval source must
 not be writable by the `agent` service account. On an existing host, complete
-[Release approval migration](#release-approval-migration) before the hardening
-step, which installs and enables the privileged work launcher.
+[Release approval migration](#release-approval-migration) first. The source
+promotion block installs and enables the privileged work launcher only after
+publishing succeeds.
 
 ```bash
-git clone <origin> agent-taskboard && cd agent-taskboard
-(
-  set -euo pipefail
+git clone <origin> agent-taskboard && cd agent-taskboard && (
+  set -uo pipefail
+  release_time="$(date -u +%Y%m%dT%H%M%SZ)" || exit
+  release_revision="$(git rev-parse --short=12 HEAD)" || exit
+  release_id="$release_time-$release_revision"
+  staging_root="$(mktemp -d)" || exit
+  dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root" || exit
+  printf '%s\n' "$release_id" >"$staging_root/release-id" || exit
   # Run this from the trusted operator checkout before every promotion.
-  sudo ./scripts/harden-agent-runner-host.sh --apply
-  release_id="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short=12 HEAD)"
-  staging_root="$(mktemp -d)"
-  dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root"
-  printf '%s\n' "$release_id" >"$staging_root/release-id"
+  sudo ./scripts/harden-agent-runner-host.sh --apply || exit
 
   # Approve the complete trusted publisher output, before copying to incoming.
-  release_digest="$(sudo /usr/local/sbin/agent-runner-deploy --release-digest "$staging_root")"
-  approval_file="$(mktemp)"
-  printf '%s\n' "$release_digest" >"$approval_file"
-  sudo install -d -o root -g root -m 0755 /etc/agent-host /etc/agent-host/release-approvals
+  release_digest="$(sudo /usr/local/sbin/agent-runner-deploy --release-digest "$staging_root")" || exit
+  approval_file="$(mktemp)" || exit
+  printf '%s\n' "$release_digest" >"$approval_file" || exit
+  sudo install -d -o root -g root -m 0755 /etc/agent-host /etc/agent-host/release-approvals || exit
   sudo install -o root -g root -m 0644 "$approval_file" \
-    "/etc/agent-host/release-approvals/$release_id.sha256"
+    "/etc/agent-host/release-approvals/$release_id.sha256" || exit
 
   incoming_root=/var/lib/agent-runner/deploy/incoming
-  sudo test -z "$(sudo find "$incoming_root" -mindepth 1 -print -quit)"
+  incoming_entry="$(sudo find "$incoming_root" -mindepth 1 -print -quit)" || exit
+  [[ -z "$incoming_entry" ]] || exit
   # Read trusted output as the operator; write the upload as the service user.
-  tar -C "$staging_root" -cf - . | sudo -u agent tar -C "$incoming_root" -xf -
+  tar -C "$staging_root" -cf - . | sudo -u agent tar -C "$incoming_root" -xf - || exit
   sudo /usr/local/sbin/agent-runner-deploy
 )
 ```
 
-Run this block together. The subshell stops if publishing or digest generation
-fails, before an approval can be installed or a release promoted.
+Run this block together. Each step checks its exit status explicitly, so the
+block also stops on failure when used in a shell conditional. A publish failure
+stops before hardening or approval installation. A digest failure stops before
+approval installation.
 
 The approval is one lowercase SHA-256 digest line, in
 `/etc/agent-host/release-approvals/<release-id>.sha256`, owned by `root:root`
@@ -1093,23 +1106,24 @@ being promoted.
 
    ```bash
    (
-     set -euo pipefail
-     active_release="$(readlink -f /opt/agent-host/current)"
-     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "$active_release"
+     set -uo pipefail
+     active_release="$(readlink -f /opt/agent-host/current)" || exit
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "$active_release" || exit
      # Repeat for each real, retained rollback release directory.
-     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "/opt/agent-host/releases/<rollback-id>"
-     sudo ./scripts/harden-agent-runner-host.sh --apply
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "/opt/agent-host/releases/<rollback-id>" || exit
+     sudo ./scripts/harden-agent-runner-host.sh --apply || exit
      sudo /usr/local/sbin/agent-runner-deploy --verify-release "$active_release"
    )
    ```
 
-   Run this block together. The subshell stops at the first failed command,
-   including release-path resolution or verification, before launcher
-   installation can proceed. Verification is silent on success and exits
-   nonzero on refusal. A refused tree needs investigation or restoration from
-   trusted publisher output; do not edit its approval to match unexplained host
-   changes. If installation or the final installed-verifier check fails, keep
-   admission paused and resolve that failure before continuing.
+   Run this block together. Explicit exit checks preserve the verification
+   precondition even inside a shell conditional. Both release verifications
+   must succeed before launcher installation can proceed. Verification is
+   silent on success and exits nonzero on refusal. Investigate a refused tree
+   or restore it from trusted publisher output. Keep its existing approval
+   while investigating unexplained changes. If installation or the final
+   installed-verifier check fails, keep admission paused and resolve that
+   failure before continuing.
 4. Resume admission only after the installed verifier succeeds and the existing
    work-container canary verifies launcher admission. Keep approval files for
    every active, detached-worker, or rollback release as long as that release is
@@ -1156,6 +1170,8 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_CLI_TYPE` | `--cli-type` | `claude` | Default coding provider. Accepted values are `claude` and `codex`; a card-level typed run spec may select either available provider. |
 | `RUNNER_CLAUDE_CLI_BIN` | `--claude-cli` | `claude` | Claude binary used for Claude-pinned cards when the primary CLI is Codex. The native setup flow writes the discovered path. |
 | `RUNNER_CODEX_CLI_BIN` | `--codex-cli` | `codex` | Codex binary used for Codex-pinned cards and the GPT-only project chat path when the primary CLI is Claude. The native setup flow writes the discovered path. |
+| `RUNNER_CODEX_IMAGE_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into image generation. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
+| `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_REPOSITORY_KEY_FILE` | none | (none) | Owner-only file with this host's key for fetching GitHub App repository tokens in the local profile. See [GitHub App](github-app.md). A networked host needs none. |
 | `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Required for every non-loopback Task Server. |
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
@@ -2900,6 +2916,7 @@ never needs Docker. The switch is host-local; since SM-11 it defaults to
 | `RUNNER_WORK_CONTAINER_CACHE_VERSION` | `1` | Generation of the npm, NuGet and repository-mirror cache volumes. |
 | `RUNNER_WORK_CONTAINER_NETWORK` | `agent-work` in contained mode, else `bridge` | `host` and `container:*` are refused; the launcher admits only networks of the applied work zone. |
 | `RUNNER_WORK_CONTAINER_LAUNCHER` | `/run/agent-work-launcher.sock` in contained mode | Every runtime call goes to the socket-activated root launcher; set it in canary mode to use the launcher there too. |
+| `RUNNER_WORK_CONTAINER_GIT_READ_TASK` | unset | Selects a single task key for the daemon checkout canary. Equivalent to `--work-container-git-read-task <TASK-KEY>`. |
 
 Detached coding and review workers stay on the process executor in every mode.
 The DP-S5 coding canary uses Task Server's brokered GitHub App read token,
@@ -2932,6 +2949,90 @@ the attempt file contains no token. Exchange and renewal require the current
 lease and fence. The broker requests one registered repository with
 `contents:read`, records issuance metadata, and revokes on teardown; an
 unavailable issuer leaves at most the token's one-hour expiry backstop.
+
+#### Daemon checkout canary for one coding claim
+
+After AGT-4106, AGT-4107, AGT-4113 and AGT-4147 are integrated and the selected
+host has passed launcher and work-zone validation, use one test task with a
+registered private GitHub repository. The coding daemon must be enrolled with
+Task Server, have its server allocation applied and have platform Git access
+to prepare and publish for that same registered repository. The input commit
+must be fetchable from GitHub. Give the test card a fresh published base and
+hold it until the host is ready. The isolated checkout runs a fixed command
+before project preparation and the coding CLI. The platform publishes the
+coding result through its existing fenced result handoff.
+
+Set `RUNNER_WORK_CONTAINER_GIT_READ_TASK` in the daemon environment or pass
+`agent-host --poll --work-container-git-read-task PILOT-1` with the enrolled
+daemon's usual connection options and the canary settings below. The task key
+matches case-insensitively after a normal claim. The selector leaves the claim
+queue unchanged. A matching task fails preparation if the canary cannot run or
+verify the checkout and credential cleanup. Leave the selector unset to skip
+the check on all claims.
+
+On the Task Server, finish the provisioning above and enable issuance in a
+named override. Apply the restart during the approved maintenance window.
+
+```sh
+sudo systemctl edit --drop-in=80-attempt-git-read.conf agent-task-server.service
+# Enter the following in the editor, then save.
+# [Service]
+# Environment=TaskServer__AttemptCredentialCanaryEnabled=true
+sudo systemctl restart agent-task-server.service
+```
+
+On a standalone coding host, apply a separate override. Replace `PILOT-1`
+with the test task key. For the host supervisor, set the same variables in the
+coding role's configured environment file and restart `agent-host.service`
+after draining. Use the network name covered by the applied work-zone policy
+if it differs from `agent-work`.
+
+```sh
+sudo test -S /run/agent-work-launcher.sock
+sudo systemctl edit --drop-in=80-attempt-git-read.conf agent-host.service
+# Enter the following in the editor, then save.
+# [Service]
+# Environment=RUNNER_WORK_CONTAINER_MODE=canary
+# Environment=RUNNER_WORK_CONTAINER_NETWORK=agent-work
+# Environment=RUNNER_WORK_CONTAINER_LAUNCHER=/run/agent-work-launcher.sock
+# Environment=RUNNER_WORK_CONTAINER_GIT_READ_TASK=PILOT-1
+sudo systemctl restart agent-host.service
+sudo journalctl -u agent-host.service --since "10 minutes ago" --no-pager
+```
+
+Queue the selected card for the enrolled coding host once registration and
+capacity are ready. After it runs, match the attempt and fence from the daemon
+log to the JSON below. The default location is
+`$RUNNER_STATE_DIR/work-containers/receipts`. A running claim may complete
+before its token needs a refresh.
+
+```sh
+printf 'Path to the selected attempt receipt: '
+IFS= read -r receipt
+jq -e '
+  select(.outcome == "succeeded" and .shaVerified and .cleanupVerified
+         and .secretDeletionStatus == "container-tmpfs-removed")
+  | {attemptId, fence, exactSha, credentialIssuanceId, credentialRefreshCount,
+     credentialRevocationStatus, secretDeletionStatus}
+' "$receipt"
+```
+
+After the pilot drains, remove only the overrides created for it and reload
+both services on their respective hosts. For a supervised role configured
+through its role file, remove the canary variables there and restore any
+previous values before restarting the host service.
+
+```sh
+# Coding host
+sudo rm /etc/systemd/system/agent-host.service.d/80-attempt-git-read.conf
+sudo systemctl daemon-reload
+sudo systemctl restart agent-host.service
+
+# Task Server
+sudo rm /etc/systemd/system/agent-task-server.service.d/80-attempt-git-read.conf
+sudo systemctl daemon-reload
+sudo systemctl restart agent-task-server.service
+```
 
 Install a released role image manifest, or roll it back, with:
 
@@ -3715,6 +3816,64 @@ Review test commands also write TRX alongside verbose console output; the
 runner retains compressed TRX and a compact per-class timing summary with the
 review evidence.
 
+
+### Codex read-only sandbox on review hosts
+
+The Review Executor runs Codex aspects with the CLI's read-only sandbox.
+At startup it uses the configured Codex executable to read a temporary
+file under that sandbox. The startup probe makes no provider request.
+Run the same check as the service user, inside the actual review container
+for a container deployment:
+
+```sh
+probe_dir=$(mktemp -d)
+(
+  cd "$probe_dir" || exit 1
+  printf '%s' codex-review-checkout-read > probe.txt
+  timeout 20s codex -c 'sandbox_mode="read-only"' sandbox linux -- /bin/cat probe.txt
+)
+probe_exit=$?
+rm -r -- "$probe_dir"
+test "$probe_exit" -eq 0
+```
+
+A working host prints `codex-review-checkout-read` and advertises
+`review:codex-checkout-read` as ready. A permission failure is advertised
+with its diagnostic. Codex routes that may inspect the delivery checkout
+require the proof. This includes concept-fit, which reads the full Dossier
+even when the prompt includes excerpts. A planned material-only aspect
+can declare `requiresCheckoutReads: false`. Existing plans default to
+requiring proof for their Codex aspects. Model fallback still observes the
+configured model and review correctness rules.
+
+If a review command reports a bubblewrap permission error, the executor
+repeats this probe before reporting the host as unable to read the checkout.
+The probe uses a runner-owned file because ordinary command output can
+include the same error text.
+
+[OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
+describes nested Linux sandbox requirements. Use the nested sandbox option.
+For Docker on AppArmor hosts, adapt the [review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+to the service names in the host's review Compose project. The override
+uses a named, enforced AppArmor profile and a file-backed seccomp profile
+specific to those services. Derive these from the host runtime's existing
+profiles. Permit unprivileged user namespaces and the nested mount, namespace
+and loopback setup bubblewrap needs. On AppArmor systems where the probe
+reports `Failed RTM_NEWADDR`, check the kernel audit log for the capability
+denied in the child user namespace. Scope any allowance for `net_admin` to
+that namespace and the review sandbox profile. On native Linux review services
+apply the equivalent confined executable/profile policy for the Codex helper.
+Keep the engine's other syscall restrictions and the review container's
+existing non-root user, mounts, network restrictions and capability drops.
+Codex's inner sandbox continues to enforce read-only filesystem access and
+restricted command networking. Keep the host and other services on their
+existing profiles.
+
+Apply the override through the review host's Compose configuration after
+draining claims. Render the effective Compose configuration and rerun the
+probe in the recreated service before returning it to review duty. Restart
+the daemon to pick up a repaired sandbox. A failed probe keeps checkout-reading
+Codex review off the host while another eligible host or provider can serve it.
 
 ### Review image rollout retention
 

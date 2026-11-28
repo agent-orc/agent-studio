@@ -11,13 +11,16 @@ public sealed class HostTelemetrySampler
     private readonly IHostFilesystemProbe _probe;
     private readonly string _proc;
     private readonly Func<long?>? _preparationCopyBytes;
+    private readonly Func<CleanContextUsage?>? _cleanContextUsage;
 
     public HostTelemetrySampler(RunnerOptions? options = null, IHostFilesystemProbe? probe = null,
-        Func<long?>? preparationCopyBytes = null, string proc = "/proc")
+        Func<long?>? preparationCopyBytes = null, string proc = "/proc",
+        Func<CleanContextUsage?>? cleanContextUsage = null)
     {
         _options = options;
         _proc = proc;
         _preparationCopyBytes = preparationCopyBytes;
+        _cleanContextUsage = cleanContextUsage;
         _probe = probe ?? HostFilesystemProbes.Default;
     }
     private CpuCounters? _previousCpu;
@@ -60,6 +63,8 @@ public sealed class HostTelemetrySampler
             paths.Add(("salvage", _options.SalvageDir));
         foreach (var containerPath in new[] { "/var/lib/docker", "/var/lib/containers" }.Where(Directory.Exists))
             paths.Add(("container storage", containerPath));
+        var context = _cleanContextUsage?.Invoke();
+        if (context is { Count: > 0 }) paths.Add(("clean-context", context.Path));
         var filesystems = _probe.Measure(paths);
         if (HostDiskPressurePolicy.Decide(filesystems, new HostDiskPressureThresholds()).Level != HostDiskPressureLevel.Healthy)
             filesystems = _probe.Measure(paths,
@@ -71,6 +76,24 @@ public sealed class HostTelemetrySampler
                 ? disk with { OwnedBytes = new Dictionary<string, long>(disk.OwnedBytes ?? new Dictionary<string, long>())
                     { [HostDiskPressurePolicy.PreparationCopies] = bytes } }
                 : disk).ToArray();
+        if (context is not null)
+        {
+            var disk = filesystems.Where(disk =>
+                {
+                    var relative = Path.GetRelativePath(disk.Path, context.Path);
+                    return !Path.IsPathRooted(relative) && relative != ".."
+                        && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+                })
+                .OrderByDescending(disk => disk.Path.Length).FirstOrDefault();
+            if (disk is not null)
+            {
+                var label = $"clean-context ({context.Count} {(context.Count == 1 ? "home" : "homes")})";
+                filesystems = filesystems.Select(item => item == disk
+                    ? item with { OwnedBytes = new Dictionary<string, long>(item.OwnedBytes ?? new Dictionary<string, long>())
+                        { [label] = context.Bytes } }
+                    : item).ToArray();
+            }
+        }
         var network = OperatingSystem.IsLinux() ? NetworkRate(now) : null;
         return WithConnectivity(sample with
         {
@@ -107,7 +130,10 @@ public sealed class HostTelemetrySampler
             .Where(parts => parts.Length == 2)
             .ToDictionary(parts => parts[0], parts => ParseKb(parts[1]), StringComparer.Ordinal);
         var total = memory.GetValueOrDefault("MemTotal");
-        var available = memory.GetValueOrDefault("MemAvailable", memory.GetValueOrDefault("MemFree"));
+        long? available = memory.TryGetValue("MemAvailable", out var availableBytes) || memory.TryGetValue("MemFree", out availableBytes)
+            ? availableBytes : null;
+        long? swapTotal = memory.TryGetValue("SwapTotal", out var swapBytes) ? swapBytes : null;
+        var swapUsed = memory.TryGetValue("SwapFree", out var swapFree) ? swapTotal - swapFree : null;
 
         var vm = ProcLines("vmstat")
             .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -124,8 +150,10 @@ public sealed class HostTelemetrySampler
         _previousSwap = vm.Count == 2 ? currentSwap : null;
 
         return new HostTelemetrySample(now, cpu, ParseDouble(loads.ElementAtOrDefault(0)), ParseDouble(loads.ElementAtOrDefault(1)), ParseDouble(loads.ElementAtOrDefault(2)),
-            total > 0 && available > 0 ? Math.Max(0, total - available) : null, total > 0 ? total : null,
-            swapIn, swapOut, steal, ioWait, stat.Length == 0 ? 0 : ParseLinuxHostCpuCount(stat), activeSlots);
+            total > 0 && available is >= 0 && available <= total ? total - available : null,
+            total > 0 ? total : null,
+            swapIn, swapOut, steal, ioWait, stat.Length == 0 ? 0 : ParseLinuxHostCpuCount(stat), activeSlots,
+            SwapUsedBytes: swapUsed is >= 0 ? swapUsed : null, SwapTotalBytes: swapTotal);
     }
 
     private HostTelemetrySample SampleWindows(DateTime now, int activeSlots)

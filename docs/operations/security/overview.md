@@ -2114,6 +2114,27 @@ changes no access grants. Federation, the issuer and automatic target rotation
 remain later slices. See the [host setup guide](../setup/linux-runner-host.md#credential-inventory-and-rotation-plans-wi-1)
 and [secret provider](secret-provider.md#credential-inventory-metadata-wi-1).
 
+### Studio-enrolled runner credential renewal (AGT-4431)
+
+In the networked Studio deployment, the Studio access store serves runner,
+review and gate roles enrolled through Settings > Access. It opens automatic
+renewal in the final third of each expiring credential's lifetime. The host
+stages a private successor before sending its verifier with the current
+bearer. The previous credential ends when the successor first authenticates,
+or at its original expiry if the successor never proves. A repeated renewal
+using a superseded credential is refused and audited as
+`runner.credential-renewal-replay`. Revoking either generation ends its
+chain. Revoking the runner ends all credentials for that identity.
+
+Healthy automatic renewal suppresses expiry reminders. Access and the
+credential inventory report current expiry, last renewal, the next window,
+failures and refused reuse. Standalone Task Server principals use their
+management rotation workflow. Studio Owners can change the per-runner policy
+in Access or through the
+[per-runner renewal API](../setup/networked-task-server.md#per-runner-renewal-api).
+See the [host enrollment guide](../setup/networked-task-server.md#automatic-credential-renewal)
+for the installation switch, rollout and recovery after missed expiry.
+
 <!-- append-only:security-overview:end -->
 
 ## Operator batch confirmation (ES-8)
@@ -2148,6 +2169,9 @@ class, batch id, device thumbprint, reason and result. Class hourly limits count
 Rejected or expired batches execute nothing; confirmation cannot be replayed.
 After an interruption Studio does not replay a confirmed batch; inspect each
 recorded item result and its card timeline before submitting again.
+If the confirmation audit fails after the decision is saved, Studio executes no
+items and reports the batch as confirmed with interrupted items skipped. The
+saved decision remains single use, including after the audit sink recovers.
 Studio persists each move result before appending its batch audit entries.
 An audit append failure is logged as an error and does not change an executed
 item to skipped or stop the remaining items. Inspect the card timeline and

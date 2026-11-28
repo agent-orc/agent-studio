@@ -1318,6 +1318,8 @@ public sealed partial class TaskServerStore
             UPDATE runs
                SET status = 'running'
              WHERE id = $attempt;
+            DELETE FROM runner_reconciliation_actions
+             WHERE run_id = $attempt AND action = 'terminate-process';
             """, ct, transaction,
             ("$expires", Iso(expiresAt)),
             ("$attempt", reported.AttemptId));
@@ -4152,6 +4154,7 @@ public sealed partial class TaskServerStore
                 issued_at TEXT,
                 expires_at TEXT,
                 lease_expiry_at TEXT,
+                root_slot INTEGER NOT NULL DEFAULT 0,
                 revoked_at TEXT,
                 revocation_status TEXT,
                 deletion_status TEXT,
@@ -4855,6 +4858,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runner_capabilities", "credential_observed_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "last_real_success_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "expiry_provenance", "TEXT", ct);
+        await EnsureColumnAsync(connection, "attempt_credential_issuances", "root_slot", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "access_token_expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "effective_source", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "native_file_shadowed", "INTEGER", ct);
@@ -5187,7 +5191,7 @@ public sealed partial class TaskServerStore
         }
     }
 
-    private void RequireWritable()
+    internal void RequireWritable()
     {
         if (!AuthorityReady) throw new InvalidOperationException("Lease and fence authority is not ready.");
         if (_mode is TaskServerMode.ReadOnly or TaskServerMode.Maintenance)
