@@ -29,11 +29,14 @@ The coding daemon sweeps unreferenced copies at startup. Every five minutes it
 measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
-absolute ceiling. The sweep follows a symlinked work directory or `.runs`
-directory, counts shared `.runs` targets once, and considers only attempt copy
-directories. Live copies can exceed the target. Host filesystem telemetry
-reports the measured total as `ownedBytes["preparation copies"]`. A disk hold
-names free space and the preparation footprint in the card and Operations.
+absolute ceiling. The sweep resolves a symlinked work directory and visits each
+shared `.runs` target once. For a relocated store, the runner records ownership
+before populating a copy and scopes the marker to its resolved work directory.
+The sweep also recognizes copies named by a current slot and deferred-release
+markers from older runners. A GUID directory name alone gives no ownership
+evidence in a relocated store. Live copies can exceed the target. Host filesystem
+telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
+hold names free space and the preparation footprint in the card and Operations.
 
 ## Dispatch overlap admission, DS-0 and AGT-4037
 

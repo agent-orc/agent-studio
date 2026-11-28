@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -8,6 +10,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
 {
     internal const long DefaultMaxBytes = 20_000_000_000;
     private const string ReleasePending = ".release-pending";
+    private const string OwnerMarkerPrefix = ".runner-owner-";
     private static readonly StringComparer Paths = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private long _bytes = -1;
@@ -24,9 +27,12 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
     private static string Runs(string project) =>
         Path.Combine(Path.GetFullPath(project), "caches", "preparation", ProjectPreparationCacheSweep.RunsDirectoryName);
 
+    private static string RunsFor(string workDir, PersistedRunnerSlot slot) =>
+        Runs(GitWorkspace.CachePathForProject(workDir, slot.ProjectId));
+
     internal static string? RootFor(string workDir, PersistedRunnerSlot slot)
     {
-        var runs = Runs(GitWorkspace.CachePathForProject(workDir, slot.ProjectId));
+        var runs = RunsFor(workDir, slot);
         if (slot.PreparationCopyId is { } id) return Path.Combine(runs, id.ToString("N"));
 
         // Slots written before the copy id existed have their binding in the durable worker spec.
@@ -44,17 +50,42 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
 
     private static readonly string[] CacheVariables = ["NUGET_PACKAGES", "NPM_CONFIG_CACHE", "PLAYWRIGHT_BROWSERS_PATH"];
 
-    internal static void Release(string workDir, PersistedRunnerSlot slot, Action<string> log)
+    private static string OwnerKey(string physicalWork) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            OperatingSystem.IsWindows() ? physicalWork.ToUpperInvariant() : physicalWork)));
+
+    private static bool IsLink(DirectoryInfo directory) =>
+        directory.Attributes.HasFlag(FileAttributes.ReparsePoint);
+
+    internal static void Register(string workDir, PersistedRunnerSlot slot)
     {
-        if (RootFor(workDir, slot) is { } path) Release(path, log);
+        if (slot.PreparationCopyId is null || RootFor(workDir, slot) is not { } path
+            || Directory.GetParent(path) is not { Exists: true } runs || !IsLink(runs)) return;
+
+        var physicalWork = PhysicalDirectory(Path.GetFullPath(workDir))
+            ?? throw new IOException($"Cannot resolve the runner work directory '{workDir}'.");
+        var copy = Directory.CreateDirectory(path);
+        if (IsLink(copy)) throw new IOException($"Preparation copy '{path}' is a directory link.");
+        // Record ownership before the executor populates the copy or starts a child.
+        TouchMarker(path, OwnerMarkerPrefix + OwnerKey(physicalWork));
     }
 
-    private static void Release(string path, Action<string> log)
+    internal static void Release(string workDir, PersistedRunnerSlot slot, Action<string> log)
     {
-        if (!Directory.Exists(path)) return;
+        if (RootFor(workDir, slot) is { } path) Release(workDir, slot, path, log);
+    }
+
+    private static void Release(string workDir, PersistedRunnerSlot slot, string path, Action<string> log)
+    {
+        var copy = new DirectoryInfo(path);
+        if (!copy.Exists || IsLink(copy)) return;
         try
         {
-            TryRelease(path, ProcessReferences([path]).Contains(path), log);
+            var runs = new DirectoryInfo(RunsFor(workDir, slot));
+            var marker = runs.Exists && IsLink(runs) && PhysicalDirectory(Path.GetFullPath(workDir)) is { } physicalWork
+                ? ReleasePending + "-" + OwnerKey(physicalWork)
+                : ReleasePending;
+            TryRelease(path, ProcessReferences([path]).Contains(path), marker, log);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -76,7 +107,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
                 {
                     var latest = state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId);
                     if (latest is null || !StillUsesCopy(latest, daemonShutdown))
-                        Release(path, log);
+                        Release(workDir, slot, path, log);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
@@ -94,15 +125,14 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         return observation.IsLive || (daemonShutdown.IsCancellationRequested && observation.Result is not null);
     }
 
-    private static bool TryRelease(string path, bool referenced, Action<string> log)
+    private static bool TryRelease(string path, bool referenced, string pendingMarker, Action<string> log)
     {
         if (!referenced && TryDelete(path, log)) return true;
         // Startup and pressure can discover an orphan whose terminal cleanup never ran.
         // Retry it below the limit too, including after a partial delete or runner restart.
         try
         {
-            using var marker = File.Open(Path.Combine(path, ReleasePending), FileMode.OpenOrCreate,
-                FileAccess.Write, FileShare.ReadWrite);
+            TouchMarker(path, pendingMarker);
             log($"preparation-copy-release-deferred path={path}");
         }
         catch (DirectoryNotFoundException) { return true; }
@@ -112,6 +142,18 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         }
         return false;
     }
+
+    private static void TouchMarker(string path, string name)
+    {
+        try
+        {
+            using var marker = File.Open(Path.Combine(path, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        }
+        catch (IOException) when (HasMarker(path, name)) { }
+    }
+
+    private static bool HasMarker(string path, string name) =>
+        new FileInfo(Path.Combine(path, name)) is { Exists: true, LinkTarget: null };
 
     private static bool TryDelete(string path, Action<string> log)
     {
@@ -156,40 +198,51 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
     internal static long Sweep(string workDir, Func<IReadOnlyList<PersistedRunnerSlot>> slots,
         long limit, bool startup, Action<string> log)
     {
-        var roots = new List<(DirectoryInfo Directory, long Bytes, bool Pending)>();
         if (PhysicalDirectory(Path.GetFullPath(workDir)) is not { } physicalWork) return 0;
         var work = new DirectoryInfo(physicalWork);
         if (!work.Exists) return 0;
-        var scanned = new HashSet<string>(Paths);
+        var stores = new Dictionary<string, bool>(Paths);
         foreach (var project in work.EnumerateDirectories().Prepend(work))
         {
             var cache = new DirectoryInfo(Runs(project.FullName));
-            if (!cache.Exists || new[] { project, cache.Parent!.Parent!, cache.Parent }
-                .Any(dir => dir.Attributes.HasFlag(FileAttributes.ReparsePoint))) continue;
-            // A .runs link can relocate this store or share it across projects.
-            if (PhysicalDirectory(cache.FullName) is not { } physicalRuns || !scanned.Add(physicalRuns)) continue;
-            foreach (var dir in new DirectoryInfo(physicalRuns).EnumerateDirectories())
-            {
-                if (!Guid.TryParseExact(dir.Name, "N", out _)
-                    || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                roots.Add((dir, Measure(dir), File.Exists(Path.Combine(dir.FullName, ReleasePending))));
-            }
+            if (!cache.Exists || new[] { project, cache.Parent!.Parent!, cache.Parent }.Any(IsLink)) continue;
+            if (PhysicalDirectory(cache.FullName) is not { } physicalRuns) continue;
+            // Prefer a direct store if another project also links to it.
+            if (!IsLink(cache)) stores[physicalRuns] = false;
+            else stores.TryAdd(physicalRuns, true);
         }
 
-        var total = roots.Sum(root => root.Bytes);
-        if (roots.Count == 0 || (!startup && total <= limit && !roots.Any(root => root.Pending))) return total;
+        var copies = stores.SelectMany(store => new DirectoryInfo(store.Key).EnumerateDirectories()
+            .Where(dir => Guid.TryParseExact(dir.Name, "N", out _) && !IsLink(dir))
+            .Select(dir => (Directory: dir, Linked: store.Value))).ToArray();
+        if (copies.Length == 0) return 0;
         // A slot reserves its unique id before creating any files. Reading the slots
         // after listing candidates closes the race with a concurrently starting attempt.
         var referenced = slots().Select(slot => RootFor(workDir, slot)).OfType<string>()
             .Select(path => PhysicalDirectory(path) ?? path).ToHashSet(Paths);
+        var owner = OwnerKey(physicalWork);
+        var ownedPending = ReleasePending + "-" + owner;
+        var roots = new List<(DirectoryInfo Directory, long Bytes, bool Pending, string PendingMarker)>();
+        foreach (var (dir, linked) in copies)
+        {
+            var marker = linked ? ownedPending : ReleasePending;
+            // Old builds wrote an unscoped marker only after selecting a copy for release.
+            var pending = HasMarker(dir.FullName, ownedPending) || HasMarker(dir.FullName, ReleasePending);
+            if (linked && !pending && !referenced.Contains(dir.FullName)
+                && !HasMarker(dir.FullName, OwnerMarkerPrefix + owner)) continue;
+            roots.Add((dir, Measure(dir), pending, marker));
+        }
+
+        var total = roots.Sum(root => root.Bytes);
+        if (!startup && total <= limit && !roots.Any(root => root.Pending)) return total;
         var candidates = roots.Where(root => !referenced.Contains(root.Directory.FullName))
             .OrderBy(root => root.Directory.LastWriteTimeUtc).ThenBy(root => root.Directory.FullName, Paths).ToArray();
         if (candidates.Length == 0) return total;
         var processReferences = ProcessReferences(candidates.Select(root => root.Directory.FullName).ToArray());
-        foreach (var (dir, bytes, pending) in candidates)
+        foreach (var (dir, bytes, pending, marker) in candidates)
         {
             if (!pending && !startup && total <= limit) continue;
-            if (!TryRelease(dir.FullName, processReferences.Contains(dir.FullName), log)) continue;
+            if (!TryRelease(dir.FullName, processReferences.Contains(dir.FullName), marker, log)) continue;
             total -= bytes;
             log($"preparation-copy-removed path={dir.FullName} bytes={bytes}");
         }

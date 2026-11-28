@@ -25,6 +25,7 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
     private string Prepare(PersistedRunnerSlot slot, int size, int days = 0)
     {
         var path = RunnerPreparationCopies.RootFor(_work, slot)!;
+        RunnerPreparationCopies.Register(_work, slot);
         Directory.CreateDirectory(path);
         File.WriteAllBytes(Path.Combine(path, "package"), new byte[size]);
         Directory.SetLastWriteTimeUtc(path, AttemptTime.AddDays(-days));
@@ -240,9 +241,11 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
             Assert.Equal("ready", await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)));
             RunnerPreparationCopies.Release(workAlias, slot, _ => { });
             Assert.True(File.Exists(Path.Combine(path, "package")));
-            Assert.True(File.Exists(Path.Combine(path, ".release-pending")));
-            Assert.Equal(21, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 0, true, _ => { }));
-            Assert.True(File.Exists(Path.Combine(path, "package")));
+            if (!exitsCopy)
+            {
+                Assert.Equal(21, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 0, true, _ => { }));
+                Assert.True(File.Exists(Path.Combine(path, "package")));
+            }
         }
         finally
         {
@@ -255,12 +258,13 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public void Startup_counts_a_shared_runs_target_once_and_keeps_the_legacy_binding()
+    public void Startup_counts_a_shared_runs_target_once_and_preserves_unowned_directories()
     {
         PlatformGate.LinuxOnly("uses symlinked preparation directories");
         var slot = Claim();
         var physical = LinkRunsDirectory(slot);
-        var path = Prepare(slot, 21);
+        var path = Directory.CreateDirectory(physical).FullName;
+        File.WriteAllBytes(Path.Combine(path, "package"), new byte[21]);
         _state.Save(slot with { PreparationCopyId = null });
         File.WriteAllText(Path.Combine(slot.WorkerDirectory, "spec.json"), JsonSerializer.Serialize(new
         {
@@ -273,15 +277,44 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         var orphan = Claim("orphan");
         var orphanPath = Prepare(orphan, 12);
         _state.Delete(orphan);
+        var unrelatedGuid = Directory.CreateDirectory(Path.Combine(otherRuns.FullName, Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(unrelatedGuid, "package"), "unrelated data");
         var neighbor = Directory.CreateDirectory(Path.Combine(otherRuns.FullName, "unrelated")).FullName;
         var linkedCopy = Path.Combine(otherRuns.FullName, Guid.NewGuid().ToString("N"));
         Directory.CreateSymbolicLink(linkedCopy, neighbor);
+        var foreignWork = Path.Combine(_work, "foreign-runner");
+        var foreign = Claim("foreign");
+        _state.Delete(foreign);
+        var foreignPath = RunnerPreparationCopies.RootFor(foreignWork, foreign)!;
+        var foreignRuns = Directory.GetParent(foreignPath)!;
+        foreignRuns.Parent!.Create();
+        Directory.CreateSymbolicLink(foreignRuns.FullName, Path.GetDirectoryName(physical)!);
+        RunnerPreparationCopies.Register(foreignWork, foreign);
+        File.WriteAllText(Path.Combine(foreignPath, "package"), "another runner's data");
 
         Assert.Equal(21, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 0, true, _ => { }));
         Assert.True(File.Exists(Path.Combine(path, "package")));
         Assert.False(Directory.Exists(orphanPath));
+        Assert.Equal("unrelated data", File.ReadAllText(Path.Combine(unrelatedGuid, "package")));
         Assert.True(Directory.Exists(neighbor));
         Assert.True(Directory.Exists(linkedCopy));
+        Assert.Equal("another runner's data", File.ReadAllText(Path.Combine(foreignPath, "package")));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Sweep_releases_a_legacy_deferred_copy_in_a_linked_store_below_the_limit()
+    {
+        PlatformGate.LinuxOnly("uses a relocated preparation store");
+        var slot = Claim();
+        var copy = LinkRunsDirectory(slot);
+        Directory.CreateDirectory(copy);
+        File.WriteAllText(Path.Combine(copy, ".release-pending"), "");
+        File.WriteAllBytes(Path.Combine(copy, "package"), new byte[21]);
+        _state.Delete(slot);
+
+        Assert.Equal(0, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, false, _ => { }));
+        Assert.False(Directory.Exists(copy));
     }
 
     [SkippableFact]
