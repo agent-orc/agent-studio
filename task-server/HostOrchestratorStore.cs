@@ -154,7 +154,8 @@ public sealed partial class TaskServerStore
         string permitId,
         WorkPermitAcceptRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? claimPrincipalId = null)
     {
         RequireAdmission();
         ValidateHostContract(request.SchemaVersion);
@@ -281,8 +282,8 @@ public sealed partial class TaskServerStore
                 INSERT INTO fence_counters(task_id, last_fence) VALUES ($task, $fence)
                 ON CONFLICT(task_id) DO UPDATE SET last_fence = excluded.last_fence;
                 INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at,
-                                 coding_host_id, reservation_half_cores, reservation_version)
-                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $host, $grant, $allocation);
+                                 coding_host_id, claim_principal_id, reservation_half_cores, reservation_version)
+                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $host, $principal, $grant, $allocation);
                 INSERT INTO leases(task_id, lease_id, run_id, runner_id, instance_id, fence, acquired_at, expires_at, status)
                 VALUES ($task, $lease, $run, $runner, $instance, $fence, $now, $deadline, 'active');
                 UPDATE tasks SET state = '3-progress', version = version + 1, updated_at = $now
@@ -301,9 +302,12 @@ public sealed partial class TaskServerStore
                 VALUES ($result_step, $run, $result_step_id, $runner, 'available');
                 """, ct, transaction,
                 ("$task", taskId),
+                ("$host", request.HostId),
+                ("$principal", claimPrincipalId),
                 ("$fence", fence),
                 ("$run", createdRunId),
-                ("$host", request.HostId), ("$grant", grant?.HalfCores), ("$allocation", grant?.AllocationVersion),
+                ("$grant", grant?.HalfCores),
+                ("$allocation", grant?.AllocationVersion),
                 ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId),
                 ("$lease", leaseId),

@@ -161,6 +161,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
+builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentStudio-ModelWatch/1.0"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();
@@ -639,6 +645,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.PublishedGateEvidenceBackfill
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.PublishedGateEvidenceBackfill>());
 builder.Services.AddSingleton<ProjectThroughputService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.GateSlotUsageTracker>();
+builder.Services.AddHostedService<AgentStudio.Pipeline.AuthorCheckProtectedWorkPublisher>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateCapacitySettings(
     sp.GetRequiredService<IConfiguration>(),
     Path.Combine(AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
