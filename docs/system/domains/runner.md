@@ -171,6 +171,23 @@ used by the existing post-merge state read. Hosts without that route wait.
 An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
 
+The installation [Cost controller model watch](../../global-personas/index.html#implementation)
+uses the same occurrence ledger for six-hour, fact-only observations. The
+Owner activates it through `POST /api/personas/installation/model-watch/activate`
+with a fresh single-use step-up. `GET /api/personas/installation/model-watch/`
+is the Owner's receipt surface. It includes coverage, proposals and a link key
+for the corresponding installation Magazine article. The stop operation revokes
+the instance grant. Workspace Cost controllers keep their existing activation
+and cadence.
+
+The first scheduled observation freezes the route baseline. Subsequent receipts
+use the live resolver in preview mode and retain configured consumer, project
+and step routes alongside stored pins and sampled generated cards. Fleet
+advertisements, CLI release lookups and the historical price catalogue have
+separate coverage. The receipt records proposal-only authority and explicitly
+reports gaps in provider prices, qualification and canary evidence. No worker
+lease or route mutation is issued from this observation path.
+
 Review host load per core divides the host load average by the host CPU count.
 The review role's cgroup quota is a separate capacity limit and is never used
 as the denominator for host load. A known load or slot-capacity hold keeps a
@@ -180,6 +197,90 @@ Task Server connectivity stays capability-ready until three consecutive failed
 requests span at least 60 seconds. The capability detail retains the failure
 count, and the route advertises structured `since`, `httpStatus`, and `request`
 fields beside it. A successful request resets the sequence.
+
+## Owner runbook for the installation model watch
+
+1. After the normal rollout, sign in to the target Studio as the installation
+   Owner. Complete any intended manual routing changes before the first
+   scheduled observation. Activation uses the installation API. The Cost
+   controller control in a workspace Team applies to that workspace.
+2. Open the browser developer console on the signed-in Studio tab. Run the
+   setup block below, then run the activation block in the same console.
+   The confirmation asks for a fresh authenticator code to authorize the
+   installation Cost controller in shadow. If you just used a code to sign
+   in, wait for the next code. The step-up is valid for five minutes and
+   activation consumes it once. A successful activation returns
+   `state: "shadow"` and an activation revision.
+
+   ```js
+   const modelWatchPath = '/api/personas/installation/model-watch';
+   async function modelWatchRequest(path, body = {}) {
+     const cookie = document.cookie.split('; ').find(
+       value => /^(?:__Host-)?agentstudio-csrf=/.test(value)
+     );
+     if (!cookie) throw new Error('Open the signed-in Studio tab first.');
+     const response = await fetch(path, {
+       method: 'POST',
+       headers: {
+         'Content-Type': 'application/json',
+         'X-CSRF-Token': decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1))
+       },
+       body: JSON.stringify(body)
+     });
+     if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+     return response.status === 204 ? undefined : response.json();
+   }
+   ```
+
+   ```js
+   {
+     const code = window.prompt('Enter your current authenticator code to activate the installation Cost controller in shadow.');
+     if (code?.trim()) {
+       await modelWatchRequest('/api/auth/step-up', { code: code.trim() });
+       console.log(await modelWatchRequest(modelWatchPath + '/activate'));
+     }
+   }
+   ```
+
+3. Open `/api/personas/installation/model-watch` on the same Studio origin
+   to read the Owner receipt. Check `authority` is `shadow` and use
+   `nextDueUtc` for the next six-hour UTC boundary. Refresh after Watcher
+   has processed that boundary. Before the first real occurrence, the
+   baseline, actual source and host coverage, stale routes, findings and
+   publication slug are unknown. The first occurrence freezes the observed
+   route baseline and shows coverage and gaps in `latest.modelWatch`.
+   Check `goals` for the targets and any measured value or trend. Limited
+   evidence can still leave those fields null after the first occurrence.
+4. Read the proposed dispositions in `latest.modelWatch.findings`.
+   Drafts admitted to the proposal store appear in the receipt's
+   `proposals` list, subject to the proposal allowance. In Studio's
+   top-level **Magazine**, open **Installation model watch**. Match the
+   receipt's `magazineSlug` to the article at
+   `/api/magazine/installation/<magazineSlug>`. The article summarizes
+   coverage and findings and records zero settings changes.
+5. To switch it off, run
+   `await modelWatchRequest(modelWatchPath + '/stop')` in the signed-in
+   Owner console. Rerun the setup block first if you opened a new tab.
+   Stop requires the Owner session and takes effect without a fresh
+   step-up. Refresh the receipt and check for `authority: "inactive"`
+   and a null `nextDueUtc`. Existing evidence remains readable.
+
+The remaining work belongs to the following cards or slices.
+
+- **AGT-4293 (OP-06)** owns shared intervention admission. A later GP-1
+  follow-up uses it for the named, time-boxed live grant after seven
+  prospective qualifying days, with revisioned compare-and-set, readback
+  and restore for the eligible installation default.
+- **AGT-4296 (OP-09)** owns project review-route mutation and its
+  experiment. A later GP-1 follow-up owns the designated installation
+  research/new-card canary, its bounded write/readback/restore and, after
+  any authorized live change, verification of the first five eligible new
+  attempts within 24 hours.
+- **AGT-4421 (GP-2)** owns budgeted research cards for meaningful findings.
+  The later global-personas work owns installation persona admission and
+  reservation through the qualified GPT-6.2 Sol `medium` invocation path.
+- A **later GP-1 source follow-up** owns official provider price feeds.
+  The current receipt labels the gap and uses the historical catalogue.
 
 ## Dynamic placement host agent, DP-S2
 
@@ -268,8 +369,15 @@ worker. `canary` enables `agent-host work-container run`. Detached coding and
 review workers keep the process executor until provider attempt tokens exist. DP-S5 adds an opt-in coding canary:
 the host obtains a one-use Task Server exchange capability after a live claim,
 injects a one-repository read token through runtime stdin into the container's
-private tmpfs, and revokes it on teardown. The Git helper accepts only the
-claimed GitHub repository path. Windows has an encrypted-volume and ACL file
+private tmpfs, and revokes it on teardown. AGT-4448 adds an explicit,
+single-task daemon checkout canary. The broker checks the credential-free
+GitHub HTTPS origin against the project's registered repository. Under the
+live coding lease, the container fetches the prepared input SHA directly into
+its private checkout. The daemon records the SHA, issuance ID, successful
+credential refreshes and deletion. The canary runs a fixed checkout command.
+The coding worker and its platform-owned result handoff stay on the existing
+execution path. The Git helper accepts only the claimed GitHub repository path.
+Windows has an encrypted-volume and ACL file
 adapter; no production placement changes are enabled by this slice. Provider
 account sharing remains closed until separate refresh-boundary probes pass.
 See the

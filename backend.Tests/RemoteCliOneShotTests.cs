@@ -2,8 +2,13 @@ extern alias TaskServerAssembly;
 
 using System.Net;
 using System.Text;
+using AgentStudio.Areas;
 using AgentStudio.Cli;
+using AgentStudio.Projects;
+using AgentStudio.Prompts;
+using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TaskServerStore = TaskServerAssembly::AgentStudio.TaskServer.TaskServerStore;
 using TaskServerOptions = TaskServerAssembly::AgentStudio.TaskServer.TaskServerOptions;
@@ -28,9 +33,37 @@ public sealed class RemoteCliOneShotTests
         var result = await oneShot.RunAsync(new("codex", "gpt-6-sol", "Summarize this card."));
         Assert.False(result.Ok);
         Assert.True(result.HostWaiting);
+        Assert.False(result.QuotaDeferred);
         Assert.Equal("waiting for a host with model-acceptance:codex:gpt-6-sol", result.Error);
         Assert.Equal("/api/v1/one-shot-jobs", handler.Path);
         Assert.Contains("Summarize this card.", handler.Body);
+    }
+
+    [Fact]
+    public async Task Remote_auto_tag_waiting_for_a_host_defers_for_capacity()
+    {
+        var handler = new RecordingHandler();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+            ["TaskRepository"] = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+        }).Build();
+        var oneShot = new RemoteCliOneShot("claude", new ClientFactory(client), config);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var tags = new TagRegistryService(NullLogger<TagRegistryService>.Instance, config);
+        var classifier = new AutoTagClassifier(new CliOneShotRegistry([oneShot]),
+            new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance),
+            new AreaRegistryService(tags, settings), settings);
+        var item = new TagMaintenanceItem("Agent Studio", "card", "tag-test", "Test", [], "Test content", true);
+
+        var result = await classifier.Prepare(item.Project, item, new([], [], [], []), "low", recordPrompt: false)
+            .RunAsync(_ => { }, CancellationToken.None);
+
+        Assert.Equal(AutoTagOutcome.CapacityDeferred, result.Outcome);
+        Assert.Null(result.Usage);
+        Assert.Contains("\"claudeMaxOutputTokens\":512", handler.PostBody);
+        Assert.Equal("/api/v1/one-shot-jobs", handler.Path);
     }
 
     [Fact]
@@ -49,6 +82,29 @@ public sealed class RemoteCliOneShotTests
         Assert.Equal(12, result.Usage?.InputTokens);
         Assert.Equal(3, result.Usage?.OutputTokens);
         Assert.Equal("/api/v1/one-shot-jobs/job-1", handler.Path);
+    }
+
+    [Fact]
+    public async Task Truncated_remote_job_keeps_failure_usage_and_sends_the_inference_limit()
+    {
+        var handler = new RecordingHandler { Complete = true, Truncated = true };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+        }).Build();
+        var oneShot = new RemoteCliOneShot("claude", new ClientFactory(client), config, pollInterval: TimeSpan.Zero);
+
+        var result = await oneShot.RunAsync(new("claude", "claude-haiku-4-5", "Classify this card.")
+        {
+            ClaudeMaxOutputTokens = 512,
+        });
+
+        Assert.Contains("\"claudeMaxOutputTokens\":512", handler.PostBody);
+        Assert.False(result.Ok);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.OneShotJobErrors.OutputTokenLimit, result.Error);
+        Assert.Equal(512, result.Usage?.OutputTokens);
+        Assert.Equal(400, result.Usage?.ReasoningTokens);
     }
 
     [Fact]
@@ -107,6 +163,8 @@ public sealed class RemoteCliOneShotTests
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public bool Complete { get; init; }
+        public bool Truncated { get; init; }
+        public string? PostBody { get; private set; }
         public string? Path { get; private set; }
         public string Body { get; private set; } = string.Empty;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
@@ -115,10 +173,13 @@ public sealed class RemoteCliOneShotTests
             Path = request.RequestUri?.AbsolutePath;
             Body = request.Content is null ? string.Empty :
                 await request.Content.ReadAsStringAsync(cancellationToken);
+            if (request.Method == HttpMethod.Post) PostBody = Body;
             var responseBody = Complete
                 ? request.Method == HttpMethod.Post
                     ? """{"jobId":"job-1","status":"pending","capability":"model-acceptance:codex:gpt-6-sol"}"""
-                    : """{"jobId":"job-1","status":"completed","capability":"model-acceptance:codex:gpt-6-sol","text":"Remote summary","usage":{"inputTokens":12,"outputTokens":3,"cacheReadTokens":0,"cacheCreationTokens":0,"model":"gpt-6-sol"}}"""
+                    : Truncated
+                        ? """{"jobId":"job-1","status":"failed","capability":"model-acceptance:claude:claude-haiku-4-5","error":"One-shot output reached the token limit.","usage":{"inputTokens":12,"outputTokens":512,"cacheReadTokens":10,"cacheCreationTokens":6,"model":"claude-haiku-4-5","reasoningTokens":400}}"""
+                        : """{"jobId":"job-1","status":"completed","capability":"model-acceptance:codex:gpt-6-sol","text":"Remote summary","usage":{"inputTokens":12,"outputTokens":3,"cacheReadTokens":0,"cacheCreationTokens":0,"model":"gpt-6-sol"}}"""
                 : """
                     {"jobId":"","status":"waiting","capability":"model-acceptance:codex:gpt-6-sol","error":"waiting for a host with model-acceptance:codex:gpt-6-sol"}
                     """;

@@ -327,8 +327,8 @@ public static class TaskServerEndpoints
         hosts.MapPut("/{hostId}/placement-advertisement", async (
             HttpContext context, string hostId, UpsertHostPlacementRequest request,
             TaskServerStore store, CancellationToken ct)
-            => await InvokeAsync(() => store.UpsertHostPlacementAsync(
-                hostId, request, Actor(context), ct)))
+            => RunnerIdentityMismatch(context, request.RunnerId)
+               ?? await InvokeAsync(() => store.UpsertHostPlacementAsync(hostId, request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
         hosts.MapGet("/placement-shadow", async (
             string? taskId, int? limit, TaskServerStore store, CancellationToken ct)
@@ -586,7 +586,9 @@ public static class TaskServerEndpoints
                 permitId,
                 request,
                 Actor(context),
-                ct)))
+                ct,
+                context.TaskServerPrincipal() is { Kind: TaskServerPrincipalKinds.Runner } claimant
+                    && claimant.RunnerId == request.RunnerId ? claimant.PrincipalId : null)))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         var runs = api.MapGroup("/runs")
@@ -595,7 +597,7 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, AttemptCredentialIdentity identity,
             TaskServerStore store, CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.CreateAttemptCredentialCapabilityAsync(identity, ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
@@ -604,7 +606,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.ExchangeAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, request.Capability, issuer, roots, ct));
@@ -614,7 +616,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.RenewAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, issuer, roots, ct));
@@ -624,7 +626,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.RevokeAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, issuer, roots, ct));
@@ -633,7 +635,7 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, AttemptCredentialDeletionRequest request,
             TaskServerStore store, CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             return await InvokeAsync(() => store.RecordAttemptCredentialDeletionAsync(request, ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
         runs.MapPost("/{runId}/executor-receipt", async (
@@ -918,8 +920,11 @@ public static class TaskServerEndpoints
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
 
+        api.MapAuthorCheckEndpoints();
+
         // DP-S8 post work: the backend materializes subjects and holds backend
         // passes; host agents claim, renew and report through fenced attempts.
+
         var postWork = api.MapGroup("/post-work")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
         postWork.MapPost("/subjects", async (
@@ -978,13 +983,16 @@ public static class TaskServerEndpoints
                 && runnerId != request.ExecutorId)
                 return Results.Json(new ApiError("runner-identity-mismatch", "Post-work executor identity differs from its principal."),
                     statusCode: StatusCodes.Status403Forbidden);
-            return await InvokeAsync(() => store.ClaimPostWorkAsync(request, Actor(context), ct));
+            return await InvokeAsync(() => store.ClaimPostWorkAsync(request, Actor(context), ct,
+                principal is { Kind: TaskServerPrincipalKinds.Runner } && principal.RunnerId == request.ExecutorId));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireTaskServerScope(TaskServerScopes.ReviewsClaim);
         postWork.MapPost("/attempts/{attemptId}/renew", async (
             HttpContext context, string attemptId, PostWorkRenewRequest request, TaskServerStore store, CancellationToken ct)
             => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
-                ? await InvokeAsync(() => store.RenewPostWorkAsync(attemptId, request, ct))
+                ? await InvokeAsync(() => store.RenewPostWorkAsync(attemptId, request, ct,
+                    context.TaskServerPrincipal() is { Kind: TaskServerPrincipalKinds.Runner } principal
+                    && principal.RunnerId == request.Authority.ExecutorId))
                 : GateRunnerPrincipalPolicy.Denied())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
@@ -1570,11 +1578,13 @@ public static class TaskServerEndpoints
         return Math.Max(1, (budget - reserve) / 4 * 3);
     }
 
-    private static bool OwnsCredentialAttempt(HttpContext context, string runId, AttemptCredentialIdentity identity)
+    private static async Task<bool> OwnsCredentialAttemptAsync(
+        HttpContext context, string runId, AttemptCredentialIdentity identity, TaskServerStore store)
         => context.TaskServerPrincipal() is
             { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } boundRunner }
            && string.Equals(boundRunner, identity.RunnerId, StringComparison.Ordinal)
-           && string.Equals(runId, identity.AttemptId, StringComparison.Ordinal);
+           && string.Equals(runId, identity.AttemptId, StringComparison.Ordinal)
+           && await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Coding) is null;
 
     internal static int ProtocolVersion(HttpContext context)
         => int.TryParse(
