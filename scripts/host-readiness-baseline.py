@@ -78,7 +78,9 @@ def scalar(value, rule):
         return value if value in rule else None
     if rule == "time" and isinstance(value, str) and len(value) <= 40:
         try:
-            parsed = datetime.fromisoformat(value)
+            # Python 3.10 requires a numeric UTC offset.
+            iso_value = value[:-1] + "+00:00" if value.endswith("Z") else value
+            parsed = datetime.fromisoformat(iso_value)
             if "T" in value and parsed.tzinfo is not None:
                 return parsed.astimezone(timezone.utc).isoformat()
         except (ValueError, OverflowError):
