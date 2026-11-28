@@ -78,12 +78,16 @@ internal sealed class AuthorCheckWorker(
 
             var (log, omitted, redacted) = output.Complete();
             var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted);
-            await SaveSettlementAsync(directory, report);
+            var saved = await TrySaveSettlementAsync(directory, report);
             while (!await CleanupAsync(lease, directory, CancellationToken.None))
                 await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
 
             while (true)
             {
+                // Cleanup can free space on the checkpoint volume. Keep the report in
+                // memory and send it even if the volume still cannot accept a write.
+                if (!saved)
+                    saved = await TrySaveSettlementAsync(directory, report);
                 try
                 {
                     await FinishAsync(lease, directory, report, lost.Token);
@@ -142,14 +146,7 @@ internal sealed class AuthorCheckWorker(
         ct = timeout.Token;
         if (!await CleanupAsync(lease, directory, ct))
             throw new IOException("Author-check recovery could not confirm cleanup.");
-        var path = SettlementPath(directory);
-        AuthorCheckSettlement? report = null;
-        if (File.Exists(path))
-        {
-            await using var file = File.OpenRead(path);
-            report = await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct)
-                ?? throw new InvalidDataException("The saved author-check report is empty.");
-        }
+        var report = await ReadSettlementAsync(directory, ct);
         await FinishAsync(lease, directory, report, ct);
     }
 
@@ -159,16 +156,52 @@ internal sealed class AuthorCheckWorker(
 
     private static string SettlementPath(string directory) => directory + ".settlement.json";
 
-    private static async Task SaveSettlementAsync(string directory, AuthorCheckSettlement report)
+    private static async Task<bool> TrySaveSettlementAsync(string directory, AuthorCheckSettlement report)
     {
         var path = SettlementPath(directory);
         var temporary = path + ".tmp";
         var streamOptions = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (OperatingSystem.IsLinux())
             streamOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using (var file = new FileStream(temporary, streamOptions))
-            await JsonSerializer.SerializeAsync(file, report);
-        File.Move(temporary, path);
+        var staged = false;
+        try
+        {
+            await using (var file = new FileStream(temporary, streamOptions))
+            {
+                await JsonSerializer.SerializeAsync(file, report);
+                file.Flush(flushToDisk: true);
+            }
+            staged = true;
+            File.Move(temporary, path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A fully written temporary file remains a recovery source if rename fails.
+            return staged;
+        }
+    }
+
+    private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(string directory, CancellationToken ct)
+    {
+        var path = SettlementPath(directory);
+        if (File.Exists(path))
+        {
+            await using var file = File.OpenRead(path);
+            return await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct)
+                ?? throw new InvalidDataException("The saved author-check report is empty.");
+        }
+
+        try
+        {
+            await using var temporary = File.OpenRead(path + ".tmp");
+            return await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(temporary, cancellationToken: ct);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            // A crash or write failure can leave an incomplete temporary report.
+            return null;
+        }
     }
 
     private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
@@ -181,7 +214,7 @@ internal sealed class AuthorCheckWorker(
             try
             {
                 await client.SettleAuthorCheckAsync(lease.AttemptId, report, ct);
-                File.Delete(SettlementPath(directory));
+                DeleteSettlement(directory);
                 return;
             }
             catch (TaskServerException ex) when (ex.StatusCode is 404 or 409)
@@ -190,6 +223,11 @@ internal sealed class AuthorCheckWorker(
             }
         }
         await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, authority, ct);
+        DeleteSettlement(directory);
+    }
+
+    private static void DeleteSettlement(string directory)
+    {
         File.Delete(SettlementPath(directory));
         File.Delete(SettlementPath(directory) + ".tmp");
     }

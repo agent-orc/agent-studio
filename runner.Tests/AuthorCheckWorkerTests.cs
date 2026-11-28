@@ -29,17 +29,28 @@ public sealed class AuthorCheckWorkerTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
+    [InlineData(false, false, null)]
+    [InlineData(true, false, null)]
+    [InlineData(true, true, null)]
+    [InlineData(false, false, "write")]
+    [InlineData(true, false, "rename")]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
-        bool restart, bool settlementAlreadyCommitted)
+        bool restart, bool settlementAlreadyCommitted, string? checkpointFailure)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var root = new TemporaryDirectory();
         var repo = Directory.CreateDirectory(Path.Combine(root.Path, "repo")).FullName;
         var capture = Directory.CreateDirectory(Path.Combine(root.Path, "capture")).FullName;
         var workDirectory = Path.Combine(root.Path, "attempt-1");
+        var checkpoint = workDirectory + ".settlement.json";
+        var obstruction = checkpointFailure switch
+        {
+            "write" => checkpoint + ".tmp",
+            "rename" => checkpoint,
+            _ => null,
+        };
+        if (obstruction is not null)
+            Directory.CreateDirectory(obstruction);
         var solution = Path.Combine(repo, "check.sln");
         await Git(repo, "init", "--template=");
         await File.WriteAllTextAsync(solution, "base\n");
@@ -87,6 +98,8 @@ public sealed class AuthorCheckWorkerTests
                         if (restart) shutdown.Cancel();
                         return new(HttpStatusCode.ServiceUnavailable);
                     }
+                    if (obstruction is not null)
+                        Directory.Delete(obstruction);
                     return settlementAlreadyCommitted
                         ? new(HttpStatusCode.Conflict)
                         : JsonResponse(new AuthorCheckReceipt("ac_check", "failed", snapshot.Tree, "plan", snapshot.Bytes));
@@ -106,6 +119,8 @@ public sealed class AuthorCheckWorkerTests
                 () => worker.RunAsync(work, "grant", lease, workDirectory, shutdown.Token));
             Assert.Single(reports);
             Assert.Equal(0, contained);
+            if (checkpointFailure == "rename")
+                Assert.True(File.Exists(checkpoint + ".tmp"));
             await new AuthorCheckWorker(client, Options(runtime), repo, clock).RecoverAsync(lease, workDirectory, default);
         }
         else
