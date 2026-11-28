@@ -31,7 +31,8 @@ public sealed record CreatePrincipalRequest(
     string PrincipalId,
     string Kind,
     IReadOnlyList<string>? Scopes = null,
-    string? RunnerId = null);
+    string? RunnerId = null,
+    string? HostId = null);
 
 public sealed record RotatePrincipalRequest(
     int? OverlapSeconds = null,

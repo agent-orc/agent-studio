@@ -132,13 +132,18 @@ command. The file contains a single-use enrolment code and no management bearer.
 The installer exchanges it for the host's bound runner credential. A new token
 must be issued if the file expires or is spent.
 
-Owner session required (`403 owner-role-required` for operators and viewers;
-`401` for the edge bearer without a session):
+An owner session is required. Operators and viewers receive
+`403 owner-role-required`. An edge bearer without a session receives `401`.
 
-```bash
-# From the owner's administration client, through the edge.
+Coding enrolment requires a passkey or authenticator step-up on the same
+Task Server session within five minutes. Use `POST /api/v1/studio/auth/step-up`
+and then issue the code. Each successful coding grant consumes that proof.
+This applies to coding join issuance, direct grants of coding scopes and
+additions or replacements of coding assignments in the host ledger.
+
+```http
 POST /api/v1/management/enrolments
-{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","timeToLiveSeconds":900}
+{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","hostId":"build-02","role":"coding","timeToLiveSeconds":900}
 ```
 
 Copy only `enrolmentCode` into a mode-600 file on the target host over SSH.
@@ -167,8 +172,16 @@ Denials are one generic `401 enrolment-denied`; the audit log records the
 precise reason (unknown, consumed, revoked, expired, installation mismatch,
 principal exists). A consumed code therefore exposes a stolen replay.
 Issuing a new code for the same principal withdraws the earlier unused one.
-Enrolling an existing principal is `409 principal-exists`: rotate it
-explicitly with `/management/principals/{id}/rotate` instead.
+A coding code carries the installation, runner and host binding server-side.
+Run on the host whose configured Task Server registration host ID matches
+`hostId`. The host ID is a logical name. Transfer the file through the owner's
+trusted administration channel.
+
+For an interrupted install, the owner can reissue a code for the same runner,
+host and role after another step-up. An exchange of that replacement revokes
+the previous runner credential. Routine same-scope rotation uses
+`/management/principals/{id}/rotate`. Pending coding codes minted before
+this step-up requirement must be reissued.
 
 ## Loss of a host
 

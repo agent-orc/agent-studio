@@ -386,19 +386,21 @@ describe('FirstRunChecklistComponent probes', () => {
     fixture.destroy();
   });
 
-  it('issues a one-time remote join token only for a valid HTTPS authority', () => {
+  it('issues a one-time review join token only for a valid HTTPS authority', async () => {
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
     http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
     http.expectOne('/api/v1/projects').flush([]);
     const component = fixture.componentInstance;
+    component.joinRole.set('review');
     component.joinServerUrl.set('https://studio.example.test');
     component.joinRunnerName.set('linux-a');
     expect(component.joinValid()).toBe(true);
-    component.generateJoinToken();
+    const issuance = component.generateJoinToken();
     const request = http.expectOne('/api/v1/management/host-join-tokens');
     expect(request.request.body.runnerName).toBe('linux-a');
     request.flush({ joinToken: 'aosj2-example', runnerId: 'linux-a', expiresAt: 'soon' });
+    await issuance;
     expect(component.joinCommand()).toContain('--join-token-file ./join.token');
     fixture.destroy();
   });

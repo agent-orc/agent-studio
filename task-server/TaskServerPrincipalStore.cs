@@ -162,7 +162,8 @@ public sealed partial class TaskServerStore
     public async Task<IssuedPrincipalCredential> CreatePrincipalAsync(
         CreatePrincipalRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? studioSessionToken = null)
     {
         RequireWritable();
         var principalId = RequireIdentifier(request.PrincipalId, "Principal id");
@@ -177,6 +178,12 @@ public sealed partial class TaskServerStore
             : request.RunnerId is null
                 ? null
                 : throw new ArgumentException("Runner id is valid only for runner principals.");
+        var grantsCoding = runnerId is not null
+            && (scopes.Contains(TaskServerScopes.RunsClaim) || scopes.Contains(TaskServerScopes.RepositoriesWrite));
+        var requestedHost = request.HostId is null ? null : RequireIdentifier(request.HostId, "Host id");
+        if (requestedHost is not null && !grantsCoding)
+            throw new ArgumentException("Host id is supported for coding runner principals.");
+        string? hostId = null;
         var credential = GenerateCredential();
         var now = UtcNow;
 
@@ -186,6 +193,15 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(
                     "principal-exists",
                     $"Principal '{principalId}' already exists. Rotate it instead.");
+            string? installationId = null;
+            if (grantsCoding)
+            {
+                actorId = await AuthorizeCodingRoleAsync(connection, transaction, studioSessionToken, ct);
+                if (!await RunnerRoleMatchesAsync(connection, transaction, runnerId!, null, RunnerCredentialRoles.Coding, ct))
+                    throw new TaskServerConflictException("runner-role-conflict", "Use a distinct runner identity for the coding role.");
+                hostId = await ResolveCodingRoleHostAsync(connection, transaction, runnerId!, requestedHost, ct);
+                installationId = await ReadMetaAsync(connection, transaction, InstallationIdKey, ct);
+            }
             await InsertPrincipalAsync(
                 connection,
                 transaction,
@@ -196,7 +212,8 @@ public sealed partial class TaskServerStore
                 credential,
                 now,
                 ct,
-                expiresAt: RunnerCredentialExpiry(kind, now));
+                expiresAt: RunnerCredentialExpiry(kind, now),
+                boundHostId: hostId);
             await AuditAsync(
                 connection,
                 transaction,
@@ -204,11 +221,12 @@ public sealed partial class TaskServerStore
                 "principal.created",
                 "principal",
                 principalId,
-                JsonSerializer.Serialize(new { kind, runnerId, scopes, expiresAt = RunnerCredentialExpiry(kind, now) }),
+                JsonSerializer.Serialize(new { kind, runnerId, scopes, hostId, installationId,
+                    role = grantsCoding ? RunnerCredentialRoles.Coding : null, expiresAt = RunnerCredentialExpiry(kind, now) }),
                 ct);
         }, ct);
         return new IssuedPrincipalCredential(
-            ToDto(principalId, kind, scopes, runnerId, now, null, null),
+            ToDto(principalId, kind, scopes, runnerId, now, null, null, boundHostId: hostId),
             credential,
             now,
             ExpiresAt: RunnerCredentialExpiry(kind, now));
@@ -396,19 +414,21 @@ public sealed partial class TaskServerStore
         DateTime now,
         CancellationToken ct,
         string? role = null,
-        DateTime? expiresAt = null)
+        DateTime? expiresAt = null,
+        string? boundHostId = null)
     {
         await ExecuteAsync(connection, """
             INSERT INTO principals(
-                principal_id, kind, scopes_json, runner_id, created_at, revoked_at, last_seen_at, role)
-            VALUES ($id, $kind, $scopes, $runner, $now, NULL, NULL, $role);
+                principal_id, kind, scopes_json, runner_id, created_at, revoked_at, last_seen_at, role, bound_host_id)
+            VALUES ($id, $kind, $scopes, $runner, $now, NULL, NULL, $role, $host);
             """, ct, transaction,
             ("$id", principalId),
             ("$kind", kind),
             ("$scopes", JsonSerializer.Serialize(scopes.Order(StringComparer.Ordinal))),
             ("$runner", runnerId),
             ("$now", Iso(now)),
-            ("$role", role));
+            ("$role", role),
+            ("$host", boundHostId));
         await InsertCredentialAsync(connection, transaction, principalId, credential, now, ct, expiresAt);
     }
 

@@ -217,7 +217,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-hub",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-hub");
         using var compromised = Client(factory, runner.Credential);
 
@@ -238,7 +238,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-compromised",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-compromised");
         using var compromised = Client(factory, runner.Credential);
         var source = factory.Services.GetRequiredService<EndpointDataSource>();
@@ -281,7 +281,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-bound",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-bound");
         using var bound = Client(factory, runner.Credential);
 
@@ -379,8 +379,12 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     public async Task Coding_and_review_runner_bindings_keep_identity_and_scopes_through_rotation()
     {
         using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-11-02T12:00:00Z"));
+        await using var factory = Factory(temp.Path, clock);
         using var manager = Client(factory, StudioToken);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        manager.DefaultRequestHeaders.Add("X-Studio-Session-Token", await owner.VerifyAsync(store, clock));
         foreach (var (id, scopes) in new[]
         {
             ("runner-coding", new[] { TaskServerScopes.TasksRead, TaskServerScopes.RunsClaim, TaskServerScopes.RunsWrite }),
@@ -536,7 +540,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-revoked",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-revoked");
         using var runner = Client(factory, issued.Credential);
         Assert.Equal(HttpStatusCode.OK,

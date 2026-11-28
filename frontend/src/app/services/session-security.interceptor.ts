@@ -26,6 +26,9 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
   return next(secured).pipe(catchError((error: unknown) => {
     if (error instanceof HttpErrorResponse
         && error.status === 401
+        && !(req.url.endsWith('/step-up')
+          && ['invalid-second-factor', 'second-factor-required', 'invalid-passkey', 'passkey-challenge-expired']
+            .includes(error.error?.code ?? error.error?.error))
         && !req.url.endsWith('/api/v1/studio/auth/login')
         && !req.url.endsWith('/api/v1/studio/auth/bootstrap')
         && !req.url.endsWith('/api/auth/login')

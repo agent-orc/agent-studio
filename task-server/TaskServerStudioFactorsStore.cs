@@ -203,7 +203,7 @@ public sealed partial class TaskServerStore
         {
             var session = await ResolveStudioSessionAsync(connection, transaction, sessionToken, ct)
                 ?? throw new StudioAuthenticationException("authentication-required", "A studio session is required.");
-            await VerifyStudioFactorAsync(connection, transaction, session.User.Id, code, ct);
+            await VerifyStudioFactorAsync(connection, transaction, session.User.Id, code, ct, allowRecovery: false);
             await MarkStudioStepUpAsync(connection, transaction, session.SessionId, ct);
         }, ct);
     }
@@ -235,7 +235,7 @@ public sealed partial class TaskServerStore
     }
 
     private async Task VerifyStudioFactorAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string userId, string? code, CancellationToken ct)
+        string userId, string? code, CancellationToken ct, bool allowRecovery = true)
     {
         await using var command = Command(connection,
             "SELECT totp_secret, recovery_hashes_json, last_accepted_totp_step FROM studio_factors WHERE user_id = $user;",
@@ -255,7 +255,8 @@ public sealed partial class TaskServerStore
                 ct, transaction, ("$step", acceptedStep), ("$user", userId));
             return;
         }
-        var matched = code is null ? null : hashes.FirstOrDefault(hash => SecondFactorCodes.VerifyRecoveryCode(code, hash));
+        var matched = !allowRecovery || code is null
+            ? null : hashes.FirstOrDefault(hash => SecondFactorCodes.VerifyRecoveryCode(code, hash));
         if (matched is null)
             throw new StudioAuthenticationException(string.IsNullOrWhiteSpace(code) ? "second-factor-required" : "invalid-second-factor",
                 "A valid second factor is required.");

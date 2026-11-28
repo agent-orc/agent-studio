@@ -104,6 +104,16 @@ describe('sessionSecurityInterceptor', () => {
     });
   });
 
+  it('keeps a signed-in owner in Studio after a rejected second factor', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    const path = '/api/v1/studio/auth/step-up';
+    http.post(path, { code: '123456' }).subscribe({ error: () => undefined });
+    requests.expectOne(path).flush(
+      { code: 'invalid-second-factor' }, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.status()?.authenticated).toBe(true);
+  });
+
   it('keeps the monolith login open after incorrect credentials', () => {
     const { http, requests, auth } = configure();
     auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: false });

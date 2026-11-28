@@ -13,7 +13,8 @@ internal sealed record JoinPayload(
     string? InstallationId = null,
     string? RunnerId = null,
     DateTime? ExpiresAtUtc = null,
-    string? EnrolmentCode = null);
+    string? EnrolmentCode = null,
+    string? HostId = null);
 
 internal static class JoinTokenCodec
 {
