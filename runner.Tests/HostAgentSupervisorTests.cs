@@ -141,6 +141,25 @@ public sealed class HostAgentSupervisorTests : IDisposable
         Assert.False(Directory.Exists(codingState));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gate_rejects_state_shared_through_parent_traversal_in_a_symlink_target(bool stateExists)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var config = CreateConfiguration(withGate: true);
+        var codingState = Path.Combine(_root, "coding-state");
+        if (stateExists) Directory.CreateDirectory(codingState);
+        var links = Directory.CreateDirectory(Path.Combine(_root, "links")).FullName;
+        Directory.CreateDirectory(Path.Combine(_root, "nested"));
+        Directory.CreateSymbolicLink(Path.Combine(links, "jump"), "../nested");
+        var alias = Path.Combine(_root, "alias");
+        Directory.CreateSymbolicLink(alias, "links/jump/../coding-state");
+
+        await AssertGateStateAliasRejectedAsync(config, alias);
+        Assert.Equal(stateExists, Directory.Exists(codingState));
+    }
+
     [SkippableFact]
     [Trait("Category", "MachineBound")]
     public async Task Gate_rejects_state_shared_through_a_linux_bind_mount()
