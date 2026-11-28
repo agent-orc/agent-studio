@@ -116,21 +116,12 @@ public class WorkContainerPolicyTests
         Assert.Contains(args, value => value.StartsWith("/run/agent-secrets:", StringComparison.Ordinal) && value.Contains("mode=0700"));
         Assert.Contains("agent-studio.fence=7", args);
         Assert.Contains("agent-studio.attempt=attempt-42", args);
-        Assert.Contains("type=volume,source=agent-cache-npm-agent-studio-v7,target=/cache/npm", args);
-        Assert.Contains("type=volume,source=agent-cache-repo-agent-studio-v7,target=/cache/repo", args);
+        Assert.Contains("type=volume,source=agent-seed-npm-agent-studio-v7,target=/cache/npm,readonly", args);
+        Assert.Contains("type=volume,source=agent-seed-repo-agent-studio-v7,target=/cache/repo,readonly", args);
         Assert.Contains("type=bind,source=/srv/mirrors/project.git,target=/mnt/source,readonly", args);
         Assert.Contains("AGENT_EXPECTED_SHA=" + Sha, args);
         Assert.DoesNotContain(args, value => value.Contains(".sock", StringComparison.Ordinal));
         Assert.Equal(Digest, args[args.ToList().IndexOf("/bin/sh") - 1]);
-    }
-
-    [Fact]
-    public void Entry_script_names_shared_cache_paths_uniquely_per_attempt()
-    {
-        // Regression: $$ is 1 in every container, so a killed attempt's
-        // "mirror.tmp.1" made the next cold clone fail with git exit 128.
-        Assert.DoesNotContain("$$", WorkContainerLaunchPlanner.EntryScript);
-        Assert.Contains("tmp=\"$mirror.tmp.$unique\"", WorkContainerLaunchPlanner.EntryScript);
     }
 
     [Theory]

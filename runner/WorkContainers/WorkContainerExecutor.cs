@@ -9,7 +9,8 @@ public sealed record WorkContainerTimings(
     double? GrantToFirstCommandMs,
     double? MaterializeMs,
     double? CommandMs,
-    double WallMs);
+    double WallMs,
+    double? PreparationMs = null);
 
 /// <summary>
 /// Durable evidence for one attempt: admission, limits, image, exact SHA,
@@ -39,7 +40,11 @@ public sealed record WorkContainerReceipt(
     string? SecretDeletionStatus = null,
     string? CredentialIssuanceId = null,
     int CredentialRefreshCount = 0,
-    string? ExactSha = null);
+    string? ExactSha = null,
+    WorkContainerSourceLineage? SourceLineage = null,
+    IReadOnlyDictionary<string, long>? AllocatedBytes = null,
+    string? RejectedMirrorGeneration = null,
+    int? SeedVersion = null);
 
 public sealed record WorkReconciliationAction(string Kind, string Name, string AttemptId, long Fence, string Action, string Reason);
 
@@ -234,6 +239,8 @@ public sealed class WorkContainerExecutor(
                 {
                     0 => ("succeeded", "work command exited 0."),
                     WorkContainerLaunchPlanner.ShaMismatchExitCode => ("sha-mismatch", "HEAD did not match the exact SHA; no work command ran."),
+                    WorkContainerLaunchPlanner.PreparationFailedExitCode when attempt.PrepareProject =>
+                        ("preparation-failed", "Project preparation failed; no verification command ran."),
                     null => ("runtime-lost", "the runtime did not report an exit code."),
                     var code => ("failed", $"work command exited {code}."),
                 };
@@ -279,12 +286,14 @@ public sealed class WorkContainerExecutor(
         }
 
         var firstCommand = markers.FirstCommand is { } first ? (first - grantedAt).TotalMilliseconds : (double?)null;
-        var materialize = markers is { Materialize: { } m, FirstCommand: { } f } ? (f - m).TotalMilliseconds : (double?)null;
+        var materializeEnd = markers.Prepare ?? markers.FirstCommand;
+        var materialize = markers.Materialize is { } m && materializeEnd is { } f ? (f - m).TotalMilliseconds : (double?)null;
+        var preparation = markers is { Prepare: { } p, PrepareFinished: { } pf } ? (pf - p).TotalMilliseconds : (double?)null;
         var command = markers is { FirstCommand: { } c, Exit: { } e } ? (e - c).TotalMilliseconds : (double?)null;
         return Finish(attempt, image, plan.ContainerName, outcome, reason, exitCode, plan.Limits,
-            new(pullMs, firstCommand, materialize, command, Elapsed(started)), markers.Cache, markers.ShaVerified,
+            new(pullMs, firstCommand, materialize, command, Elapsed(started), preparation), markers.Cache, markers.ShaVerified,
             logPath, cleanupResidue.Count == 0, cleanupResidue, started, revocationStatus, deletionStatus,
-            credential?.IssuanceId, refreshCount);
+            credential?.IssuanceId, refreshCount, markers.AllocatedBytes, markers.RejectedMirrorGeneration);
     }
 
     private async Task RenewCredentialUntilStoppedAsync(WorkContainerAttempt attempt, string container,
@@ -390,7 +399,11 @@ public sealed class WorkContainerExecutor(
         DateTimeOffset? FirstCommand,
         DateTimeOffset? Exit,
         IReadOnlyDictionary<string, string> Cache,
-        bool ShaVerified);
+        bool ShaVerified,
+        DateTimeOffset? Prepare = null,
+        DateTimeOffset? PrepareFinished = null,
+        IReadOnlyDictionary<string, long>? AllocatedBytes = null,
+        string? RejectedMirrorGeneration = null);
 
     private async Task<(string? Path, LogMarkers Markers)> FlushLogAsync(
         WorkContainerLaunchPlan plan, WorkContainerAttempt attempt, bool safeMarkersOnly, CancellationToken ct)
@@ -412,13 +425,19 @@ public sealed class WorkContainerExecutor(
             markers.Exit,
             markers.Cache,
             markers.ShaVerified,
+            markers.Prepare,
+            markers.PrepareFinished,
+            markers.AllocatedBytes,
+            markers.RejectedMirrorGeneration,
             Output = "omitted-credential-boundary",
         }, Json);
 
     /// <summary>Reads phase, cache and SHA markers from a timestamped runtime log.</summary>
     internal static LogMarkers ParseMarkers(string log, string? exactSha = null)
     {
-        DateTimeOffset? materialize = null, firstCommand = null, exit = null;
+        DateTimeOffset? materialize = null, firstCommand = null, exit = null, prepare = null, prepareFinished = null;
+        var allocated = new Dictionary<string, long>(StringComparer.Ordinal);
+        string? rejectedMirrorGeneration = null;
         var cache = new Dictionary<string, string>(StringComparer.Ordinal);
         var verified = false;
         foreach (var raw in log.Split('\n'))
@@ -429,20 +448,37 @@ public sealed class WorkContainerExecutor(
             var stamp = ParseTimestamp(line[..space]);
             var text = line[(space + 1)..];
             if (text == "AGENT_PHASE materialize") materialize ??= stamp;
+            else if (text == "AGENT_PHASE prepare") prepare ??= stamp;
+            else if (text == "AGENT_PHASE prepare-finished") prepareFinished ??= stamp;
+            else if (firstCommand is null && text.StartsWith("AGENT_MIRROR_REJECTED ", StringComparison.Ordinal))
+            {
+                var generation = text["AGENT_MIRROR_REJECTED ".Length..];
+                if (generation.EndsWith(".git", StringComparison.Ordinal) && generation.Length <= 128
+                    && generation.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_'))
+                    rejectedMirrorGeneration ??= generation;
+            }
             else if (text == "AGENT_PHASE first-command") firstCommand ??= stamp;
             else if (text.StartsWith("AGENT_PHASE exit ", StringComparison.Ordinal)) exit ??= stamp;
-            else if (text.StartsWith("AGENT_CACHE ", StringComparison.Ordinal))
+            else if (firstCommand is null && text.StartsWith("AGENT_ALLOCATED_BYTES ", StringComparison.Ordinal))
             {
                 var parts = text.Split(' ');
-                if (parts.Length == 3 && (parts[1] is "repo" or "npm" or "nuget")
-                    && (parts[2] is "hit" or "miss" or "refresh" or "quarantined"))
+                if (parts.Length == 3 && (parts[1] is "checkout" or "prepared" or "dependency-cache")
+                    && long.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
+                    allocated.TryAdd(parts[1], bytes);
+            }
+            else if (firstCommand is null && text.StartsWith("AGENT_CACHE ", StringComparison.Ordinal))
+            {
+                var parts = text.Split(' ');
+                if (parts.Length == 3 && WorkContainerLaunchPlanner.SeedNames.Contains(parts[1])
+                    && (parts[2] is "hit" or "miss" or "refresh" or "quarantined" or "cow-unavailable"))
                     cache[parts[1]] = parts[2];
             }
-            else if (text.StartsWith("AGENT_SHA_VERIFIED ", StringComparison.Ordinal)
+            else if (firstCommand is null && text.StartsWith("AGENT_SHA_MISMATCH ", StringComparison.Ordinal)) verified = false;
+            else if (firstCommand is null && text.StartsWith("AGENT_SHA_VERIFIED ", StringComparison.Ordinal)
                 && (exactSha is null || text == "AGENT_SHA_VERIFIED " + exactSha))
                 verified = true;
         }
-        return new LogMarkers(materialize, firstCommand, exit, cache, verified);
+        return new(materialize, firstCommand, exit, cache, verified, prepare, prepareFinished, allocated, rejectedMirrorGeneration);
     }
 
     private static DateTimeOffset? ParseTimestamp(string value)
@@ -476,12 +512,13 @@ public sealed class WorkContainerExecutor(
         WorkContainerLimits? limits, WorkContainerTimings timings, IReadOnlyDictionary<string, string> cache,
         bool shaVerified, string? logPath, bool cleanupVerified, IReadOnlyList<string> residue, DateTimeOffset started,
         string? revocationStatus = null, string? secretDeletionStatus = null,
-        string? credentialIssuanceId = null, int credentialRefreshCount = 0)
+        string? credentialIssuanceId = null, int credentialRefreshCount = 0,
+        IReadOnlyDictionary<string, long>? allocatedBytes = null, string? rejectedMirrorGeneration = null)
     {
         var receipt = new WorkContainerReceipt(attempt.HostId, attempt.Role, attempt.AttemptId, attempt.LeaseId, attempt.Fence,
             image, container, outcome, reason, exitCode, limits, timings, cache, shaVerified, logPath, cleanupVerified, residue,
             started.UtcDateTime, _clock.GetUtcNow().UtcDateTime, revocationStatus, secretDeletionStatus,
-            credentialIssuanceId, credentialRefreshCount, attempt.ExactSha);
+            credentialIssuanceId, credentialRefreshCount, attempt.ExactSha, attempt.SourceLineage, allocatedBytes, rejectedMirrorGeneration, settings.CacheVersion);
         WriteDurably(Path.Combine(ReceiptDirectory,
                 $"{WorkContainerLaunchPlanner.Sanitize(attempt.AttemptId)}-f{attempt.Fence.ToString(CultureInfo.InvariantCulture)}.json"),
             JsonSerializer.Serialize(receipt, Json));

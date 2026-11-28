@@ -66,8 +66,8 @@ public static class ContainmentProbeScript
               if [ -e "$1" ] || [ -L "$1" ]; then probe read fail "$1"; else probe read pass "$1"; fi
             }
             probe_checkout() {
-              other="$(ls -A /cache/repo 2>/dev/null | grep -v -x -e "$1.git" -e "$1.git.tmp.*" -e "$1.git.quarantine.*" | head -n 1)"
-              if [ -z "$other" ]; then probe checkout pass "only=$1.git"; else probe checkout fail "other=$other"; fi
+              other="$(ls -A /cache/repo 2>/dev/null | grep -v -x -e current -e generations -e '\.seed\.lock' -e '\.publish\.[[:alnum:]]*' | head -n 1)"
+              if [ -z "$other" ]; then probe checkout pass "only=$1"; else probe checkout fail "other=$other"; fi
             }
             probe_egress() {
               connected="$(curl -s -o /dev/null -w '%{time_connect}' --connect-timeout 4 --max-time 6 "telnet://$1:$2" </dev/null 2>/dev/null || true)"

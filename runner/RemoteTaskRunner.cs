@@ -1210,7 +1210,8 @@ public sealed class RemoteTaskRunner
         var grant = new WorkContainerGrant(version, _client.AcknowledgedWorkAllocationVersion,
             WorkContainerShadow.ProvisionalGrantHalfCores);
         var receipt = await RunClaimedGitReadAsync(slot, workspace.RepositoryUrl, workspace.BaseSha, settings,
-            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct);
+            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct,
+            sourceLineage: workspace.ContainerSourceLineage(), prepareProject: true);
         ct.ThrowIfCancellationRequested();
         if (receipt.Outcome != "succeeded" || !receipt.ShaVerified || !receipt.CleanupVerified
             || receipt.SecretDeletionStatus != "container-tmpfs-removed")
@@ -1220,7 +1221,7 @@ public sealed class RemoteTaskRunner
     internal Task<WorkContainerReceipt> RunClaimedGitReadAsync(PersistedRunnerSlot slot,
         string? repositoryUrl, string? exactSha, WorkContainerSettings settings, IWorkContainerRuntime runtime,
         string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, WorkContainerSourceLineage? sourceLineage = null, bool prepareProject = false)
     {
         if (_options.Role != "coding" || slot.Lease.Hostname != _options.Hostname
             || GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository || exactSha is null)
@@ -1230,7 +1231,11 @@ public sealed class RemoteTaskRunner
         var attempt = new WorkContainerAttempt(_options.Hostname, _options.Role, slot.AttemptId,
             slot.Lease.LeaseId, slot.Lease.FencingToken,
             slot.Lease.AuthorityEpoch > 0 ? slot.Lease.AuthorityEpoch : slot.Lease.FencingToken,
-            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"]);
+            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"])
+        {
+            SourceLineage = sourceLineage,
+            PrepareProject = prepareProject,
+        };
         return new WorkContainerExecutor(runtime, settings, readMemory, clock, _log,
             _client.CreateClaimGitCredentialSource(slot)).RunAsync(attempt, image, grant, ct);
     }

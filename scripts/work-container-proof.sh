@@ -17,9 +17,15 @@ runtime="${RUNNER_WORK_CONTAINER_RUNTIME:-docker}"
 registry_name="agent-work-proof-registry"
 registry_port="${WORK_CONTAINER_PROOF_REGISTRY_PORT:-5555}"
 host_id="dp-s3-proof-$(hostname -s)"
+cache_version=$((100000000 + (RANDOM * 32768 + RANDOM) % 800000000))
 work="$(mktemp -d)"
 cleanup() {
   "$runtime" rm --force "$registry_name" >/dev/null 2>&1 || true
+  for repository in agent-studio agent-studio-prechecks; do
+    for seed in npm nuget playwright repo; do
+      "$runtime" volume rm "agent-seed-$seed-$repository-v$cache_version" >/dev/null 2>&1 || true
+    done
+  done
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -30,7 +36,7 @@ mkdir -p "$report"
 
 local_tag="agent-work:dp-s3-proof"
 "$runtime" build --quiet -f "$repo_root/deploy/work-container/Dockerfile" -t "$local_tag" \
-  --build-arg SHA="$(git -C "$repo_root" rev-parse HEAD)" "$repo_root/deploy/work-container" >/dev/null
+  --build-arg SHA="$(git -C "$repo_root" rev-parse HEAD)" "$repo_root" >/dev/null
 remote="127.0.0.1:${registry_port}/agent-work"
 "$runtime" tag "$local_tag" "$remote:proof"
 "$runtime" push --quiet "$remote:proof" >/dev/null
@@ -58,7 +64,7 @@ RUNNER_WORK_CONTAINER_MODE=canary RUNNER_WORK_CONTAINER_RUNTIME="$runtime" \
   dotnet "$repo_root/runner/bin/Debug/net10.0/agent-host.dll" work-container proof \
   --host "$host_id" --image "$digest" --source "$work/source.git" --sha "$sha" \
   --repository-key agent-studio --attempts "$attempts" --parallel "$parallel" \
-  --state-dir "$work/state" --report "$report" --image-layers-local true \
+  --state-dir "$work/state" --report "$report" --image-layers-local true --cache-version "$cache_version" \
   | tee "$report/proof.log" || status=$?
 
 # Independent check, outside the executor's own bookkeeping.
@@ -66,6 +72,5 @@ live="$("$runtime" ps --all --quiet --filter "label=agent-studio.host=$host_id" 
 volumes="$("$runtime" volume ls --quiet --filter "label=agent-studio.host=$host_id" | wc -l)"
 printf 'independent check: containers=%s attempt-volumes=%s\n' "$live" "$volumes" | tee -a "$report/proof.log"
 cp -r "$work/state/receipts" "$report/receipts"
-"$runtime" volume ls --quiet | grep -E '^agent-cache-(npm|nuget|repo)-agent-studio-v[0-9]{4,}$' | xargs -r "$runtime" volume rm >/dev/null
 (( live == 0 && volumes == 0 )) || status=1
 exit "$status"
