@@ -4277,6 +4277,13 @@ public sealed partial class TaskServerStore
                 retired_at TEXT NOT NULL,
                 PRIMARY KEY(installation_id, host_id, credential_id, source_instance_id)
             );
+            CREATE TABLE IF NOT EXISTS provider_account_bindings(
+                runner_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY(runner_id, provider)
+            );
             CREATE TABLE IF NOT EXISTS provider_renewal_operations(
                 operation_id TEXT PRIMARY KEY,
                 installation_id TEXT NOT NULL,

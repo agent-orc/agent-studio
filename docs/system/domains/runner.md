@@ -533,6 +533,34 @@ header and on each card; see
 Prelaunch infrastructure faults use the per-card fingerprint budget described
 in the [Execution hosts runbook](../../operations/remote-hosts.md#prelaunch-infrastructure-failures).
 
+## Native provider account bindings (AGT-4401)
+
+The standalone Task Server records one binding per registered runner role and
+provider. The quota claim carries the observed account digest and the native
+credential generation from the existing runner credential monitor. Task Server
+supplies the host and verifies the registration instance. A matching active
+native credential registry record must have the same host, source instance,
+provider, and generation. A conflicting digest in that evidence leaves the
+binding unresolved.
+
+Codex account IDs and Claude account UUIDs can identify a quota window across
+hosts. Codex user subjects and Claude emails are aliases and require explicit
+Owner confirmation. An unresolved or legacy client uses the provider-wide
+probe group. If an observed identity is unchanged, refreshing the native
+credential updates the generation and retains the account window. A confirmation
+without an observed digest is tied to its native generation.
+
+`GET /api/v1/management/provider-account-bindings` returns the active role
+bindings with their confidence, routing digest, and revision. The Owner
+confirms an unresolved observation through
+`PUT /api/v1/management/provider-account-bindings/{runnerId}/{provider}` with
+`revision` from that record and an approved canonical `accountDigest`.
+Use the same canonical digest for every role that uses the same account.
+Confirmation requires a current native generation, a human Owner session, and
+a fresh single-use second-factor step-up. If the revision changed, read the
+current observation before confirming. Binding responses contain digests and
+metadata only. Native credentials stay in their respective role homes.
+
 ## Entry Points
 
 - Start with [docs/common-problems/](../common-problems) for recurring

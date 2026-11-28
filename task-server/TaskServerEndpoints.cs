@@ -443,8 +443,16 @@ public static class TaskServerEndpoints
                 .Select(host => host.RunnerId).ToHashSet(StringComparer.Ordinal);
             var current = hosts.FirstOrDefault(host => host.RunnerId == runnerId
                 && host.InstanceId == request.InstanceId);
-            return Results.Ok(quota.Claim(runnerId, request, now,
-                current is not null && healthy.Contains(runnerId), healthy));
+            var eligible = current is not null && healthy.Contains(runnerId);
+            return await InvokeAsync(async () =>
+            {
+                var key = current is { Status: "active" }
+                    && HostQuotaCapabilityPolicy.Holds(current, request.Provider)
+                    && HostQuotaCoordinator.Valid(request.Provider, request.SubscriptionKey)
+                    ? await store.ObserveProviderAccountAsync(runnerId, request, ct)
+                    : null;
+                return quota.Claim(runnerId, request, now, eligible, healthy, key);
+            });
         });
         runners.MapPut("/{runnerId}/quota/report", async (
             HttpContext context, string runnerId, HostQuotaReportRequest request,
@@ -454,7 +462,7 @@ public static class TaskServerEndpoints
                 { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } bound }
                 || bound != runnerId) return Results.Forbid();
             var hosts = await store.ListRunnerCapabilitySnapshotsAsync(ct);
-            var held = hosts.Any(host => host.RunnerId == runnerId
+            var held = hosts.Any(host => host.RunnerId == runnerId && host.Status == "active"
                 && host.InstanceId == request.InstanceId
                 && HostQuotaCapabilityPolicy.Holds(host, request.Provider));
             return quota.Report(runnerId, request, clock.GetUtcNow().UtcDateTime, held)
@@ -1374,6 +1382,14 @@ public static class TaskServerEndpoints
         management.MapGet("/credentials", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListCredentialRegistryAsync(ct)))
             .RequireStudioRole(StudioUserRoles.Operator);
+        management.MapGet("/provider-account-bindings", async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ListProviderAccountBindingsAsync(ct)))
+            .RequireStudioRole(StudioUserRoles.Operator);
+        management.MapPut("/provider-account-bindings/{runnerId}/{provider}", async (
+            HttpContext context, string runnerId, string provider, ConfirmProviderAccountRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ConfirmProviderAccountAsync(runnerId, provider,
+                request, StudioEndpoints.StudioSessionToken(context), ct)));
         management.MapCredentialViewEndpoints();
         management.MapPut("/credentials", async (
             HttpContext context,
