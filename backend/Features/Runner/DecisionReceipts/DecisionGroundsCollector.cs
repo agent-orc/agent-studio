@@ -259,9 +259,14 @@ public sealed class DecisionGroundsCollector(
         var section = configuration.GetSection("Orchestration:DecisionModel");
         var cli = Blank(section["Cli"]) ?? CliTypes.Codex;
         var model = Blank(section["Model"]) ?? ReviewAspectModelPolicy.DefaultModelFor(cli);
+        var alternateCli = Blank(section["AlternateCli"]);
+        var alternateModel = Blank(section["AlternateModel"]);
+        var alternateEffort = Blank(section["AlternateThinkingLevel"]);
+        if (alternateEffort is null && alternateModel is not null
+            && string.Equals(alternateCli ?? cli, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+            alternateEffort = PipelineStepModelDefaults.QualityThinkingLevel;
         return new(cli, model, Blank(section["ThinkingLevel"]) ?? PipelineStepModelDefaults.QualityThinkingLevel,
-            DecisionModelCustody.RunnerHostJob,
-            Blank(section["AlternateCli"]), Blank(section["AlternateModel"]), Blank(section["AlternateThinkingLevel"]));
+            DecisionModelCustody.RunnerHostJob, alternateCli, alternateModel, alternateEffort);
     }
 
     internal static RunLedgerRowV1 LedgerRow(TaskTokenCall call)

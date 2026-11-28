@@ -597,7 +597,8 @@ runs the deterministic check. Review budgets classify both exact GPT-6.2 ids
 as flagship and weight `ultra` at 2.3, above `max` at 2.0. Deep-review rule
 overrides accept the existing `medium`, `high`, and `xhigh` choices.
 The `gpt-mini` compatibility family continues to resolve to Luna for callers
-using that family.
+using that family. An alternate Codex route for shadow decisions uses `medium`
+when its effort is unset.
 
 There is deliberately no Haiku-5 entry: the 2026-09-06 fact check against the
 installed Claude Code 2.1.263 `/model` picker found no Haiku generation beyond
