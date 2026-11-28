@@ -86,6 +86,24 @@ Hosts present their service credential, so no key is needed.
 A Task Server needs `TaskServer:AttemptCredentialWrappingKeyFile`, because the
 connection lives in its encrypted root store.
 
+### Networked monolith API errors
+
+For `POST /api/v1/runners/{runnerId}/repository-credentials`, the networked
+monolith distinguishes authentication from repository permissions in the JSON
+`error` field:
+
+| HTTP status and code | Meaning |
+|---|---|
+| `401 runner-authentication-required` | The endpoint could not authenticate a runner credential bound to the runner ID in the URL. |
+| `403 repository-access-required` | The authenticated runner's credential has neither `repository.read` nor `repository.write`. |
+| `403 write-access-denied` | The authenticated runner has only `repository.read` and requested write access. |
+
+Clients that previously handled `401 host-key-required` from this endpoint in
+the networked profile should handle `401 runner-authentication-required` for
+runner authentication failures at the endpoint and `403 repository-access-required`
+for credentials that need a repository grant. In the latter case, issue and
+install a new credential with the role's required access.
+
 ## Keep the tunnels out of the operator's routes
 
 The local profile has no sign-in, and a host's SSH tunnel makes its API reachable

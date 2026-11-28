@@ -178,6 +178,10 @@ bindings stay the same. The previous credential works until it expires or an
 Owner revokes it through `DELETE /api/auth/runners/{id}/credentials/{credentialId}`
 using the credential ID shown in the detail.
 
+For API clients, see the [networked monolith repository credential errors](github-app.md#networked-monolith-api-errors)
+for the distinction between a credential that fails runner authentication and
+a runner credential that needs a repository grant.
+
 When moving a host from a local tunnel to the networked installation, enroll
 each service identity on the networked installation first and switch
 `RUNNER_SERVER_URL` to its HTTPS origin. Restart the service and verify
