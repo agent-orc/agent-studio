@@ -3743,10 +3743,10 @@ A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
 with its diagnostic. Codex routes that may inspect the delivery checkout
 require the proof. This includes concept-fit, which reads the full Dossier
-even when the prompt includes excerpts. A planned material-only aspect
-can declare `requiresCheckoutReads: false`. Existing plans default to
-requiring proof for their Codex aspects. Model fallback still observes the
-configured model and review correctness rules.
+even when the prompt includes excerpts, and any other aspect that explicitly
+declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
+when the probe fails. Checkout-reading aspects can fall back to an eligible
+provider such as Claude within the configured model and review correctness rules.
 
 If a review command reports a bubblewrap permission error, the executor
 repeats this probe before reporting the host as unable to read the checkout.

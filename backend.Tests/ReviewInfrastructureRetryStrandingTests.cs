@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -131,8 +133,10 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal("alternate-host", retry.Lease!.HostId);
     }
 
-    [Fact]
-    public async Task Review_claim_skips_unreadable_Codex_review_when_Claude_has_no_accepted_route()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Review_claim_routes_checkout_reads_or_scans_past_them_when_Codex_lacks_proof(bool claudeReady)
     {
         const string nextTask = "AGT-MATERIAL-ONLY-REVIEW";
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
@@ -141,7 +145,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
 
-        static Contract.ReviewPlanDto Plan(bool requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
+        static Contract.ReviewPlanDto Plan(bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
             new Contract.ReviewPlanDto(
                 [new("aspect-code-quality", "code-quality", CliTypes.Codex, [],
                     ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
@@ -151,7 +155,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
 
         var unreadable = SeedReviewAttempt(factory.Services, plan: Plan(requiresCheckoutReads: true));
         _time.Advance(TimeSpan.FromSeconds(1));
-        var materialOnly = SeedReviewAttempt(factory.Services, nextTask, Plan(requiresCheckoutReads: false));
+        var materialOnly = SeedReviewAttempt(factory.Services, nextTask, Plan(requiresCheckoutReads: null));
         var capabilities = ReviewExecutorCapabilities.Concat(
             [Contract.CapabilityProtocol.CliExecution(CliTypes.Claude),
              Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude)]).ToArray();
@@ -168,19 +172,31 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
                     new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                     new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol),
                         "model-acceptance", "ready"),
+                    new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5),
+                        "model-acceptance", claudeReady ? "ready" : "unknown"),
                 ]))).EnsureSuccessStatusCode();
 
-        async Task<Contract.ReviewClaimResponse> ClaimAsync()
+        using var reviewer = new Runner::AgentRunner.TaskServerClient(http, RunnerId, usesDurableTaskServer: true);
+        Task<Contract.ReviewClaimResponse> ClaimAsync()
+            => reviewer.ClaimReviewAsync(new Contract.ReviewClaimRequest(RunnerId, Instance), CancellationToken.None);
+
+        if (claudeReady)
         {
-            var response = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
-                new Contract.ReviewClaimRequest(RunnerId, Instance));
-            response.EnsureSuccessStatusCode();
-            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+            var routed = await ClaimAsync();
+            Assert.True(routed.Status == "claimed", routed.Message ?? routed.Reason);
+            Assert.Equal(unreadable, routed.Attempt!.AttemptId);
+            var plan = routed.Subject!.Plan;
+            Assert.Equal(CliTypes.Claude, Assert.Single(plan.Commands).CliType);
+            Assert.DoesNotContain(Contract.ReviewCapabilities.CodexCheckoutRead,
+                Contract.ReviewLibraryStepPolicy.ExecutionCapabilities(plan));
+            Assert.True(Contract.ReviewLibraryStepPolicy.ValidPlan(plan, ResultSha));
         }
 
         var claim = await ClaimAsync();
         Assert.True(claim.Status == "claimed", claim.Message ?? claim.Reason);
         Assert.Equal(materialOnly, claim.Attempt!.AttemptId);
+        Assert.Equal(CliTypes.Codex, Assert.Single(claim.Subject!.Plan.Commands).CliType);
+        if (claudeReady) return;
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(unreadable)!.State);
 
