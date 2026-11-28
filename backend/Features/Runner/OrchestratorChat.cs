@@ -645,7 +645,8 @@ public class OrchestratorChatService
             if (!requestedModel.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The Orchestrator composer accepts GPT models only.");
             var thinkingLevel = string.IsNullOrWhiteSpace(req.ThinkingLevel)
-                ? ModelMetadataRegistry.DefaultThinkingLevelForCli(CliTypes.Codex, requestedModel)
+                ? ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, requestedModel,
+                    AgentStudio.Pipeline.PipelineStepModelDefaults.QualityThinkingLevel)
                 : req.ThinkingLevel.Trim();
             var workingDirectory = ResolveWorkingDirectory(projectName, watchPath);
             var startedAt = DateTime.UtcNow;
