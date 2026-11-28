@@ -52,7 +52,14 @@ original execution permissions.
 Coding calls to the routes below require the current grant and both headers.
 An out-of-binding project returns `404`. Missing or stale custody returns
 `409`. The existing gate worker uses its assigned gate attempt for state
-writes. Trusted local manual execution retains its existing admission.
+writes.
+
+Trusted local manual writes require Studio's local security profile and the
+`X-Client-Id: local-default` header. Send these requests without an authenticated
+Runner identity, `X-Principal-Consumer-Id`, or `X-Post-Merge-Instance`. A live
+coding grant prevents manual writes. The standalone `post-merge-run` command
+and the legacy timer units do not send the required local client header. Use
+the coding role's claim protocol for scheduled execution.
 
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|

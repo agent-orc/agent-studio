@@ -2010,8 +2010,8 @@ window already made the tip green. Release suite policy is separate. Test runs
 remain sequential within the host scheduler; all windows precede nightly work.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
-The server's existing exact-tip run fencing prevents competing hosts or legacy
-timers from executing the same project concurrently.
+The server's existing exact-tip run fencing prevents competing executors from
+running the same project concurrently.
 Commands use the [shared test envelope](#shared-test-command-envelope-rt-6),
 including the coding daemon's `TEST_ENVELOPE_CORES` setting. An undelegated host
 records an unavailable cgroup in the receipt and continues execution; it does
@@ -2019,7 +2019,13 @@ not wait for delegation before admitting a window or nightly run.
 
 #### Retiring hand-installed timers
 
-Existing system units, environment files and dedicated clones continue to work.
+The stock `agent-post-merge-*` timers call the standalone `agent-host
+post-merge-run` command. That command sends a Runner bearer from
+`POST_MERGE_TOKEN_FILE`. Studio rejects its writes because the command lacks
+both a window grant and the client identity required for trusted local manual
+writes. Use the enabled coding role to schedule after-merge work. It can place
+the work on a connected gate executor.
+
 After deploying the updated coding Runner, verify a host-owned window receipt
 and its checkout path in the Runner log. Then disable the legacy timers, wait
 for any already-running services to finish, and remove only their project files:
@@ -2041,36 +2047,15 @@ no process uses it. Do not remove shared unit templates while other projects
 still use them. Neither migration nor this feature updates a live installation
 by itself.
 
-#### Optional manual fallback without a fixed user name
-
-The repository templates are user units. Run these commands as the actual host
-service account; `%h` resolves its home, regardless of its user name. Existing
-system-installed copies are unchanged until explicitly replaced. Do not copy
-these user templates into `/etc/systemd/system` without a `User=` override.
-
-```bash
-install -d -m 0700 "$HOME/.config/agent-studio" "$HOME/.config/systemd/user"
-install -m 0600 deploy/systemd/agent-post-merge.env.example \
-  "$HOME/.config/agent-studio/post-merge-agent-studio.env"
-install -m 0644 deploy/systemd/agent-post-merge-{window,nightly}@.{service,timer} \
-  "$HOME/.config/systemd/user/"
-# Edit the environment file with absolute checkout, credential and state paths.
-# Create a dedicated clone owned by this account first.
-systemctl --user daemon-reload
-systemctl --user enable --now agent-post-merge-window@agent-studio.timer \
-  agent-post-merge-nightly@agent-studio.timer
-```
-
-User timers need a persistent user manager (for example, an administrator can
-enable lingering for the service account). Manual nightly timers retain their
-02:15 and 04:15 local-time attempts. The worker posts receipts to
-`/api/runner/post-merge/projects/{project}/runs`; it never mutates card folders.
+For user-installed copies, disable the timers with `systemctl --user` as the
+account that installed them. The
+[after-merge API contract](../../system/contracts/post-merge-api.md#window-updates-and-run-history)
+describes the authorization conditions for trusted local manual writes.
 
 Every project on testing strategy `fast` (the default since AGT-3965) or
 `balanced` needs T3 runs: those strategies integrate before the tests run, and
 T3 is develop's only check. `GET /api/runner/post-merge/projects` lists the
-eligible projects in the host's scope, so the coding daemon can pick them up without
-timers; this manual pair is only the fallback. A project whose develop
+eligible projects in the coding daemon's scope. A project whose develop
 moved without a receipt for six hours shows "Post-merge runs missing" on its
 settings page and Operations view and a `post-merge.missing` item in Needs
 you until a receipt arrives. A project that cannot get T3 runs yet chooses
