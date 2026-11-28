@@ -604,8 +604,10 @@ actionable `concerns` verdict gets one automatic coding round by default; the
 project setting `maxReviewConcernRounds` sets the bound and `0` disables it.
 Actionable means the reviewer names a file or symbol in the delivery and a
 missing or wrong behavior. Style, naming, duplication without a behavioral gap,
-and findings with no named location remain advisory. The same classification
-applies to a block downgraded for missing review-material citation. The fix
+and findings with no named location remain advisory. Code-quality area feedback
+and uncorroborated claims remain advisory even when their text names a location
+and a possible failure. A code-quality block downgraded for missing citation or
+missing changed-path evidence cannot open a concern round. The fix
 round uses the reviewer summary and `missing` text as quoted data. It must also
 fit the card-round and lifetime delivered-review budgets. The batch gate state
 lists cards in Ready or Progress that wait for this fix, with the review attempt,
@@ -1532,6 +1534,28 @@ grades as Pass with concerns and the acceptance rail does not reissue or
 escalate on the uncited refusal. `orchestrator-engine/CouncilLoop` still records
 that verdict in its finding count but explicitly excludes the
 `block-without-citation` classification from its blocker count.
+
+The current code-quality prompt requires `quality-confirmed` for a blocker.
+The summary describes the condition and observable shipping consequence,
+`evidence_checked` cites the delivered path and relevant hunk, symbol or
+command, and `missing` identifies the broken branch or contract. Executable
+runbook failures qualify. Shippable structure, naming, comment and scope
+suggestions use `quality-advisory`. Requirement fit and tests and evidence
+own brief coverage and missing proof respectively.
+
+A follow-up prompt includes the previous attempt, finding and citation. For a
+`quality-rechecked` pass or block, the evidence must match the previous citation
+in full and the summary must describe the current observation. A repeated block
+still needs a shipping consequence and the citation must identify a changed
+delivery path. An inconclusive or omitted recheck becomes a concern that retains
+the prior attempt, finding, and citation for human review. A different defect may
+block with `quality-independent` when its own delivery citation is accompanied
+by `previous_evidence_checked` matching the full prior citation and
+`previous_recheck` recording the current observation. The same citation in
+`evidence_checked` uses the same-contract route. The worker and report
+admission enforce the fields and citation match. The observations are reviewer
+statements. Frozen prompts without the code-quality evidence section retain
+the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.
