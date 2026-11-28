@@ -130,9 +130,10 @@ internal static class PostMergeWindowClaims
             || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0))
             return Results.NoContent();
 
-        var codingHasCapacity = host.Telemetry?.ClaimLoadGate?.State != "closed"
+        var codingHasCapacity = !request.PlacementOnly && host.Telemetry?.ClaimLoadGate?.State != "closed"
             && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, PostMergeClaimProtocol.MaxLoadPerCore);
-        var gateAvailable = !codingHasCapacity && (await gates.PostMergeHostsAsync(ct)).Gate;
+        var canObserveAndPlace = !codingHasCapacity
+            && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
         var now = clock.GetUtcNow();
         var state = store.Read(project.Id);
         var active = state.ActiveRun;
@@ -140,12 +141,12 @@ internal static class PostMergeWindowClaims
         var previous = store.ReadGrant(project.Id);
         var live = previous is not null && previous.Lease.ExpiresAtUtc > now;
         var sameInstance = live && previous!.RunnerId == host.RunnerId && previous.InstanceId == host.InstanceId;
-        var mayPlaceOnGate = gateAvailable && (!sameInstance || previous!.Lease.PlacementOnly);
+        var mayObserveAndPlace = canObserveAndPlace && (!sameInstance || previous!.Lease.PlacementOnly);
         var recovering = custody is not null && custody.Owner == request.RecoveryOwner && active?.ExecutionHost == host.HostId;
         var replaceable = active is null || MonolithTransitionAdapter.PostMergeCustodyMayReplace(
             active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, now);
         if (!MonolithTransitionAdapter.PostMergeMayClaimWindow(live, sameInstance, recovering, replaceable,
-            codingHasCapacity, mayPlaceOnGate))
+            codingHasCapacity, mayObserveAndPlace))
             return Results.NoContent();
 
         var lease = new PostMergeGrant(sameInstance ? previous!.Lease.Id : Guid.NewGuid().ToString("N"),

@@ -1973,8 +1973,10 @@ automatically after access is restored. Studio grants only one eligible coding
 host custody of a project's window at a time, subject to open host admission.
 When a post-merge gate is connected, a busy coding host can receive a
 placement-only grant to observe the window and queue it on the gate. Local
-execution requires a grant issued with free coding capacity. A role drain ends
-new claims and lets the owner finish and
+execution requires a grant issued with free coding capacity. During a local
+suite the runner keeps polling other eligible projects with separate
+placement-only grants. It records their windows and can queue due work on a
+connected gate. A role drain ends new claims and lets the owner finish and
 release its current grant. Another eligible host can then claim the project.
 After a process loss, the grant expires and the existing exact-tip receipt
 recovery rules apply. See the

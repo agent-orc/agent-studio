@@ -20,9 +20,9 @@ public static class MonolithTransitionAdapter
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
     public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
-        bool codingHasCapacity, bool mayPlaceOnGate)
+        bool codingHasCapacity, bool mayObserveAndPlace)
         => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,
-            codingHasCapacity, mayPlaceOnGate);
+            codingHasCapacity, mayObserveAndPlace);
     public static bool PostMergeCustodyMayWrite(string? owner, long fence, string currentOwner,
         long currentFence, DateTimeOffset expires, DateTimeOffset now, bool acquiring, bool settling = false)
         => PostMergeCustodyPolicy.MayWrite(owner, fence, currentOwner, currentFence, expires, now, acquiring, settling);

@@ -234,7 +234,10 @@ public static class PostMergeClaimProtocol
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,
-    int OccupiedSlots, double? LoadPerCore, string? RecoveryOwner = null);
+    int OccupiedSlots, double? LoadPerCore, string? RecoveryOwner = null)
+{
+    public bool PlacementOnly { get; init; }
+}
 public sealed record PostMergeGrant(string Id, DateTimeOffset ExpiresAtUtc)
 {
     public bool PlacementOnly { get; init; }

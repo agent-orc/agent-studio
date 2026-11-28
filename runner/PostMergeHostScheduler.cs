@@ -6,7 +6,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 /// <summary>Pulls project-scoped custody before observing or running an after-merge window.</summary>
-public sealed class PostMergeHostScheduler(HttpClient http, string stateDirectory,
+public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string stateDirectory,
     Func<int> maxSlots, IReadOnlyList<string> stateDirectories, TimeProvider clock,
     Func<CoverageHostLoad> probeHost, Action<string> log, RunnerOptions? hostOptions = null)
 {
@@ -17,9 +17,9 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
     public const int DefaultWindowMinutes = 30;
     public const int NightlyRunsPerDay = 1;
 
-    internal static HttpClient CreateClient(RunnerOptions options, string clientId)
+    internal static HttpClient CreateClient(RunnerOptions options, string clientId, HttpMessageHandler? handler = null)
     {
-        var http = new HttpClient(TaskServerClient.CreateServiceHandler(options))
+        var http = new HttpClient(handler ?? TaskServerClient.CreateServiceHandler(options), disposeHandler: handler is null)
         {
             BaseAddress = new Uri((options.PostMergeStateUrl ?? options.ServerUrl).TrimEnd('/') + "/"),
             Timeout = TimeSpan.FromMinutes(2),
@@ -34,8 +34,13 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
     public static async Task RunForHostAsync(RunnerOptions options, TaskServerClient client,
         Func<int> occupiedSlots, Action<string> log, CancellationToken ct)
     {
-        using var http = CreateClient(options, client.ClientId);
-        http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, client.RunnerInstanceId);
+        using var handler = TaskServerClient.CreateServiceHandler(options);
+        HttpClient CreateInstanceClient()
+        {
+            var http = CreateClient(options, client.ClientId, handler);
+            http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, client.RunnerInstanceId);
+            return http;
+        }
         var parent = Path.GetDirectoryName(Path.GetFullPath(options.StateDir))!;
         IReadOnlyList<string> StateDirectories()
         {
@@ -50,7 +55,7 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
             return configured.Concat(siblings).Concat(serviceStates).Append(options.StateDir).Distinct().ToArray();
         }
 
-        var scheduler = new PostMergeHostScheduler(http, options.StateDir,
+        var scheduler = new PostMergeHostScheduler(CreateInstanceClient, options.StateDir,
             () => client.HostMaxParallelism, StateDirectories(), TimeProvider.System, () =>
             {
                 var load = CoverageRunCommand.ProbeHost(StateDirectories());
@@ -78,14 +83,19 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
             ? HostRoleDrainControl.ReadRequest(options.StateDir, "coding") is not null
             : CodingDrainGuard.ReadRequest(options.StateDir) is not null;
 
-    public async Task TickAsync(CancellationToken ct)
+    public Task TickAsync(CancellationToken ct) => TickProjectsAsync(activeProjectId: null, ct);
+
+    private async Task TickProjectsAsync(string? activeProjectId, CancellationToken ct)
     {
         if (hostOptions is { } options && (!options.PostMergeEnabled || IsDrained(options))) return;
+        using var http = createClient();
         var projects = await http.GetFromJsonAsync<PostMergeProjectTarget[]>("api/runner/post-merge/projects", ct) ?? [];
         foreach (var project in projects)
         {
+            ct.ThrowIfCancellationRequested();
             if (hostOptions is { } host && IsDrained(host)) break;
-            try { await TryRunAsync(project, ct); }
+            if (project.ProjectId == activeProjectId) continue;
+            try { await TryRunAsync(project, placementOnly: activeProjectId is not null, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception exception)
             {
@@ -94,7 +104,7 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
         }
     }
 
-    private async Task TryRunAsync(PostMergeProjectTarget project, CancellationToken ct)
+    private async Task TryRunAsync(PostMergeProjectTarget project, bool placementOnly, CancellationToken ct)
     {
         var load = probeHost();
         if (!System.Text.RegularExpressions.Regex.IsMatch(project.ProjectId, "^PROJ-[0-9]{3,}$"))
@@ -102,6 +112,9 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
         var tip = await ProbeRepositoryAsync(project, ct);
         if (tip is null || hostOptions is { } host && IsDrained(host)) return;
 
+        // Each project grant has a dedicated client so concurrent observations, receipts
+        // and renewals always carry the grant for the project they address.
+        using var http = createClient();
         var checkout = Path.Combine(stateDirectory, "post-merge", project.ProjectId);
         using var output = TextWriter.Synchronized(new HostLogWriter(line => log($"post-merge project={project.ProjectId}: {line}")));
         PostMergeRunCommand Command(string mode, TextWriter writer)
@@ -116,7 +129,7 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
         var worker = Command("window", output);
         using var response = await http.PostAsJsonAsync(StateUrl(project.ProjectId) + "/claim",
             new PostMergeClaimRequest(project.RepositoryUrl, project.Branch, tip, load.ActiveSlots,
-                load.LoadPerCore, worker.RecoveryOwner()), ct);
+                load.LoadPerCore, placementOnly ? null : worker.RecoveryOwner()) { PlacementOnly = placementOnly }, ct);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound) return;
         response.EnsureSuccessStatusCode();
         var grant = await response.Content.ReadFromJsonAsync<PostMergeGrant>(ct)
@@ -124,10 +137,12 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
 
         http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var renew = RenewAsync(project.ProjectId, lifetime);
+        var renew = RenewAsync(http, project.ProjectId, lifetime);
+        var otherProjects = placementOnly || grant.PlacementOnly ? Task.CompletedTask
+            : ObserveOtherProjectsAsync(project.ProjectId, lifetime.Token);
         try
         {
-            if (hostOptions is not null && IsDrained(hostOptions)) return;
+            if (placementOnly && !grant.PlacementOnly || hostOptions is not null && IsDrained(hostOptions)) return;
             await ExecuteAsync(worker, "window", lifetime.Token);
             var now = clock.GetUtcNow();
             if (hostOptions is not null && IsDrained(hostOptions)
@@ -141,7 +156,7 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
         finally
         {
             lifetime.Cancel();
-            try { await renew; }
+            try { await Task.WhenAll(renew, otherProjects); }
             finally
             {
                 try
@@ -152,7 +167,6 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
                 }
                 catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
                 { log($"post-merge project={project.ProjectId}: grant release failed, waiting for expiry"); }
-                finally { http.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader); }
             }
         }
 
@@ -189,7 +203,26 @@ public sealed class PostMergeHostScheduler(HttpClient http, string stateDirector
 
     private static string StateUrl(string projectId) => $"api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
 
-    private async Task RenewAsync(string projectId, CancellationTokenSource lifetime)
+    private async Task ObserveOtherProjectsAsync(string activeProjectId, CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(PollInterval, clock, ct);
+                if (hostOptions is { } host && IsDrained(host)) return;
+                try { await TickProjectsAsync(activeProjectId, ct); }
+                catch (Exception exception) when (!ct.IsCancellationRequested
+                    && exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+                {
+                    log($"post-merge discovery failed: {exception.GetType().Name}: {exception.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task RenewAsync(HttpClient http, string projectId, CancellationTokenSource lifetime)
     {
         try
         {

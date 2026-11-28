@@ -412,10 +412,11 @@ envelope, attribution and post-merge receipts. The gate host needs the same
 URL differs from Studio. Older gate workers without that capability leave
 execution on the run host until they are upgraded.
 
-The coding grant holder is the fallback. Studio admits a coding grant only
-when the host has free capacity or a connected gate can take placement.
-A busy coding host receives a placement-only grant and can observe the branch
-and queue work for that gate. Local fallback requires an execution grant.
+The coding grant holder is the fallback. Studio issues execution grants to
+coding hosts with free capacity. It can issue placement-only grants when a
+connected gate can take work from a busy coding host. A coding host already
+handling a suite requests placement-only grants for other eligible projects
+so it can observe their windows even when the gate is offline.
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker

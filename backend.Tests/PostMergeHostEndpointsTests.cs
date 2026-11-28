@@ -101,6 +101,8 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         using (var started = await owner.PostAsJsonAsync(runsRoute, running)) started.EnsureSuccessStatusCode();
         using (var refused = await peer.PostAsJsonAsync(claimRoute, request))
             Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        using (var refused = await owner.PostAsJsonAsync(claimRoute, request with { PlacementOnly = true }))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
         var terminal = running with { Status = "green", FinishedAtUtc = now, Verdicts = [new("test", 0, false)] };
         using (var posted = await owner.PostAsJsonAsync(runsRoute, terminal)) posted.EnsureSuccessStatusCode();
         using (var replay = await owner.PostAsJsonAsync(runsRoute, terminal)) replay.EnsureSuccessStatusCode();
@@ -119,11 +121,27 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, nextGrant.Id);
         using (var released = await peer.PostAsync($"{route}/one/grant?release=true", null))
             Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        var dueTip = new string('b', 40);
+        var due = observation with { TipSha = dueTip };
+        using (var observationOffer = await peer.PostAsJsonAsync(claimRoute,
+                   request with { ReadTip = dueTip, PlacementOnly = true }))
+        {
+            observationOffer.EnsureSuccessStatusCode();
+            var observationGrant = (await observationOffer.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            Assert.True(observationGrant.PlacementOnly);
+            peer.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, observationGrant.Id);
+            using var observed = await peer.PostAsJsonAsync($"{route}/one/window", due);
+            Assert.Equal(HttpStatusCode.NoContent, observed.StatusCode);
+            using var placedWithoutGate = await peer.PostAsJsonAsync($"{route}/one/placement", due);
+            placedWithoutGate.EnsureSuccessStatusCode();
+            Assert.Equal("run", (await placedWithoutGate.Content.ReadFromJsonAsync<PostMergePlacement>())!.Executor);
+            using var released = await peer.PostAsync($"{route}/one/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
         hosts.Register("gate", new RegisterRunnerRequest("gate", "idle-gate", "gate-instance", "1", TaskServerProtocol.Current,
             [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,
              CapabilityProtocol.GitFetch, CapabilityProtocol.RepositoryAccess]));
-        var dueTip = new string('b', 40);
-        var due = observation with { TipSha = dueTip };
         using var busyOffer = await peer.PostAsJsonAsync(claimRoute, request with { ReadTip = dueTip, OccupiedSlots = 1 });
         Assert.Equal(HttpStatusCode.OK, busyOffer.StatusCode);
         var placementGrant = (await busyOffer.Content.ReadFromJsonAsync<PostMergeGrant>())!;

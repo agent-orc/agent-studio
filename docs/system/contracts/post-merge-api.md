@@ -21,7 +21,7 @@ Use the returned stable `projectId` as `{project}`.
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
 | `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. |
-| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer, and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
+| `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer, and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
 | `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. A coding instance without current custody receives `409`. |
@@ -32,17 +32,20 @@ a grant, send its ID in `X-Post-Merge-Grant` alongside the instance header.
 The grant is exclusive to the project, authenticated Runner and instance. It
 expires after three minutes, and the daemon renews it every minute while it
 owns the project. Treat stale custody as lost and stop using its ID. Keep the
-ID out of logs and UI responses. A repeated claim for a live grant by the same
-eligible instance preserves the ID and permissions. A drain stops new claims.
+ID out of logs and UI responses. A repeated eligible claim preserves the ID
+and permissions. A placement-only request for a project on which the instance
+already holds an execution grant receives `204`. A drain stops new claims.
 The current owner may finish its work and release the grant.
 
 With free coding capacity the server can grant execution custody. When coding
 capacity is unavailable and a connected post-merge gate is available, Studio
 can issue `placementOnly: true` so the owner can observe and queue work.
-Receipts and closures from that grant receive `409`. If gate availability
-changes before placement, the holder defers local execution and releases the
-grant. Older stored grants without `placementOnly` load with the execution
-permissions they already had.
+A runner already handling a suite can explicitly request `placementOnly: true`
+for another project, even when no gate is connected. Receipts and closures from
+that grant receive `409`. When placement returns `run`, a placement-only holder
+releases the grant and defers execution to a later claim with execution
+permission. Older stored grants without `placementOnly` load with their
+original execution permissions.
 
 ## Window updates and run history
 

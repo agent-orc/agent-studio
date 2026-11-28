@@ -1157,10 +1157,12 @@ delivery commits in its brief.
 
 `PostMergeSchedulingPolicy` owns window age promotion, the three-window owner
 deadline, gate queue priority and the last supersedable phase. Hosts collect
-clock, window and gate-phase facts. Window grant admission permits gate
-placement while the coding host is busy when custody is available and the
-active run can be replaced. Recovering an active coding run requires coding
-capacity. `PostMergeQueueOrder` places attempt age
+clock, window and gate-phase facts. A busy coding host can obtain
+placement-only custody when a gate is connected. A host already handling a
+suite can explicitly request that custody to observe another project while the
+gate is offline. Both paths require available custody and no active run that
+must be preserved. Recovering an active coding run requires coding capacity.
+`PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library
 also bounds daemon flights and protects the integration share of host grants.
