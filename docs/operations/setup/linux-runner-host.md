@@ -2906,6 +2906,7 @@ never needs Docker. The switch is host-local; since SM-11 it defaults to
 | `RUNNER_WORK_CONTAINER_CACHE_VERSION` | `1` | Generation of the npm, NuGet and repository-mirror cache volumes. |
 | `RUNNER_WORK_CONTAINER_NETWORK` | `agent-work` in contained mode, else `bridge` | `host` and `container:*` are refused; the launcher admits only networks of the applied work zone. |
 | `RUNNER_WORK_CONTAINER_LAUNCHER` | `/run/agent-work-launcher.sock` in contained mode | Every runtime call goes to the socket-activated root launcher; set it in canary mode to use the launcher there too. |
+| `RUNNER_WORK_CONTAINER_GIT_READ_TASK` | unset | Selects a single task key for the daemon checkout canary. Equivalent to `--work-container-git-read-task <TASK-KEY>`. |
 
 Detached coding and review workers stay on the process executor in every mode.
 The DP-S5 coding canary uses Task Server's brokered GitHub App read token,
@@ -2950,6 +2951,14 @@ must be fetchable from GitHub. Give the test card a fresh published base and
 hold it until the host is ready. The isolated checkout runs a fixed command
 before project preparation and the coding CLI. The platform publishes the
 coding result through its existing fenced result handoff.
+
+Set `RUNNER_WORK_CONTAINER_GIT_READ_TASK` in the daemon environment or pass
+`agent-host --poll --work-container-git-read-task PILOT-1` with the enrolled
+daemon's usual connection options and the canary settings below. The task key
+matches case-insensitively after a normal claim. The selector leaves the claim
+queue unchanged. A matching task fails preparation if the canary cannot run or
+verify the checkout and credential cleanup. Leave the selector unset to skip
+the check on all claims.
 
 On the Task Server, finish the provisioning above and enable issuance in a
 named override. Apply the restart during the approved maintenance window.

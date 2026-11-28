@@ -4154,6 +4154,7 @@ public sealed partial class TaskServerStore
                 issued_at TEXT,
                 expires_at TEXT,
                 lease_expiry_at TEXT,
+                root_slot INTEGER NOT NULL DEFAULT 0,
                 revoked_at TEXT,
                 revocation_status TEXT,
                 deletion_status TEXT,
@@ -4857,6 +4858,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runner_capabilities", "credential_observed_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "last_real_success_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "expiry_provenance", "TEXT", ct);
+        await EnsureColumnAsync(connection, "attempt_credential_issuances", "root_slot", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "access_token_expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "effective_source", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "native_file_shadowed", "INTEGER", ct);

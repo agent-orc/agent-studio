@@ -176,8 +176,63 @@ public sealed class AttemptCredentialBrokerTests
         roots.FailWrites = false;
         var refreshed = await store.RenewAttemptCredentialAsync(identity, current.IssuanceId, issuer, roots, default);
         Assert.Equal(current.IssuanceId, refreshed.IssuanceId);
-        Assert.Equal(refreshed.Token, await roots.ReadAsync("issued-" + current.IssuanceId, default));
+        Assert.Equal(refreshed.Token, Assert.Single(roots.Values.Values));
         Assert.Contains(current.Token, issuer.Revoked);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failed_refresh_commit_preserves_the_current_root_and_allows_cleanup(bool retry)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 28, 10, 0, 0, TimeSpan.Zero));
+        var (store, identity, claim, _) = await ClaimAsync(temp.Path, clock);
+        var roots = new MemoryRoots();
+        var issuer = new FakeIssuer();
+        var current = await IssueAsync(store, identity, issuer, roots);
+        await store.RenewLeaseAsync(claim.Run!.RunId, new LeaseRenewRequest(
+            "runner", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, 240), "test", default);
+
+        await using var connection = new SqliteConnection("Data Source=" + store.DatabasePath);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        // A deferred foreign key lets the update and root write succeed, then rejects COMMIT.
+        command.CommandText = """
+            CREATE TABLE refresh_commit_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE refresh_commit_child(parent_id INTEGER REFERENCES refresh_commit_parent(id)
+                DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER fail_refresh_commit AFTER UPDATE OF lease_expiry_at ON attempt_credential_issuances
+            BEGIN
+                INSERT INTO refresh_commit_child VALUES (1);
+            END;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var failure = await Assert.ThrowsAsync<SqliteException>(() =>
+            store.RenewAttemptCredentialAsync(identity, current.IssuanceId, issuer, roots, default));
+        Assert.Equal(787, failure.SqliteExtendedErrorCode); // SQLITE_CONSTRAINT_FOREIGNKEY
+        Assert.Equal(2, issuer.Issued);
+        Assert.NotEqual(current.Token, Assert.Single(issuer.Revoked));
+        Assert.Equal(current.Token, await roots.ReadAsync("issued-" + current.IssuanceId, default));
+
+        command.CommandText = "DROP TRIGGER fail_refresh_commit;";
+        await command.ExecuteNonQueryAsync();
+        var final = current;
+        if (retry)
+        {
+            final = await store.RenewAttemptCredentialAsync(identity, current.IssuanceId, issuer, roots, default);
+            Assert.Equal(current.IssuanceId, final.IssuanceId);
+            Assert.Contains(current.Token, issuer.Revoked);
+            Assert.Equal(final.Token, Assert.Single(roots.Values.Values));
+        }
+
+        await FinishAsync(store, claim);
+        var restarted = await RestartAsync(temp.Path, clock);
+        Assert.Equal(1, await restarted.RevokeFinishedAttemptCredentialsAsync(issuer, roots, default));
+        Assert.Contains(final.Token, issuer.Revoked);
+        Assert.Empty(roots.Values);
+        Assert.Equal("revoked-at-completion", (await ReadCleanupAsync(restarted, current.IssuanceId)).Revocation);
     }
 
     private static async Task<LiveClaim> ClaimAsync(string dataDirectory, TimeProvider clock, string prefix = "PROJ")
