@@ -161,6 +161,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
+builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentStudio-ModelWatch/1.0"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();

@@ -163,6 +163,23 @@ used by the existing post-merge state read. Hosts without that route wait.
 An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
 
+The installation [Cost controller model watch](../../global-personas/index.html#implementation)
+uses the same occurrence ledger for six-hour, fact-only observations. The
+Owner activates it through `POST /api/personas/installation/model-watch/activate`
+with a fresh single-use step-up. `GET /api/personas/installation/model-watch/`
+is the Owner's receipt surface. It includes coverage, proposals and a link key
+for the corresponding installation Magazine article. The stop operation revokes
+the instance grant. Workspace Cost controllers keep their existing activation
+and cadence.
+
+The first scheduled observation freezes the route baseline. Subsequent receipts
+use the live resolver in preview mode and retain configured consumer, project
+and step routes alongside stored pins and sampled generated cards. Fleet
+advertisements, CLI release lookups and the historical price catalogue have
+separate coverage. The receipt records proposal-only authority and explicitly
+reports gaps in provider prices, qualification and canary evidence. No worker
+lease or route mutation is issued from this observation path.
+
 Review host load per core divides the host load average by the host CPU count.
 The review role's cgroup quota is a separate capacity limit and is never used
 as the denominator for host load. A known load or slot-capacity hold keeps a
