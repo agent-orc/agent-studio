@@ -2514,6 +2514,11 @@ public static class LeaseEndpoints
                 details["salvageBranchUrl"] = salvageBranchUrl;
             if (!string.IsNullOrWhiteSpace(req.ResultSha))
                 details["resultSha"] = req.ResultSha;
+            if (req.SessionContinuation?.IntegrationConflictResolved == true)
+                details["integrationConflictResolved"] = "true";
+            if (req.OutcomeDecision?.RawFacts.TimedOut == true
+                && req.OutcomeDecision.Detail != "resume-token-ceiling")
+                details["timedOut"] = "true";
             if (!string.IsNullOrWhiteSpace(req.AttemptChainId))
                 details["attemptChainId"] = req.AttemptChainId;
             if (!string.IsNullOrWhiteSpace(req.SalvageResolution))
@@ -3239,7 +3244,8 @@ public static class LeaseEndpoints
                     attemptId, DateTime.UtcNow);
                 var saved = outcome == "mechanicalfallback"
                     ? IntegrationConflictRecovery.SaveMechanicalFallbackBase(
-                        git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase, req.BaseSha)
+                        git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase, req.BaseSha,
+                        requireVerifiedAdvance: req.SessionContinuation?.IntegrationConflictResolved == true)
                     : ContinuationBaseStore.SaveAttemptResult(ready.FolderPath, recoveryBase);
                 if (!saved)
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,

@@ -310,6 +310,7 @@
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-
+/api/projects/{projectName}/token-usage/integration-conflict-rounds	free	-	-	-
 /api/projects/{projectName}/token-usage/job/{jobId}	free	-	-	-
 /api/projects/{projectName}/token-usage/pipeline-cost	free	-	-	-
 /api/projects/{projectName}/token-usage/review-observations	free	-	-	-

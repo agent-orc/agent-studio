@@ -1401,6 +1401,11 @@ unreported claim expires with its lease and is queued again.
   fenced session entry, and returns the task to Ready. The next claim reads
   that reason, qualifies its fresh route before execution, and carries the
   recorded result ref and SHA as its continuation base when available.
+  Prepared mechanical conflicts skip project preparation and run a Git
+  check of the edited paths. The runner publishes through its existing
+  fenced teardown on normal exit or timeout. A fresh mechanical attempt
+  that picks up the exact saved resolution and has no remaining conflict
+  reports that resolution and hands the checkout back for delivery.
 - Review fix rounds (AGT-3056, AGT-W65 D17 A) continue on the delivery the
   review graded. The review-plane finding round, the `fix-rounds` sweep and
   an operator continue after a `ProductFailure` record the reviewed fenced

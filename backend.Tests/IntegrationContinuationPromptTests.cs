@@ -41,6 +41,8 @@ public sealed class IntegrationContinuationPromptTests
         Assert.Contains("immutable at delivery", prompt);
         Assert.Contains("target", prompt);
         Assert.Contains("shared.cs", prompt);
+        Assert.Contains("git diff --check", prompt);
+        Assert.DoesNotContain(IntegrationContinuationPrompt.VerificationScope.Trim(), prompt);
         Assert.Contains("Do not run Git mutations", prompt);
         Assert.DoesNotContain("by merging 'origin/", prompt);
     }
@@ -324,11 +326,38 @@ public sealed class IntegrationPreparationFixtureTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DocumentConflictSkipsProjectPreparationAndPublishesAfterTheGitCheck()
+    {
+        const string document = "shared.md";
+        var (workspace, _, target) = await Fixture(conflict: true, sharedPath: document);
+        await workspace.PrepareAsync(default);
+        var preparation = Assert.IsType<Runner::AgentRunner.ContinuationMergePreparation>(workspace.ContinuationPreparation);
+        Assert.Equal([document], preparation.UnresolvedFiles);
+        // A registered prepare command may itself build. Assert the worker does not invoke it.
+        var configDir = Path.Combine(workspace.RepoPath, ".agent-studio");
+        Directory.CreateDirectory(configDir);
+        File.WriteAllText(Path.Combine(configDir, "project.yml"),
+            "schemaVersion: 1\ncommands:\n  prepare: bash .agent-studio/build.sh\n");
+        File.WriteAllText(Path.Combine(configDir, "build.sh"), "touch build-started\n");
+        Assert.Null(await Runner::AgentRunner.RemoteTaskRunner.RunProjectPreparationAsync(
+            workspace, preparation, false, _root, null, _ => { }, default));
+        Assert.False(File.Exists(Path.Combine(workspace.RepoPath, "build-started")));
+        Directory.Delete(configDir, recursive: true);
+
+        File.WriteAllText(Path.Combine(workspace.RepoPath, document), "delivery and target resolved\n");
+        await Git(workspace.RepoPath, true, "diff", "--check", target, "--", document);
+        var result = await workspace.TeardownAsync("Done", "fixture-run", default);
+        Assert.True(result.IntegrationConflictResolved);
+        Assert.NotNull(result.ImmutableResultRef);
+    }
+
     public IntegrationPreparationFixtureTests() { }
     private IntegrationPreparationFixtureTests(string root) => _root = root;
 
     internal async Task<(Workspace Workspace, string Delivery, string Target)> Fixture(
-        bool conflict, string reason = "continue-round-result", bool mergeDelivery = false, bool concernRound = false)
+        bool conflict, string reason = "continue-round-result", bool mergeDelivery = false, bool concernRound = false,
+        string sharedPath = "shared.txt")
     {
         var origin = Path.Combine(_root, "origin");
         Directory.CreateDirectory(origin);
@@ -337,10 +366,10 @@ public sealed class IntegrationPreparationFixtureTests : IDisposable
         await Git(origin, true, "config", "user.email", "fixture@example.invalid");
         // Only fixture repositories are mutated by these tests.
         await Git(origin, true, "config", "receive.denyCurrentBranch", "ignore");
-        File.WriteAllText(Path.Combine(origin, "shared.txt"), "base\n");
+        File.WriteAllText(Path.Combine(origin, sharedPath), "base\n");
         await Commit(origin, "base");
         await Git(origin, true, "checkout", "-b", "results/delivery");
-        File.WriteAllText(Path.Combine(origin, "shared.txt"), "delivery\n");
+        File.WriteAllText(Path.Combine(origin, sharedPath), "delivery\n");
         await Commit(origin, "delivery");
         if (concernRound)
         {
@@ -357,7 +386,7 @@ public sealed class IntegrationPreparationFixtureTests : IDisposable
         }
         var delivery = (await Git(origin, true, "rev-parse", "HEAD")).Output;
         await Git(origin, true, "checkout", "develop");
-        File.WriteAllText(Path.Combine(origin, conflict ? "shared.txt" : "target.txt"), conflict ? "target\n" : "target");
+        File.WriteAllText(Path.Combine(origin, conflict ? sharedPath : "target.txt"), conflict ? "target\n" : "target");
         await Commit(origin, "target");
         var target = (await Git(origin, true, "rev-parse", "HEAD")).Output;
         var workspace = CreateWorkspace(new ContinuationBaseRecord("refs/heads/results/delivery", delivery,

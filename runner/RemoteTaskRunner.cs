@@ -913,7 +913,7 @@ public sealed class RemoteTaskRunner
                 _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
                 return 4;
             }
-            await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox);
+            await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
             handedBack = true;
             return 1;
         }
@@ -1308,25 +1308,30 @@ public sealed class RemoteTaskRunner
                 throw new RemoteClaimPreparationException("Claimed Git-read canary failed. " + OneLine(ex.Message), ex);
             }
         }
-        var projectPreparation = await ProjectPreparationExecutor.RunAsync(
-                workspace.RepoPath,
-                workspace.PreparationCachePath,
-                Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-                workspace.BaseSha,
-                message => shipper.Add("system", "[runner] " + message),
-                TimeSpan.FromMinutes(20),
-                stopRun.Token, slot.PreparationCopyId).ConfigureAwait(false);
+        var mechanicalConflictHandoff = slot.MechanicalDelta is not null
+            || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(slot.FreshRunReason);
+        var conflictPreparation = mechanicalConflictHandoff ? workspace.ContinuationPreparation : null;
+        var needsConflictEdits = conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
+        var hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
+            && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
+            && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+        var projectPreparation = await RunProjectPreparationAsync(
+            workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+            message => shipper.Add("system", "[runner] " + message), stopRun.Token);
         stopRun.Token.ThrowIfCancellationRequested();
-        if (projectPreparation.Configured && !projectPreparation.Succeeded)
+        if (projectPreparation is { Configured: true, Succeeded: false })
         {
             throw new RemoteClaimPreparationException(
                 $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
                 new InvalidOperationException(projectPreparation.FailureReason ?? "prepare command failed"));
         }
-        shipper.Add("system", projectPreparation.Configured
-            ? $"[runner] project preparation ready; manifest={ProjectPreparationPaths.ManifestFileName}; cacheHit={projectPreparation.CacheHit}"
-            : "[runner] repository has no .agent-studio/project.yml; compatibility preparation remains active");
+        shipper.Add("system", projectPreparation switch
+        {
+            null => "[runner] project preparation skipped for conflict resolution",
+            { Configured: true } => $"[runner] project preparation ready; manifest={ProjectPreparationPaths.ManifestFileName}; cacheHit={projectPreparation.CacheHit}",
+            _ => "[runner] repository has no .agent-studio/project.yml; compatibility preparation remains active",
+        });
         if (outbox is not null)
         {
             outbox.Enqueue(
@@ -1421,6 +1426,21 @@ public sealed class RemoteTaskRunner
                 $"[runner] mechanical-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"} " +
                 $"inputSession={slot.InputSessionId ?? "none"}");
         }
+        if (needsConflictEdits)
+        {
+            // An already queued delta can still contain the former full-build instructions.
+            var scope = "\n\n## Prepared conflict resolution\n"
+                + conflictPreparation!.Instructions + " " + MechanicalRoundDelta.ConflictVerification
+                + " Report the resolution and finish with the task terminal sentinel.";
+            prompt += scope;
+            if (mechanicalPrompt is not null) mechanicalPrompt += scope;
+        }
+        else if (hasSavedResolution)
+        {
+            prompt += "\n\nThe prepared checkout contains the saved conflict resolution and the current integration target. "
+                + "Confirm the preparation record, report the saved resolution, and finish with the task terminal sentinel. "
+                + "Leave builds, tests, lint and live probes to the normal review and integration pipeline.";
+        }
         if (workspace.PushProtectionRecovery is { } pushProtection)
         {
             var recoveryPrompt = "\n\n## Retained worktree recovery required\n" +
@@ -1484,7 +1504,7 @@ public sealed class RemoteTaskRunner
                 // commands. Without the preparation's cache binding its first
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
-                environment: projectPreparation.Environment,
+                environment: projectPreparation?.Environment,
                 log: _log);
         }
         catch (Exception ex)
@@ -1536,6 +1556,20 @@ public sealed class RemoteTaskRunner
             stopRun.Token,
             daemonShutdown,
             operatorStopRequested: operatorStopRequested);
+    }
+
+    internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
+        GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
+        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct)
+    {
+        if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
+            return null;
+
+        return await ProjectPreparationExecutor.RunAsync(
+            workspace.RepoPath,
+            workspace.PreparationCachePath,
+            Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
+            workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId);
     }
 
     private async Task<RemoteExecutionResult> AwaitDetachedAsync(
@@ -2736,8 +2770,11 @@ public sealed class RemoteTaskRunner
         string taskKey,
         RunLeaseInfoDto lease,
         WorktreeSalvageException ex,
-        DurableRunOutbox? outbox = null)
+        DurableRunOutbox? outbox = null,
+        ExecutionOutcomeDecision? executionDecision = null)
     {
+        // Keep the worker deadline evidence even if Git could not secure the worktree.
+        var timeoutDecision = executionDecision?.RawFacts.TimedOut == true ? executionDecision : null;
         if (RunnerDiskWriteFailure.IsDiskFull(ex))
         {
             var reason = $"Infrastructure disk full on {_options.Hostname}; worktree retained at {ex.WorktreePath}.";
@@ -2748,7 +2785,8 @@ public sealed class RemoteTaskRunner
                     taskKey, lease.LeaseId, lease.FencingToken, _options.RunnerId,
                     RunOutcomeKind.EnvironmentFailure.ToString(), reason, _options.RunnerName,
                     AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch,
-                    IdempotencyKey: $"completion:{lease.AttemptId}:host-disk-full"), CancellationToken.None);
+                    IdempotencyKey: $"completion:{lease.AttemptId}:host-disk-full",
+                    OutcomeDecision: timeoutDecision), CancellationToken.None);
             }
             catch (Exception reportError)
             {
@@ -2789,6 +2827,7 @@ public sealed class RemoteTaskRunner
                         RunOutcomeKind.Blocked.ToString(),
                         BuildUnsecuredWorktreeReason(ex),
                         null,
+                        OutcomeDecision: timeoutDecision,
                         GateItems: [gate]),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
                 await ReplayBeforeAsync(outbox, completion.Sequence, CancellationToken.None);
@@ -2809,7 +2848,8 @@ public sealed class RemoteTaskRunner
                 AttemptId: lease.AttemptId,
                 AuthorityEpoch: lease.AuthorityEpoch,
                 IdempotencyKey: $"completion:{lease.AttemptId}:worktree-blocked",
-                GateItems: [gate]), CancellationToken.None);
+                GateItems: [gate],
+                OutcomeDecision: timeoutDecision), CancellationToken.None);
         }
         catch (Exception reportEx)
         {

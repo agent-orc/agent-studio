@@ -3669,6 +3669,19 @@
             A fresh conflict claim with no base fails preparation before launch. The operator
             restored the incident's saved merge as a single delivery commit.</td>
         </tr>
+        <tr id="case-integration-conflict-verification-timeout">
+          <td>2026-11-28</td>
+          <td><code>AGT-4476</code><br><span class="small">integration-conflict-verification-timeout</span></td>
+          <td>Sixteen resumed conflict rounds ended as <code>MechanicalFallback</code>
+            with <code>resume-duration-ceiling</code>. In sampled rounds, Git checks finished
+            in seconds, and builds or other verification were still running at the cutoff.</td>
+          <td>The conflict instructions asked for ordinary delivery verification inside a
+            bounded resolution round, including for document-only conflicts.</td>
+          <td>The round checks the edited paths and hands the merge to the platform.
+            A fallback publishes an already resolved merge and retries custody if the
+            server cannot verify it for the next claim. Regular review and integration
+            verify the published delivery.</td>
+        </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>
           <td><code>AGT-4369</code><br><span class="small">post-merge-temp-budget</span></td>
