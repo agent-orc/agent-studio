@@ -2,8 +2,13 @@ extern alias TaskServerAssembly;
 
 using System.Net;
 using System.Text;
+using AgentStudio.Areas;
 using AgentStudio.Cli;
+using AgentStudio.Projects;
+using AgentStudio.Prompts;
+using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TaskServerStore = TaskServerAssembly::AgentStudio.TaskServer.TaskServerStore;
 using TaskServerOptions = TaskServerAssembly::AgentStudio.TaskServer.TaskServerOptions;
@@ -27,9 +32,38 @@ public sealed class RemoteCliOneShotTests
         var oneShot = new RemoteCliOneShot("codex", new ClientFactory(client), config);
         var result = await oneShot.RunAsync(new("codex", "gpt-6-sol", "Summarize this card."));
         Assert.False(result.Ok);
+        Assert.True(result.HostWaiting);
+        Assert.False(result.QuotaDeferred);
         Assert.Equal("waiting for a host with model-acceptance:codex:gpt-6-sol", result.Error);
         Assert.Equal("/api/v1/one-shot-jobs", handler.Path);
         Assert.Contains("Summarize this card.", handler.Body);
+    }
+
+    [Fact]
+    public async Task Remote_auto_tag_waiting_for_a_host_defers_for_capacity()
+    {
+        var handler = new RecordingHandler();
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://task-server/") };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskServer:BaseUrl"] = "http://task-server/",
+            ["TaskRepository"] = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+        }).Build();
+        var oneShot = new RemoteCliOneShot("claude", new ClientFactory(client), config);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var tags = new TagRegistryService(NullLogger<TagRegistryService>.Instance, config);
+        var classifier = new AutoTagClassifier(new CliOneShotRegistry([oneShot]),
+            new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance),
+            new AreaRegistryService(tags, settings), settings);
+        var item = new TagMaintenanceItem("Agent Studio", "card", "tag-test", "Test", [], "Test content", true);
+
+        var result = await classifier.Prepare(item.Project, item, new([], [], [], []), "low", recordPrompt: false)
+            .RunAsync(_ => { }, CancellationToken.None);
+
+        Assert.Equal(AutoTagOutcome.CapacityDeferred, result.Outcome);
+        Assert.Null(result.Usage);
+        Assert.Contains("\"claudeMaxOutputTokens\":512", handler.PostBody);
+        Assert.Equal("/api/v1/one-shot-jobs", handler.Path);
     }
 
     [Fact]

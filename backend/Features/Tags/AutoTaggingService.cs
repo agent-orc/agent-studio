@@ -149,7 +149,7 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
                     OneShotJobErrors.TurnLimit => AutoTagOutcome.TurnLimit,
                     OneShotJobErrors.OutputTokenLimit => AutoTagOutcome.OutputTokenLimit,
                     OneShotJobErrors.OutputByteLimit or OneShotJobErrors.RawOutputByteLimit => AutoTagOutcome.OutputSizeLimit,
-                    _ when result.QuotaDeferred => AutoTagOutcome.CapacityDeferred,
+                    _ when result.QuotaDeferred || result.HostWaiting => AutoTagOutcome.CapacityDeferred,
                     _ => AutoTagOutcome.TransientFailure,
                 };
                 return new(failure, Usage: result.Usage);

@@ -387,6 +387,27 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4429-review-command-output">
+          <td>2026-11-28</td>
+          <td><code>AGT-4429</code><br><span class="small">review-command-output</span></td>
+          <td>A failed review command that printed a bubblewrap diagnostic could stop a healthy Codex review.</td>
+          <td>The executor attributed command output to its sandbox without confirming the denial.</td>
+          <td>The regression fixtures let the healthy executor reach Pass and preserve ReviewInfra when the read-only probe confirms the namespace denial.</td>
+        </tr>
+        <tr id="case-agt-4429-review-report-validation">
+          <td>2026-11-28</td>
+          <td><code>AGT-4429</code><br><span class="small">review-report-validation</span></td>
+          <td>A review report could lose the Codex checkout-read failure while settling an attempt that had stopped without complete review evidence.</td>
+          <td>General toolchain, measurement and evidence checks could overwrite the classification that excludes the failed host from retry placement.</td>
+          <td>The regression fixture settles as <code>ReviewInfra / ReviewerCheckoutReadUnavailable</code>, retries on a different host and reaches Escalated after the bounded attempts are exhausted.</td>
+        </tr>
+        <tr id="case-agt-4392-codex-review-checkout-sandbox">
+          <td>2026-11-28</td>
+          <td><code>AGT-4392</code><br><span class="small">codex-review-checkout-sandbox</span></td>
+          <td>Codex's read-only bubblewrap sandbox failed before it could read the complete Concept Dossier. The second review encountered the same namespace permission error.</td>
+          <td>Both reviews settled as <code>ReviewInfra / ReviewMaterialUnavailable</code>. The card parked at 12:33 UTC and the unchanged-delivery retry returned <code>card-changed-since-park</code> after the park refreshed its result scaffold.</td>
+          <td>At 13:00 UTC the operator routed concept-fit to Claude and returned the card for unchanged redelivery. AGT-4429 adds startup proof, a host-attributed checkout-read failure, and retry placement away from the failed host. Operator retry recognizes the engine's fenced park and the watchdog's post-park card state.</td>
+        </tr>
         <tr id="case-post-merge-lint-signer-socket">
           <td>2026-11-28</td>
           <td><code>AGT-4336</code><br><span class="small">post-merge-lint-signer-socket</span></td>
@@ -3683,6 +3704,13 @@
           <td>The digest recorded the link text while skipping the target's contents. Resolving only the final target could also miss a link in a skipped directory.</td>
           <td>The checkpoint validates each link's immediate target. Links into skipped directories settle as inconclusive after a simulated restart, retaining finished command evidence.</td>
         </tr>
+        <tr id="case-auto-tag-one-shot-integration-recovery">
+          <td>2026-11-28</td>
+          <td><code>AGT-4445</code><br><span class="small">auto-tag-one-shot-integration-recovery</span></td>
+          <td>Delivery <code>9b8cb039a900</code> stopped at <code>merge-into-develop</code> when the net-change replay conflicted in two one-shot files. No CLI crash was reported.</td>
+          <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
+          <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -3798,6 +3826,13 @@
           <td>Usage-window replay reaches <code>QuotaExceeded</code> and
             <code>WaitForCapabilityRecovery</code>. A new subscription window reopens model probing.
             The next ready advertisement clears the recorded dispatch wait.</td>
+        </tr>
+        <tr id="case-result-summary-format-and-quota">
+          <td>2026-11-27 to 2026-11-28</td>
+          <td><code>AGT-4447</code><br><span class="small">result-summary-format-and-quota</span></td>
+          <td>No core CLI crashed. AGT-4395 found six paid format repetitions on 27 November and 160 route refusals before provider start on 28 November.</td>
+          <td>Malformed replies repeated the same prompt. Route admission happened after rendering, and quota refusals could enter the summary retry budget.</td>
+          <td>A format rejection leaves the prior Result intact. Quota waits retain one recoverable pending summary for the current evidence. On capacity recovery, successful finalization reaches <code>Ready</code> with a fingerprint-bound Result and assessment.</td>
         </tr>
       </tbody>
     </table>
