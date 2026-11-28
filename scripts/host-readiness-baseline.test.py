@@ -33,6 +33,20 @@ class HostReadinessBaselineTests(unittest.TestCase):
         self.assertEqual(1, report["observations"][0]["facts"][0]["concurrency"])
         self.assertIn("phase-samples", report["deploymentSourcesWithoutCapture"])
 
+    def test_utc_z_and_numeric_offsets_normalize_to_same_instant(self):
+        report = self.export(capture("phase-samples", [{
+            "queuedAt": AT,
+            "startedAt": "2026-11-28T12:50:00+01:00",
+            "finishedAt": "2026-11-28T11:50:00",
+        }]))
+        observation = report["observations"][0]
+        sample = observation["facts"][0]
+        utc = "2026-11-28T11:50:00+00:00"
+        self.assertEqual(utc, observation["capturedAt"])
+        self.assertEqual(utc, sample["queuedAt"])
+        self.assertEqual(utc, sample["startedAt"])
+        self.assertIsNone(sample["finishedAt"])
+
     def test_role_topology_conflict_and_inventory_scope(self):
         rows = [{
             "runnerId": "review-1", "hostId": "registration-group", "instanceId": "active",

@@ -129,6 +129,13 @@
       "bytes": 38464
     },
     {
+      "path": "backend/Features/Tasks/LeaseEndpoints.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract ordered route mappings by claim and admission, lease lifecycle, and completion and recovery. Keep runner authorization and run-spec construction shared.",
+      "lines": 4031,
+      "bytes": 235336
+    },
+    {
       "path": "backend/Features/Tasks/TaskCrudEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered mappings for board, archive and detail reads, single and batch creation, promotion, movement and decisions, and metadata updates. Keep the existing task route group.",
@@ -176,6 +183,13 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 1981,
       "bytes": 136051
+    },
+    {
+      "path": "docs/operations/setup/linux-runner-host.md",
+      "status": "measured-backlog",
+      "strategy": "Move provider authentication, worker resource and cache settings, and restart and deploy procedures into linked guide pages. Keep provisioning and enrolment in the host guide and preserve existing anchor targets.",
+      "lines": 3744,
+      "bytes": 230996
     },
     {
       "path": "docs/operations/setup/operator-agent.md",
@@ -232,6 +246,13 @@
       "strategy": "Move plan selection and budgets, host placement and attempt isolation, review material and citations, verdict contracts, and retry and gate recovery into linked domain pages. Preserve the map and stable anchors.",
       "lines": 2268,
       "bytes": 148490
+    },
+    {
+      "path": "docs/system/domains/runner.md",
+      "status": "measured-backlog",
+      "strategy": "Move host roles and placement, provider login, and execution continuity and stall handling into linked domain pages. Keep the runner map as the entry point and preserve existing anchor targets.",
+      "lines": 3319,
+      "bytes": 232169
     },
     {
       "path": "docs/system/domains/tasks.md",

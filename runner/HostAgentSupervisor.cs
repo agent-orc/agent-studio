@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -120,13 +121,14 @@ public static class HostAgentSupervisor
         IReadOnlyDictionary<string, RunnerOptions> options, RunnerOptions gate)
     {
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var gateState = ResolveStateDirectory(gate.StateDir);
-        var gateIdentity = OperatingSystem.IsLinux() ? ReadLinuxStateDirectoryIdentity(gateState) : default;
+        var linux = OperatingSystem.IsLinux();
+        var gateState = linux ? null : ResolveStateDirectory(gate.StateDir);
+        var gateIdentity = linux ? ReadLinuxStateDirectoryIdentity(gate.StateDir) : default;
         bool SharesGateState(string path)
         {
-            var resolved = ResolveStateDirectory(path);
-            return pathComparer.Equals(gateState, resolved)
-                || OperatingSystem.IsLinux() && gateIdentity == ReadLinuxStateDirectoryIdentity(resolved);
+            return linux
+                ? gateIdentity == ReadLinuxStateDirectoryIdentity(path)
+                : pathComparer.Equals(gateState, ResolveStateDirectory(path));
         }
 
         if (SharesGateState(config.StateDirectory)
@@ -143,7 +145,11 @@ public static class HostAgentSupervisor
         const int noEntry = 2; // ENOENT
         const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
         var missing = new Stack<string>();
-        var candidate = path;
+        // Match the managed file operations on the configured path. From here on,
+        // only the kernel may interpret traversal components in symlink targets.
+        var candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        byte[]? linkBuffer = null;
+        var links = 0;
         while (true)
         {
             if (LinuxFileMetadata.Read(currentDirectory, candidate, 0, inodeAndType, out var metadata) == 0)
@@ -155,13 +161,37 @@ public static class HostAgentSupervisor
             }
 
             var error = Marshal.GetLastPInvokeError();
-            var parent = Path.GetDirectoryName(candidate);
-            if (error != noEntry || parent is null)
+            if (error != noEntry)
+                throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
+
+            var separator = candidate.LastIndexOf('/');
+            var component = candidate[(separator + 1)..];
+            if (component is "" or "." or "..")
+                throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
+
+            // ENOENT can also mean the final component is a dangling symlink.
+            // Read its literal target so a later lookup still traverses every
+            // intermediate symlink before interpreting a parent component.
+            linkBuffer ??= new byte[4096];
+            var length = LinuxFileMetadata.ReadLink(currentDirectory, candidate, linkBuffer, (nuint)linkBuffer.Length);
+            if (length > 0)
+            {
+                if (++links > 40 || length >= linkBuffer.Length)
+                    throw new IOException($"Could not resolve symbolic links in state directory '{path}'.");
+                var target = new UTF8Encoding(false, true).GetString(linkBuffer, 0, (int)length);
+                candidate = (target.StartsWith('/') ? target : candidate[..(separator + 1)] + target).TrimEnd('/');
+                if (candidate.Length == 0) candidate = "/";
+                continue;
+            }
+
+            error = Marshal.GetLastPInvokeError();
+            if (error != noEntry)
                 throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
             // New state directories share an identity if the same path would be
             // created under two names for an existing ancestor.
-            missing.Push(Path.GetFileName(candidate));
-            candidate = parent;
+            missing.Push(component);
+            var parent = candidate[..separator].TrimEnd('/');
+            candidate = parent.Length == 0 ? "/" : parent;
         }
     }
 
