@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -171,6 +172,76 @@ public sealed class WorkspaceExportTests
     }
 
     [Fact]
+    [Trait("Category", "Git")]
+    public async Task Acknowledged_workspace_push_is_replayed_after_inventory_write_fails_and_service_restarts()
+    {
+        using var temp = new TempDirectory();
+        var (store, remote, clone, _, _) = await SeedRepositoryAsync(temp.Path);
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER reject_workspace_observation BEFORE INSERT ON github_write_observations
+            BEGIN SELECT RAISE(ABORT, 'simulated inventory write failure'); END;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var userInfo = Guid.NewGuid().ToString("N");
+        var pushes = 0;
+        var git = new WorkspaceExportGit("git", (_, args, _, _) =>
+        {
+            if (args[0] == "remote")
+                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/source.git\n", ""));
+            var result = RunGit(clone, args);
+            if (args[0] != "push") return Task.FromResult(result);
+            pushes++;
+            return Task.FromResult(result with
+            {
+                Output = string.Join('\n', result.Output.Split('\n').Select(line => line.StartsWith("To ", StringComparison.Ordinal)
+                    ? $"To https://user:{userInfo}@github.com/example/backup.git" : line)),
+            });
+        });
+        var status = new WorkspaceExportStatus();
+        var job = Job(store, status, clone, push: true, git, evidence: true);
+        await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+        var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
+        Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
+        var before = await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        Assert.Empty(before.GitHubOperations!.Writes);
+        var journal = Path.Combine(store.DataDirectory, "workspace-push.pending.json");
+        var staged = await File.ReadAllTextAsync(journal);
+        Assert.DoesNotContain(userInfo, staged);
+
+        command.CommandText = "DROP TRIGGER reject_workspace_observation;";
+        await command.ExecuteNonQueryAsync();
+        var reopened = TaskArtifactsContentTests.Store(Path.Combine(temp.Path, "store"));
+        await reopened.InitializeAsync();
+        var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
+        var cycle = await restarted.RunOnceAsync(default);
+
+        Assert.Equal(0, cycle.AheadCommits);
+        Assert.Equal(1, pushes);
+        var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        var observation = Assert.Single(inventory.GitHubOperations!.Writes);
+        Assert.Equal("github.com/example/backup", observation.Target.Repository);
+        Assert.Equal("https", observation.Target.Transport);
+        Assert.Equal("github.com/example/source", observation.Fetch?.Repository);
+        Assert.Equal("ssh", observation.Fetch?.Transport);
+        Assert.Equal(1, observation.CommitsToPublish);
+        Assert.Equal(status.Current.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
+        Assert.DoesNotContain(userInfo, JsonSerializer.Serialize(inventory));
+        Assert.False(File.Exists(journal));
+
+        // Restart after the transaction committed but before the journal was removed.
+        await File.WriteAllTextAsync(journal, staged);
+        await restarted.RunOnceAsync(default);
+        var replayed = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        Assert.Equal(observation, Assert.Single(replayed.GitHubOperations!.Writes));
+        Assert.Equal(1, pushes);
+        Assert.False(File.Exists(journal));
+    }
+
+    [Fact]
     public async Task A_hanging_export_push_does_not_hold_a_board_read()
     {
         using var temp = new TempDirectory();
@@ -309,6 +380,13 @@ public sealed class WorkspaceExportTests
 
     private static string Git(string cwd, params string[] args)
     {
+        var result = RunGit(cwd, args);
+        Assert.True(result.Code == 0, $"git {string.Join(' ', args)}: {result.Error}");
+        return result.Output;
+    }
+
+    private static WorkspaceExportGitResult RunGit(string cwd, IReadOnlyList<string> args)
+    {
         var start = new ProcessStartInfo("git")
         {
             WorkingDirectory = cwd,
@@ -322,7 +400,6 @@ public sealed class WorkspaceExportTests
         var output = process.StandardOutput.ReadToEnd();
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit();
-        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
-        return output;
+        return new(process.ExitCode, output, error);
     }
 }

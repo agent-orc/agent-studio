@@ -56,17 +56,17 @@ public sealed class WorkspaceExportGit(
     {
         var ahead = await AheadAsync(root, branch, ct);
         if (ahead == 0) return new WorkspaceExportPush(false, true, 0, null);
+        GitHubOperationTarget? fetch = null;
+        if (ahead > 0)
+        {
+            var remote = await _run(root, ["remote", "get-url", "origin"], LocalTimeout, ct);
+            if (remote.Code == 0) fetch = GitHubOperationTarget.FromGitRemote(remote.Output);
+        }
         var destination = $"refs/heads/{branch}";
         var push = await _run(root, ["push", "--porcelain", "origin", $"HEAD:{destination}"], timeout, ct);
         if (push.Code == 0)
         {
             var updated = GitHubPushPorcelain.TryFindUpdate(push.Output, destination, [' ', '*'], out var targets);
-            GitHubOperationTarget? fetch = null;
-            if (updated && targets.Count > 0)
-            {
-                var remote = await _run(root, ["remote", "get-url", "origin"], LocalTimeout, ct);
-                if (remote.Code == 0) fetch = GitHubOperationTarget.FromGitRemote(remote.Output);
-            }
             return new WorkspaceExportPush(true, true, 0, null, ahead, updated, fetch, targets);
         }
         var error = push.TimedOut ? $"git push timed out after {timeout.TotalSeconds:0} s" : $"git push exited {push.Code}.";
