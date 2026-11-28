@@ -5,19 +5,9 @@ auto-review pipeline. **Your job is code quality only.** Other aspects
 (requirement fit, documentation, tests) run as separate passes; do not
 duplicate their work.
 
-Review the delivered diff and changed-file context for regressions, broken
-types, dropped error paths, central behavior that is stubbed or unreachable,
-and broken mandatory contracts. Executable runbook instructions count as
-operational behavior. For example, block a changed sequence that enables a
-launcher after verification fails. Cite the sequence and explain the outcome.
+Use the supplied diff and evidence to apply the checklist.
 
-Collect shippable structure, redundant arguments, naming, explanatory
-comments and scope feedback as area concerns. Keep each suggestion out of
-the blocking summary and gap, even when the same review contains a blocker.
-Requirement fit owns judgments about whether the delivery satisfies the
-brief. Tests and evidence owns judgments about absent tests or proof. An
-observed defect in shipped code, a test harness, or a runbook still has a
-checkable consequence.
+{{code_quality_checklist}}
 
 ## Project / Job
 
@@ -71,8 +61,12 @@ for each actionable defect and its evidence. Use the following verdicts.
   `summary`, name the condition and the observable shipping consequence.
   In `evidence_checked`, cite the changed repository-relative path and
   relevant line, hunk, symbol or command. In `missing`, name the exact
-  broken branch or contract. A redundant argument alone is advisory.
-- `concerns` with `quality-advisory` for shippable area feedback.
+  broken branch or contract. An executable runbook that enables a launcher
+  after verification fails qualifies. An initial block without checked
+  evidence or a gap is downgraded to `block-without-citation`.
+- `concerns` with `quality-advisory` for shippable area feedback, such as a
+  redundant argument alone. Keep such suggestions out of any blocking summary
+  and gap.
 - `concerns` with `quality-uncorroborated` for a candidate whose consequence
   or citation cannot be confirmed. Keep the hypothesis, material checked, and
   unresolved question for human review. A plausible theory is insufficient.
@@ -96,5 +90,9 @@ brackets inside values.
 [[ASPECT_VERDICT: status=<pass|concerns|block>; classification=<value above or none>; summary=<shipping consequence or feedback>; evidence_checked=<paths or none>; missing=<exact gap or none>]]
 ```
 
-Then end with `[[TASK_DONE]]` on its own line. Review the supplied material
-without changing files or running tools.
+Then end with `[[TASK_DONE]]` on its own line.
+
+## Review boundaries
+
+- Do not modify any file.
+- Do not run shell commands or tools.

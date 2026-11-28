@@ -51,12 +51,16 @@ public sealed class ReviewGradingPolicyTests
     public void IsConcernToken_matches_case_insensitively(string? status, bool expected)
         => Assert.Equal(expected, ReviewGradingPolicy.IsConcernToken(status));
 
-    [Fact]
-    public void Semantic_block_without_cited_evidence_and_exact_gap_is_downgraded()
+    [Theory]
+    [InlineData("ProductFailure", "ReviewFinding", "Pass", ReviewVerdictCitationPolicy.BlockWithoutCitation)]
+    [InlineData("ReviewInfra", ReviewCheckoutReadPolicy.FailureClassification,
+        "ReviewInfra", ReviewCheckoutReadPolicy.FailureClassification)]
+    public void Semantic_block_without_citation_is_downgraded_without_losing_checkout_failure(
+        string outcome, string classification, string expectedOutcome, string expectedClassification)
     {
         var request = new ReviewReportRequest(
-            "executor", "instance", "lease", 1, "report", "ProductFailure",
-            "ReviewFinding", "Documentation is allegedly missing.",
+            "executor", "instance", "lease", 1, "report", outcome,
+            classification, "Documentation is allegedly missing.",
             new ReviewWorkspaceProofDto("repo", new string('a', 40), new string('a', 40),
                 new string('b', 40), false, false, "workspace", "namespace"),
             new ReviewEnvironmentDto("host", "executor", "instance", "linux", "x64", ".NET",
@@ -75,8 +79,8 @@ public sealed class ReviewGradingPolicyTests
 
         Assert.Equal("concerns", verdict.Status);
         Assert.Equal(ReviewVerdictCitationPolicy.BlockWithoutCitation, verdict.Classification);
-        Assert.Equal("Pass", normalized.Outcome);
-        Assert.Equal(ReviewVerdictCitationPolicy.BlockWithoutCitation, normalized.FailureClassification);
+        Assert.Equal(expectedOutcome, normalized.Outcome);
+        Assert.Equal(expectedClassification, normalized.FailureClassification);
         Assert.Equal(ReviewGrade.PassWithConcerns,
             ReviewGradingPolicy.Grade(normalized.Verdicts.Select(item => item.Status)));
     }

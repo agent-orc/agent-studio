@@ -70,6 +70,26 @@ unreconciled rejected tip. See the
 
 ## Gate economics and integration lane
 
+`GET /api/operator/coding-capacity` includes a `wait` projection on each
+authorized project row. It reports up to 50 live integration deliveries with
+their lane, queued review attempt and result SHA when available, queue phase
+and age. An admission observation within two integration recheck intervals,
+with overlapping paths and a matching current recovery receipt, yields
+`intentional-wait` with reason `wait-for-holder`. The next check uses the
+integration recheck interval.
+Each delivery shows up to eight reservations and 20 overlapping files per
+reservation. Dependent counts cover the returned deliveries. Legacy recovery
+receipts supply the holder's original delivery time as `sinceUtc` and have no
+recorded expiry.
+
+A known successor run or review can yield
+`confirmed-lost-ownership`. Missing or expired evidence yields `unknown`.
+The projection also includes the current fenced dispatch plan when available,
+observed gate and integration owners, and the latest observed progress time.
+Gate completions and integration ownership are observed by the serving
+process. The read performs no recovery or model calls, and never advises an API
+restart.
+
 The batch gate state read reports `phaseAtUtc` for each batch and
 `startedAtUtc` for each run. A `Running` phase also reports whether this
 process owns a live flight and, when it does not, the recovery delay and next
@@ -596,12 +616,22 @@ Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
 content digest (including ignored outputs and detached HEAD) and command inputs
 (command text, source SHA, declared environment and test-envelope fingerprint) still match.
+New command checkpoints use the envelope's configuration fields. The receipt also
+records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
 finished evidence, rather than attributing a product regression. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
-under `.post-merge-evidence/`; accepted delivery removes the isolated command
-home and temp files. Linux recovery reaps orphan command
-groups in the dedicated checkout before settling an incomplete command. Other
+under `.post-merge-evidence/`. The command home stays in the checkout. New runs
+share a short, owner-checked temp directory across commands and restarts
+(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
+Git metadata in nested repositories. For a linked worktree, both the per-worktree
+and common Git directories must be covered by the digest. Each symlink hop must
+target a covered path, including when the link is in Git metadata. Recovery
+settles as `inconclusive` when the covered inputs change or a link points into
+an excluded or external directory.
+Accepted delivery removes both writable roots. Older journals retain their
+checkout-local temp path when resuming completed commands. Linux recovery reaps
+orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
 hosts retain the journal and refuse automatic recovery of an incomplete command. No real restart drill is part of the routine
 tests; reconstructed-service fault injection covers this boundary.
 
@@ -640,8 +670,10 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. Extra arguments after the path do
-not prove coverage, even if the command ends with a valid shard filename.
+apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
+two leading separators followed by a name. Windows drive and UNC paths accept
+either separator, including mixed separators in the UNC prefix. Backslashes
+remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.
@@ -3127,6 +3159,25 @@ comparison before Quality Studio's verdict contract can decide a review.
   keeps its own test stage until the project switches to post-merge checks
   (Dossier P7). The Owner picks the strategy on the project settings page or
   with `PUT /api/projects/{name}/testing` (`{"strategy":"fast"}`).
+- Fast coding reviews select against the immutable result and its merge base
+  with the integration line, including on fix rounds. The .NET review scope
+  keeps changed runnable test classes and `TypeTest` or `TypeTests` companions
+  of changed types. The selector reads both sides of renames and the old side
+  of deletions, groups partial classes, and excludes `MachineBound` cases.
+  Process-reference checks and the fixed review base remain outside the trial
+  budget. The budget covers 32 distinct test-source files added by direct type
+  references across all affected .NET test projects. It counts matching test
+  sources for a partial class. A match in a helper part alone counts the test
+  sources it selects. If the set is larger, the pilot omits the whole optional
+  set. The selection audit and review-plan
+  log record the paths and the post-merge routine suite obligation.
+  The default adds the eligible pilot checks and preserves existing class
+  selections. The log compares the two scopes on each delivery.
+  `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior
+  reference filters for the pilot. Unavailable inputs prevent that
+  replacement. Strict and full review policies retain their existing fallback.
+  Verify evidence reuse still requires the same result SHA, command and
+  toolchain, and a passing receipt from an eligible attempt.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.
