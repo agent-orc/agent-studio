@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 import hashlib
 import json
@@ -109,23 +109,23 @@ def check_flight(key):
     state = Path(tempfile.gettempdir()) / f"agent-check-{os.getuid()}"
     state.mkdir(mode=0o700, exist_ok=True)
     active = state / key
-    with (state / "gate").open("a+b") as gate:
+    with ExitStack() as stack:
+        gate = stack.enter_context((state / "gate").open("a+b"))
         fcntl.flock(gate, fcntl.LOCK_EX)
         flight = join_flight(active)
-        owner = flight is None
-        if owner:
-            flight = active.open("x+b")
-            fcntl.flock(flight, fcntl.LOCK_EX)
+        writer = None
+        if flight is None:
+            writer = stack.enter_context(active.open("x+b"))
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            flight = active.open("rb")
+        stack.enter_context(flight)
         fcntl.flock(gate, fcntl.LOCK_UN)
-        with flight:
-            if not owner:
-                fcntl.flock(flight, fcntl.LOCK_SH)
-            try:
-                yield owner, flight
-            finally:
-                if owner:
-                    fcntl.flock(gate, fcntl.LOCK_EX)
-                    active.unlink()
+        yield writer, flight
+        if writer is not None:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            # A new invocation may already have replaced the completed flight.
+            if active.exists() and os.path.samestat(active.stat(), os.fstat(flight.fileno())):
+                active.unlink()
 
 
 def join_flight(active):
@@ -137,30 +137,71 @@ def join_flight(active):
         fcntl.flock(flight, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return flight
-    # The owner and its worker are gone. Existing followers can still read
-    # their result through the descriptor they already opened.
+    # No process is still running this flight. Followers that already opened
+    # the file can still read its result after unlink.
     flight.close()
     active.unlink()
     return None
 
 
-def run_command(command, log, deadline):
+def stop_if_running(process):
+    if process.returncode is None:
+        process.terminate()
+        process.wait()
+
+
+def run_command(command, log, deadline, flight):
+    # The supervisor keeps the flight locked and enforces the timeout if the
+    # worker is killed. Build servers and other descendants never inherit it.
+    log_fd = log.fileno()
+    request = json.dumps([command, log_fd, deadline])
+    supervisor = subprocess.Popen(
+        [sys.executable, "-B", __file__, "--command", request],
+        pass_fds=(flight.fileno(), log_fd), stdout=subprocess.PIPE, start_new_session=True,
+    )
+    try:
+        output, _ = supervisor.communicate()
+    finally:
+        stop_if_running(supervisor)
+    if supervisor.returncode:
+        log.write(b"Error: check command supervisor was interrupted\n")
+        return 1, False
+    return json.loads(output)
+
+
+def wait_for_command(command, log, deadline):
+    child = None
+    shutdown_signal = None
+
+    def stop_command(signum, frame):
+        nonlocal shutdown_signal
+        shutdown_signal = signum
+        # Let Popen finish so the cleanup below always has the process group.
+        if child is not None:
+            interrupted(signum, frame)
+
+    signal.signal(signal.SIGTERM, stop_command)
+    if time.monotonic() >= deadline:
+        return 124, True
     log.write(f"$ {shlex.join(command)}\n".encode())
     try:
-        child = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True, env={**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"},
-        )
-    except OSError as error:
-        log.write(f"Error: {error}\n".encode())
-        return 1, False
-    try:
+        try:
+            child = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True, env={**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"},
+            )
+        except OSError as error:
+            log.write(f"Error: {error}\n".encode())
+            return 1, False
+        if shutdown_signal is not None:
+            interrupted(shutdown_signal, None)
         code = child.wait(timeout=max(0, deadline - time.monotonic()))
         return code if code >= 0 else 128 - code, False
     except subprocess.TimeoutExpired:
         return 124, True
     finally:
-        if child.returncode is None:
+        if child is not None and child.returncode is None:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -207,7 +248,7 @@ def failure_details(lines):
     return list(diagnostics) or list(tail)
 
 
-def run_check(commands, base_seconds, results, label, check):
+def run_check(commands, base_seconds, results, label, check, flight):
     started = time.monotonic()
     budget = host_timeout(base_seconds)
     deadline = started + budget
@@ -221,7 +262,7 @@ def run_check(commands, base_seconds, results, label, check):
         log_path = Path(log.name)
         for command in commands:
             start = log.tell()
-            code_for_command, timed_out = run_command(command, log, deadline)
+            code_for_command, timed_out = run_command(command, log, deadline, flight)
             end = log.tell()
             if check == "test" and not code_for_command:
                 test_matched |= any(line.startswith(("Passed!", "Skipped!")) for line in log_lines(start, end, log_path))
@@ -257,34 +298,43 @@ def interrupted(signum, _frame):
 def run_worker(flight, commands, seconds, results, label, check):
     # Share the locked descriptor with the worker. If this invocation is
     # killed, the worker still enforces the deadline and publishes the result.
-    # The commands it launches do not inherit the descriptor.
-    fd = flight.fileno()
-    request = json.dumps([commands, seconds, str(results), label, check])
-    worker = subprocess.Popen(
-        [sys.executable, "-B", __file__, "--worker", str(fd), request],
-        pass_fds=(fd,), start_new_session=True,
-    )
+    with flight:
+        fd = flight.fileno()
+        request = json.dumps([commands, seconds, str(results), label, check])
+        worker = subprocess.Popen(
+            [sys.executable, "-B", __file__, "--worker", str(fd), request],
+            pass_fds=(fd,), start_new_session=True,
+        )
     try:
         worker.wait()
     finally:
-        if worker.returncode is None:
-            worker.terminate()
-            worker.wait()
+        stop_if_running(worker)
 
 
 def worker_main(fd, request):
     commands, seconds, results, label, check = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
     with os.fdopen(int(fd), "wb") as flight:
-        code, summary = run_check(commands, seconds, Path(results), label, check)
+        code, summary = run_check(commands, seconds, Path(results), label, check, flight)
         flight.write(json.dumps([code, summary]).encode())
 
 
+def command_main(request):
+    command, log_fd, deadline = json.loads(request)
+    with os.fdopen(log_fd, "wb", buffering=0) as log:
+        result = wait_for_command(command, log, deadline)
+    try:
+        os.write(sys.stdout.fileno(), json.dumps(result).encode())
+    except BrokenPipeError:
+        # The command is finished, but the worker that requested it is gone.
+        pass
+
+
 def shared_result(key, commands, seconds, results, label, check):
-    with check_flight(key) as (owner, flight):
-        if owner:
-            run_worker(flight, commands, seconds, results, label, check)
-            flight.seek(0)
+    with check_flight(key) as (writer, flight):
+        if writer is not None:
+            run_worker(writer, commands, seconds, results, label, check)
+        fcntl.flock(flight, fcntl.LOCK_SH)
         try:
             return json.load(flight)
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -313,5 +363,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--worker"]:
         worker_main(*sys.argv[2:])
+    elif sys.argv[1:2] == ["--command"]:
+        command_main(*sys.argv[2:])
     else:
         raise SystemExit(main())

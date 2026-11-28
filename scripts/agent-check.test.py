@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -125,8 +126,11 @@ class AgentCheckTests(unittest.TestCase):
             "import pathlib, sys, time; time.sleep(10); pathlib.Path(sys.argv[1]).touch()",
             str(would_finish),
         ]
-        with patch.object(agent_check, "host_timeout", return_value=0.2):
-            code, summary = agent_check.run_check([child], 1, self.results, "agent-check build", "build")
+        with (
+            tempfile.TemporaryFile() as flight,
+            patch.object(agent_check, "host_timeout", return_value=0.2),
+        ):
+            code, summary = agent_check.run_check([child], 1, self.results, "agent-check build", "build", flight)
         self.assertEqual(code, 124)
         self.assertIn("TIMEOUT after 0.2s", summary)
         self.assertFalse(would_finish.exists())
@@ -136,12 +140,13 @@ class AgentCheckTests(unittest.TestCase):
             for load, expected in [(3, 300), (12, 450), (64, 1200)]:
                 with (
                     self.subTest(load=load),
+                    tempfile.TemporaryFile() as flight,
                     patch.object(agent_check.os, "getloadavg", return_value=(load, 0, 0)),
                     patch.object(agent_check.time, "monotonic", return_value=1000),
                     patch.object(agent_check, "run_command", return_value=(124, True)) as run,
                 ):
                     _, summary = agent_check.run_check(
-                        [["dotnet", "build"]], 300, self.results, "agent-check build", "build",
+                        [["dotnet", "build"]], 300, self.results, "agent-check build", "build", flight,
                     )
                     self.assertEqual(run.call_args.args[2], 1000 + expected)
                     self.assertIn(f"TIMEOUT after {expected}s", summary)
@@ -159,11 +164,11 @@ class AgentCheckTests(unittest.TestCase):
             return original_flock(file, operation)
 
         def run_worker(flight, *_args):
-            owner_started.set()
-            if not release_owner.wait(10):
-                raise TimeoutError("The test did not release the first check")
-            flight.write(b'[1, "shared failed result"]')
-            flight.flush()
+            with flight:
+                owner_started.set()
+                if not release_owner.wait(10):
+                    raise TimeoutError("The test did not release the first check")
+                flight.write(b'[1, "shared failed result"]')
 
         def invocation():
             return tuple(agent_check.shared_result(key, [], 1, self.results, "agent-check build", "build"))
@@ -189,32 +194,52 @@ class AgentCheckTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
 
     def test_killed_invocation_keeps_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=True, kill_worker=False)
+
+    def test_killed_worker_keeps_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=False, kill_worker=True)
+
+    def test_killed_invocation_and_worker_keep_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=True, kill_worker=True)
+
+    @staticmethod
+    def open_fifo(path, flags):
+        return os.open(path, flags | os.O_NONBLOCK)
+
+    def assert_active_after_kill(self, *, kill_owner, kill_worker):
         ready = self.results / "ready"
         release = self.results / "release"
         for fifo in (ready, release):
             os.mkfifo(fifo)
         dotnet = self.results / "dotnet"
         dotnet.write_text("#!/bin/sh\nprintf R > \"$CHECK_READY\"\nread -r line < \"$CHECK_RELEASE\"\n")
-        with open(ready, "r+b", buffering=0, opener=self.open_fifo) as started:
-            self.assert_active_after_kill(started, release)
-
-    @staticmethod
-    def open_fifo(path, flags):
-        return os.open(path, flags | os.O_NONBLOCK)
-
-    def assert_active_after_kill(self, started, release):
         env = {
             **os.environ, "JOB_RESULTS_DIR": str(self.results), "TMPDIR": str(self.results),
             "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
-            "CHECK_READY": started.name, "CHECK_RELEASE": str(release),
+            "CHECK_READY": str(ready), "CHECK_RELEASE": str(release),
         }
-        with open(release, "r+b", buffering=0, opener=self.open_fifo) as finish:
+        with (
+            open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
+            open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
+        ):
             with subprocess.Popen([SCRIPT, "build"], env=env, stdout=subprocess.PIPE) as owner:
                 try:
                     self.assertTrue(select.select([started], [], [], 10)[0], "check did not start")
                     self.assertEqual(started.read(1), b"R")
-                    owner.kill()
-                    owner.wait(timeout=5)
+                    if kill_worker:
+                        worker = int(subprocess.check_output(
+                            ["ps", "--no-headers", "-o", "pid", "--ppid", str(owner.pid)],
+                            text=True, timeout=5,
+                        ))
+                    if kill_owner:
+                        owner.kill()
+                        owner.wait(timeout=5)
+                    if kill_worker:
+                        os.kill(worker, signal.SIGKILL)
+                        if kill_owner:
+                            owner.communicate(timeout=10)
+                        else:
+                            self.assertFalse(select.select([owner.stdout], [], [], 0.2)[0])
                     state = self.results / f"agent-check-{os.getuid()}"
                     active, = (path for path in state.iterdir() if path.name != "gate")
                     with (state / "gate").open("a+b") as gate:
@@ -223,11 +248,16 @@ class AgentCheckTests(unittest.TestCase):
                     self.assertIsNotNone(flight, "a surviving command lost its flight")
                     with flight:
                         finish.write(b"done\n")
-                        owner.communicate(timeout=10)
-                        agent_check.fcntl.flock(flight, agent_check.fcntl.LOCK_SH | agent_check.fcntl.LOCK_NB)
-                        code, summary = json.load(flight)
-                        self.assertEqual(code, 0)
-                        self.assertIn(" | PASS | ", summary)
+                        stdout, _ = owner.communicate(timeout=10)
+                        agent_check.fcntl.flock(flight, agent_check.fcntl.LOCK_SH)
+                        if kill_worker:
+                            self.assertEqual(flight.read(), b"")
+                            if not kill_owner:
+                                self.assertIn(b" | FAIL | interrupted", stdout)
+                        else:
+                            code, summary = json.load(flight)
+                            self.assertEqual(code, 0)
+                            self.assertIn(" | PASS | ", summary)
                 finally:
                     finish.write(b"done\n")
                     if owner.poll() is None:
