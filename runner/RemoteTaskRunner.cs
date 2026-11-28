@@ -1254,6 +1254,14 @@ public sealed class RemoteTaskRunner
             throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
         }
         shipper.Add("system", $"[runner] working tree ready on branch '{branch}'");
+        if (File.Exists(Path.Combine(workspace.RepoPath, ProjectPreparationPaths.Definition)))
+        {
+            try { RunnerPreparationCopies.Register(_options.WorkDir, slot); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
+            }
+        }
         var projectPreparation = await ProjectPreparationExecutor.RunAsync(
                 workspace.RepoPath,
                 workspace.PreparationCachePath,
