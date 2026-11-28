@@ -407,6 +407,17 @@ public static class TaskServerEndpoints
                 return Results.Json(new ApiError(refusal.Code, refusal.Message), statusCode: refusal.Status);
             return await InvokeAsync(() => store.RegisterRunnerAsync(runnerId, request, Actor(context), ct));
         });
+        runners.MapPost("/{runnerId}/clean-context/terminal", async (
+            HttpContext context, string runnerId, string[] hashes, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (context.TaskServerPrincipal() is not
+                { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } bound } || bound != runnerId)
+                return Results.Json(new ApiError("runner-identity-mismatch", "A runner can check only its own task contexts."),
+                    statusCode: StatusCodes.Status403Forbidden);
+            if (hashes.Length > 512 || hashes.Any(hash => hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigit)))
+                return Results.BadRequest(new ApiError("clean-context-hashes-invalid", "Expected at most 512 task hashes."));
+            return Results.Ok(await store.GetTerminalCleanContextHashesAsync(runnerId, hashes, ct));
+        });
         runners.MapPut("/{runnerId}/capabilities", async (
             HttpContext context,
             string runnerId,
@@ -584,7 +595,7 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, AttemptCredentialIdentity identity,
             TaskServerStore store, CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.CreateAttemptCredentialCapabilityAsync(identity, ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
@@ -593,7 +604,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.ExchangeAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, request.Capability, issuer, roots, ct));
@@ -603,7 +614,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.RenewAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, issuer, roots, ct));
@@ -613,7 +624,7 @@ public static class TaskServerEndpoints
             TaskServerStore store, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots,
             CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             context.Response.Headers.CacheControl = "no-store";
             return await InvokeAsync(() => store.RevokeAttemptCredentialAsync(
                 request.Identity, request.IssuanceId, issuer, roots, ct));
@@ -622,7 +633,7 @@ public static class TaskServerEndpoints
             HttpContext context, string runId, AttemptCredentialDeletionRequest request,
             TaskServerStore store, CancellationToken ct) =>
         {
-            if (!OwnsCredentialAttempt(context, runId, request.Identity)) return Results.Forbid();
+            if (!await OwnsCredentialAttemptAsync(context, runId, request.Identity, store)) return Results.Forbid();
             return await InvokeAsync(() => store.RecordAttemptCredentialDeletionAsync(request, ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
         runs.MapPost("/{runId}/executor-receipt", async (
@@ -867,6 +878,8 @@ public static class TaskServerEndpoints
         {
             if (!GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.ExecutorId))
                 return GateRunnerPrincipalPolicy.Denied();
+            if (await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Gate) is { } refused)
+                return refused;
             var binding = await RunnerRouteAuthorization.RunnerBindingAsync(context, store);
             return await InvokeAsync(() => store.ClaimGateAsync(request, Actor(context), ct, binding?.Projects));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
@@ -1557,11 +1570,13 @@ public static class TaskServerEndpoints
         return Math.Max(1, (budget - reserve) / 4 * 3);
     }
 
-    private static bool OwnsCredentialAttempt(HttpContext context, string runId, AttemptCredentialIdentity identity)
+    private static async Task<bool> OwnsCredentialAttemptAsync(
+        HttpContext context, string runId, AttemptCredentialIdentity identity, TaskServerStore store)
         => context.TaskServerPrincipal() is
             { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } boundRunner }
            && string.Equals(boundRunner, identity.RunnerId, StringComparison.Ordinal)
-           && string.Equals(runId, identity.AttemptId, StringComparison.Ordinal);
+           && string.Equals(runId, identity.AttemptId, StringComparison.Ordinal)
+           && await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Coding) is null;
 
     internal static int ProtocolVersion(HttpContext context)
         => int.TryParse(

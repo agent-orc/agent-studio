@@ -626,12 +626,22 @@ Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
 content digest (including ignored outputs and detached HEAD) and command inputs
 (command text, source SHA, declared environment and test-envelope fingerprint) still match.
+New command checkpoints use the envelope's configuration fields. The receipt also
+records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
 finished evidence, rather than attributing a product regression. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
-under `.post-merge-evidence/`; accepted delivery removes the isolated command
-home and temp files. Linux recovery reaps orphan command
-groups in the dedicated checkout before settling an incomplete command. Other
+under `.post-merge-evidence/`. The command home stays in the checkout. New runs
+share a short, owner-checked temp directory across commands and restarts
+(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
+Git metadata in nested repositories. For a linked worktree, both the per-worktree
+and common Git directories must be covered by the digest. Each symlink hop must
+target a covered path, including when the link is in Git metadata. Recovery
+settles as `inconclusive` when the covered inputs change or a link points into
+an excluded or external directory.
+Accepted delivery removes both writable roots. Older journals retain their
+checkout-local temp path when resuming completed commands. Linux recovery reaps
+orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
 hosts retain the journal and refuse automatic recovery of an incomplete command. No real restart drill is part of the routine
 tests; reconstructed-service fault injection covers this boundary.
 
@@ -670,8 +680,10 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. Extra arguments after the path do
-not prove coverage, even if the command ends with a valid shard filename.
+apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
+two leading separators followed by a name. Windows drive and UNC paths accept
+either separator, including mixed separators in the UNC prefix. Backslashes
+remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.

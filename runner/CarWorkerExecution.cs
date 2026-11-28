@@ -75,7 +75,9 @@ internal static class CarWorkerExecution
         string? cleanContextRoot = null,
         IReadOnlyList<string>? extraCliArguments = null,
         CancellationToken stopToken = default,
-        bool unattendedCoding = false)
+        bool unattendedCoding = false,
+        string? cleanContextUserHome = null,
+        Action<MechanicalContextFallback>? onContextFallback = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
@@ -94,7 +96,8 @@ internal static class CarWorkerExecution
         options = options with
         {
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
-                optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding),
+                optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
+                spec.CodexImageEnabled, spec.CodexWebEnabled),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
@@ -107,7 +110,7 @@ internal static class CarWorkerExecution
                 cleanContext = TaskCleanContextStore.Acquire(
                     cliType,
                     string.IsNullOrWhiteSpace(spec.CleanContextKey) ? runId : spec.CleanContextKey!,
-                    rootOverride: cleanContextRoot);
+                    userHome: cleanContextUserHome, rootOverride: cleanContextRoot, runnerManaged: true);
                 append(
                     "system",
                     $"[runner] clean-context {(cleanContext.Reused ? "reused" : "seeded")} " +
@@ -117,6 +120,32 @@ internal static class CarWorkerExecution
             {
                 append("system", $"[runner] stable clean-context acquisition failed: {ex.Message}");
                 return (new ProcessResult(125, string.Empty, ex.Message), false, true);
+            }
+        }
+
+        if (spec.ResumeSessionId is not null && (spec.MechanicalResume is not null || spec.TokenCeiling is not null))
+        {
+            // The sweep may have won before Acquire. Check the session under the
+            // worker's lease, which now protects the home through provider exit.
+            if (cleanContext is { Reused: true }
+                && MechanicalSessionContinuation.SessionExists(cleanContext.HomePath, spec.ResumeSessionId))
+            {
+                if (spec.MechanicalResume is { } resume)
+                    spec = spec with { Prompt = resume.Prompt, TimeoutSeconds = resume.TimeoutSeconds };
+            }
+            else if (spec.MechanicalResume is not null)
+            {
+                spec = spec with { ResumeSessionId = null, TokenCeiling = null, TokenBaseline = null };
+                onContextFallback?.Invoke(MechanicalContextFallback.FreshSession);
+                append("system", $"[runner] mechanical-continuation decision=fresh-run reason={MechanicalSessionContinuation.SessionLostBeforeLaunch}");
+            }
+            else
+            {
+                // A spec from before the full prompt was persisted must ask the
+                // Task Server to issue a fresh claim with that prompt.
+                onContextFallback?.Invoke(MechanicalContextFallback.RequiresFreshClaim);
+                cleanContext?.Dispose();
+                return (new ProcessResult(125, string.Empty, "The planned mechanical session is unavailable."), false, true);
             }
         }
 
@@ -208,7 +237,7 @@ internal static class CarWorkerExecution
                 WorkingDirectory = spec.WorkingDirectory,
                 Model = spec.Model,
                 ThinkingLevel = spec.ThinkingLevel,
-                ResumeSessionId = spec.ResumeSessionId,
+                ResumeSessionId = cleanContext is { Reused: false } ? null : spec.ResumeSessionId,
                 // Null normalizes to YOLO — documented T1 behaviour jump: remote
                 // runs used to inject no flag and let the host config decide.
                 PermissionMode = spec.PermissionMode,
@@ -385,8 +414,10 @@ internal static class CarWorkerExecution
     internal sealed class CodingWorkerSpawner(
         string cliType,
         ICliProcessSpawner? inner = null,
-    IReadOnlyDictionary<string, string>? testEnvironmentOverrides = null,
-    bool unattendedCoding = false) : ICliProcessSpawner
+        IReadOnlyDictionary<string, string>? testEnvironmentOverrides = null,
+        bool unattendedCoding = false,
+        bool codexImageEnabled = false,
+        bool codexWebEnabled = false) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -397,6 +428,18 @@ internal static class CarWorkerExecution
                 startInfo.ArgumentList.Insert(1, $"developer_instructions=\"{CodexUnattendedInstructions}\"");
                 startInfo.ArgumentList.Insert(2, "-c");
                 startInfo.ArgumentList.Insert(3, "background_terminal_max_timeout=300000");
+                // These gates apply before Codex builds the Code Mode host schema.
+                var nextOverride = 4;
+                if (!codexImageEnabled)
+                {
+                    startInfo.ArgumentList.Insert(nextOverride++, "-c");
+                    startInfo.ArgumentList.Insert(nextOverride++, "features.image_generation=false");
+                }
+                if (!codexWebEnabled)
+                {
+                    startInfo.ArgumentList.Insert(nextOverride, "-c");
+                    startInfo.ArgumentList.Insert(nextOverride + 1, "web_search=\"disabled\"");
+                }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
             if (testEnvironmentOverrides is not null)
