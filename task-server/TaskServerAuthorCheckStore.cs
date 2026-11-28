@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
@@ -262,7 +263,8 @@ public sealed partial class TaskServerStore
                  + (SELECT count(*) FROM gate_attempts WHERE state = 'queued');
             """, ct, tx));
         if (protectedQueued != 0) return null;
-        var occupied = await CountOccupiedHostGrantsAsync(connection, tx, hostId, ct);
+        var local = await ReadHostReservationsAsync(connection, tx, hostId, false, ct, includeSiblings: false);
+        var occupied = local.Coding + local.Post + local.LegacyGrantGates;
         occupied += Convert.ToInt32(await ScalarAsync(connection, """
             SELECT (SELECT count(*) FROM review_attempts WHERE host_id = $host
                      AND status IN ('leased', 'process-unknown', 'reported'))
@@ -275,6 +277,13 @@ public sealed partial class TaskServerStore
             TimeSpan.Zero, false, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion,
             occupied + 1 < capacity.MaxParallelism);
         if (!placement.Eligible) return null;
+        var physical = capacity.PhysicalReservation is not null;
+        var reservations = physical
+            ? await ReadHostReservationsAsync(connection, tx, capacity.HostId, true, ct)
+            : local;
+        var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
+            ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, reservations, ct, profile.HalfCores);
+        if (!reservation.Admission.Admitted) return null;
         var id = await ScalarAsync(connection, """
             SELECT id FROM author_checks WHERE receipt_json IS NULL AND attempt_id IS NULL
                AND NOT EXISTS (SELECT 1 FROM post_work_attempts p JOIN author_checks a ON a.id = p.subject_id
@@ -293,7 +302,7 @@ public sealed partial class TaskServerStore
         var subject = (await ReadPostWorkSubjectAsync(connection, tx, "id", id, ct))!;
         var lease = await AcquirePostWorkAttemptAsync(connection, tx, subject, PostWorkExecutorKinds.Host,
             request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
-            capacity.AllocationVersion, profile.HalfCores, now, ct);
+            capacity.AllocationVersion, reservation.Grant?.HalfCores ?? profile.HalfCores, now, ct);
         var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var deadline = now.AddSeconds(AuthorCheckProtocol.WorkSeconds);
         await ExecuteAsync(connection, """

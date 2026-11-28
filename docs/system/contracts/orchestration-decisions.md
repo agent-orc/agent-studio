@@ -1167,3 +1167,37 @@ The gate authority serializes conditional
 cancellation against the worker's transition to `running` immediately before
 tests. Run-host promotion keeps the worker test envelope and load receipts.
 This changes verification placement, never the project's testing strategy.
+
+## Physical-host reservations (AGT-4403)
+
+`PhysicalHostReservationPolicy` applies D2 A and D6 A at the Task Server claim
+authority. An optional `physicalReservation` on the existing runtime-capacity
+update sets the CPU ceiling, fixed bridge-gate reserve, sibling host IDs and
+per-role charges in half-cores. The parent capacity version covers all siblings.
+Set the profile on the physical parent. Reads for a sibling retain its role host
+ID and include `physicalHostId` and the parent's allocation version. A sibling
+cannot issue a separate allocation or be assigned to two parents. Bind all
+co-resident role host IDs from the verified inventory before enabling the profile.
+Host-supplied topology telemetry is advisory.
+
+The authority checks the exact acknowledged allocation version, existing slot
+caps and the sum of fenced coding, review, post and claimed gate reservations.
+Claiming and writing the charge happen in the same transaction. An increase
+or decrease changes future admission only. Old attempts without a recorded
+charge continue to count at the legacy charges (one core for coding and post,
+two for review, six for an old unweighted gate). Existing weighted gate and
+post grants retain their recorded charges. A remote author check reserves its
+fixed executor profile's charge as post work and still observes the pilot's
+protected-work limits. A post-merge gate in grant mode
+keeps room for a merge when one is absent.
+
+Lease expiry alone does not release an unsettled physical reservation. Review
+reclaim carries the original charge and gate containment can release an
+unsettled charge without reopening a terminal gate. Post attempts that lose
+authority or report dirty cleanup remain charged pending the host cleanup
+handoff. The fixed bridge reserve covers bridge activity outside the claim
+authority. Set it to zero only after verifying that no such activity can run
+on the machine. Hosts without a profile retain legacy slot admission.
+
+This contract covers authority-side CPU accounting. Host launch enforcement,
+memory limits and use of the new acknowledgement by role daemons belong to H8.

@@ -261,6 +261,38 @@ public sealed class GateVerificationAuthorityTests
     }
 
     [Fact]
+    public async Task Physical_gate_keeps_its_six_core_grant_until_fenced_containment()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        await CreateMergeAsync(store, clock, 1, maxAttempts: 1);
+        await CreateMergeAsync(store, clock, 2);
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "gate-container");
+        await RegisterGateAsync(store, clock, "gate-b", "instance-b", "other-container");
+        var profile = new PhysicalReservationProfile(16, 4, ["gate-container", "other-container"]);
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent",
+            new(8, 80, "balanced", 0, profile), "operator", default);
+        var firstRequest = new GateClaimRequest("gate-a", "instance-a");
+        Assert.Equal("allocation-version-mismatch",
+            (await store.ClaimGateAsync(firstRequest, "gate-a", default)).AdmissionReason);
+        var first = await store.ClaimGateAsync(firstRequest with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion },
+            "gate-a", default);
+        Assert.Equal("claimed", first.Status);
+        Assert.Equal(12, first.Lease!.GrantHalfCores);
+
+        clock.Advance(TimeSpan.FromSeconds(121));
+        var siblingRequest = new GateClaimRequest("gate-b", "instance-b",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion);
+        Assert.Equal("host-grant-full", (await store.ClaimGateAsync(siblingRequest, "gate-b", default)).AdmissionReason);
+        await store.ConfirmGateContainmentAsync(first.Attempt!.AttemptId, new GateContainmentRequest(
+            "gate-a", "instance-a", "gate-container", first.Lease.Fence, first.Lease.ResourceNamespace,
+            NoProcesses: true, WorkspaceRemoved: true), "gate-a", default);
+        Assert.Equal("claimed", (await store.ClaimGateAsync(siblingRequest, "gate-b", default)).Status);
+    }
+
+    [Fact]
     public async Task Restarted_grant_holder_is_contained_and_its_grant_returns_to_the_host()
     {
         using var temp = new TempDirectory();
@@ -567,7 +599,7 @@ public sealed class GateVerificationAuthorityTests
         return (claim, content);
     }
 
-    private static async Task<GateStatus> CreateMergeAsync(TaskServerStore store, ManualTimeProvider clock,
+    internal static async Task<GateStatus> CreateMergeAsync(TaskServerStore store, ManualTimeProvider clock,
         int invocation, byte[]? content = null, int maxAttempts = 2)
     {
         content ??= RandomNumberGenerator.GetBytes(128 + invocation);
@@ -644,7 +676,7 @@ public sealed class GateVerificationAuthorityTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task RegisterGateAsync(TaskServerStore store, ManualTimeProvider clock,
+    internal static async Task RegisterGateAsync(TaskServerStore store, ManualTimeProvider clock,
         string id, string instance, string host)
     {
         string[] keys = [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,

@@ -3841,6 +3841,17 @@
           <td>Malformed replies repeated the same prompt. Route admission happened after rendering, and quota refusals could enter the summary retry budget.</td>
           <td>A format rejection leaves the prior Result intact. Quota waits retain one recoverable pending summary for the current evidence. On capacity recovery, successful finalization reaches <code>Ready</code> with a fingerprint-bound Result and assessment.</td>
         </tr>
+        <tr id="case-physical-host-permit-integration">
+          <td>2026-11-28</td>
+          <td><code>AGT-4403</code><br><span class="small">physical-host-permit-integration</span></td>
+          <td>Delivery <code>27bc9237bdcb</code> stopped at <code>merge-into-develop</code>
+            against <code>2bbbe6bba494</code>. Direct merge, mechanical merge and rebase fallback
+            conflicted in <code>HostOrchestratorStore.cs</code>.</td>
+          <td>AGT-4456 added coding-principal attribution to the same permit-run insert
+            that H7 extended with the physical CPU reservation.</td>
+          <td>The continuation writes both facts in the existing fenced transaction and verifies
+            permit replay after a ceiling reduction. The resolved delivery returns to platform-owned integration.</td>
+        </tr>
       </tbody>
     </table>
 
