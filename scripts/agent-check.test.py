@@ -89,14 +89,19 @@ class AgentCheckTests(unittest.TestCase):
             'Failed SampleTests.Second(text: "value") | Assert.True() Failure',
         ])
 
-    def test_frontend_failure_uses_the_assertion_after_the_location(self):
+    def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
         self.assertEqual(agent_check.failure_details([
             "1) [chromium] › e2e/example.spec.ts:13:3 › opens the panel",
             "e2e/example.spec.ts:17",
             "Error: expect(locator).toBeVisible() failed",
             "  at PanelSpec",
+            "2) [firefox] › e2e/example.spec.ts:13:3 › opens the panel",
+            "e2e/example.spec.ts:17",
+            "Error: expect(locator).toBeVisible() failed",
+            "  at PanelSpec",
         ]), [
-            "Failed e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
+            "Failed [chromium] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
+            "Failed [firefox] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
         ])
 
     def test_slow_vstest_failures_keep_their_names_and_assertions(self):
