@@ -30,7 +30,10 @@ measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
 absolute ceiling. The sweep resolves a symlinked work directory and visits each
-shared `.runs` target once. For a relocated store, the runner records ownership
+shared `.runs` target once. If the runner cannot list a store or inspect a copy,
+it logs the affected path, continues with readable copies, and retries on the
+next sweep. The reported byte total covers the copies it could measure.
+For a relocated store, the runner records ownership
 before populating a copy and scopes the marker to its resolved work directory.
 The sweep also recognizes copies named by a current slot and deferred-release
 markers from older runners. A GUID directory name alone gives no ownership
