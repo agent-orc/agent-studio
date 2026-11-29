@@ -5241,6 +5241,12 @@ lifecycle remain platform-owned. Teardown refuses untouched text conflict marker
 An operational merge error is aborted and recorded; abort failure retains evidence
 and never becomes a runnable handoff on an older tree.
 
+The prepared conflict round checks the edited paths with `git diff --check`
+against the preparation record's target SHA and then terminates for platform
+staging, commit and publication. This applies to document-only conflicts as
+well. The normal review and integration pipeline owns builds, tests, lint and
+live probes on the delivered result.
+
 AGT-4353: the integration pin carries `retainUntilIntegrated: true`. Claims and
 NeedsInput or commitless settlements retain it. A mechanical fallback advances
 the pin only if the published ref resolves to the exact reported commit and
@@ -5250,11 +5256,19 @@ the conflict receipt. Ordinary salvage bases retain their single-use behavior.
 The completion endpoint persists the fallback base and fresh-session reason before
 handing the lane decision to either authority. A failed write returns 503 while
 the card remains in Progress; an Engine return cannot bypass this custody step.
+When the runner publishes the exact two-parent resolution, a failed server
+verification also returns 503 so that retry can advance the pin to that merge.
 While a retained integration pin exists, continue-base discovery excludes failed
 runs and envelopes whose result equals their base, so an empty NeedsInput attempt
 cannot displace that delivery. Historical review rows and review-subject sidecars
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
+
+Operators can read daily UTC counts through
+`GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.
+Omit `day` for the current UTC date. Starts count the fenced worker receipt
+for the queued conflict prompt. Terminals count on their own UTC date. A
+timed-out run can also count as resolved when it published the merge.
 
 The existing decision library still bounds automatic rounds at two per card and
 target. `Used` includes charged rounds plus reserved capacity. New automatic

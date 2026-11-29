@@ -735,24 +735,38 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         Assert.Equal("resume-duration-ceiling", reason);
         await workspace.PrepareAsync(default);
         Assert.Equal(Runner::AgentRunner.ContinuationMergePreparationOutcome.Conflicted, workspace.ContinuationPreparation!.Outcome);
-        var salvageRef = "refs/heads/results/resumed-salvage";
+        var salvageRef = "refs/heads/results/unrelated";
         var salvage = target;
         if (resolved)
         {
             File.WriteAllText(Path.Combine(workspace.RepoPath, "shared.txt"), "delivery\ntarget\n");
-            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "add", "shared.txt");
-            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true,
-                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Resolve the conflict");
-            salvage = (await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "rev-parse", "HEAD")).Output;
+            // Reattach with only the persisted checkout metadata after the worker's timeout.
+            var reattached = fixture.CreateWorkspace(resumed);
+            var teardown = await reattached.TeardownAsync("MechanicalFallback", "fixture-run", default);
+            Assert.True(teardown.IntegrationConflictResolved);
+            salvage = teardown.ResultSha!;
+            salvageRef = teardown.ImmutableResultRef!;
         }
-        await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "push", "origin", $"{salvage}:{salvageRef}");
+        else
+        {
+            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "push", "origin", $"{salvage}:{salvageRef}");
+        }
         var config = new ConfigurationBuilder().Build();
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         ContinuationBaseStore.ClearAfterCompletion(folder);
+        var salvagedResult = new ContinuationBaseRecord(salvageRef, salvage, reason!, "resumed", DateTime.UnixEpoch);
+        if (resolved)
+        {
+            Assert.False(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, null, folder,
+                salvagedResult, delivery, requireVerifiedAdvance: true));
+            Assert.Equal(resumed, ContinuationBaseStore.Read(folder));
+        }
         Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
-            new ContinuationBaseRecord(salvageRef, salvage, reason!, "resumed", DateTime.UnixEpoch), delivery));
+            salvagedResult, delivery, requireVerifiedAdvance: resolved));
+        Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
+            salvagedResult, delivery, requireVerifiedAdvance: resolved));
         var fresh = ContinuationBaseStore.ConsumeForClaim(folder)!;
         Assert.True(fresh.RetainUntilIntegrated);
         Assert.Equal(resolved ? salvage : delivery, fresh.CommitSha);

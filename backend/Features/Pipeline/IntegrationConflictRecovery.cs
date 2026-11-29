@@ -52,7 +52,7 @@ public sealed class IntegrationConflictRecovery
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
 
     internal static bool SaveMechanicalFallbackBase(GitService git, string? repoRoot, string folder,
-        ContinuationBaseRecord result, string? attemptBaseSha)
+        ContinuationBaseRecord result, string? attemptBaseSha, bool requireVerifiedAdvance = false)
     {
         var pin = ContinuationBaseStore.Read(folder);
         if (pin is not { RetainUntilIntegrated: true }
@@ -65,7 +65,7 @@ public sealed class IntegrationConflictRecovery
             && git.IsAncestor(repoRoot, pin.CommitSha, result.CommitSha);
         return verified
             ? ContinuationBaseStore.SaveAttemptResult(folder, result, pin)
-            : true;
+            : !requireVerifiedAdvance;
     }
 
     internal MergeIntoIntegrationResult? Replay(RemoteDeliveryIntegrationRequest request)
