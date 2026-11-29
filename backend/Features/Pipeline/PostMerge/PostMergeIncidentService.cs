@@ -156,12 +156,7 @@ public sealed partial class PostMergeIncidentService
         lock (_gate)
         {
             var state = _store.Read(project.Id);
-            // A terminal receipt can be durable before its triage is complete.
-            // Finish the latest receipt through the same path as delivery.
-            if (state.ActiveRun is null && state.Runs.LastOrDefault(IsTriageReceipt) is { } pendingReceipt)
-                Apply(project, pendingReceipt);
-            else
-                ReconcileLifted(project, state);
+            ApplyPendingReceipts(project, state);
             state = _store.Read(project.Id);
             var typedIncidents = (state.Incidents ?? []).Where(item => item.TestId is not null && item.ResolvedAtUtc is null).ToArray();
             foreach (var incident in typedIncidents)

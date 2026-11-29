@@ -451,6 +451,44 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(initial.Id, incident.LatestEvidenceRunId);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Later_unrelated_receipt_does_not_strand_a_persisted_failure(bool deliverLaterReceipt)
+    {
+        var (project, clock, scanner, mutations, states, store, _) = Setup();
+        var first = TypedRed();
+        Assert.NotNull(store.Record(project.Id, first with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, first));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var second = TypedRed(test: "Demo.Tests.Second") with
+        {
+            Id = "later", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow(),
+            Failure = Red().Failure! with { Fingerprint = "second", FailingTests = ["Demo.Tests.Second"] },
+        };
+        Assert.NotNull(store.Record(project.Id, second with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, second));
+
+        store = new PostMergeRunStore(store.Root);
+        var service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        if (deliverLaterReceipt) service.Apply(project, second);
+        else service.AskOwnerWhenOverdue(project);
+
+        Assert.Equal(new[] { first.Id, second.Id }, store.Read(project.Id).Incidents!.Select(item => item.LatestEvidenceRunId));
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, first);
+        service.Apply(project, second);
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        Assert.Equal(2, scanner.ScanAllJobsWithArchive().Count());
+        var quarantine = Quarantines(store).Read(project.Id);
+        Assert.Equal(2, quarantine.Audit.Count);
+        Assert.Equal(new[] { "red:applied", "later:applied" }, quarantine.IncidentLog
+            .Where(log => log.Class == "Applied").Select(log => log.DecisionId));
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
+    }
+
     [Fact]
     public void Sharded_covering_receipts_lift_even_when_filters_are_rewritten()
     {
