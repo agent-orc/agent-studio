@@ -34,7 +34,12 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
         lock (_sync)
         {
-            if (_cache.TryGetValue(key, out var cached) && _time.GetUtcNow() - cached.At < Freshness)
+            var now = _time.GetUtcNow();
+            var cachedAccountExpired = false;
+            if (_cache.TryGetValue(key, out var cached) && cached.Result.ShouldLaunch
+                && cached.Result.AccountQuota is { ValidUntil: { } deadline })
+                cachedAccountExpired = deadline <= now.UtcDateTime;
+            if (cached.Result is not null && now - cached.At < Freshness && !cachedAccountExpired)
                 return Task.FromResult(cached.Result);
             if (!_pending.ContainsKey(key) && _pending.Count < 32)
             {
@@ -64,6 +69,8 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
                     }
                 });
             }
+            if (cachedAccountExpired)
+                return Task.FromResult(Wait(request, "Waiting for a fresh quota reading for the bound account.", SelectionRules.AccountQuota));
         }
         return Task.FromResult(Wait(request, "Model routing read pending; claim waits for fresh installation routing."));
     }
@@ -86,8 +93,15 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
             if (!string.IsNullOrWhiteSpace(token)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var response = await clients.CreateClient(nameof(HttpModelRouteAdmission)).SendAsync(message);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<SelectionResult>(Json)
+            var result = await response.Content.ReadFromJsonAsync<SelectionResult>(Json)
                 ?? throw new InvalidDataException("Model routing authority returned an empty result.");
+            if (result.ShouldLaunch && request.Request.AccountBindings is { } bindings
+                && HostQuotaCoordinator.SupportsProvider(result.Route.CliType)
+                && (result.AccountQuota is not { ValidUntil: { } validUntil } account
+                    || validUntil <= _time.GetUtcNow().UtcDateTime
+                    || account.Binding.Provider != result.Route.CliType || !bindings.Contains(account.Binding)))
+                return Wait(request, "Waiting for a fresh quota receipt for the bound account.", SelectionRules.AccountQuota);
+            return result;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
             or InvalidDataException or JsonException or ObjectDisposedException or ArgumentException)
@@ -96,11 +110,11 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         }
     }
 
-    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason)
+    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason, string rule = SelectionRules.Capacity)
     {
         var pins = request.Request.Pins;
         var route = new SelectionRoute(pins.CliType ?? "claude", pins.Model, pins.ThinkingLevel);
         return new() { Outcome = SelectionOutcome.Wait, Primary = route, Route = route,
-            Rule = SelectionRules.Capacity, Reason = reason };
+            Rule = rule, Reason = reason };
     }
 }

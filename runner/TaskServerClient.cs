@@ -524,6 +524,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             acceptance.Lease.InstanceId);
         if (!string.IsNullOrWhiteSpace(acceptance.Task.Body))
             _v1TaskBodies[acceptance.Task.TaskKey] = acceptance.Task.Body;
+        var route = ModelSelectionPlanner.ClaimRoute(
+            acceptance.MechanicalFreshRoute, null, null, acceptance.ModelSelection);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             acceptance.Task.TaskKey,
@@ -538,9 +540,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             PreviousSession: acceptance.PreviousSession,
             MechanicalDelta: acceptance.MechanicalDelta,
             // AGT-3061: a permit carries the review fix round like a claim.
-            RunSpec: acceptance.MechanicalFreshRoute is { } hostRoute
-                ? new RunSpecDto(hostRoute.CliType, hostRoute.Model, hostRoute.ThinkingLevel,
-                    ContextMode: CodingAgentRunner.Model.CliContextModes.Clean,
+            RunSpec: route.HasRoute
+                ? new RunSpecDto(route.CliType, route.Model, route.ThinkingLevel,
+                    ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title),
             FreshRunReason: acceptance.MechanicalDelta is null

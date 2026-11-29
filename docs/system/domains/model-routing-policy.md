@@ -950,7 +950,15 @@ facts. It reuses `TaskServer:QuotaAdmissionBaseUrl` and
 `TaskServer:ModelSelectionBearerToken`. A bounded background cache refreshes authority decisions outside claim transactions
 with one concurrent request, at most 32 pending reads and 256 cached entries.
 Decisions are fresh for 60 seconds and keyed by task version, step, route and
-host facts. The authority also supplies published equivalent models to the existing
+host facts, including account binding revisions. Account-scoped launch receipts
+also expire at the original quota reading's deadline. A Task Server claim
+requires the canonical account's fresh quota reading for each eligible native
+provider route. An unscoped request with multiple fresh accounts waits when
+no permitted equivalent has usable quota evidence. The same planner applies
+class reserves, hard pins and equivalence floors to these readings. An
+account-scoped same-session continuation waits for its session route.
+
+The authority also supplies published equivalent models to the existing
 model-acceptance probe inventory, so a cold review host can prove the alternate
 model without an operator configuring a fallback profile. A pending read or three-second authority timeout returns a visible
 wait, without claiming work. An installation without that configured

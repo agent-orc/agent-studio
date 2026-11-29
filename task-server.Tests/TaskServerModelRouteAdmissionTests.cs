@@ -9,6 +9,41 @@ namespace TaskServer.Tests;
 
 public sealed class TaskServerModelRouteAdmissionTests
 {
+    [Fact]
+    public async Task A_cached_launch_requires_the_selected_binding_and_expires_at_the_reading_deadline()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "fixture"), "revision");
+        var route = new SelectionRoute("codex", "fixture-codex", "medium");
+        var selected = new SelectionResult
+        {
+            Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+            Rule = SelectionRules.Pin, Reason = "fixture quota clear",
+            AccountQuota = new(account, now.AddMinutes(-9), now.AddSeconds(5))
+        };
+        var client = new HttpModelRouteAdmission(new Clients(new Handler(false, selected)),
+            Options.Create(new TaskServerOptions { QuotaAdmissionBaseUrl = "https://routing.invalid" }), clock);
+        var request = new ModelRouteAdmissionRequest(new SelectionRequest
+        {
+            Pins = new("codex", route.Model, route.ThinkingLevel), AccountBindings = [account]
+        }, [route], []);
+        Assert.False((await client.SelectAsync(request, default)).ShouldLaunch);
+        await client.RefreshesIdle();
+        Assert.True((await client.SelectAsync(request, default)).ShouldLaunch);
+
+        var changed = request with { Request = request.Request with { AccountBindings = [account with { Revision = "changed" }] } };
+        Assert.False((await client.SelectAsync(changed, default)).ShouldLaunch);
+        await client.RefreshesIdle();
+        Assert.Equal(SelectionRules.AccountQuota, (await client.SelectAsync(changed, default)).Rule);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        var expired = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionOutcome.Wait, expired.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, expired.Rule);
+        await client.RefreshesIdle();
+        Assert.Equal(SelectionRules.AccountQuota, (await client.SelectAsync(request, default)).Rule);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

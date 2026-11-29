@@ -1727,6 +1727,7 @@ public sealed partial class TaskServerStore
             // evaluation and one admission receipt rather than one per task.
             var verdicts = new List<ClaimPlacementVerdict>();
             string? modelRefusal = null;
+            SelectionResult? accountWait = null;
             var (task, selected) = await ProjectPlacementSelection.SelectAsync(
                 WhereCardBudgetAllowedAsync(WhereModelAcceptedAsync(
                     _modelRouteAdmission is not null
@@ -1735,7 +1736,11 @@ public sealed partial class TaskServerStore
                             ReadClaimableTasksAsync(connection, transaction, capabilityRunner.HostId,
                                 RequiresHostProjectPolicy, ct), request.RunnerId, UtcNow, ct),
                     connection, transaction, request.RunnerId,
-                    reason => modelRefusal ??= reason, ct), connection, transaction, reason => modelRefusal ??= reason, ct),
+                    reason => modelRefusal ??= reason,
+                    result =>
+                    {
+                        if (result.Rule == SelectionRules.AccountQuota) accountWait ??= result;
+                    }, ct), connection, transaction, reason => modelRefusal ??= reason, ct),
                 async projectId =>
                 {
                     var verdict = await EvaluateProjectAsync(projectId);
@@ -1760,10 +1765,11 @@ public sealed partial class TaskServerStore
             {
                 response = new ClaimResponse(
                     "empty",
-                    Message: modelRefusal ?? "No admissible task is ready.",
+                    Message: accountWait?.Reason ?? modelRefusal ?? "No admissible task is ready.",
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: runtimeCapacity,
-                    PlacementReason: placementReason);
+                    PlacementReason: accountWait?.Rule ?? placementReason,
+                    ModelSelection: accountWait);
                 return;
             }
             capabilityAdmission = selected!.Admission!;
@@ -1807,12 +1813,17 @@ public sealed partial class TaskServerStore
 
             var configuredRoute = await ReadEffectiveModelRouteAsync(connection, transaction, task.TaskId, request.RunnerId, ct);
             var modelSelection = await SelectTaskRouteAsync(connection, transaction, task.TaskId, request.RunnerId,
-                configuredRoute.Provider, configuredRoute.Model, null, ct);
+                configuredRoute.Provider, configuredRoute.Model, configuredRoute.Thinking, ct,
+                fixedRoute: configuredRoute.FixedRoute);
             if (modelSelection is { ShouldLaunch: false })
             {
-                response = new ClaimResponse("empty", Message: modelSelection.Reason, PlacementReason: "model-route-wait");
+                response = new ClaimResponse("empty", Message: modelSelection.Reason,
+                    PlacementReason: modelSelection.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "model-route-wait",
+                    ModelSelection: modelSelection);
                 return;
             }
+            if (modelSelection is not null && configuredRoute.CleanContext)
+                modelSelection = modelSelection with { RequiresCleanContext = true };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -1950,9 +1961,8 @@ public sealed partial class TaskServerStore
                         "quota.meter-unavailable", new { message = cardNotice }, ct);
             }
 
-            if (modelSelection?.LedgerId is { } claimedSelectionId)
-                await AppendLifecycleEventAsync(connection, transaction, runId, task.TaskId, fence,
-                    "run.model-selection", new { selectionId = claimedSelectionId, provider = modelSelection.Route.CliType }, ct);
+            if (modelSelection is not null)
+                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, modelSelection, ct);
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");

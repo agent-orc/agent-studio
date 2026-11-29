@@ -7,10 +7,15 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
+    private Task RecordClaimModelSelectionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runId, string taskId, long fence, SelectionResult selection, CancellationToken ct)
+        => AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
+            new { selectionId = selection.LedgerId, provider = selection.Route.CliType, selection }, ct);
+
     private async Task<SelectionResult?> SelectTaskRouteAsync(SqliteConnection connection, SqliteTransaction transaction,
         string taskId, string runnerId, string provider, string? model, string? thinking, CancellationToken ct,
         string consumer = SelectionConsumers.Coding, string? stepId = null, string? taskMode = null,
-        bool codexCheckoutUnavailable = false)
+        bool codexCheckoutUnavailable = false, bool fixedRoute = false)
     {
         if (_modelRouteAdmission is null) return null;
         string? project = null;
@@ -33,7 +38,7 @@ public sealed partial class TaskServerStore
                 title = reader.GetString(4);
                 prompt = reader.IsDBNull(5) ? null : reader.GetString(5);
                 version = reader.GetInt64(6);
-                if (consumer == SelectionConsumers.Coding && thinking is null && !reader.IsDBNull(3))
+                if (consumer == SelectionConsumers.Coding && !fixedRoute && thinking is null && !reader.IsDBNull(3))
                     thinking = reader.GetString(3);
             }
         var accepted = new List<SelectionRoute>();
@@ -65,27 +70,30 @@ public sealed partial class TaskServerStore
                 || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, cli, ct))
                 unavailable.Add(cli);
         }
-        var previous = consumer == SelectionConsumers.Coding
+        var previous = consumer == SelectionConsumers.Coding && !fixedRoute
             ? await ReadPreviousSessionAsync(connection, transaction, taskId, ct) : null;
         return await _modelRouteAdmission.SelectAsync(new(new SelectionRequest
         {
             Consumer = consumer, Project = project, StepId = stepId, TaskKey = key,
             TaskType = taskType, TaskMode = taskMode, TaskTitle = title, TaskPrompt = prompt, IsExplicitPin = true,
             AttemptId = $"{taskId}:{version}:{stepId}",
-            Host = new(runnerId), Pins = new(provider, model, thinking),
+            Host = new(runnerId), Pins = new(provider, model, thinking,
+                fixedRoute ? SelectionPinMode.Hard : SelectionPinMode.Preference),
+            AccountBindings = await ReadSelectionAccountsAsync(connection, transaction, runnerId, ct),
             Continuation = previous is { CapturedSessionId.Length: > 0, Model.Length: > 0 }
                 ? new(previous.Provider, previous.Model, previous.ThinkingLevel) : null,
             Required = new(SameClassOnly: SelectionConsumers.IsReview(consumer)),
         }, accepted, unavailable), ct);
     }
 
-    private async Task<(ReviewSubjectDto? Subject, string? Reason)> RouteReviewAsync(
+    private async Task<(ReviewSubjectDto? Subject, string? Reason, string? ReasonCode)> RouteReviewAsync(
         SqliteConnection connection, SqliteTransaction transaction, ReviewSubjectDto subject, string runnerId,
         IReadOnlySet<string> capabilities, CancellationToken ct)
     {
-        if (_modelRouteAdmission is null) return (subject, null);
+        if (_modelRouteAdmission is null) return (subject, null, null);
         var commands = new List<ReviewCommandDto>();
         string? waitReason = null;
+        string? reasonCode = null;
         foreach (var command in subject.Plan.Commands)
         {
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)) { commands.Add(command); continue; }
@@ -97,7 +105,11 @@ public sealed partial class TaskServerStore
                 codexCheckoutUnavailable: !ReviewCheckoutReadPolicy.Allows(command, "codex", capabilities));
             if (selected is not { ShouldLaunch: true })
             {
-                waitReason ??= selected?.Reason ?? "Model route unavailable.";
+                if (waitReason is null)
+                {
+                    waitReason = selected?.Reason ?? "Model route unavailable.";
+                    reasonCode = selected?.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : null;
+                }
                 continue;
             }
             if (!ReviewCheckoutReadPolicy.Allows(command, selected.Route.CliType, capabilities))
@@ -108,7 +120,7 @@ public sealed partial class TaskServerStore
             commands.Add(command with { FileName = selected.Route.CliType, CliType = selected.Route.CliType,
                 Model = selected.Route.Model, ThinkingLevel = selected.Route.ThinkingLevel, ModelSelection = selected });
         }
-        return waitReason is not null ? (null, waitReason)
-            : (subject with { Plan = subject.Plan with { Commands = commands } }, null);
+        return waitReason is not null ? (null, waitReason, reasonCode)
+            : (subject with { Plan = subject.Plan with { Commands = commands } }, null, null);
     }
 }

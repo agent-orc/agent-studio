@@ -20,8 +20,10 @@ public sealed class HostQuotaCoordinator
     public HostQuotaCoordinator(int ttlSeconds = DefaultTtlSeconds)
         => _ttl = TimeSpan.FromSeconds(ttlSeconds);
 
+    public static bool SupportsProvider(string provider) => provider is "claude" or "codex";
+
     public static bool Valid(string provider, string? subscriptionKey)
-        => provider is "claude" or "codex" && subscriptionKey is not null && Digest.IsMatch(subscriptionKey);
+        => SupportsProvider(provider) && subscriptionKey is not null && Digest.IsMatch(subscriptionKey);
 
     public HostQuotaClaimResponse Claim(string runnerId, HostQuotaClaimRequest request,
         DateTime nowUtc, bool hasHealthyCapability, IReadOnlySet<string> healthyRunnerIds,

@@ -31,6 +31,7 @@ public static class SelectionRules
     public const string Pin = "pin";
     public const string ConsumerDefault = "consumer-default";
     public const string QuotaCap = "quota-cap";
+    public const string AccountQuota = "account-quota-wait";
     public const string OperatorSwitch = "operator-switch";
     public const string Capacity = "capacity";
     public const string Unauthorized = "unauthorized";
@@ -93,6 +94,10 @@ public sealed record SelectionHost(
 /// <summary>A same-session resume keeps the session's CLI and model.</summary>
 public sealed record SelectionContinuation(string? SessionCli = null, string? SessionModel = null, string? SessionThinkingLevel = null);
 
+public sealed record SelectionAccountBinding(string Provider, string SubscriptionKey, string Revision);
+
+public sealed record SelectionAccountQuota(SelectionAccountBinding Binding, DateTime? ObservedAt, DateTime? ValidUntil);
+
 /// <summary>One consumer's question: which CLI, model and thinking level runs this work now.</summary>
 public sealed record SelectionRequest
 {
@@ -115,6 +120,8 @@ public sealed record SelectionRequest
     public SelectionRequirements Required { get; init; } = new();
     public SelectionHost? Host { get; init; }
     public SelectionContinuation? Continuation { get; init; }
+    /// <summary>Null for provider-level callers. An empty list requires a binding but has none.</summary>
+    public IReadOnlyList<SelectionAccountBinding>? AccountBindings { get; init; }
 }
 
 public sealed record SelectionEquivalence(
@@ -143,12 +150,14 @@ public sealed record SelectionResult
     public SelectionEquivalence? Equivalence { get; init; }
     public IReadOnlyList<SelectionRoute> EquivalentRoutes { get; init; } = [];
     public SelectionQuota? Quota { get; init; }
+    public SelectionAccountQuota? AccountQuota { get; init; }
     public DateTime? RetryAt { get; init; }
     public DateTime? ReturnToPrimaryAt { get; init; }
     /// <summary>True when a capped primary waits for a nearby reset instead of switching.</summary>
     public bool NearbyResetWait { get; init; }
     /// <summary>Run-scoped fallback receipt, shared with provider-rejection continuations.</summary>
     public ModelFallbackInfo? Fallback { get; init; }
+    public bool RequiresCleanContext { get; init; }
     public string? LedgerId { get; init; }
 
     public bool IsFallback => Outcome == SelectionOutcome.Fallback;
@@ -175,6 +184,7 @@ public sealed record SelectionFacts
     public Func<string, string, QuotaPace> PaceFor { get; init; } = (_, _) => QuotaPace.Steady;
     public int ShortStepReservePoints { get; init; }
     public Func<string, string?> ProviderUnavailable { get; init; } = _ => null;
+    public Func<string, string?> AccountQuotaUnavailable { get; init; } = _ => null;
     /// <summary>Cached quota snapshot per CLI; null when none was probed.</summary>
     public Func<string?, QuotaSnapshot?> SnapshotFor { get; init; } = _ => null;
     /// <summary>Null when no routing map is configured: the planner then never switches.</summary>
@@ -252,6 +262,7 @@ public sealed record SelectionLedgerEntry(
     public decimal? ToPricePerMTok { get; init; }
     public SelectionOutcome? AdmissionOutcome { get; init; }
     public string? QuotaSubscriptionKey { get; init; }
+    public SelectionAccountQuota? AccountQuota { get; init; }
     /// <summary>The ledger event for a result, or null for a plain primary launch.</summary>
     public static SelectionLedgerEntry? For(
         SelectionRequest request, SelectionResult result, string executionPath, string id, DateTime at)
