@@ -80,6 +80,12 @@ internal sealed class StudioContributorMiddleware(RequestDelegate next, TaskServ
             return;
         }
 
+        if (safe && parts is ["api", "v1", "studio", "projects", _, "operator-cases", ..])
+        {
+            // Case endpoints resolve the canonical project and check the session membership.
+            await next(context);
+            return;
+        }
         if (safe && (path is "/api/v1/projects" or "/api/v1/workspaces" or "/api/v1/studio/board"))
         {
             await next(context);
