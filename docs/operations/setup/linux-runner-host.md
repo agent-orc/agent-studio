@@ -2980,12 +2980,56 @@ for seed in repo npm nuget playwright; do
 done
 ```
 
-For each of two claimed attempts on the same commit, use an attempt JSON file
-with `"prepareProject": true`, the exact commit in `exactSha`, the registered
-`repositoryKey`, and a verification command that can consume the prepared
-environment, such as `["dotnet","build","--no-restore"]`. Use the enrolled
-runner's configuration and the live allocation version, grant and broker
-options for each claim.
+For each of two claimed attempts on the same commit, write a separate attempt
+JSON file using the live claim and the authoritative prepared worktree. Use
+this example as a template and replace the sample claim and repository values.
+
+```json
+{
+  "hostId": "coding-host",
+  "role": "coding",
+  "attemptId": "run-example",
+  "leaseId": "lease-example",
+  "fence": 7,
+  "authorityEpoch": 7,
+  "repositoryKey": "repo_0e97036043bd9f6a4378dc5734c440d5d5ab77440eeaf086dc79131be2022e86",
+  "repositorySource": "https://github.com/example/private.git",
+  "exactSha": "3333333333333333333333333333333333333333",
+  "sourceLineage": {
+    "workBranch": "runner/coding-runner/PILOT-1",
+    "integrationRef": "refs/heads/main",
+    "deliverySha": "1111111111111111111111111111111111111111",
+    "integrationSha": "2222222222222222222222222222222222222222"
+  },
+  "prepareProject": true,
+  "command": ["dotnet", "build", "--no-restore"]
+}
+```
+
+Use the enrolled host ID and copy the attempt ID, lease ID, fence and authority
+epoch from the claim. For the coding canary, use the registered repository key
+and its canonical GitHub HTTPS clone URL. Keep the broker bearer in the host
+file passed via `--broker-bearer-file`.
+
+Copy `exactSha` from the prepared worktree's HEAD. The Git seed must contain
+that commit or the registered GitHub HTTPS source must serve it. Set
+`sourceLineage.workBranch` to the short work branch name. Set
+`sourceLineage.integrationRef` to the full integration branch ref. The
+container recreates the local work branch at `exactSha` and carries
+`integrationRef` as metadata. Set `deliverySha` to the
+retained delivery commit and `integrationSha` to the integration commit used
+in continuation preparation. Omit either SHA or use JSON `null` when that
+parent is absent. Each supplied SHA must be a full lowercase commit ID
+reachable from `exactSha`, including `exactSha` itself. The checkout fails if
+an ancestry check fails. An active conflicted continuation requires the
+original worktree and index.
+
+Older attempt files may omit `sourceLineage` for a detached checkout and
+`prepareProject` to run the command without project preparation. For this
+verification, supply the prepared lineage and set `prepareProject` to `true`
+so the command inherits the prepared environment. Use the enrolled runner's
+configuration and supply the live grant and broker options for each claim
+after the runner acknowledges the allocation version.
 
 ```bash
 set -o pipefail
@@ -2996,7 +3040,7 @@ agent-host work-container run --attempt "$ATTEMPT_JSON" --grant-half-cores "$GRA
   --broker-url "$BROKER_URL" --broker-bearer-file "$BROKER_BEARER_FILE" \
   --runner-id "$RUNNER_ID" --instance-id "$INSTANCE_ID" --subject-id "$SUBJECT_ID" |
   sed -n '/^{/,$p' |
-  jq '{outcome,exactSha,shaVerified,seedVersion,cache,allocatedBytes,timings,cleanupVerified,rejectedMirrorGeneration}'
+  jq '{outcome,exactSha,sourceLineage,shaVerified,seedVersion,cache,allocatedBytes,timings,cleanupVerified,rejectedMirrorGeneration}'
 ```
 
 NuGet reads an exact-input seed as a fallback folder and writes missing

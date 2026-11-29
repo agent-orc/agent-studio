@@ -17,9 +17,12 @@ LABEL org.opencontainers.image.title="agent-work" \
       org.opencontainers.image.source="https://github.com/agent-orc/agent-studio"
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/corepack
 COPY frontend/package-lock.json /tmp/project-package-lock.json
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && corepack --version \
  && apt-get update \
  && apt-get install -y --no-install-recommends git curl ca-certificates \
  && playwright="$(node -p "require('/tmp/project-package-lock.json').packages['node_modules/playwright'].version")" \
