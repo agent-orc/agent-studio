@@ -1,10 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Host;
 using AgentStudio.Personas;
 using AgentStudio.Pipeline;
+using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -50,6 +54,116 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync());
     }
+
+    [Fact]
+    public async Task Fleet_completion_survives_a_report_write_failure_and_restart_without_duplicate_items()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, items, reportPath) = FleetStores(factory, workspace);
+        var admitted = ScheduleFleet(scheduling, workspace, activation, now);
+        var grounds = new PersonaGroundsV1(1, admitted.Key, activation.PersonaId, FleetOperatorPolicy.RoleId,
+            workspace, activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("case:current", "operator-case", "alpha", 100, "Unverified delivery.", true)
+                { Area = FleetOperatorPolicy.Acceptance }], admitted.TriggerRefs)
+        { ActivationRevision = activation.ActivationRevision };
+        var json = JsonSerializer.Serialize(grounds, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+        var claim = scheduling.Claim(workspace, admitted.Key, "runner", now, digest, "model")!;
+        var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+        Directory.CreateDirectory(groundsDir);
+        File.WriteAllText(Path.Combine(groundsDir, claim.ClaimToken + ".json"), json);
+        var draft = new PersonaItemDraftV1(PersonaItemKinds.ReportLine, "Verify delivery", "An outcome receipt is missing.",
+            "alpha", [new("case:current", true)], 1, 1, 0.9, "one", Area: FleetOperatorPolicy.Acceptance);
+        var response = JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var completion = new PersonaLeaseCompletion("runner", workspace, claim.Key, claim.ClaimToken!,
+            true, response, 100, 20, "model", CacheReadTokens: 10, CacheWriteTokens: 5, UsageMetered: true);
+        Directory.CreateDirectory(reportPath);
+
+        await Assert.ThrowsAsync<IOException>(() => occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
+        Assert.Empty(reports.List(workspace));
+        var publishedItem = Assert.Single(items.List(workspace));
+        var staged = Assert.Single(scheduling.Receipts(workspace));
+        Assert.Equal((PersonaOccurrenceStates.Claimed, 135L), (staged.State, staged.BudgetTokens));
+        Directory.Delete(reportPath);
+
+        var (restarted, ledger, reopenedReports, reopenedItems, _) = FleetStores(factory, workspace);
+        Assert.Empty(ledger.Sweep(workspace, now.AddMinutes(6), null, [activation],
+            new Dictionary<string, IReadOnlyList<PersonaTrigger>>(), _ => throw new InvalidOperationException()));
+        await restarted.PublishRefusalsAsync([], now.AddMinutes(6), default);
+        Assert.Equal(PersonaOccurrenceStates.Completed, Assert.Single(ledger.Receipts(workspace)).State);
+        var report = Assert.Single(reopenedReports.List(workspace));
+        Assert.Equal(("completed", 135L), (report.Reason, report.TokensUsed));
+        Assert.Equal(["case:current"], report.SourcesRead);
+        Assert.Equal(publishedItem.Id, Assert.Single(reopenedItems.List(workspace)).Id);
+        Assert.Equal((true, null), await restarted.CompleteAsync(completion, now.AddMinutes(7), default));
+        Assert.Equal(report.Id, Assert.Single(reopenedReports.List(workspace)).Id);
+
+        // Reproduce the legacy on-disk state with a completed receipt but no durable report.
+        File.Delete(reportPath);
+        var (legacy, _, _, _, _) = FleetStores(factory, workspace);
+        Assert.Equal((false, "stale-persona-lease"), await legacy.CompleteAsync(completion, now.AddMinutes(7), default));
+    }
+
+    [Fact]
+    public async Task Fleet_refusal_rebuilds_its_stub_after_restart_without_a_new_admission_decision()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, _, reportPath) = FleetStores(factory, workspace);
+        var refused = ScheduleFleet(scheduling, workspace, activation, now, meterComplete: false);
+        Directory.CreateDirectory(reportPath);
+
+        await Assert.ThrowsAsync<IOException>(() => occurrences.PublishRefusalsAsync([refused], now, default));
+        Assert.Empty(reports.List(workspace));
+        Directory.Delete(reportPath);
+
+        var (restarted, ledger, reopenedReports, _, _) = FleetStores(factory, workspace);
+        var next = now.AddMinutes(1);
+        Assert.Equal("workspace-meter-unavailable", Assert.Single(ledger.Receipts(workspace)).Reason);
+        await restarted.PublishRefusalsAsync([], next, default);
+        await restarted.PublishRefusalsAsync([], next.AddMinutes(1), default);
+        var report = Assert.Single(reopenedReports.List(workspace));
+        Assert.Equal((refused.Key, "stub", "workspace-meter-unavailable"), (report.OccurrenceKey, report.State, report.Reason));
+        Assert.Contains("case:current", report.SourcesMissing);
+    }
+
+    private async Task<(string Workspace, PersonaActivationV1 Activation, DateTime Now)> ActivateFleetAsync(
+        WebApplicationFactory<Program> factory)
+    {
+        var workspace = factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
+            Path.Combine(_workspace, "projects", "alpha"), "alpha", workspace, _clock);
+        using var owner = await OwnerClientAsync(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/personas/fleet-operator/activate",
+            new { scope = new { projects = new[] { project.Id }, areas = new[] { FleetOperatorPolicy.Acceptance } } }));
+        var activation = factory.Services.GetRequiredService<PersonaActivationStore>().List(workspace).Personas
+            .Single(persona => persona.Id == FleetOperatorPolicy.RoleId).Activation!;
+        return (workspace, activation, _clock.GetUtcNow().UtcDateTime);
+    }
+
+    private (PersonaOccurrenceService Occurrences, PersonaSchedulingService Scheduling, PersonaReportStore Reports,
+        PersonaItemStore Items, string ReportPath) FleetStores(WebApplicationFactory<Program> factory, string workspace)
+    {
+        var directory = Path.Combine(_workspace, ".metadata");
+        var reportDir = Path.Combine(directory, "persona-reports");
+        var scheduling = new PersonaSchedulingService(Path.Combine(directory, "persona-scheduling"));
+        var reports = new PersonaReportStore(reportDir);
+        var items = new PersonaItemStore(Path.Combine(directory, "persona-items"));
+        var occurrences = ActivatorUtilities.CreateInstance<PersonaOccurrenceService>(factory.Services, scheduling, reports, items);
+        return (occurrences, scheduling, reports, items, Path.Combine(reportDir, workspace + ".json"));
+    }
+
+    private static PersonaOccurrenceReceipt ScheduleFleet(PersonaSchedulingService scheduling, string workspace,
+        PersonaActivationV1 activation, DateTime now, bool meterComplete = true)
+        => Assert.Single(scheduling.Sweep(workspace, now, null, [activation],
+            new Dictionary<string, IReadOnlyList<PersonaTrigger>>
+            {
+                [activation.PersonaId] = [new(now, FleetOperatorPolicy.DiagnosisTrigger, "case:current"),
+                    new(now, PersonaSchedulingService.ManualRunTrigger, "manual:fixture")],
+            }, _ => new(WorkspaceQuotaPolicy.Ok, meterComplete, ["runner"], false, true)));
 
     [Fact]
     public async Task Activation_needs_a_step_up_and_pause_and_deactivation_do_not()

@@ -304,7 +304,7 @@ public sealed class PersonaOccurrenceService
                 if (fleet && !fleetDiagnosisSupported) continue;
                 if (fleet && FleetClaimRefusal(receipt, activation) is { } refusal)
                 {
-                    DeclineFleet(receipt, activation, now, refusal);
+                    DeclineFleet(receipt, now, refusal);
                     continue;
                 }
                 if (activation is not { State: PersonaStates.Active or PersonaStates.Shadow }
@@ -316,7 +316,7 @@ public sealed class PersonaOccurrenceService
                 var grounds = BuildGrounds(receipt, activation);
                 if (fleet && grounds.Sources.Count == 0)
                 {
-                    DeclineFleet(receipt, activation, now, "no-current-unresolved-cases");
+                    DeclineFleet(receipt, now, "no-current-unresolved-cases");
                     continue;
                 }
                 var investigation = activation.Descriptor.Kind != "manager"
@@ -343,7 +343,7 @@ public sealed class PersonaOccurrenceService
                 {
                     var failed = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
                         ex.Code, 0, 0, null, usageMetered: fleet ? true : null, finishedAt: now);
-                    if (fleet && failed is not null) SaveFleetStub(failed, activation, now);
+                    if (fleet && failed is not null) SaveFleetStub(failed, now);
                     continue;
                 }
                 try { SaveGrounds(claimed.ClaimToken!, grounds); }
@@ -351,7 +351,7 @@ public sealed class PersonaOccurrenceService
                 {
                     var failed = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
                         "grounds-persist-failed", 0, 0, null, usageMetered: fleet ? true : null, finishedAt: now);
-                    if (fleet && failed is not null) SaveFleetStub(failed, activation, now);
+                    if (fleet && failed is not null) SaveFleetStub(failed, now);
                     continue;
                 }
                 if (fleet)
@@ -362,7 +362,7 @@ public sealed class PersonaOccurrenceService
                     {
                         var finished = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!,
                             false, closed, 0, 0, null, usageMetered: true, finishedAt: now);
-                        if (finished is not null) SaveFleetStub(finished, activation, now);
+                        if (finished is not null) SaveFleetStub(finished, now);
                         continue;
                     }
                     return new PersonaLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.PersonaId,
@@ -428,18 +428,13 @@ public sealed class PersonaOccurrenceService
         return null;
     }
 
-    private void DeclineFleet(PersonaOccurrenceReceipt receipt, PersonaActivationV1? activation, DateTime now, string reason)
+    private void DeclineFleet(PersonaOccurrenceReceipt receipt, DateTime now, string reason)
     {
-        if (_scheduling.DeclineFleetClaim(receipt, now, reason) is { } declined && activation is not null)
-            SaveFleetStub(declined, activation, now);
+        if (_scheduling.DeclineFleetClaim(receipt, now, reason) is { } declined) SaveFleetStub(declined, now);
     }
 
-    private void SaveFleetStub(PersonaOccurrenceReceipt receipt, PersonaActivationV1 activation, DateTime now)
-        => SaveFleetReportStub(receipt, activation, now);
-
-    private PersonaReportRecordV1 SaveFleetReportStub(PersonaOccurrenceReceipt receipt,
-        PersonaActivationV1 activation, DateTime now)
-        => _reports.SaveStub(receipt.WorkspaceId, receipt, activation.Descriptor, [],
+    private PersonaReportRecordV1 SaveFleetStub(PersonaOccurrenceReceipt receipt, DateTime now)
+        => _reports.SaveFleetStub(receipt,
             _scheduling.Receipts(receipt.WorkspaceId), now);
 
     public async Task<PersonaLeaseV1?> ClaimAsync(string hostId, DateTime now, CancellationToken ct,
@@ -458,6 +453,18 @@ public sealed class PersonaOccurrenceService
         if (_root is null) return (false, "workspace-unavailable");
         var receipt = _scheduling.Receipts(completion.WorkspaceId).FirstOrDefault(r => r.Key == completion.Key);
         var fleet = receipt?.RoleId == FleetOperatorPolicy.RoleId;
+        if (fleet && receipt!.HostId == completion.RunnerId && receipt.ClaimToken == completion.ClaimToken)
+        {
+            if (receipt.State == PersonaOccurrenceStates.Completed)
+                return _reports.List(completion.WorkspaceId).Any(report =>
+                    report.OccurrenceKey == receipt.Key && report.Reason == "completed")
+                    ? (true, null) : (false, "stale-persona-lease");
+            if (receipt.PendingFleetReport is not null)
+            {
+                await PublishFleetCompletionAsync(receipt, ct);
+                return (true, null);
+            }
+        }
         var metered = completion.UsageMetered == true && ValidCount(completion.InputTokens)
             && ValidCount(completion.OutputTokens) && ValidCount(completion.CacheReadTokens)
             && ValidCount(completion.CacheWriteTokens);
@@ -498,21 +505,29 @@ public sealed class PersonaOccurrenceService
         var error = PersonaOutputValidator.Validate(response, grounds, activation, existing,
             _proposals.All(_root), _cards.GetResidentIdentityFacts(), now);
         if (error is not null) return Fail(error);
-        var project = fleet ? receipt.Project : response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
+        var drafts = response.Items.Select(draft => (Draft: draft, Floor: EvidenceFloor(draft, grounds)))
+            .Where(entry => entry.Draft.Kind != PersonaItemKinds.ReportLine ||
+                entry.Floor >= activation.Attributes.SignalThreshold ||
+                PersonaImportanceService.Score(entry.Draft.Impact, entry.Draft.Urgency,
+                    PersonaImportanceService.CapConfidence(entry.Draft.Confidence, entry.Draft.Evidence), entry.Floor)
+                    >= activation.Attributes.SignalThreshold).ToArray();
+        if (fleet)
+        {
+            var staged = _scheduling.StageFleetCompletion(completion, now, finished => new(
+                PersonaReportStore.BuildCompleted(finished, activation, grounds,
+                    existing.Where(item => item.PersonaId == activation.PersonaId).ToArray(), now),
+                grounds, drafts.Select(entry => entry.Draft).ToArray()));
+            if (staged is null) return (false, "stale-persona-lease");
+            await PublishFleetCompletionAsync(staged, ct);
+            return (true, null);
+        }
+        var project = response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
         var finished = _scheduling.Finish(completion.WorkspaceId, completion.Key, completion.RunnerId,
             completion.ClaimToken, true, null, completion.InputTokens, completion.OutputTokens,
-            project, completion.Model, completion.CacheReadTokens, completion.CacheWriteTokens,
-            fleet ? metered : null, now);
+            project, completion.Model, completion.CacheReadTokens, completion.CacheWriteTokens, finishedAt: now);
         if (finished is null) return (false, "stale-persona-lease");
-        foreach (var draft in response.Items)
+        foreach (var (draft, floor) in drafts)
         {
-            var floor = grounds.Sources.Where(s => draft.Evidence.Any(e => e.Ref == s.Ref))
-                .Select(s => s.Floor).DefaultIfEmpty(0).Max();
-            if (draft.Kind == PersonaItemKinds.ReportLine && floor < activation.Attributes.SignalThreshold &&
-                PersonaImportanceService.Score(draft.Impact, draft.Urgency,
-                    PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence), floor)
-                    < activation.Attributes.SignalThreshold)
-                continue;
             var item = _items.Upsert(completion.WorkspaceId, activation.PersonaId,
                 activation.RoleId ?? activation.Descriptor.Id, completion.Key, draft, floor, now,
                 grounds);
@@ -537,22 +552,70 @@ public sealed class PersonaOccurrenceService
         static bool ValidCount(long count) => count is >= 0 and <= int.MaxValue;
     }
 
+    private static int EvidenceFloor(PersonaItemDraftV1 draft, PersonaGroundsV1 grounds)
+        => grounds.Sources.Where(source => draft.Evidence.Any(evidence => evidence.Ref == source.Ref))
+            .Select(source => source.Floor).DefaultIfEmpty(0).Max();
+
+    private async Task PublishFleetCompletionAsync(PersonaOccurrenceReceipt receipt, CancellationToken ct)
+    {
+        PersonaReportRecordV1 report;
+        PersonaItemV1[] items;
+        lock (_gate)
+        {
+            var current = _scheduling.Receipts(receipt.WorkspaceId).Single(row => row.Key == receipt.Key);
+            if (current.PendingFleetReport is not { } pending) return;
+            items = pending.Drafts.Select(draft => _items.Upsert(current.WorkspaceId, current.PersonaId,
+                current.RoleId, current.Key, draft, EvidenceFloor(draft, pending.Grounds), pending.Report.PublishedAtUtc,
+                pending.Grounds, replaySafe: true)).ToArray();
+            report = _reports.SaveCompleted(current.WorkspaceId, pending.Report);
+            _scheduling.FinishFleetPublication(current);
+        }
+
+        // The report and items are authoritative. The bus is a notification after their commit.
+        try
+        {
+            foreach (var item in items) await PublishAsync(item, receipt.Key, ct, receipt.SessionId);
+            await PublishReportAsync(report, ct);
+        }
+        catch (IOException error) { SilentCatch.Warn(error, "fleet diagnosis bus append failed"); }
+        catch (UnauthorizedAccessException error) { SilentCatch.Warn(error, "fleet diagnosis bus append denied"); }
+    }
+
+    private async Task ReconcileFleetReportsAsync(DateTime now, CancellationToken ct)
+    {
+        foreach (var workspace in _workspaces.List())
+        {
+            var receipts = _scheduling.Receipts(workspace.Id);
+            var reports = _reports.List(workspace.Id).Select(report => report.OccurrenceKey).ToHashSet(StringComparer.Ordinal);
+            foreach (var receipt in receipts.Where(row => row.RoleId == FleetOperatorPolicy.RoleId))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (receipt.PendingFleetReport is not null)
+                    await PublishFleetCompletionAsync(receipt, ct);
+                else if (!reports.Contains(receipt.Key) &&
+                    (receipt.State is PersonaOccurrenceStates.Waiting or PersonaOccurrenceStates.Failed ||
+                     receipt.NoCalls.Count > 0 && receipt.State != PersonaOccurrenceStates.Completed))
+                {
+                    var reason = receipt.NoCalls.FirstOrDefault()?.Reason ?? receipt.Reason;
+                    var report = _reports.SaveFleetStub(receipt with { Reason = reason }, receipts, now);
+                    if (report.State == "stub") await PublishReportAsync(report, ct);
+                }
+            }
+        }
+    }
+
     public async Task PublishRefusalsAsync(IReadOnlyList<PersonaOccurrenceReceipt> receipts,
         DateTime now, CancellationToken ct)
     {
         if (_root is null) return;
-        foreach (var receipt in receipts.Where(r => r.State == PersonaOccurrenceStates.Waiting ||
-                     r.State == PersonaOccurrenceStates.Failed && r.Reason == "runner-lease-unclaimed"))
+        await ReconcileFleetReportsAsync(now, ct);
+        foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId &&
+                     (r.State == PersonaOccurrenceStates.Waiting ||
+                      r.State == PersonaOccurrenceStates.Failed && r.Reason == "runner-lease-unclaimed")))
         {
             var activation = _activations.List(receipt.WorkspaceId).Personas.Select(p => p.Activation)
                 .FirstOrDefault(a => a?.PersonaId == receipt.PersonaId);
             if (activation is null) continue;
-            if (FleetOperatorPolicy.Is(activation))
-            {
-                if (activation.ActivationRevision == receipt.ActivationRevision)
-                    await PublishReportAsync(SaveFleetReportStub(receipt, activation, now), ct);
-                continue;
-            }
             var items = RefusalDrafts(receipt, activation.Descriptor)
                 .Select(entry => _items.Upsert(receipt.WorkspaceId, receipt.PersonaId, receipt.RoleId,
                     receipt.Key, entry.Draft, entry.Floor, now)).ToArray();

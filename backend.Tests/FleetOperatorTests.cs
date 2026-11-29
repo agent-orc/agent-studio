@@ -133,8 +133,15 @@ public sealed class FleetOperatorTests
     {
         var claim = store.Claim(Workspace, row.Key, "runner", at, "digest", "model");
         Assert.NotNull(claim);
-        Assert.NotNull(store.Finish(Workspace, row.Key, "runner", claim.ClaimToken!, true, null, input, output,
-            "alpha", cacheRead: cacheRead, cacheWrite: cacheWrite, usageMetered: true, finishedAt: at));
+        var activation = Fleet();
+        var grounds = new PersonaGroundsV1(1, row.Key, row.PersonaId, row.RoleId, Workspace,
+            activation.DescriptorRevision, activation.DescriptorDigest, [], row.TriggerRefs);
+        var completion = new PersonaLeaseCompletion("runner", Workspace, row.Key, claim.ClaimToken!, true,
+            null, input, output, "model", CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite, UsageMetered: true);
+        var staged = store.StageFleetCompletion(completion, at, finished => new(
+            PersonaReportStore.BuildCompleted(finished, activation, grounds, [], at), grounds, []));
+        Assert.NotNull(staged);
+        store.FinishFleetPublication(staged);
     }
 
     private static PersonaActivationV1 Fleet()

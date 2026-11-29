@@ -80,23 +80,6 @@ internal sealed class FleetOperatorJournal(OperatorCoordinationStore coordinatio
                 },
             })));
         }
-        else if (fact.Advice == FleetAdviceKind.OwnerRequest &&
-                 now >= advice.Receipt.RecordedAtUtc.AddMinutes(30) && !Acknowledged(active, advice.Receipt.Revision))
-        {
-            if (!stillAuthorized()) return null;
-            await Execute<OperatorCaseReceipt>(new(project.Id, "reviews", caseId, Body(new
-            {
-                idempotencyKey = "reminder:" + fact.Revision,
-                expectedRevision = existing!.Case.Revision,
-                kind = "annotation",
-                detail = new
-                {
-                    targetRevision = advice.Receipt.Revision,
-                    annotationType = "owner-reminder",
-                    text = $"Reminder for {fact.Owner}. {fact.Reason}",
-                },
-            })));
-        }
 
         if (active.Any(row => row.Receipt.Kind == "outcome" && row.AdviceRevision == advice?.Receipt.Revision))
             return null;
@@ -111,6 +94,68 @@ internal sealed class FleetOperatorJournal(OperatorCoordinationStore coordinatio
             => coordination.ExecuteCaseAsync<T>(request, project.WorkspaceId, actor, ct);
     }
 
+    internal async Task RemindAsync(FleetObservationScope scope, Func<bool> stillAuthorized, CancellationToken ct)
+    {
+        var project = scope.Project;
+        var now = clock.GetUtcNow();
+        if (!stillAuthorized()) return;
+        var journal = await coordination.ExecuteCaseAsync<OperatorCaseExport>(
+            new(project.Id, "export", Provenance: "prospective"), project.WorkspaceId, scope.Actor, ct);
+        foreach (var view in journal.Cases)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (view.Case.DetailExpired || view.Case.Workspace != project.WorkspaceId || view.Case.Project != project.Id ||
+                !PersonaGroundsPolicy.AllowsArea(scope.Activation, view.Case.Family) ||
+                !MayRemindForSnapshot(view.Revisions[0], scope.Activation)) continue;
+            var active = ActiveRevisions(view);
+            foreach (var advice in active.Where(row => row.Receipt.Kind == "advice" &&
+                         now >= row.Receipt.RecordedAtUtc.AddMinutes(30)))
+            {
+                var target = advice.Receipt.Revision;
+                if (advice.Payload?.TryGetProperty("detail", out var detail) != true ||
+                    !detail.TryGetProperty("disposition", out var disposition) || !disposition.ValueEquals("owner-request") ||
+                    active.Any(row => row.Receipt.Kind == "outcome" && row.AdviceRevision == target) ||
+                    Acknowledged(active, target) ||
+                    view.Revisions.Any(row => HasAnnotation(row, target, "owner-reminder"))) continue;
+                if (!stillAuthorized()) return;
+                var owner = ReadText(detail, "requestedOwner") ?? ReadText(detail, "receivingOwner");
+                if (owner is null) continue;
+                try
+                {
+                    await coordination.ExecuteCaseAsync<OperatorCaseReceipt>(new(project.Id, "reviews", view.Case.CaseId, Body(new
+                    {
+                        idempotencyKey = "owner-reminder:" + target,
+                        expectedRevision = view.Case.Revision,
+                        kind = "annotation",
+                        detail = new
+                        {
+                            targetRevision = target,
+                            annotationType = "owner-reminder",
+                            text = $"Reminder for {owner}. {ReadText(detail, "reason")}",
+                        },
+                    })), project.WorkspaceId, scope.Actor, ct);
+                    break;
+                }
+                catch (OperatorCaseException error) when (error.Status is 409 or 410)
+                {
+                    // A concurrent revision or retention decision wins. Recheck the durable case on the next pass.
+                    break;
+                }
+            }
+        }
+    }
+
+    private static bool MayRemindForSnapshot(OperatorCaseRevision entry, PersonaActivationV1 activation)
+        => entry.EvidenceReferences.Any(reference => reference.StartsWith("fleet-fact:", StringComparison.Ordinal)) &&
+           entry.Payload?.TryGetProperty("snapshot", out var snapshot) == true &&
+           snapshot.TryGetProperty("facts", out var facts) && facts.TryGetProperty("host", out var host) &&
+           (host.ValueKind == JsonValueKind.Null || host.ValueKind == JsonValueKind.String &&
+               PersonaGroundsPolicy.AllowsHost(activation, host.GetString()!));
+
+    private static string? ReadText(JsonElement detail, string property)
+        => detail.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
     private static JsonElement Body(object body) => JsonSerializer.SerializeToElement(body, Json);
 
     private static OperatorCaseRevision[] ActiveRevisions(OperatorCaseView? view)
@@ -122,11 +167,13 @@ internal sealed class FleetOperatorJournal(OperatorCoordinationStore coordinatio
 
     private static bool Acknowledged(OperatorCaseRevision[] revisions, int advice)
         => revisions.Any(row =>
-            row.Payload?.TryGetProperty("detail", out var detail) == true &&
-            (row.Receipt.Kind == "action" && row.AdviceRevision == advice
-                && detail.TryGetProperty("disposition", out var disposition) && !disposition.ValueEquals("missing")
-            || row.Receipt.Kind == "annotation" && detail.TryGetProperty("targetRevision", out var target)
-                && target.TryGetInt32(out var revision) && revision == advice
-                && detail.TryGetProperty("annotationType", out var type)
-                && (type.ValueEquals("owner-reminder") || type.ValueEquals("acknowledgement"))));
+            HasAnnotation(row, advice, "acknowledgement") ||
+            (row.Receipt.Kind == "action" && row.AdviceRevision == advice &&
+                row.Payload?.TryGetProperty("detail", out var detail) == true &&
+                detail.TryGetProperty("disposition", out var disposition) && !disposition.ValueEquals("missing")));
+
+    private static bool HasAnnotation(OperatorCaseRevision row, int advice, string type)
+        => row.Receipt.Kind == "annotation" && row.Payload?.TryGetProperty("detail", out var detail) == true &&
+           detail.TryGetProperty("targetRevision", out var target) && target.TryGetInt32(out var revision) &&
+           revision == advice && detail.TryGetProperty("annotationType", out var annotation) && annotation.ValueEquals(type);
 }

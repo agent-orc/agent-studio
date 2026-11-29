@@ -109,16 +109,24 @@ public sealed class PersonaActivationStoreTests : IDisposable
         Assert.Single(store.List(alpha.Id, null, null));
         Assert.Equal(2, store.Read(alpha.Id, summary.CaseId).Case.Revision);
 
+        facts.Unavailable = true;
         _clock.Advance(TimeSpan.FromMinutes(29));
-        await subscriber.ReconcileAsync(default);
+        await Assert.ThrowsAsync<IOException>(() => subscriber.ReconcileAsync(default));
+        await subscriber.ReconcileRemindersAsync(default);
         Assert.Equal(2, store.Read(alpha.Id, summary.CaseId).Case.Revision);
+        subscriber = Subscriber();
         _clock.Advance(TimeSpan.FromMinutes(1));
-        await subscriber.ReconcileAsync(default);
-        Assert.Equal(3, store.Read(alpha.Id, summary.CaseId).Case.Revision);
+        await subscriber.ReconcileRemindersAsync(default);
+        var reminded = store.Read(alpha.Id, summary.CaseId);
+        Assert.Equal(3, reminded.Case.Revision);
+        var reminder = reminded.Revisions[2].Payload!.Value.GetProperty("detail");
+        Assert.Equal("owner-reminder", reminder.GetProperty("annotationType").GetString());
+        Assert.Contains(_ownerId, reminder.GetProperty("text").GetString());
         _clock.Advance(TimeSpan.FromMinutes(1));
-        await subscriber.ReconcileAsync(default);
+        await subscriber.ReconcileRemindersAsync(default);
         Assert.Equal(3, store.Read(alpha.Id, summary.CaseId).Case.Revision);
 
+        facts.Unavailable = false;
         facts.Pressure = "critical";
         _clock.Advance(TimeSpan.FromMinutes(1));
         await subscriber.ReconcileAsync(default);
@@ -131,6 +139,7 @@ public sealed class PersonaActivationStoreTests : IDisposable
         decisionLog.Append([Signal()]);
         _clock.Advance(TimeSpan.FromHours(25));
         decisionLog.Append([Signal()]);
+        await subscriber.ReconcileRemindersAsync(default);
         await subscriber.ReconcileAsync(default);
         Assert.Single(store.List(alpha.Id, FleetOperatorPolicy.Cursor, null));
         Assert.Equal(3, store.Read(alpha.Id, changed.CaseId).Case.Revision);
@@ -151,6 +160,7 @@ public sealed class PersonaActivationStoreTests : IDisposable
 
     private sealed class ShadowFacts : IFleetOperatorFacts
     {
+        public bool Unavailable { get; set; }
         public string? Pressure { get; set; }
         public List<string> ReadProjects { get; } = [];
 
@@ -158,6 +168,7 @@ public sealed class PersonaActivationStoreTests : IDisposable
             DateTime now, CancellationToken ct)
         {
             ReadProjects.Add(project.Id);
+            if (Unavailable) throw new IOException("Fixture fact source unavailable.");
             return Task.FromResult<IReadOnlyList<FleetFact>>(Pressure is not { } pressure ? [] :
             [
                 Host("host-alpha", FleetOperatorPolicy.Pressure),

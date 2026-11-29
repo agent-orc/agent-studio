@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Quota;
 
 namespace AgentStudio.Personas;
@@ -43,7 +44,13 @@ public sealed record PersonaOccurrenceReceipt(
     public int? SessionMinutes { get; init; }
     public bool? UsageMetered { get; init; }
     public long BudgetTokens => UsageMetered == false ? Math.Max(Tokens, ReservedTokens) : Tokens;
+    [JsonInclude]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal FleetDiagnosisPublication? PendingFleetReport { get; init; }
 }
+
+internal sealed record FleetDiagnosisPublication(PersonaReportRecordV1 Report, PersonaGroundsV1 Grounds,
+    IReadOnlyList<PersonaItemDraftV1> Drafts);
 
 public sealed record PersonaNoCallAttempt(DateTime AtUtc, string Reason);
 
@@ -240,7 +247,8 @@ public sealed class PersonaSchedulingService
                     changed.Add(receipts[n]);
                     continue;
                 }
-                if (claimed.State != PersonaOccurrenceStates.Claimed || claimed.ClaimedAtUtc is null ||
+                if (claimed.State != PersonaOccurrenceStates.Claimed || claimed.PendingFleetReport is not null ||
+                    claimed.ClaimedAtUtc is null ||
                     claimed.ClaimedAtUtc.Value.AddMinutes(Duration(claimed)) > now)
                     continue;
                 receipts[n] = claimed with { State = PersonaOccurrenceStates.Failed,
@@ -472,22 +480,58 @@ public sealed class PersonaSchedulingService
         string claimToken, bool success, string? reason, long input, long output, string? project,
         string? actualModel = null, long cacheRead = 0, long cacheWrite = 0,
         bool? usageMetered = null, DateTime? finishedAt = null)
+        => FinishLease(workspaceId, key, hostId, claimToken, success, reason, input, output, project,
+            actualModel, cacheRead, cacheWrite, usageMetered, finishedAt ?? DateTime.UtcNow, null);
+
+    internal PersonaOccurrenceReceipt? StageFleetCompletion(PersonaLeaseCompletion completion, DateTime now,
+        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication> preparePublication)
+        => FinishLease(completion.WorkspaceId, completion.Key, completion.RunnerId, completion.ClaimToken,
+            true, null, completion.InputTokens, completion.OutputTokens, null, completion.Model,
+            completion.CacheReadTokens, completion.CacheWriteTokens, true, now, preparePublication);
+
+    private PersonaOccurrenceReceipt? FinishLease(string workspaceId, string key, string hostId,
+        string claimToken, bool success, string? reason, long input, long output, string? project,
+        string? actualModel, long cacheRead, long cacheWrite, bool? usageMetered, DateTime finishedAt,
+        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication>? preparePublication)
     {
         lock (_gate)
         {
             var state = Load(workspaceId);
             var current = state.Receipts.FirstOrDefault(r => r.Key == key);
-            if (current is null || current.State != PersonaOccurrenceStates.Claimed
+            if (current is null || current.PendingFleetReport is not null || current.State != PersonaOccurrenceStates.Claimed
                 && !(current.State == PersonaOccurrenceStates.Failed && current.Reason == "persona-lease-expired"
                      && current.ReservedTokens > 0 && current.UsageMetered == false && usageMetered == true)
                 || current.HostId != hostId || current.ClaimToken != claimToken) return null;
+            if (current.RoleId == FleetOperatorPolicy.RoleId && success && preparePublication is null) return null;
+            if (preparePublication is not null && (current.RoleId != FleetOperatorPolicy.RoleId ||
+                current.State != PersonaOccurrenceStates.Claimed || current.ClaimedAtUtc is not { } claimedAt ||
+                claimedAt.AddMinutes(Duration(current)) <= finishedAt)) return null;
             var finished = current with { State = success ? PersonaOccurrenceStates.Completed : PersonaOccurrenceStates.Failed,
                 Reason = reason, InputTokens = Math.Max(0, input), OutputTokens = Math.Max(0, output),
                 CacheReadTokens = Math.Max(0, cacheRead), CacheWriteTokens = Math.Max(0, cacheWrite),
-                Project = project ?? current.Project, ActualModel = actualModel, FinishedAtUtc = finishedAt ?? DateTime.UtcNow,
+                Project = project ?? current.Project, ActualModel = actualModel, FinishedAtUtc = finishedAt,
                 UsageMetered = usageMetered ?? current.UsageMetered };
+            // Store the accepted output and charge before projecting it to the item and report stores.
+            if (preparePublication is not null)
+                finished = finished with { State = PersonaOccurrenceStates.Claimed, FinishedAtUtc = null,
+                    PendingFleetReport = preparePublication(finished) };
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray() });
             return finished;
+        }
+    }
+
+    internal void FinishFleetPublication(PersonaOccurrenceReceipt receipt)
+    {
+        lock (_gate)
+        {
+            var state = Load(receipt.WorkspaceId);
+            var current = state.Receipts.Single(row => row.Key == receipt.Key);
+            if (current != receipt || current.PendingFleetReport is not { } pending)
+                throw new InvalidOperationException("Fleet report publication changed before completion.");
+            var finished = current with { State = PersonaOccurrenceStates.Completed,
+                FinishedAtUtc = pending.Report.PublishedAtUtc, PendingFleetReport = null };
+            Save(receipt.WorkspaceId, state with
+                { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? finished : row).ToArray() });
         }
     }
 

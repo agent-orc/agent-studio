@@ -18,7 +18,10 @@ internal sealed class FleetOperatorSubscriber(OperatorDecisionLog decisions, IFl
     private DateTimeOffset _reconcileAt = DateTimeOffset.MinValue;
     private long _cursor;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        => Task.WhenAll(ObserveAsync(stoppingToken), RemindAsync(stoppingToken));
+
+    private async Task ObserveAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -34,6 +37,27 @@ internal sealed class FleetOperatorSubscriber(OperatorDecisionLog decisions, IFl
             }
         }
     }
+
+    private async Task RemindAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(ReconciliationInterval, clock);
+        do
+        {
+            await ReconcileRemindersAsync(stoppingToken);
+        }
+        while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    internal Task ReconcileRemindersAsync(CancellationToken ct)
+        => Parallel.ForEachAsync(scope.Active(), new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 4 },
+            async (item, cancellation) =>
+            {
+                try { await journal.RemindAsync(item, () => scope.StillAuthorized(item), cancellation); }
+                catch (Exception error) when (!cancellation.IsCancellationRequested)
+                {
+                    logger.LogWarning(error, "Fleet operator reminder reconciliation failed for project {ProjectId}", item.Project.Id);
+                }
+            });
 
     internal async Task ReconcileAsync(CancellationToken ct)
     {
