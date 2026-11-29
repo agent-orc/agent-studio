@@ -197,11 +197,12 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_repository_replaced_at_the_same_name_is_never_deleted_on_retry(bool copyDescription)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_repository_replaced_at_the_same_name_is_never_deleted_on_retry(bool loseCreateResponse, bool copyDescription)
     {
-        var handler = new FakeGitHubHandler { FailTree = true, FailDelete = true };
+        var handler = new FakeGitHubHandler { FailTree = true, FailDelete = true, LoseCreateResponse = loseCreateResponse };
         var provisioner = CreateClient(handler, new FakeCheckout());
         await Assert.ThrowsAsync<RepositoryProvisioningException>(() => provisioner.CreateAsync(Request(), default));
         handler.RepositoryId++;
@@ -213,6 +214,29 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         Assert.Equal("name-taken", error.Code);
         Assert.Equal(0, handler.Deletes);
         Assert.True(handler.Exists);
+    }
+
+    [Fact]
+    public async Task Rollback_preserves_a_replacement_created_between_lookup_and_delete()
+    {
+        var handler = new FakeGitHubHandler { FailTree = true, ReplaceBeforeDelete = true };
+        var originalId = handler.RepositoryId;
+        var provisioner = CreateClient(handler, new FakeCheckout());
+
+        var error = await Assert.ThrowsAsync<RepositoryProvisioningException>(
+            () => provisioner.CreateAsync(Request(), default));
+
+        Assert.Equal("github-error", error.Code);
+        Assert.Equal(originalId + 1, handler.RepositoryId);
+        Assert.True(handler.Exists);
+        Assert.Equal(0, handler.Deletes);
+        Assert.Contains($"/repositories/{originalId}", handler.Routes);
+
+        var retry = await Assert.ThrowsAsync<RepositoryProvisioningException>(
+            () => CreateClient(handler, new FakeCheckout()).CreateAsync(Request(), default));
+        Assert.Equal("name-taken", retry.Code);
+        Assert.True(handler.Exists);
+        Assert.Equal(0, handler.Deletes);
     }
 
     [Theory]
@@ -528,6 +552,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         public bool FailTree { get; init; }
         public bool LoseCreateResponse { get; set; }
         public bool FailDelete { get; set; }
+        public bool ReplaceBeforeDelete { get; set; }
         public bool Adopted { get; init; } = true;
         public bool Covered { get; set; } = true;
         public bool ApplyAssociation { get; init; } = true;
@@ -567,7 +592,15 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             Routes.Add(path);
             if (method == HttpMethod.Delete)
             {
-                Assert.Equal("/repos/" + _fullName, path);
+                if (ReplaceBeforeDelete)
+                {
+                    RepositoryId++;
+                    Description = "Replacement repository";
+                    ReplaceBeforeDelete = false;
+                }
+                // A name-based request would resolve to whichever repository now has that name.
+                if (!Exists || (path != "/repos/" + _fullName && path != $"/repositories/{RepositoryId}"))
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
                 DeleteTokenWasCanceled = cancellationToken.IsCancellationRequested;
                 cancellationToken.ThrowIfCancellationRequested();
                 if (FailDelete) return Json(new { message = Token }, HttpStatusCode.Forbidden);

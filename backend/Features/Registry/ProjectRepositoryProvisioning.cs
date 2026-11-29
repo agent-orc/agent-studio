@@ -278,7 +278,14 @@ public sealed class GitHubProjectRepositoryProvisioner(
                 if (!MatchesRepository(remote, attempt))
                     throw new RepositoryProvisioningException("name-taken",
                         "The repository at this name belongs to a different creation attempt.");
-                await SendAsync(client, token, HttpMethod.Delete, route, null, ct, allowNotFound: true);
+
+                var repositoryId = attempt.RepositoryId ?? PositiveId(remote);
+                if (attempt.RepositoryId is null)
+                    filesWriter.WriteJson(journal, attempt with { RepositoryId = repositoryId });
+
+                // The name can be reassigned between the lookup and the delete.
+                await SendAsync(client, token, HttpMethod.Delete,
+                    FormattableString.Invariant($"repositories/{repositoryId}"), null, ct);
             }
         }
         File.Delete(journal);

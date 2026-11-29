@@ -94,9 +94,16 @@ Studio stages the clone under `ProjectOnboarding:RepositoryRoot` (or the host's
 local application data directory), then moves it into its final path. The
 attempt journal and GitHub repository description identify the creation attempt.
 A retry can finish pending cleanup for the same request and GitHub account
-after checking the description and the GitHub repository ID when known. An
-interruption while moving the checkout can require operator inspection if the
-checkout may already be in use. The template's `.agent-studio/project.yml` is
+after checking the description and the recorded GitHub repository ID. If the
+create response was lost, Studio records the ID from the first lookup that
+matches the attempt description before trying to delete. Rollback calls
+`DELETE /repositories/{id}` so a replacement at the same name cannot become
+the deletion target. A failed delete keeps the journal for recovery. Verify
+this ID route with the deposited grant in both personal and organization
+sandboxes before cutover. [Octokit repository client](https://github.com/octokit/octokit.net/blob/main/Octokit/Clients/RepositoriesClient.cs)
+
+An interruption while moving the checkout can require operator inspection if
+the checkout may already be in use. The template's `.agent-studio/project.yml` is
 the repository-owned build and test contract. Studio validates the initial
 local build profile before offering the "Hello world change" card. Registration
 failures compensate the registry, task storage and newly created repository.
