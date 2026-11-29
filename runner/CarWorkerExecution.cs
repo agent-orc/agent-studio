@@ -444,7 +444,7 @@ internal static class CarWorkerExecution
                 }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
-            statusGuard?.Apply(startInfo, cliType);
+            statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
             if (inner is not null) return inner.Spawn(startInfo);
