@@ -16,7 +16,7 @@ public sealed class AuthorCheckAuthorityTests
     public async Task Rejects_stale_parent_and_wrong_digest_then_claims_concurrent_replay_once()
     {
         using var directory = new TempDirectory();
-        var (store, settings, parent, claimRequest, task, _) = await StartAsync(directory.Path);
+        var (store, settings, parent, claimRequest, task, clock) = await StartAsync(directory.Path);
         var submission = Submit(parent, settings.Base);
         using var staleStream = new MemoryStream(Bundle);
         await Assert.ThrowsAsync<TaskServerConflictException>(() => store.SubmitAuthorCheckAsync(
@@ -38,6 +38,18 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Equal(submission.Snapshot, claim.AuthorCheck!.Snapshot);
         var lease = claim.Lease!;
         var authority = new PostWorkAuthority(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
+        var upload = new ArtifactIngestRequest("ordinary-id", "results/agent-check/build-local.log", "text/plain",
+            Convert.ToBase64String(Bundle), submission.Snapshot.Sha256, "ordinary-key", parent.Fence,
+            RunnerId: parent.RunnerId, InstanceId: parent.InstanceId, LeaseId: parent.LeaseId);
+        var reservedId = duplicate[0].CheckId + "_log";
+        foreach (var reserved in new[]
+        {
+            upload with { Name = $"results/agent-check/{duplicate[0].CheckId}/full.log" },
+            upload with { ArtifactId = reservedId },
+            upload with { IdempotencyKey = reservedId },
+        })
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                store.IngestArtifactAsync(parent.RunId, reserved, parent.RunnerId, default));
         await Assert.ThrowsAsync<TaskServerConflictException>(() =>
             store.ReadAuthorCheckSourceAsync(lease.AttemptId, new(authority, new string('0', 64)), default));
         Assert.Equal(Bundle, await store.ReadAuthorCheckSourceAsync(lease.AttemptId, new(authority, claim.SourceGrant!), default));
@@ -57,8 +69,14 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Contains("error CS1002", receipt.Diagnostics!);
         var artifact = Assert.Single(await store.ListArtifactsAsync(parent.RunId, default));
         Assert.Equal(receipt.LogPath, artifact.Name);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.IngestArtifactAsync(parent.RunId, upload with
+        {
+            Name = artifact.Name, ArtifactId = artifact.ArtifactId, IdempotencyKey = artifact.IdempotencyKey,
+            Sha256 = artifact.Sha256, ContentBase64 = Convert.ToBase64String(report.Log),
+        }, parent.RunnerId, default));
         Assert.Null(await store.GetArtifactContentAsync(parent.RunId, artifact.ArtifactId, default, includeAuthorCheckLogs: false));
-        Assert.NotNull(await store.GetArtifactContentAsync(parent.RunId, artifact.ArtifactId, default));
+        var cardLog = await store.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default);
+        Assert.Equal(report.Log, Convert.FromBase64String(cardLog!.ContentBase64));
         Assert.Empty(await store.ListArtifactsAsync(parent.RunId, default, includeAuthorCheckLogs: false));
         Assert.Null(await store.GetPostWorkSubjectAsync(receipt.CheckId, default));
         Assert.False((await store.BeginBackendPassAsync(new(receipt.CheckId, "backend", "pass", 60), "backend", default)).Admitted);
@@ -81,6 +99,14 @@ public sealed class AuthorCheckAuthorityTests
             """;
         command.Parameters.AddWithValue("$task", task);
         Assert.Equal(0L, await command.ExecuteScalarAsync());
+
+        // Simulate a receipt written before artifact provenance was stored separately.
+        command.CommandText = "UPDATE author_checks SET log_artifact_id = NULL;";
+        await command.ExecuteNonQueryAsync();
+        var reopened = await ReopenAsync(directory.Path, settings, clock);
+        Assert.Empty(await reopened.ListArtifactsAsync(parent.RunId, default, includeAuthorCheckLogs: false));
+        Assert.Null(await reopened.GetArtifactContentAsync(parent.RunId, artifact.ArtifactId, default, includeAuthorCheckLogs: false));
+        Assert.Equal(cardLog, await reopened.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default));
     }
 
     [Fact]
@@ -314,6 +340,56 @@ public sealed class AuthorCheckAuthorityTests
     }
 
     [Fact]
+    public async Task Concurrent_exact_retries_do_not_exhaust_submission_quota_during_upload()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, _, _, _) = await StartAsync(directory.Path);
+        var submission = Submit(parent, settings.Base);
+        using var body = new PausedUpload();
+        var first = store.SubmitAuthorCheckAsync(submission, "coding-principal", body, default);
+        await body.Started.WaitAsync(TimeSpan.FromSeconds(5));
+        var retries = Enumerable.Range(0, 12).Select(_ => new MemoryStream(Bundle)).ToArray();
+        Task<AuthorCheckReceipt>[] pending;
+        try
+        {
+            pending = retries.Select(retry => store.SubmitAuthorCheckAsync(submission, "coding-principal", retry, default)).ToArray();
+        }
+        finally
+        {
+            body.Release();
+        }
+
+        var receipt = await first;
+        Assert.All(await Task.WhenAll(pending), result => Assert.Equal(receipt, result));
+        foreach (var retry in retries)
+        {
+            Assert.Equal(0, retry.Position);
+            retry.Dispose();
+        }
+        var another = await SendAsync(store, submission with { RequestId = Guid.NewGuid() });
+        Assert.Equal(receipt.CheckId, another.CheckId);
+
+        for (var index = 0; index < 4; index++)
+            await Assert.ThrowsAsync<ArgumentException>(() => SendAsync(store, submission with
+            {
+                RequestId = Guid.NewGuid(),
+                Snapshot = submission.Snapshot with { Sha256 = new string('0', 64) },
+            }));
+        for (var index = 0; index < 2; index++)
+        {
+            var cappedUpload = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+                SendAsync(store, submission with { RequestId = Guid.NewGuid() }));
+            Assert.Equal("author-check-rate-limit", cappedUpload.Code);
+            Assert.Contains("upload rate limit", cappedUpload.Message);
+        }
+        var cappedSubmit = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            SendAsync(store, submission with { RequestId = Guid.NewGuid() }));
+        Assert.Equal("author-check-rate-limit", cappedSubmit.Code);
+        Assert.Contains("submit rate limit", cappedSubmit.Message);
+        Assert.Equal(receipt, await store.SubmitAuthorCheckAsync(submission, "coding-principal", Stream.Null, default));
+    }
+
+    [Fact]
     public async Task Upload_throttle_survives_restart_and_same_id_reconnect_reads_no_body()
     {
         using var directory = new TempDirectory();
@@ -339,6 +415,21 @@ public sealed class AuthorCheckAuthorityTests
 
     private static Task<AuthorCheckReceipt> SendAsync(TaskServerStore store, AuthorCheckSubmission request)
         => store.SubmitAuthorCheckAsync(request, "coding-principal", new MemoryStream(Bundle), default);
+
+    private sealed class PausedUpload() : MemoryStream(Bundle)
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Started => _started.Task;
+        public void Release() => _released.SetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+            await _released.Task.WaitAsync(cancellationToken);
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
+    }
 
     private static Task<AuthorCheckReceipt> ReceiptAsync(TaskServerStore store, AuthorCheckParent parent, string id)
         => store.ReadAuthorCheckAsync(id, parent, "coding-principal", default);

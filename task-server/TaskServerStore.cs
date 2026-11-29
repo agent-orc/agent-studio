@@ -2927,8 +2927,6 @@ public sealed partial class TaskServerStore
         string runId, ArtifactIngestRequest request, byte[] content, string actorId, CancellationToken ct)
     {
         RequireWritable();
-        if (request.Name.StartsWith("results/agent-check/", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The author-check log namespace is reserved for fenced author-check receipts.");
         ArtifactDto? result = null;
         var actualSha = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
         if (!string.Equals(actualSha, request.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -2944,6 +2942,8 @@ public sealed partial class TaskServerStore
                 result = replay;
                 return;
             }
+            if (IsReservedAuthorCheckLog(request))
+                throw new ArgumentException("The author-check log path and identity are reserved for fenced author-check receipts.");
             var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             if (lease.Fence != request.Fence)
@@ -2995,7 +2995,8 @@ public sealed partial class TaskServerStore
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence,
                    source_path, pointer_only
               FROM artifacts WHERE run_id = $run
-               AND ($includeChecks = 1 OR name NOT LIKE 'results/agent-check/%')
+               AND ($includeChecks = 1 OR NOT EXISTS (
+                   SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id))
              ORDER BY created_at, id;
             """, ("$run", runId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -5799,7 +5800,8 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence
-              FROM artifacts WHERE idempotency_key = $key;
+              FROM artifacts WHERE idempotency_key = $key
+               AND NOT EXISTS (SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id);
             """, transaction, ("$key", key));
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadArtifact(reader) : null;

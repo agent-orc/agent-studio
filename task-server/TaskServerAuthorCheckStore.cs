@@ -107,7 +107,15 @@ public sealed partial class TaskServerStore
             """, ct);
         await EnsureColumnAsync(connection, "author_checks", "execution_deadline", "TEXT", ct);
         await EnsureColumnAsync(connection, "author_checks", "bridge_slots", "INTEGER", ct);
+        await EnsureColumnAsync(connection, "author_checks", "log_artifact_id", "TEXT", ct);
         await EnsureColumnAsync(connection, "author_check_protected_work", "bridge_slots", "INTEGER", ct);
+        await EnsureColumnAsync(connection, "author_check_input_traffic", "request_key", "TEXT", ct);
+        await ExecuteAsync(connection, """
+            CREATE INDEX IF NOT EXISTS ix_author_checks_log_artifact ON author_checks(log_artifact_id)
+                WHERE log_artifact_id IS NOT NULL;
+            UPDATE author_checks SET log_artifact_id = id || '_log'
+             WHERE log_artifact_id IS NULL AND json_extract(receipt_json, '$.logPath') IS NOT NULL;
+            """, ct);
     }
 
     public async Task<AuthorCheckProfile> GetAuthorCheckProfileAsync(
@@ -136,6 +144,7 @@ public sealed partial class TaskServerStore
 
         var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
         var requestId = submission.RequestId.ToString("N");
+        var requestKey = Hash(Encoding.UTF8.GetBytes(requestJson));
         AuthorCheckReceipt? receipt = null;
         AuthorCheckProfile? profile = null;
         await InWriteTransactionAsync(async (connection, tx) =>
@@ -149,7 +158,7 @@ public sealed partial class TaskServerStore
             if (source.Base != profile.Base)
                 throw new ArgumentException("The author-check source prerequisite differs from the approved prerequisite.");
             await RecordAuthorCheckTrafficAsync(connection, tx, pilot.ProjectId, "submit",
-                AuthorCheckPolicy.SubmissionMinuteLimit, ct);
+                AuthorCheckPolicy.SubmissionMinuteLimit, ct, requestKey);
         }, ct);
         if (receipt is not null) return receipt;
 
@@ -534,7 +543,7 @@ public sealed partial class TaskServerStore
                 LogBytes = report.Log.Length, OmittedLogBytes = report.OmittedLogBytes, Diagnostics = diagnostics,
                 LogRedacted = report.LogRedacted,
             };
-            await CloseCheckAsync(connection, tx, check, result, ct);
+            await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """
                 UPDATE post_work_attempts SET state = 'reported', completed_at = $now, report_digest = $digest
                  WHERE id = $attempt;
@@ -673,10 +682,18 @@ public sealed partial class TaskServerStore
     }
 
     private async Task RecordAuthorCheckTrafficAsync(
-        SqliteConnection connection, SqliteTransaction tx, string projectId, string kind, int limit, CancellationToken ct)
+        SqliteConnection connection, SqliteTransaction tx, string projectId, string kind, int limit,
+        CancellationToken ct, string? requestKey = null)
     {
         var now = UtcNow;
         var minute = Iso(now.AddMinutes(-1));
+        // Concurrent retries can arrive before registration creates the replay mapping.
+        if (requestKey is not null && await ScalarAsync(connection, """
+            SELECT 1 FROM author_check_input_traffic
+             WHERE project_id = $project AND kind = $kind AND observed_at > $minute AND request_key = $key
+             LIMIT 1;
+            """, ct, tx, ("$project", projectId), ("$kind", kind), ("$minute", minute), ("$key", requestKey)) is not null)
+            return;
         var count = Convert.ToInt32(await ScalarAsync(connection, """
             SELECT count(*) FROM author_check_input_traffic
              WHERE project_id = $project AND kind = $kind AND observed_at > $minute;
@@ -685,8 +702,9 @@ public sealed partial class TaskServerStore
             throw new TaskServerConflictException("author-check-rate-limit", $"The author-check {kind} rate limit is reached.");
         await ExecuteAsync(connection, """
             DELETE FROM author_check_input_traffic WHERE observed_at <= $minute;
-            INSERT INTO author_check_input_traffic(project_id, kind, observed_at) VALUES ($project, $kind, $now);
-            """, ct, tx, ("$project", projectId), ("$kind", kind), ("$now", Iso(now)), ("$minute", minute));
+            INSERT INTO author_check_input_traffic(project_id, kind, observed_at, request_key)
+            VALUES ($project, $kind, $now, $key);
+            """, ct, tx, ("$project", projectId), ("$kind", kind), ("$now", Iso(now)), ("$minute", minute), ("$key", requestKey));
     }
 
     private static async Task<List<CheckRow>> ReadAuthorChecksAsync(
@@ -732,12 +750,14 @@ public sealed partial class TaskServerStore
     }
 
     private Task CloseCheckAsync(
-        SqliteConnection connection, SqliteTransaction tx, CheckRow check, AuthorCheckReceipt receipt, CancellationToken ct)
+        SqliteConnection connection, SqliteTransaction tx, CheckRow check, AuthorCheckReceipt receipt,
+        CancellationToken ct, string? logArtifactId = null)
         => ExecuteAsync(connection, """
-            UPDATE author_checks SET receipt_json = $receipt, settled_at = $now, source_grant = NULL
+            UPDATE author_checks
+               SET receipt_json = $receipt, settled_at = $now, source_grant = NULL, log_artifact_id = $log
              WHERE id = $id;
             """, ct, tx, ("$receipt", JsonSerializer.Serialize(receipt, PostWorkJson)),
-            ("$now", Iso(UtcNow)), ("$id", check.Id));
+            ("$now", Iso(UtcNow)), ("$id", check.Id), ("$log", logArtifactId));
 
     private static string PlanDigest(string name, AuthorCheckProfile profile)
         => Hash(Encoding.UTF8.GetBytes((profile.Plan is null ? "dotnet-solution-build-v1" : $"author-check-plan-v1:{name}")
