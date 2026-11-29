@@ -69,6 +69,7 @@ public sealed record AspectVerdict(
     /// concern fix changes evidence that a prior aspect inspected.
     /// </summary>
     public string? EvidenceChecked { get; init; }
+    public string? Missing { get; init; }
     public string? ReviewClassification { get; init; }
 
     /// <summary>
@@ -126,7 +127,8 @@ public sealed record AspectDocument(
     string? Tag,
     IReadOnlyDictionary<string, string>? Metrics,
     string? EvidenceChecked = null,
-    string? ReviewClassification = null);
+    string? ReviewClassification = null,
+    string? Missing = null);
 
 /// <summary>
 /// Pure helpers for the aspect-runner pipeline: parsing the fast-model
@@ -159,7 +161,12 @@ public static class AspectVerdictParsing
     /// waved through.
     /// </summary>
     public static (AspectStatus Status, string Summary)? ParseVerdict(string output)
+        => ParseVerdict(output, out _);
+
+    internal static (AspectStatus Status, string Summary)? ParseVerdict(
+        string output, out AspectVerdictMarker? structuredVerdict)
     {
+        structuredVerdict = null;
         if (string.IsNullOrWhiteSpace(output)) return null;
         var cleaned = StripWrappers(output);
 
@@ -170,7 +177,11 @@ public static class AspectVerdictParsing
             var statusRaw = marker.Status.Trim().ToLowerInvariant();
             var summary = marker.Summary.Trim();
             var status = TokenToStatus(statusRaw);
-            if (status != null) return (status.Value, summary);
+            if (status != null)
+            {
+                structuredVerdict = marker;
+                return (status.Value, summary);
+            }
         }
 
         // Tolerant fallback: scan for a "Status: <pass|concerns|block>"
@@ -190,25 +201,6 @@ public static class AspectVerdictParsing
         }
 
         return null;
-    }
-
-    /// <summary>Reads one optional field from the last structured aspect sentinel.</summary>
-    public static string? ParseVerdictField(string output, string field)
-    {
-        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(field)) return null;
-        var marker = AspectVerdictMarkerParser.ParseLast(StripWrappers(output));
-        var value = field.Trim().ToLowerInvariant() switch
-        {
-            "status" => marker?.Status,
-            "summary" => marker?.Summary,
-            "evidence_checked" => marker?.EvidenceChecked,
-            "missing" => marker?.Missing,
-            "classification" => marker?.Classification,
-            "previous_evidence_checked" => marker?.PreviousEvidenceChecked,
-            "previous_recheck" => marker?.PreviousRecheck,
-            _ => null,
-        };
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     private static AspectStatus? TokenToStatus(string? token) => token switch
@@ -327,7 +319,8 @@ public static class AspectVerdictParsing
             Tag: verdict.ConcernTagId,
             Metrics: metrics is { Count: > 0 } ? metrics : null,
             EvidenceChecked: verdict.EvidenceChecked,
-            ReviewClassification: verdict.ReviewClassification);
+            ReviewClassification: verdict.ReviewClassification,
+            Missing: verdict.Missing);
         return JsonSerializer.Serialize(doc, AspectJsonOpts) + "\n";
     }
 

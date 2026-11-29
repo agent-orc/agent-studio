@@ -2831,7 +2831,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 verdict.Aspect,
                 AspectVerdictParsing.StatusToken(verdict.Status),
                 verdict.Summary,
-                Finding: LocalAspectFinding(verdict),
+                EvidenceChecked: verdict.EvidenceChecked,
+                Finding: verdict.Missing,
                 Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
                 InfrastructureFailure: verdict.IsInfraFailure,
                 ReportBody: verdict.Body)),
@@ -2961,7 +2962,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             blockedAspects.Length > 0 ? "ProductFailure" : "Pass",
             report.Verdicts.Select(verdict => new ReviewFollowUpFinding(
                 verdict.Aspect, AspectVerdictParsing.StatusToken(verdict.Status), verdict.Summary,
-                Finding: LocalAspectFinding(verdict), Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
+                EvidenceChecked: verdict.EvidenceChecked, Finding: verdict.Missing,
+                Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
                 InfrastructureFailure: verdict.IsInfraFailure, ReportBody: verdict.Body)).ToArray(),
             ReviewConcernRoundStore.Read(current.FolderPath)?.Used ?? 0,
             ConfiguredMaxConcernRounds(entry.Name), cardBudget, roundSeed, localAttemptId,
@@ -3370,7 +3372,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         var findings = report.Verdicts.Where(verdict => verdict.Status == AspectStatus.Block)
             .Select(verdict => new ReviewFollowUpFinding(
                 verdict.Aspect, "block", verdict.Summary, verdict.EvidenceChecked,
-                LocalAspectFinding(verdict), verdict.ReviewClassification ?? verdict.ConcernTagId))
+                verdict.Missing, verdict.ReviewClassification ?? verdict.ConcernTagId))
             .ToArray();
         var followUp =
             $"# Review finding fix round ({attemptId})\n\n" +
@@ -3463,7 +3465,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: LocalAspectFinding(verdict))).ToArray();
+            Missing: verdict.Missing)).ToArray();
         ReviewConcernRoundStore.RecordFinding(
             folderPath,
             ConfiguredMaxConcernRounds(entry.Name),
@@ -3505,7 +3507,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: LocalAspectFinding(verdict))).ToArray();
+            Missing: verdict.Missing)).ToArray();
         if (!ReviewConcernRoundStore.TryConsume(
                 current.FolderPath,
                 maximum,
@@ -3760,10 +3762,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         return string.Join('\n', lines).TrimEnd();
     }
 
-    private static string? LocalAspectFinding(AspectVerdict verdict)
-        => MonolithTransitionAdapter.ReviewFollowUpPolicyExtractFindingSection(verdict.Body)
-           ?? AspectVerdictParsing.ParseVerdictField(verdict.Body, "missing");
-
     internal static AspectRunReport MarkRetryAspectAsInfrastructure(
         AspectRunReport report,
         ReviewFollowUpDecision decision)
@@ -3859,6 +3857,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                         : verdict.Classification)
                 {
                     EvidenceChecked = verdict.EvidenceChecked,
+                    Missing = verdict.Missing,
                     ReviewClassification = verdict.Classification,
                 })
             .ToArray();
