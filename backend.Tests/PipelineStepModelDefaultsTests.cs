@@ -23,6 +23,7 @@ public class PipelineStepModelDefaultsTests
     public void DeterministicAndCoreSteps_ResolveNoModel()
     {
         Assert.Null(PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.CoreAgentRunStepId)));
+        Assert.Null(PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.DriftCodePatternStepId)));
         Assert.Null(PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.LoopGuardStepId)));
         Assert.Null(PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.LintScssStepId)));
         Assert.Null(PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.GitCommitAttributionStepId)));
@@ -63,7 +64,7 @@ public class PipelineStepModelDefaultsTests
     }
 
     [Fact]
-    public void SupportingOrchestratorSteps_FallBackToMini_WhenNoOverride()
+    public void SupportingOrchestratorSteps_FallBackToSol_WhenNoOverride()
     {
         Assert.Equal(PipelineStepModelDefaults.SupportModel,
             PipelineStepModelDefaults.Resolve(null, Step(PipelineCatalogue.OrchestratorDecisionStepId))!.Model);
@@ -74,7 +75,7 @@ public class PipelineStepModelDefaultsTests
     }
 
     [Fact]
-    public void QualitySteps_UseLiveCodexFlagship_AndTopReasoning()
+    public void QualitySteps_UseSolAtMedium()
     {
         foreach (var step in new[]
                  {

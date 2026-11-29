@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Configuration;
 
 using AgentStudio.Runner;
+using AgentStudio.Tasks;
 
 using Xunit;
 
@@ -22,6 +23,62 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class ReviewPlaneGateLogicTests
 {
+    [Theory]
+    [InlineData("ToolUnavailable", true, "verification", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
+    [InlineData("PreparationFailed", true, "preparation", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
+    [InlineData("SnapshotUnavailable", true, "after workspace materialization", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
+    [InlineData("BaselineUnavailable", true, "baseline verification", ParkedBlockerCatalog.ReviewBaselineUnavailable)]
+    [InlineData("SourceUnavailable", false, "source materialization", ParkedBlockerCatalog.ReviewSourceUnavailable)]
+    [InlineData("SnapshotUnavailable", false, "source materialization", ParkedBlockerCatalog.ReviewSourceUnavailable)]
+    [InlineData("UnexpectedFailure", false, "unrecorded phase", ParkedBlockerCatalog.ReviewInfrastructureExhausted)]
+    public void Exhausted_review_uses_the_reported_phase_and_condition(string cause, bool workspaceProven,
+        string phase, string blocker)
+    {
+        var report = Report("ReviewInfra", CitedPath, new("build-tests", "concerns", cause, "detail")) with
+        {
+            FailureClassification = cause,
+            Summary = "Runner diagnosis.",
+        };
+        if (!workspaceProven) report = report with { Workspace = report.Workspace with { TreeHash = "unknown" } };
+        var park = V1ReviewPlaneEndpoints.DescribeInfrastructureExhaustion(report);
+        Assert.Equal(blocker, park.Category);
+        Assert.Contains(phase, park.Reason);
+        Assert.Contains(cause, park.Reason);
+        Assert.DoesNotContain("current integration branch", ParkedBlockerCatalog.ConditionFor(park.Category).Description);
+        Assert.Equal(blocker == ParkedBlockerCatalog.ReviewSourceUnavailable,
+            park.Reason.Contains("cannot be materialized", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false, "after workspace materialization")]
+    [InlineData(true, "during clean-repeat")]
+    public void Exhaustion_uses_only_command_phase_evidence_tied_to_the_terminal_cause(
+        bool hasMatchingDiagnosis, string location)
+    {
+        const string cause = "TransientInfrastructureFailure";
+        var unrelated = new Contract.ReviewCommandEvidenceDto(
+            "base-check", "build-tests", "dotnet", ["test"], ResultSha, ResultSha, new string('c', 40),
+            DeliveredAt.UtcDateTime, DeliveredAt.UtcDateTime, 1, null, new string('d', 64), new string('e', 64),
+            Phase: "baseline");
+        var matching = unrelated with
+        {
+            StepId = "repeat-check",
+            Phase = "clean-repeat",
+            Diagnosis = new(cause, 1, []),
+        };
+        var report = Report("ReviewInfra", CitedPath, new("build-tests", "concerns", cause, "detail")) with
+        {
+            FailureClassification = cause,
+            Commands = hasMatchingDiagnosis ? [matching, unrelated] : [unrelated],
+        };
+
+        var park = V1ReviewPlaneEndpoints.DescribeInfrastructureExhaustion(report);
+
+        Assert.Equal(ParkedBlockerCatalog.ReviewInfrastructureExhausted, park.Category);
+        Assert.Contains(location, park.Reason);
+        Assert.DoesNotContain("during baseline", park.Reason);
+    }
+
     private const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
     private const string CitedPath = "backend/Features/Runner/ProjectRunner.cs";
     private static readonly DateTimeOffset DeliveredAt = new(2026, 10, 13, 8, 0, 0, TimeSpan.Zero);
@@ -174,7 +231,6 @@ public sealed class ReviewPlaneGateLogicTests
         var current = new HashSet<string>(preLibrary, StringComparer.Ordinal)
         {
             Contract.ReviewCapabilities.LibraryStepV1,
-            Contract.ReviewCapabilities.CodexCheckoutRead,
             Contract.CapabilityProtocol.CliExecution(CliTypes.Codex),
             Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
         };
@@ -185,7 +241,6 @@ public sealed class ReviewPlaneGateLogicTests
             {
                 Contract.CapabilityProtocol.CliExecution(CliTypes.Codex),
                 Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
-                Contract.ReviewCapabilities.CodexCheckoutRead,
                 Contract.ReviewCapabilities.LibraryStepV1,
             },
             Contract.ReviewLibraryStepPolicy.MissingCapabilities(plan, preLibrary));

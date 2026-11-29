@@ -23,13 +23,33 @@ public static class StudioEndpoints
 
         MapAuthEndpoints(studio);
         MapOrchestratorEndpoints(studio);
-        studio.MapGet("/operator-log", (string? project, long? after, TaskServerStore store) =>
-            after is < 0 ? Results.BadRequest(new { error = "invalid-cursor" })
-                : Results.Ok(new { entries = store.ReadOperatorLog(project, after ?? 0) }));
+        studio.MapGet("/operator-log", async (HttpContext context, string? project, long? after, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (after is < 0) return Results.BadRequest(new { error = "invalid-cursor" });
+            string? canonicalProject = null;
+            if (!string.IsNullOrWhiteSpace(project) && project != "*")
+            {
+                try { canonicalProject = (await store.RequireProjectAsync(project, ct)).ProjectId; }
+                catch (KeyNotFoundException) { /* Legacy journal filters also accept historical labels. */ }
+            }
+            // Case references inherit case scope. Legacy journal entries keep their existing access.
+            IReadOnlySet<string>? caseProjects = null;
+            var principal = context.TaskServerPrincipal();
+            if (principal is not null && principal.Kind != TaskServerPrincipalKinds.Studio)
+                caseProjects = new HashSet<string>(StringComparer.Ordinal);
+            else if (StudioSessionToken(context) is { } token)
+            {
+                var user = (await store.GetStudioAuthStatusAsync(token, ct, touch: false)).User;
+                if (user?.Role != StudioUserRoles.Owner)
+                    caseProjects = (user?.ProjectIds ?? []).ToHashSet(StringComparer.Ordinal);
+            }
+            return Results.Ok(new { entries = store.ReadOperatorLog(project, after ?? 0, canonicalProject, caseProjects) });
+        });
         studio.MapPost("/operator-log", (HttpContext context, TaskServerOperatorLogWrite write,
             TaskServerStore store, CancellationToken ct) => TaskServerEndpoints.InvokeAsync(
                 () => store.AppendOperatorLogAsync(write, TaskServerEndpoints.Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
+        studio.MapTaskServerOperatorCases();
         MapRunnerEndpoints(studio);
         studio.MapGet("/board", async (HttpContext context, TaskServerStore store, CancellationToken ct)
             => await TaskServerEndpoints.InvokeAsync(async () =>

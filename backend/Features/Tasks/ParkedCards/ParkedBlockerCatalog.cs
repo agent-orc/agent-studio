@@ -21,6 +21,10 @@ public static class ParkedBlockerCatalog
     /// operator moved the card into the lane by hand.</summary>
     public const string OperatorDecision = "operator-decision";
 
+    public const string ReviewSourceUnavailable = "review-source-unavailable";
+    public const string ReviewBaselineUnavailable = "review-baseline-unavailable";
+    public const string ReviewInfrastructureExhausted = "review-infrastructure-exhausted";
+
     /// <summary>The lanes a card is parked in while it waits for a person.</summary>
     public static readonly string[] ParkedLanes = [TaskStates.HumanReview, TaskStates.Escalated];
 
@@ -73,6 +77,19 @@ public static class ParkedBlockerCatalog
             Description = "The card branch carries the current integration branch, so a review baseline can be materialized again.",
         },
 
+        ReviewSourceUnavailable => new ParkedBlockerCondition
+        {
+            Description = "The review executor can read and verify the immutable result ref or source bundle.",
+        },
+        ReviewBaselineUnavailable => new ParkedBlockerCondition
+        {
+            Description = "The review baseline can be resolved and verified for the immutable delivery.",
+        },
+        ReviewInfrastructureExhausted => new ParkedBlockerCondition
+        {
+            Description = "The review infrastructure fault is repaired and the immutable delivery can be reviewed again.",
+        },
+
         // Everything else is a human decision, a spent budget, or an infra fault
         // with no fact the platform can re-check. Say so rather than inventing a
         // condition nothing evaluates.
@@ -105,6 +122,15 @@ public static class ParkedBlockerCatalog
     /// <summary>A machine disposition preserves failed evidence without asking for a product decision.</summary>
     public static bool IsMachineOwnedQuarantine(string? blockerType)
         => blockerType == AgentStudio.OrchestrationDecisions.IntegrationBlockerPolicy.QuarantineCategory;
+
+    public static bool IsMachineReviewPark(ParkedBlockerStatus? park)
+        => park is { Cause: LaneChangeCauses.Escalated, NeedsInputFile: null }
+            && (park.Decision is null || park.Decision is { Question.Length: 0, Options.Count: 0,
+                Documents.Count: 0, DecisionCardKey: null })
+            && (park.BlockerType is ReviewSourceUnavailable or ReviewBaselineUnavailable or ReviewInfrastructureExhausted
+                || park.BlockerType == HumanReviewEscalationCategories.Environmental
+                    && park.CauseDetail is HumanReviewEscalationCategories.AutoReviewStranded
+                        or AgentStudio.TaskServer.Contracts.ReviewCheckoutReadPolicy.FailureClassification);
 
     /// <summary>True when this park waits for a person's choice.</summary>
     public static bool RequiresDecisionCard(string? blockerType)

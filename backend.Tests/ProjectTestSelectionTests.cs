@@ -62,7 +62,31 @@ public sealed class ProjectTestSelectionTests : IDisposable
         if (suite == "docs-check") Assert.Single(result.Commands);
         if (suite == "backend-routine")
             Assert.DoesNotContain(result.Commands, command => command.Command.Contains("npm-frontend"));
-        Assert.Equal(4, result.Audit.OmittedSuites.Count);
+        Assert.Equal(Definition.TestSuites.Where(item => item.Category == ProjectTestSuiteCategories.Routine
+            && item.Id != suite).Select(item => item.Id), result.Audit.OmittedSuites);
+    }
+
+    [Theory]
+    [InlineData("runner/PostMergeRunPlan.cs",
+        "backend-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("runner.Tests/PostMergeRunTests.cs",
+        "backend-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("task-server/TaskServerStore.cs", "backend-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("task-server.Tests/TaskServerStoreTests.cs", "backend-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("orchestrator-engine/OrchestrationStageHandlers.cs", "backend-routine,orchestrator-engine-routine")]
+    [InlineData("orchestrator-engine.Tests/StandaloneReviewLoopCutoverTests.cs", "backend-routine,orchestrator-engine-routine")]
+    public void DotNetAreasSelectTheirDependentRoutineSuites(string path, string suites)
+    {
+        var result = Plan(path);
+        var expected = suites.Split(',');
+        Assert.False(result.Audit.FullSuiteRequired);
+        Assert.Equal(expected, result.Audit.SelectedSuites);
+        Assert.Equal(Definition.TestSuites.Where(suite => expected.Contains(suite.Id)).Select(suite => suite.Command),
+            result.Commands.Where(command => command.Kind == VerifyCommandKind.Test).Select(command => command.Command));
+        Assert.Equal(Definition.Commands.Build.Take(2), result.Commands.Where(command => command.Kind == VerifyCommandKind.Build)
+            .Select(command => command.Command));
+        Assert.Equal(["dotnet restore agent-taskboard.sln --locked-mode"], result.PreparationCommands);
+        Assert.DoesNotContain(result.Commands, command => command.Kind == VerifyCommandKind.Lint);
     }
 
     [Theory]
@@ -71,10 +95,11 @@ public sealed class ProjectTestSelectionTests : IDisposable
     [InlineData("Directory.Build.props")]
     [InlineData("new-source/Program.cs")]
     [InlineData("backend/OrchestratorApi.csproj")]
-    public void BackendPlusSharedOrUnknownInputSelectsEverything(string path)
+    public void SharedOrUnknownInputSelectsEverything(string path)
     {
-        var result = Plan("backend/X.cs", path);
+        var result = Plan(path);
         Assert.True(result.Audit.FullSuiteRequired);
+        Assert.Contains("orchestrator-engine-routine", result.Audit.SelectedSuites);
         Assert.Equal(VerifyCommandPlanner.Plan(Root, null).Commands.Select(command => command.Command),
             result.Commands.Select(command => command.Command));
         Assert.Empty(result.Audit.OmittedSuites);
@@ -98,11 +123,17 @@ public sealed class ProjectTestSelectionTests : IDisposable
     [Fact]
     public void MixedBatchIsTheUnionOfMemberRequirements()
     {
-        var members = new[] { "backend/A.cs", "frontend/src/app/app.ts", "docs/a.md" };
-        var union = members.SelectMany(path => Plan(path).Commands).Select(command => command.Command)
-            .Distinct().Order().ToArray();
-        Assert.Equal(union, Plan(members).Commands.Select(command => command.Command).Order().ToArray());
-        Assert.Equal(["docs-check", "backend-routine", "frontend-unit"], Plan(members).Audit.SelectedSuites);
+        var members = new[] { "task-server/TaskServerStore.cs", "frontend/src/app/app.ts", "docs/a.md" };
+        var individual = members.Select(path => Plan(path)).ToArray();
+        var batch = Plan(members);
+        Assert.Equal(individual.SelectMany(plan => plan.Commands).Select(command => command.Command).Distinct().Order(),
+            batch.Commands.Select(command => command.Command).Order());
+        Assert.Equal(individual.SelectMany(plan => plan.PreparationCommands!).Distinct().Order(),
+            batch.PreparationCommands!.Order());
+        Assert.False(batch.Audit.FullSuiteRequired);
+        Assert.Equal(["backend-routine", "task-server-routine", "orchestrator-engine-routine", "frontend-unit", "docs-check"],
+            batch.Audit.SelectedSuites);
+        Assert.Equal(["runner-routine"], batch.Audit.OmittedSuites);
     }
 
     [Fact]

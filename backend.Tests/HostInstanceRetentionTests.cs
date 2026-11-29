@@ -299,12 +299,21 @@ public sealed class HostInstanceRetentionTests
         using var temp = new TempWorkspace("instance-kernel-confinement");
         using var state = new InstanceState();
         var abandoned = state.PathFor("abandoned");
+        var stagingPath = state.PathFor("staging");
         Directory.CreateDirectory(Path.Combine(abandoned, "empty", "nested"));
+        Directory.CreateDirectory(stagingPath);
         File.WriteAllText(Path.Combine(abandoned, "batch-state-origin"), "owned");
         using var anchor = HostStorageRetention.PinnedRetentionDirectory.OpenRoot(state.Root);
         using var candidate = anchor.OpenChild(Path.GetFileName(abandoned));
+        using var staging = anchor.OpenChild(Path.GetFileName(stagingPath));
         using var worker = new HostStorageRetention.InstanceDeletionWorker(anchor.AncestorDescriptors.ToArray());
         Assert.True(worker.Available, "The retention verification host needs enabled Landlock support.");
+        var child = Path.Combine(candidate.IoPath, "empty");
+        var claimed = Path.Combine(staging.IoPath, "claimed");
+        worker.Run(() => Directory.Move(child, claimed));
+        Assert.True(Directory.Exists(Path.Combine(claimed, "nested")));
+        worker.Run(() => Directory.Move(claimed, child));
+
         var moved = Path.Combine(temp.Path, "moved");
         Directory.Move(moveAnchor ? state.Root : abandoned, moved);
         var movedCandidate = moveAnchor ? Path.Combine(moved, Path.GetFileName(abandoned)) : moved;
@@ -312,6 +321,9 @@ public sealed class HostInstanceRetentionTests
         {
             // Deliberately bypass VerifyLocation: these operations exercise the
             // kernel boundary even if a rename occurs after the last managed check.
+            var claimError = Record.Exception(() => worker.Run(() => Directory.Move(child, claimed)));
+            Assert.True(claimError is IOException or UnauthorizedAccessException, claimError?.ToString());
+            Assert.False(Directory.Exists(claimed));
             Assert.Throws<UnauthorizedAccessException>(() => worker.Run(() =>
                 File.Delete(Path.Combine(candidate.IoPath, "batch-state-origin"))));
             // Unix rmdir access denial is surfaced as IOException by Directory.Delete.
@@ -330,6 +342,33 @@ public sealed class HostInstanceRetentionTests
         {
             Directory.Move(moved, moveAnchor ? state.Root : abandoned);
         }
+    }
+
+    [Fact]
+    public void Linux_keeps_origin_metadata_written_after_inspection()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var state = new InstanceState();
+        var current = state.PathFor("current");
+        var abandoned = state.PathFor("abandoned");
+        Directory.CreateDirectory(current);
+        Directory.CreateDirectory(abandoned);
+        var origin = Path.Combine(abandoned, "batch-state-origin");
+        File.WriteAllText(origin, "original");
+        var now = _clock.GetUtcNow();
+        File.SetLastWriteTimeUtc(origin, now.AddDays(-30).UtcDateTime);
+        Directory.SetLastWriteTimeUtc(abandoned, now.AddDays(-30).UtcDateTime);
+
+        var messages = new List<string>();
+        Assert.Equal(0, HostStorageRetention.SweepInstances(current, now, 14, messages.Add, candidate =>
+        {
+            if (candidate != abandoned) return;
+            File.WriteAllText(origin, "updated");
+            File.SetLastWriteTimeUtc(origin, now.UtcDateTime);
+        }));
+
+        Assert.Equal("updated", File.ReadAllText(origin));
+        Assert.Contains(messages, message => message.Contains("reason=unreadable-or-changed", StringComparison.Ordinal));
     }
 
     [Fact]

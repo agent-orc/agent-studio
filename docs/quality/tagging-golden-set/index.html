@@ -30,7 +30,9 @@
     </section>
     <section>
       <h2>Measurement</h2>
-      <p>Tier 1 uses a Sonnet-class route at low thinking. The evaluator compares its closed-registry predictions with the 80 expected tag sets. If precision is below 0.9, tier 2 runs at high thinking and classification selects it automatically. The backfill dry-run report shows precision and recall for the measured tiers, area counts, and low-confidence proposals. The numbers describe agreement with this proposed sample until the operator approves it.</p>
+      <p>Tag maintenance compares Sonnet-class predictions at low thinking with the 80 expected tag sets. If precision falls below 0.9, it also evaluates high thinking. These metrics describe agreement with the proposed sample until the operator approves it.</p>
+      <p>Ordinary auto-tag starts at low thinking and escalates a low-confidence prediction once using the full catalogue. The normal prompt uses glossary matches and restricts area candidates when the item contains an exact area label or ID, or at least three matching terms from one area's glossary. Sparse evidence keeps every tag available. The deterministic reference check measures candidate recall and prompt characters against the full-catalogue input. Provider prediction quality requires a live replay.</p>
+      <p>Automatic scans baseline historical inventory and track new items. Existing tagged items remain ineligible. Dry-run and apply use the same validated receipt for identical evidence, and apply checks the current tag preimage. Use an explicit backfill for historical items. A backfill admits up to 60 new item keys by default, configurable with <code>AutoTag:BackfillItemLimit</code>. The installation-wide hourly call limit applies to both normal calls and escalations. Backfill reports list capped keys for a later request.</p>
     </section>
     <section>
       <h2>Approval decision</h2>

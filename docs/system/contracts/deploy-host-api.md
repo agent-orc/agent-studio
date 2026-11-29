@@ -18,7 +18,7 @@ responses. The public demo denies these execution routes.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/deploy/jobs/claim` | `{ "hostId": "runner_deploy_1" }` | `200` with one `DeployJob`, or `200` with `null` when no job is claimable. A networked caller with a different enrolled host ID gets `403`. |
+| `POST /api/deploy/jobs/claim` | `{ "hostId": "runner_deploy_1" }`, with optional `jobId` | `200` with one `DeployJob`, or `200` with `null` when no matching job is claimable. A networked caller with a different enrolled host ID gets `403`. |
 | `POST /api/deploy/jobs/{project}/{jobId}/log` | `{ "leaseToken": "...", "step": "deploy[0]:static-site", "message": "..." }` | `200` after appending the line to the deploy run; `409` if validation or the claim fails. |
 | `POST /api/deploy/jobs/{project}/{jobId}/renew` | `{ "leaseToken": "..." }` | `200` after extending a live claim by five minutes; `409` for an expired or fenced token. |
 | `POST /api/deploy/jobs/{project}/{jobId}/report` | `{ "leaseToken": "...", "healthy": true, "evidence": "health-ok", "steps": [{ "name": "deploy[0]:static-site", "succeeded": true }] }` | `200` after closing the job and reconciling the run; `409` for a stale token, invalid step sequence, or a job that is no longer claimed. |
@@ -105,7 +105,9 @@ release snapshot for that tenant.
 Tenant routing on an edge-hosted declaration is refused until the run target
 supports an isolated tenant target.
 
-One host receives one job at a time. A claim is live for five minutes; the host
+One host receives one job at a time. A claim with `jobId` can lease only that
+job and follows the same host, project, and eligibility checks. Omitting
+`jobId` retains the host's normal queue order. A claim is live for five minutes; the host
 renews it every minute while executing. A `409` renewal means the lease was
 lost and cancels execution. The host retries network errors and other HTTP
 failures for up to four minutes after its last successful renewal. A `404`

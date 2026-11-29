@@ -24,6 +24,8 @@ public sealed class AuthorCheckPilotOptions
     public int HalfCores { get; set; } = 2;
     public int MemoryMiB { get; set; } = 4096;
     public int TimeoutSeconds { get; set; } = 1200;
+    public string? ProjectDefinitionPath { get; set; }
+    public string? ProjectDefinitionSha256 { get; set; }
 
     internal AuthorCheckProfile? Profile()
     {
@@ -33,12 +35,13 @@ public sealed class AuthorCheckPilotOptions
             && SourceHostId != ExecutorHostId
             && AuthorCheckProtocol.IsHex(Base, 40)
             && Solution.EndsWith(".sln", StringComparison.Ordinal)
-            && Solution.Split('/').All(part => part.Length > 0 && part is not ("." or "..")
-                && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
+            && AuthorCheckPlanResolver.SafePath(Solution)
             && pin.Length == 2 && pin[0].Length > 0 && AuthorCheckProtocol.IsHex(pin[1], 64)
             && HalfCores is >= 1 and <= 8 && MemoryMiB is >= 512 and <= 8192
             && TimeoutSeconds is >= 1 and <= 1200
-            ? new(RepositoryId, Base, Solution, Image, TimeoutSeconds, HalfCores, MemoryMiB) : null;
+            && ((ProjectDefinitionPath is null && ProjectDefinitionSha256 is null)
+                || (Path.IsPathFullyQualified(ProjectDefinitionPath ?? "") && AuthorCheckProtocol.IsHex(ProjectDefinitionSha256, 64)))
+            ? new(RepositoryId, Base, Solution, Image, TimeoutSeconds, HalfCores, MemoryMiB, ProjectDefinitionSha256) : null;
     }
 }
 
@@ -53,7 +56,7 @@ public sealed partial class TaskServerStore
     private readonly Queue<DateTime> _authorCheckSubmissions = new();
 
     private sealed record CheckRow(
-        string Id, AuthorCheckSubmission Submission, AuthorCheckProfile Profile, string PlanDigest,
+        string Id, AuthorCheckSubmission Submission, AuthorCheckProfile Profile, string ReuseKey,
         DateTime Enqueued, string? AttemptId, DateTime? Deadline, string? Grant,
         AuthorCheckReceipt? Receipt, DateTime? SettledAt);
 
@@ -103,13 +106,35 @@ public sealed partial class TaskServerStore
         AuthorCheckSubmission submission, string principalId, Stream body, CancellationToken ct)
     {
         RequireAdmission();
-        var profile = await GetAuthorCheckProfileAsync(submission.Parent, principalId, ct);
+        var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
+        var requestId = submission.RequestId.ToString("N");
+        AuthorCheckProfile? profile = null;
+        string? existingCheckId = null;
+        await InWriteTransactionAsync(async (connection, tx) =>
+        {
+            var parent = await CheckParentAsync(connection, tx, submission.Parent, principalId, ct);
+            profile = RequirePilot(submission.Parent);
+            existingCheckId = await FindAuthorCheckReplayAsync(connection, tx, parent.RunId, requestId, requestJson, ct);
+        }, ct);
+
         var source = submission.Snapshot;
-        if (submission.RequestId == Guid.Empty || submission.Name != AuthorCheckProtocol.Name
-            || source.Base != profile.Base || !AuthorCheckProtocol.IsHex(source.Commit, 40)
+        var approvedProfile = profile!;
+        if (submission.RequestId == Guid.Empty
+            || (existingCheckId is null && source.Base != approvedProfile.Base)
+            || !AuthorCheckProtocol.IsHex(source.Commit, 40)
             || !AuthorCheckProtocol.IsHex(source.Tree, 40) || !AuthorCheckProtocol.IsHex(source.Sha256, 64)
             || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit)
-            throw new ArgumentException("The author-check snapshot or named build is invalid.");
+            throw new ArgumentException("The author-check snapshot or request ID is invalid.");
+        // A registered request already has a pinned profile. Apply current pins only to new requests.
+        string? reuseKey = null;
+        if (existingCheckId is null)
+        {
+            var resolved = ResolvePlan(submission, approvedProfile);
+            reuseKey = resolved is null
+                ? Hash(Encoding.UTF8.GetBytes("dotnet-solution-build-v1\n" + JsonSerializer.Serialize(approvedProfile, PostWorkJson)))
+                : AuthorCheckProtocol.ReuseKey(submission.Selection!.PlanDigest, resolved.ProfileDigest,
+                    resolved.TestClass?.FullyQualifiedName, resolved.TimeoutSeconds);
+        }
         if (!await _authorCheckUpload.WaitAsync(TimeSpan.FromSeconds(5), ct))
             throw new TaskServerConflictException("author-check-upload-busy", "One author-check upload is already staged.");
         try
@@ -126,26 +151,17 @@ public sealed partial class TaskServerStore
             await InWriteTransactionAsync(async (connection, tx) =>
             {
                 var parent = await CheckParentAsync(connection, tx, submission.Parent, principalId, ct);
-                if (RequirePilot(submission.Parent) != profile)
-                    throw new TaskServerConflictException("author-check-profile-changed", "The approved build profile changed.");
-                var now = UtcNow;
-                var plan = Hash(Encoding.UTF8.GetBytes(
-                    "dotnet-solution-build-v1\n" + JsonSerializer.Serialize(profile, PostWorkJson)));
-                var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
-                var requestId = submission.RequestId.ToString("N");
-                var replay = await ScalarAsync(connection, """
-                    SELECT check_id FROM author_check_requests WHERE run_id = $run AND request_id = $request;
-                    """, ct, tx, ("$run", parent.RunId), ("$request", requestId)) as string;
+                var currentProfile = RequirePilot(submission.Parent);
+                var replay = await FindAuthorCheckReplayAsync(connection, tx, parent.RunId, requestId, requestJson, ct);
                 if (replay is not null)
                 {
-                    var prior = await ScalarAsync(connection, """
-                        SELECT submission_json FROM author_check_requests WHERE run_id = $run AND request_id = $request;
-                        """, ct, tx, ("$run", parent.RunId), ("$request", requestId)) as string;
-                    if (prior != requestJson)
-                        throw new TaskServerConflictException("author-check-replay-conflict", "This request ID already names another submission.");
-                    receipt = ReceiptFor((await ReadCheckAsync(connection, tx, replay, ct))!);
+                    var check = (await ReadCheckAsync(connection, tx, replay, ct))!;
+                    receipt = ReceiptFor(await ReapCheckAsync(connection, tx, check, ct));
                     return;
                 }
+                if (reuseKey is null || currentProfile != approvedProfile)
+                    throw new TaskServerConflictException("author-check-profile-changed", "The approved build profile changed.");
+                var now = UtcNow;
                 var recent = new List<CheckRow>();
                 await using (var command = Command(connection, """
                     SELECT a.id FROM author_checks a JOIN post_work_subjects p ON p.id = a.id
@@ -161,7 +177,7 @@ public sealed partial class TaskServerStore
                 }
 
                 var matching = recent.LastOrDefault(item => item.Submission.Parent == submission.Parent
-                    && item.Submission.Snapshot.Tree == source.Tree && item.PlanDigest == plan
+                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey
                     && (item.Receipt is null
                         || (item.Receipt.Status is "passed" or "failed" && item.SettledAt > now.AddMinutes(-5))));
                 var checkId = matching?.Id ?? $"ac_{Guid.NewGuid():N}";
@@ -185,8 +201,8 @@ public sealed partial class TaskServerStore
                         """, ct, tx, ("$id", checkId), ("$project", Pilot.ProjectId), ("$task", parent.TaskId),
                         ("$run", parent.RunId), ("$json", JsonSerializer.Serialize(
                             new PostWorkImmutable([AuthorCheckProtocol.Kind], [], []), PostWorkJson)),
-                        ("$plan", plan), ("$now", Iso(now)), ("$submission", requestJson),
-                        ("$profile", JsonSerializer.Serialize(profile, PostWorkJson)));
+                        ("$plan", reuseKey), ("$now", Iso(now)), ("$submission", requestJson),
+                        ("$profile", JsonSerializer.Serialize(approvedProfile, PostWorkJson)));
                     await AuditAsync(connection, tx, principalId, "author-check.enqueued", AuthorCheckProtocol.Kind,
                         checkId, JsonSerializer.Serialize(source, PostWorkJson), ct);
                 }
@@ -203,6 +219,20 @@ public sealed partial class TaskServerStore
         {
             _authorCheckUpload.Release();
         }
+    }
+
+    private static async Task<string?> FindAuthorCheckReplayAsync(
+        SqliteConnection connection, SqliteTransaction tx, string runId, string requestId, string requestJson,
+        CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT check_id, submission_json FROM author_check_requests WHERE run_id = $run AND request_id = $request;
+            """, tx, ("$run", runId), ("$request", requestId));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        if (reader.GetString(1) != requestJson)
+            throw new TaskServerConflictException("author-check-replay-conflict", "This request ID already names another submission.");
+        return reader.GetString(0);
     }
 
     public async Task<AuthorCheckReceipt> ReadAuthorCheckAsync(
@@ -293,6 +323,15 @@ public sealed partial class TaskServerStore
         if (id is null) return null;
         var check = (await ReadCheckAsync(connection, tx, id, ct))!;
         if ((await ReapCheckAsync(connection, tx, check, ct)).Receipt is not null) return null;
+        if (check.Submission.Selection is not null && !request.AcceptAuthorCheckPlans) return null;
+        AuthorCheckPlan? plan;
+        try { plan = ResolvePlan(check.Submission, check.Profile); }
+        catch (Exception ex) when (ex is ArgumentException or TaskServerConflictException)
+        {
+            await CloseCheckAsync(connection, tx, check,
+                ReceiptFor(check) with { Status = "unavailable", Reason = ex.Message }, ct);
+            return null;
+        }
         if (!File.Exists(SourcePath(id)))
         {
             await CloseCheckAsync(connection, tx, check,
@@ -312,7 +351,7 @@ public sealed partial class TaskServerStore
         await AuditAsync(connection, tx, request.ExecutorId, "author-check.claimed", AuthorCheckProtocol.Kind,
             id, JsonSerializer.Serialize(new { lease.AttemptId, lease.Fence, hostId }), ct);
         return new("claimed", subject, lease,
-            AuthorCheck: new(check.Submission.Snapshot, profile, check.PlanDigest, deadline), SourceGrant: grant);
+            AuthorCheck: new(check.Submission.Snapshot, profile, ReceiptFor(check).PlanDigest, deadline, plan), SourceGrant: grant);
     }
 
     public async Task<byte[]> ReadAuthorCheckSourceAsync(
@@ -340,6 +379,10 @@ public sealed partial class TaskServerStore
         if (report.Log is null || report.Log.Length > AuthorCheckProtocol.LogLimit || report.OmittedLogBytes < 0
             || report.ElapsedMs is < 0 or > AuthorCheckProtocol.WorkSeconds * 1000L
             || report.Status is not ("passed" or "failed" or "timed-out" or "unavailable")
+            || report.Steps is { } steps && (steps.Count > AuthorCheckProtocol.MaxPlanSteps
+                || steps.Any(step => step?.Id is not { Length: > 0 and <= 16 }
+                    || !step.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')
+                    || step.ExitCode is < 0 or > 255))
             || (report.Status == "passed" && report.ExitCode != 0)
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
@@ -362,14 +405,14 @@ public sealed partial class TaskServerStore
                 ("$digest", digest), ("$log", report.Log), ("$bytes", report.Log.Length),
                 ("$fence", parent.Fence), ("$now", Iso(now)));
             var lines = Encoding.UTF8.GetString(report.Log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var diagnostics = lines.Where(line => line.Contains("error", StringComparison.OrdinalIgnoreCase))
-                .Concat(lines.TakeLast(4)).Distinct().Take(12).Select(line => Bound(line.Trim(), 300)).ToArray();
+            var diagnostics = status == "passed" ? [] : lines.Select(line => line.Trim()).Where(IsAuthorCheckDiagnostic)
+                .Concat(lines.TakeLast(4).Select(line => line.Trim())).Distinct().Take(12).Select(line => Bound(line, 300)).ToArray();
             result = ReceiptFor(check) with
             {
                 Status = status, HostId = attempt.HostId, ExitCode = report.ExitCode, ElapsedMs = report.ElapsedMs,
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
                 LogBytes = report.Log.Length, OmittedLogBytes = report.OmittedLogBytes, Diagnostics = diagnostics,
-                LogRedacted = report.LogRedacted,
+                LogRedacted = report.LogRedacted, Steps = report.Steps,
             };
             await CloseCheckAsync(connection, tx, check, result, ct);
             await ExpirePostWorkAttemptsAsync(connection, tx, check.Id, "reported", ct);
@@ -581,9 +624,41 @@ public sealed partial class TaskServerStore
             Read(8) is { } settled ? Parse(settled) : null);
     }
 
+    private AuthorCheckPlan? ResolvePlan(AuthorCheckSubmission submission, AuthorCheckProfile profile)
+    {
+        var selection = submission.Selection;
+        if (AuthorCheckProtocol.SelectionError(submission.Name, selection?.TestClass, selection?.TimeoutSeconds) is { } error)
+            throw new ArgumentException(error);
+        if (profile.PlanRevision is not { } revision)
+        {
+            if (submission.Name != AuthorCheckProtocol.Name || selection is not null)
+                throw new ArgumentException("The pilot profile approves only the solution build.");
+            return null;
+        }
+        if (selection is null || selection.PlanDigest != AuthorCheckProtocol.PlanDigest(revision, submission.Name)
+            || selection.ProfileDigest != AuthorCheckProtocol.ProfileDigest(profile))
+            throw new TaskServerConflictException("author-check-plan-pin", "The approved author-check plan or execution profile changed.");
+        return AuthorCheckPlanResolver.Resolve(Pilot.ProjectDefinitionPath ?? "", profile, submission.Name, selection);
+    }
+
     private static AuthorCheckReceipt ReceiptFor(CheckRow check)
-        => check.Receipt ?? new(check.Id, check.AttemptId is null ? "queued" : "running",
-            check.Submission.Snapshot.Tree, check.PlanDigest, check.Submission.Snapshot.Bytes);
+    {
+        if (check.Receipt is { } settled) return settled;
+        var selection = check.Submission.Selection;
+        return new(check.Id, check.AttemptId is null ? "queued" : "running",
+            check.Submission.Snapshot.Tree, selection?.PlanDigest ?? check.ReuseKey, check.Submission.Snapshot.Bytes,
+            Name: check.Submission.Name, RunId: check.Submission.Parent.RunId, ProfileDigest: selection?.ProfileDigest,
+            TimeoutSeconds: selection is null ? null : selection.TimeoutSeconds
+                ?? Math.Min(check.Profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds),
+            TestClass: selection?.TestClass);
+    }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private static bool IsAuthorCheckDiagnostic(string line)
+        => line.StartsWith("error", StringComparison.OrdinalIgnoreCase)
+           || line.Contains(": error", StringComparison.OrdinalIgnoreCase)
+           || line.StartsWith("failed", StringComparison.OrdinalIgnoreCase)
+           || line.StartsWith("No tests matched", StringComparison.Ordinal)
+           || line.StartsWith("Execution deadline reached", StringComparison.Ordinal);
 }

@@ -7,12 +7,15 @@ public sealed class ReviewLibraryStepPolicyTests
 {
     private const string SubjectSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    [Fact]
-    public void Provider_switch_keeps_the_authored_digest_and_requires_the_selected_provider()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public void Provider_switch_keeps_the_authored_digest_and_requires_the_selected_provider(bool? checkoutReads)
     {
         var original = ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(
             [new ReviewCommandDto("aspect-code-quality", "code-quality", "claude", [],
-                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "claude", Model: "fixture-claude", ThinkingLevel: "high")],
+                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "claude", Model: "fixture-claude", ThinkingLevel: "high",
+                RequiresCheckoutReads: checkoutReads)],
             ["code-quality"], LibraryVersion: 1), SubjectSha);
         var selected = new SelectionResult { Outcome = SelectionOutcome.Fallback,
             Primary = new("claude", "fixture-claude", "high"), Route = new("codex", "fixture-codex", "medium"),
@@ -26,10 +29,9 @@ public sealed class ReviewLibraryStepPolicyTests
         var execution = ReviewLibraryStepPolicy.ExecutionCapabilities(switched).ToHashSet();
         Assert.DoesNotContain(CapabilityProtocol.ProviderAuthentication("claude"), execution);
         Assert.Contains(CapabilityProtocol.ProviderAuthentication("codex"), execution);
-        Assert.Contains(ReviewCapabilities.CodexCheckoutRead, execution);
         Assert.True(ReviewLibraryStepPolicy.Supports(switched, execution));
-        execution.Remove(ReviewCapabilities.CodexCheckoutRead);
-        Assert.False(ReviewLibraryStepPolicy.Supports(switched, execution));
+        Assert.Equal(checkoutReads == true, execution.Remove(ReviewCapabilities.CodexCheckoutRead));
+        Assert.Equal(checkoutReads != true, ReviewLibraryStepPolicy.Supports(switched, execution));
     }
 
     [Fact]
