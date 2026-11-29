@@ -172,9 +172,9 @@ public static class PostMergeRunEndpoints
                 || run.StartOccupiedSlots < 0
                 || run.StartLoadPerCore is { } load && (!double.IsFinite(load) || load < 0)
                 || run.Commands.Count > 64 || run.Verdicts.Count > 64
-                || run.Commands.Any(string.IsNullOrWhiteSpace)
-                || run.Status == "running" && run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count
-                || run.Verdicts.Any(verdict => verdict is null || string.IsNullOrWhiteSpace(verdict.Command)
+                || run.Status == "running" && (PostMergeRunStore.HasBlankCommandEvidence(run)
+                    || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
+                || run.Verdicts.Any(verdict => verdict is null
                     || verdict.SuiteId is { } suiteId && (string.IsNullOrWhiteSpace(suiteId) || suiteId.Length > 128)
                     || verdict.FailureMessages?.Count > 64
                     || verdict.FailureMessages?.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 256
@@ -222,6 +222,8 @@ public static class PostMergeRunEndpoints
                 { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
             };
             var state = store.Record(record.Id, safe, owner, fence, clock.GetUtcNow());
+            if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
+                return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)
                 context.Response.Headers["X-Post-Merge-Fence"] = custody.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (state is not null) incidents.Apply(record, safe);
