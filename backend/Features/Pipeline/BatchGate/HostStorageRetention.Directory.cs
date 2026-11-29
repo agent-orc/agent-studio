@@ -8,7 +8,7 @@ public static partial class HostStorageRetention
 {
     /// <summary>
     /// Anchors instance inspection and nonrecursive removal to open directories.
-    /// Linux uses no-follow openat with confined unlinkat; Windows denies directory rename
+    /// Linux uses no-follow openat and confined cross-directory claims; Windows denies directory rename
     /// while a handle is open. Checking path attributes alone cannot close a race.
     /// </summary>
     internal sealed class PinnedRetentionDirectory : IDisposable
@@ -101,14 +101,47 @@ public static partial class HostStorageRetention
                 throw new IOException("Instance retention directory moved after inspection.");
         }
 
-        public void DeleteOrigin()
+        public PinnedRetentionDirectory CreateStagingDirectory()
         {
             VerifyLocation();
-            if (OperatingSystem.IsWindows()) File.Delete(Path.Combine(IoPath, "batch-state-origin"));
-            else if (UnlinkAt(Descriptor, "batch-state-origin", 0) != 0) throw Failure("unlink metadata");
+            var name = ".retention-" + Guid.NewGuid().ToString("N");
+            if (MakeDirectoryAt(Descriptor, name, 0x1c0) != 0) // 0700
+                throw Failure("create staging directory");
+            return OpenChild(name);
         }
 
-        public void DeleteEmpty()
+        public void DeleteOrigin(PinnedRetentionDirectory? staging, DateTime deadlineUtc)
+        {
+            const string origin = "batch-state-origin";
+            VerifyLocation();
+            if (staging is null)
+            {
+                File.Delete(Path.Combine(IoPath, origin));
+                return;
+            }
+
+            if (RenameAt(Descriptor, origin, staging.Descriptor, origin, 1) != 0)
+                throw Failure("claim metadata");
+            var removed = false;
+            try
+            {
+                staging.VerifyLocation();
+                var path = Path.Combine(staging.IoPath, origin);
+                if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0
+                    || File.GetLastWriteTimeUtc(path) > deadlineUtc)
+                    throw new IOException("Instance retention metadata changed after inspection.");
+                if (UnlinkAt(staging.Descriptor, origin, 0) != 0)
+                    throw Failure("unlink metadata");
+                removed = true;
+            }
+            finally
+            {
+                if (!removed && RenameAt(staging.Descriptor, origin, Descriptor, origin, 1) != 0)
+                    throw Failure("restore retained metadata");
+            }
+        }
+
+        public void DeleteEmpty(PinnedRetentionDirectory? staging = null)
         {
             if (_parent is null) throw new IOException("Cannot remove the retention anchor.");
             VerifyLocation();
@@ -123,24 +156,25 @@ public static partial class HostStorageRetention
             // unlinkat cannot compare the name's inode with the inspected handle.
             // Claim a unique name atomically, then verify which directory moved.
             // A fresh replacement is restored, never removed without inspection.
+            var destination = staging ?? _parent;
             var claimed = ".retention-" + Guid.NewGuid().ToString("N");
-            if (RenameAt(_parent.Descriptor, _name, _parent.Descriptor, claimed, 1) != 0)
+            if (RenameAt(_parent.Descriptor, _name, destination.Descriptor, claimed, 1) != 0)
                 throw Failure("claim directory"); // RENAME_NOREPLACE
             var removed = false;
             try
             {
-                _parent.VerifyLocation();
+                destination.VerifyLocation();
                 if (!string.Equals(new FileInfo(IoPath).LinkTarget,
-                        Path.Combine(_parent._originalPath, claimed), StringComparison.Ordinal))
+                        Path.Combine(destination._originalPath, claimed), StringComparison.Ordinal))
                     throw new IOException("Instance retention entry was replaced after inspection.");
-                if (UnlinkAt(_parent.Descriptor, claimed, 0x200) != 0)
+                if (UnlinkAt(destination.Descriptor, claimed, 0x200) != 0)
                     throw Failure("unlink directory"); // AT_REMOVEDIR
                 removed = true;
             }
             finally
             {
                 // Do not overwrite anything installed at the original name.
-                if (!removed && RenameAt(_parent.Descriptor, claimed, _parent.Descriptor, _name, 1) != 0)
+                if (!removed && RenameAt(destination.Descriptor, claimed, _parent.Descriptor, _name, 1) != 0)
                     throw Failure("restore retained directory");
             }
         }
@@ -159,6 +193,9 @@ public static partial class HostStorageRetention
 
         [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
         private static extern int RenameAt(int oldDirectory, string oldName, int newDirectory, string newName, uint flags);
+
+        [DllImport("libc", EntryPoint = "mkdirat", SetLastError = true)]
+        private static extern int MakeDirectoryAt(int directory, string name, uint mode);
 
         [DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
         private static extern int UnlinkAt(int directory, string name, int flags);
