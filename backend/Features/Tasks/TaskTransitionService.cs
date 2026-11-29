@@ -346,10 +346,9 @@ public sealed class TaskTransitionService
                 boundCompletionClaim)
             : null;
         if (checksOperatorAcceptance && operatorAcceptance is null
-            && (_guardedDelivery || IntegrationStatuses.IsMerged(completionIntegrationStatus?.Status)))
-            return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,
-                completionIntegrationStatus?.Verification is { UncoveredPublication: not null, Reason: { } remedy }
-                    ? remedy : "Operator acceptance needs a published tree that contains the current delivery.", info.FolderPath);
+            && NeedsDurableOperatorAcceptance(completionIntegrationStatus))
+            return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, OperatorAcceptanceRefusal(completionIntegrationStatus),
+                info.FolderPath);
 
         // Hide a queued follow-up while the terminal move is in flight. The
         // move can still be refused by the state machine, so do not record a
@@ -1657,6 +1656,9 @@ public sealed class TaskTransitionService
     /// move never reads as admitted.
     /// </summary>
     public CompletionAdmissionPreview PreviewCompletion(TaskInfo info, CancellationToken ct = default)
+        => PreviewCompletion(info, overrideReason: null, ct);
+
+    internal CompletionAdmissionPreview PreviewCompletion(TaskInfo info, string? overrideReason, CancellationToken ct)
     {
         if (info.State != TaskStates.HumanReview)
             return CompletionAdmissionPreview.Refused(CompletionAdmissionStages.Lane,
@@ -1665,21 +1667,31 @@ public sealed class TaskTransitionService
             && DecisionLaneGuard.Refusal(info, TaskStates.Completed, _scanner.GetReferenceIndex()) is { } refusal)
             return CompletionAdmissionPreview.Refused(CompletionAdmissionStages.Decision, refusal);
 
+        var operatorOverride = overrideReason is not null;
         var integrationRequired = IsCompletionIntegrationRequired(info, TaskStates.Completed);
         var admission = AdmitTransition(info, info.Id, info.WatchPath, TaskStates.Completed,
             _settings.Get(info.ProjectName), integrationRequired, acceptsIntegratedDelivery: integrationRequired,
-            operatorOverride: false, reason: null, cause: null, preview: true, ct);
+            operatorOverride, reason: overrideReason, cause: null, preview: true, ct);
         // The verification names the merged tree an admitted card or an
         // integration refusal is about; an integrated delivery that the check
         // still refuses lacks a gate on that tree.
-        TaskIntegrationVerification? verification = null;
-        var integrated = integrationRequired
+        var status = admission.IntegrationStatus;
+        if (status is null && integrationRequired
             && admission.RefusalStage is null or CompletionAdmissionStages.IntegrationMissing
-            && IsAlreadyIntegrated(info, out verification);
+            && _integrationStatus is not null)
+            status = _integrationStatus.ReadForAcceptance(info);
+        var verification = status?.Verification;
         if (admission.Refusal is { } refused)
             return CompletionAdmissionPreview.Refused(
-                integrated ? CompletionAdmissionStages.IntegrationUnverified : admission.RefusalStage!,
+                IsIntegratedForAcceptance(status) ? CompletionAdmissionStages.IntegrationUnverified : admission.RefusalStage!,
                 refused.Message ?? "Acceptance refused by the integration check.", admission.ContentEvidence, verification);
+        if (operatorOverride && integrationRequired
+            && NeedsDurableOperatorAcceptance(admission.IntegrationStatus)
+            && BuildDurableOperatorAcceptance(info, null, overrideReason, admission.IntegrationStatus,
+                admission.BoundClaim) is null)
+            return CompletionAdmissionPreview.Refused(CompletionAdmissionStages.IntegrationMissing,
+                OperatorAcceptanceRefusal(admission.IntegrationStatus),
+                admission.ContentEvidence, admission.IntegrationStatus?.Verification);
         return CompletionAdmissionPreview.Admitted(admission.ContentDecision!.Message, admission.ContentEvidence, verification);
     }
 
@@ -1792,7 +1804,7 @@ public sealed class TaskTransitionService
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage) is { } integrationRefusal)
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
                 integrationRefusal);
@@ -1818,7 +1830,7 @@ public sealed class TaskTransitionService
         if (targetState == TaskStates.Completed
             && fromState != TaskStates.Completed)
         {
-            completionIntegrationStatus = _integrationStatus?.BuildForAcceptance(info);
+            completionIntegrationStatus = ReadIntegrationForAcceptance(info, preview);
             completionContract = DecideCompletionContract(
                 info,
                 settings,
@@ -1888,7 +1900,7 @@ public sealed class TaskTransitionService
             };
         }
         var boundCompletionClaim = contentClaim is null
-            ? null : BindCompletionClaim(info, contentClaim);
+            ? null : BindCompletionClaim(info, contentClaim, preview, completionIntegrationStatus);
         if (_guardedDelivery && targetState == TaskStates.Completed && integrationRequired
             && contentDecision?.Overridden != true
             && (boundCompletionClaim?.Basis != CompletionClaimBases.IntegratedDelivery
@@ -1948,7 +1960,8 @@ public sealed class TaskTransitionService
         TaskInfo reviewed,
         ProjectSettings settings,
         bool operatorOverride,
-        AcceptanceLineageDecision? lineage)
+        AcceptanceLineageDecision? lineage,
+        bool preview)
     {
         // A lineage refusal is a decision about this card, never a server
         // fault: it answers 409 with the reason.
@@ -1960,7 +1973,9 @@ public sealed class TaskTransitionService
                 reviewed.FolderPath);
         }
 
-        if (IsAlreadyIntegrated(reviewed, out var verification))
+        var status = ReadIntegrationForAcceptance(reviewed, preview);
+        var verification = status?.Verification;
+        if (IsIntegratedForAcceptance(status))
         {
             // AGT-3002: a contained delivery whose tree never passed a gate is
             // not accepted on containment alone. The operator may still take
@@ -1978,8 +1993,6 @@ public sealed class TaskTransitionService
         }
 
         var integrationBranch = ResolveIntegrationBranch(reviewed, settings);
-        var status = _integrationStatus?.BuildLookup([reviewed])
-            .GetValueOrDefault(reviewed.TaskKey);
         var detail = string.IsNullOrWhiteSpace(status?.Detail)
             ? "The current delivery is not an ancestor of the integration branch."
             : status.Detail;
@@ -2174,10 +2187,11 @@ public sealed class TaskTransitionService
         _scanner.PublishCoreFromKnownFolder(info.FolderPath);
     }
 
-    private TaskCompletionClaim BindCompletionClaim(TaskInfo reviewed, TaskCompletionClaim claim)
+    private TaskCompletionClaim BindCompletionClaim(TaskInfo reviewed, TaskCompletionClaim claim,
+        bool preview, TaskIntegrationStatus? previewStatus)
     {
         var subject = TaskIntegrationStatusService.CurrentReviewSubject(reviewed);
-        var status = _integrationStatus?.BuildLookup([reviewed]).GetValueOrDefault(reviewed.TaskKey);
+        var status = preview ? previewStatus : _integrationStatus?.BuildLookup([reviewed]).GetValueOrDefault(reviewed.TaskKey);
         var latest = reviewed.Commits
             .Where(TaskCommitSupersession.IsEffectiveDelivery)
             .OrderBy(commit => commit.DeliveryGeneration ?? 0)
@@ -2325,21 +2339,19 @@ public sealed class TaskTransitionService
             + verification.Reason.Trim();
     }
 
-    private bool IsAlreadyIntegrated(TaskInfo job, out TaskIntegrationVerification? verification)
-    {
-        verification = null;
-        if (_integrationStatus == null) return false;
-        var status = _integrationStatus.BuildForAcceptance(job);
-        verification = status.Verification;
+    private TaskIntegrationStatus? ReadIntegrationForAcceptance(TaskInfo job, bool preview)
+        => preview ? _integrationStatus?.ReadForAcceptance(job) : _integrationStatus?.BuildForAcceptance(job);
+
+    private bool IsIntegratedForAcceptance(TaskIntegrationStatus? status)
+        =>
         // AGT-2849: the merge is the acceptance boundary; publishing it is the
         // push step's job and is recovered by the integration push backstop. A
         // delivery that is merged but not pushed yet must therefore not be sent
         // back to Human Review - its badge says merged-locally until the push
         // lands, which is exactly the honesty this distinction is for.
-        return (_guardedDelivery
-                   ? status.Status == IntegrationStatuses.Integrated
-                   : IntegrationStatuses.IsMerged(status.Status));
-    }
+        _guardedDelivery
+            ? status?.Status == IntegrationStatuses.Integrated
+            : IntegrationStatuses.IsMerged(status?.Status);
 
     private string ResolveIntegrationBranch(TaskInfo job, ProjectSettings settings)
     {
@@ -2397,6 +2409,13 @@ public sealed class TaskTransitionService
                 ["commits"] = commits.Length == 0 ? "none" : string.Join(",", commits),
             });
     }
+
+    private bool NeedsDurableOperatorAcceptance(TaskIntegrationStatus? status)
+        => _guardedDelivery || IntegrationStatuses.IsMerged(status?.Status);
+
+    private static string OperatorAcceptanceRefusal(TaskIntegrationStatus? status)
+        => status?.Verification is { UncoveredPublication: not null, Reason: { } remedy }
+            ? remedy : "Operator acceptance needs a published tree that contains the current delivery.";
 
     private TaskIntegrationRecord? BuildDurableOperatorAcceptance(
         TaskInfo accepted, string? actor, string? reason,
