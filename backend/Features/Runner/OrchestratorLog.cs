@@ -16,13 +16,15 @@ namespace AgentStudio.Runner;
 /// The index contains the last published segment number as a decimal integer.
 /// Read <c>0000000001.jsonl</c> through that number in order as one UTF-8 byte
 /// stream. A record can span segments. Indexed history takes precedence over
-/// any legacy file left behind by an interrupted migration.
+/// any legacy file left behind by an interrupted local migration. An artifact
+/// commit leaves the preceding readable history in place if any required
+/// replacement file cannot be published.
 /// </remarks>
 public class OrchestratorLog
 {
     internal const string JournalDirectory = ".orchestrator-journal";
     internal const string LegacyRelativePath = ".orchestrator/orchestrator.jsonl";
-    private const string IndexName = "index-v1";
+    internal const string IndexName = "index-v1";
     private const string IndexTempRelativePath = ".orchestrator/orchestrator-journal-index.tmp";
     private static readonly object[] JournalGates = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
 
@@ -73,10 +75,7 @@ public class OrchestratorLog
                     return true;
 
                 if (last == 0 && File.Exists(legacy))
-                {
-                    PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
-                    last = ReadIndex(directory);
-                }
+                    last = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
 
                 if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open))
                     return true;
@@ -131,33 +130,33 @@ public class OrchestratorLog
     /// Callers hold the journal gate through staging and the Git commit, which
     /// may reread working-tree content for a path-scoped commit.
     /// </summary>
-    internal static bool PrepareForEvidence(string watchPath, long limit, bool migrateSmall)
+    internal static int PrepareForEvidence(string watchPath, long limit, bool migrateSmall)
     {
         var directory = Path.Combine(watchPath, JournalDirectory);
         var legacy = Path.Combine(watchPath, LegacyRelativePath);
         var last = ReadIndex(directory);
-        RemoveUnpublishedSegments(directory, last);
         var temporary = Path.Combine(watchPath, IndexTempRelativePath);
         if (File.Exists(temporary)) File.Delete(temporary);
         if (last != 0)
         {
+            RemoveUnpublishedSegments(directory, last);
             if (File.Exists(legacy))
             {
                 AtomicJsonFileWriter.FlushDirectory(Path.Combine(directory, IndexName));
                 File.Delete(legacy);
             }
-            return true;
+            return last;
         }
 
         if (!File.Exists(legacy) || (!migrateSmall && new FileInfo(legacy).Length <= limit))
-            return false;
+            return 0;
 
-        using (var source = File.OpenRead(legacy)) PublishSegments(watchPath, directory, 0, source, limit);
+        using (var source = File.OpenRead(legacy)) last = PublishSegments(watchPath, directory, 0, source, limit);
         File.Delete(legacy);
-        return true;
+        return last;
     }
 
-    private static void PublishSegments(string watchPath, string directory, int last, Stream source, long limit)
+    private static int PublishSegments(string watchPath, string directory, int last, Stream source, long limit)
     {
         Directory.CreateDirectory(directory);
         RemoveUnpublishedSegments(directory, last);
@@ -172,6 +171,7 @@ public class OrchestratorLog
         var index = Path.Combine(directory, IndexName);
         File.Move(temporary, index, overwrite: true);
         AtomicJsonFileWriter.FlushDirectory(index);
+        return next;
     }
 
     private bool IsWorkspaceProject(string watchPath)
@@ -216,8 +216,10 @@ public class OrchestratorLog
         throw new InvalidDataException($"Invalid orchestrator journal index at {path}");
     }
 
-    private static string SegmentPath(string directory, int number) =>
-        Path.Combine(directory, number.ToString("D10", CultureInfo.InvariantCulture) + ".jsonl");
+    internal static string SegmentName(int number) =>
+        number.ToString("D10", CultureInfo.InvariantCulture) + ".jsonl";
+
+    private static string SegmentPath(string directory, int number) => Path.Combine(directory, SegmentName(number));
 
     private static bool TryAppendWithinLimit(string path, byte[] line, long limit, FileMode mode)
     {

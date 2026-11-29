@@ -564,19 +564,23 @@ public sealed class WorkspaceArtifactCommitService
                 _staleLocks.EnsureWritable(gitRoot);
                 var projectPaths = pathspecs.Select(path => Path.Combine(gitRoot, path)).ToArray();
                 using var journals = OrchestratorLog.LockJournals(projectPaths);
-                var legacyDeletions = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: false);
-                var oversized = FindOversizedFiles(gitRoot, ListArtifactChanges(gitRoot, pathspecs));
+                var publications = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: false);
+                var changes = ListArtifactChanges(gitRoot, pathspecs, includeStagedRemovals: publications.Count > 0).ToArray();
+                var oversized = FindOversizedFiles(gitRoot, changes);
                 refused = oversized;
-                var deferredMigrations = DeferIncompleteMigrations(legacyDeletions, oversized);
-                var excluded = oversized.Concat(deferredMigrations).ToList();
-                UnstageRefusedFiles(gitRoot, excluded);
-                var refusedSpecs = BuildLiteralExcludePathspecs(excluded);
-                var writeTimeout = AddTimeout(gitRoot, pathspecs, refusedSpecs);
+                var pending = PendingJournalPublications(gitRoot, publications, changes);
+                var pendingRemovals = PendingLegacyRemovals(pending);
+                var deferred = ExcludeIncompleteJournals(gitRoot, pending, excludeCommitSpecs, oversized, staged: false);
+                var excluded = oversized.Concat(pendingRemovals).Concat(deferred).ToArray();
+                var resetRefusals = UnstageRefusedFiles(gitRoot, excluded);
+                if (resetRefusals.Code != 0)
+                    return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-reset", resetRefusals.ErrorText));
+                var writeTimeout = AddTimeout(gitRoot, pathspecs, BuildLiteralExcludePathspecs(excluded));
                 // Stage the data paths, leaving out every path the workspace
                 // repo's .gitignore covers (AGT-3865), then unstage the exclude
                 // globs from the index.
                 var staged = StageSkippingIgnored(gitRoot, pathspecs, excluded, writeTimeout, "evidence");
-                if (staged != null) return WithRefusals(staged);
+                if (staged is { Success: false }) return WithRefusals(staged);
 
                 if (resetSpecs.Count > 0)
                 {
@@ -587,9 +591,17 @@ public sealed class WorkspaceArtifactCommitService
                         _logger.LogDebug("workspace-evidence exclude reset non-zero root={Root} error={Error}", gitRoot, reset.ErrorText);
                 }
 
-                // An explicitly migrated journal replaces its tracked legacy file in
-                // the same commit, including when the runtime exclude covers that file.
-                if (legacyDeletions.Count > 0)
+                if (staged != null) return WithRefusals(staged);
+
+                var incomplete = ExcludeIncompleteJournals(gitRoot, pending, excludeCommitSpecs, oversized, staged: true);
+                var resetIncomplete = UnstageRefusedFiles(gitRoot, incomplete);
+                if (resetIncomplete.Code != 0)
+                    return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-reset", resetIncomplete.ErrorText));
+
+                // The complete replacement takes over from the predecessor in
+                // the same commit, including when the runtime excludes cover it.
+                var legacyDeletions = PendingLegacyRemovals(pending);
+                if (legacyDeletions.Length > 0)
                 {
                     var migrated = StageLegacyRemovals(gitRoot, legacyDeletions, writeTimeout);
                     if (migrated.Code != 0)
@@ -598,7 +610,7 @@ public sealed class WorkspaceArtifactCommitService
 
                 var diffArgs = new List<string> { "diff", "--cached", "--name-only", "-z", "--no-renames", "--" };
                 diffArgs.AddRange(pathspecs);
-                diffArgs.AddRange(refusedSpecs);
+                diffArgs.AddRange(BuildLiteralExcludePathspecs(excluded.Concat(incomplete).ToArray()));
                 diffArgs.AddRange(excludeCommitSpecs);
                 var changed = RunGit(gitRoot, diffArgs);
                 if (changed.Code != 0)
@@ -662,12 +674,9 @@ public sealed class WorkspaceArtifactCommitService
                 var projects = Path.Combine(gitRoot, "projects");
                 var projectPaths = Directory.Exists(projects) ? Directory.GetDirectories(projects) : [];
                 using var journals = OrchestratorLog.LockJournals(projectPaths);
-                var legacyDeletions = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: true);
-                var journalScopes = projectPaths
-                    .Select(path => Path.Combine(path, OrchestratorLog.JournalDirectory))
-                    .Where(Directory.Exists).Select(path => RelativePath(gitRoot, path)).ToArray();
-                var journalChanges = ListArtifactChanges(gitRoot, journalScopes)
-                    .Where(path => File.Exists(Path.Combine(gitRoot, path))).ToArray();
+                var publications = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: true);
+                var journalScopes = BuildLiteralPathspecs(publications.Select(journal => journal.Directory));
+                var journalChanges = ListArtifactChanges(gitRoot, journalScopes, includeStagedRemovals: true).ToArray();
 
                 var modified = RunGit(gitRoot, ["diff", "--name-only", "-z", "--diff-filter=ACMRTUXB"]);
                 if (modified.Code != 0)
@@ -682,12 +691,17 @@ public sealed class WorkspaceArtifactCommitService
                 var stagedPaths = ListStagedPaths(gitRoot, []);
                 var oversized = FindOversizedFiles(gitRoot, candidates.Concat(stagedPaths).Concat(journalChanges));
                 refused = oversized;
-                var deferredMigrations = DeferIncompleteMigrations(legacyDeletions, oversized);
-                var resetRefusals = UnstageRefusedFiles(gitRoot, oversized.Concat(deferredMigrations).ToArray());
+                var pending = PendingJournalPublications(gitRoot, publications, journalChanges);
+                var pendingRemovals = PendingLegacyRemovals(pending);
+                var deferred = ExcludeIncompleteJournals(gitRoot, pending, [], oversized, staged: false);
+                var resetRefusals = UnstageRefusedFiles(gitRoot, oversized.Concat(pendingRemovals).Concat(deferred).ToArray());
                 if (resetRefusals.Code != 0)
                     return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-reset", resetRefusals.ErrorText));
 
-                var permittedJournals = journalChanges.Except(oversized, StringComparer.Ordinal).ToArray();
+                var deferredDirectories = deferred.ToHashSet(StringComparer.Ordinal);
+                var permittedJournals = journalChanges.Except(oversized, StringComparer.Ordinal)
+                    .Where(path => !deferredDirectories.Contains(ParentGitPath(path))
+                        && File.Exists(Path.Combine(gitRoot, path))).ToArray();
                 var permittedTracked = candidates.Except(journalChanges, StringComparer.Ordinal)
                     .Except(oversized, StringComparer.Ordinal).ToArray();
                 var writeTimeout = WorkspaceAddTimeoutPolicy.For(
@@ -707,18 +721,25 @@ public sealed class WorkspaceArtifactCommitService
                         return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-add", SummarizeGitError(add.ErrorText)));
                 }
 
-                if (legacyDeletions.Count > 0)
-                {
-                    var migrated = StageLegacyRemovals(gitRoot, legacyDeletions, writeTimeout);
-                    if (migrated.Code != 0)
-                        return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-rm", SummarizeGitError(migrated.ErrorText)));
-                }
-
                 // The sweep commits the whole index, so .security/ content
                 // staged by anything else is unstaged first. Staged removals
                 // stay: they come from untracking the folder.
                 var unstage = UnstageSecurityStoreContent(gitRoot);
                 if (unstage != null) return WithRefusals(unstage);
+
+                var stagedOversized = FindOversizedStagedFiles(gitRoot);
+                oversized.AddRange(stagedOversized);
+                var incomplete = ExcludeIncompleteJournals(gitRoot, pending, [], oversized, staged: true);
+                var resetStaged = UnstageRefusedFiles(gitRoot, stagedOversized.Concat(incomplete).ToArray());
+                if (resetStaged.Code != 0)
+                    return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-reset", resetStaged.ErrorText));
+                var legacyDeletions = PendingLegacyRemovals(pending);
+                if (legacyDeletions.Length > 0)
+                {
+                    var migrated = StageLegacyRemovals(gitRoot, legacyDeletions, writeTimeout);
+                    if (migrated.Code != 0)
+                        return WithRefusals(WorkspaceArtifactCommitResult.Failed("git-rm", SummarizeGitError(migrated.ErrorText)));
+                }
 
                 var changed = RunGit(gitRoot, ["diff", "--cached", "--quiet"]);
                 if (changed.Code == 0)
@@ -757,27 +778,32 @@ public sealed class WorkspaceArtifactCommitService
     // Git's index identifies changed candidates without walking every file in
     // each project on every flush. Include already staged changes because a
     // caller may have staged a file before the cap was checked.
-    private IEnumerable<string> ListArtifactChanges(string gitRoot, IReadOnlyList<string> pathspecs)
+    private static IEnumerable<string> ListArtifactChanges(
+        string gitRoot, IReadOnlyList<string> pathspecs, bool includeStagedRemovals = false)
     {
         if (pathspecs.Count == 0) return [];
         var changes = RunGit(gitRoot,
             ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", .. pathspecs]);
         if (changes.Code != 0)
             throw new IOException($"Could not list workspace artifact changes: {changes.ErrorText}");
-        return GitPaths(changes).Concat(ListStagedPaths(gitRoot, pathspecs));
+        return GitPaths(changes).Concat(ListStagedPaths(gitRoot, pathspecs, includeStagedRemovals));
     }
 
-    private static string[] ListStagedPaths(string gitRoot, IReadOnlyList<string> pathspecs)
+    private static string[] ListStagedPaths(string gitRoot, IReadOnlyList<string> pathspecs, bool includeRemovals = false)
     {
-        // Staged removals (including index-only retention removals) carry no blob.
         var staged = RunGit(gitRoot, ["diff", "--cached", "--name-only", "-z", "--no-renames",
-            "--diff-filter=ACMRTUXB", "--", .. pathspecs]);
+            includeRemovals ? "--diff-filter=ACDMRTUXB" : "--diff-filter=ACMRTUXB", "--", .. pathspecs]);
         if (staged.Code != 0)
             throw new IOException($"Could not list staged workspace artifacts: {staged.ErrorText}");
         return GitPaths(staged);
     }
 
-    private List<string> PrepareOrchestratorJournals(string gitRoot, string[] projectPaths, bool migrateTrackedSmall)
+    private sealed record JournalPublication(string Directory, int LastSegment, string? LegacyRemoval)
+    {
+        public string IndexPath => Directory + "/" + OrchestratorLog.IndexName;
+    }
+
+    private List<JournalPublication> PrepareOrchestratorJournals(string gitRoot, string[] projectPaths, bool migrateTrackedSmall)
     {
         var projects = projectPaths.Where(path =>
             File.Exists(Path.Combine(path, OrchestratorLog.LegacyRelativePath))
@@ -797,32 +823,121 @@ public sealed class WorkspaceArtifactCommitService
             throw new IOException($"Could not identify staged legacy journal removals: {deleted.ErrorText}");
         var stagedDeletions = GitPaths(deleted).ToHashSet(StringComparer.Ordinal);
 
-        var removals = new List<string>();
+        var publications = new List<JournalPublication>();
         for (var i = 0; i < projects.Length; i++)
         {
             var legacy = legacyPaths[i];
             var isTracked = trackedLegacy.Contains(legacy) || stagedDeletions.Contains(legacy);
-            if (OrchestratorLog.PrepareForEvidence(projects[i], _maximumFileBytes, migrateTrackedSmall || !isTracked)
-                && isTracked)
-            {
-                removals.Add(legacy);
-            }
+            var last = OrchestratorLog.PrepareForEvidence(projects[i], _maximumFileBytes, migrateTrackedSmall || !isTracked);
+            var directory = Path.Combine(projects[i], OrchestratorLog.JournalDirectory);
+            var legacyRemoval = isTracked && !File.Exists(Path.Combine(gitRoot, legacy)) ? legacy : null;
+            if (last > 0 || Directory.Exists(directory) || legacyRemoval != null)
+                publications.Add(new JournalPublication(RelativePath(gitRoot, directory), last, legacyRemoval));
         }
-        return removals;
+        return publications;
     }
 
-    // Keep the predecessor in Git while any replacement file is refused.
-    // Its working-tree bytes have already been preserved in the indexed journal.
-    private static List<string> DeferIncompleteMigrations(List<string> legacyDeletions, List<string> refused)
+    private static string[] PendingLegacyRemovals(IEnumerable<JournalPublication> publications) =>
+        publications.Select(journal => journal.LegacyRemoval).OfType<string>().ToArray();
+
+    private List<JournalPublication> PendingJournalPublications(string gitRoot, List<JournalPublication> publications,
+        IEnumerable<string> changes)
     {
-        var directories = refused.Select(path => path[..(path.LastIndexOf('/') + 1)])
-            .ToHashSet(StringComparer.Ordinal);
-        var deferred = legacyDeletions.Where(path =>
-            directories.Contains(path[..^OrchestratorLog.LegacyRelativePath.Length]
-                + OrchestratorLog.JournalDirectory + "/")).ToList();
-        legacyDeletions.RemoveAll(deferred.Contains);
+        if (publications.Count == 0) return [];
+
+        var changedDirectories = changes.Select(ParentGitPath).ToHashSet(StringComparer.Ordinal);
+        // A wholly ignored new journal is absent from Git's change listing.
+        var ignoredIndexes = CheckIgnored(gitRoot, publications.Where(journal => journal.LastSegment > 0)
+            .Select(journal => journal.IndexPath).ToArray());
+        return publications.Where(journal => journal.LegacyRemoval != null || changedDirectories.Contains(journal.Directory)
+            || ignoredIndexes.Contains(journal.IndexPath)).ToList();
+    }
+
+    // Check names before hashing so an ignored or missing segment does not make
+    // every retry stage the rest of the history again. Confirm the actual index
+    // after staging, before allowing the predecessor to be removed from Git.
+    private string[] ExcludeIncompleteJournals(string gitRoot, List<JournalPublication> pending,
+        IReadOnlyList<string> excludeSpecs, List<string> refused, bool staged)
+    {
+        var refusedDirectories = refused.Select(ParentGitPath).ToHashSet(StringComparer.Ordinal);
+        var checking = pending.Where(journal => !refusedDirectories.Contains(journal.Directory)).ToArray();
+        if (checking.Length > 0)
+        {
+            var scopes = BuildLiteralPathspecs(checking.Select(journal => journal.Directory));
+            var available = ListAvailableJournalFiles(gitRoot, scopes, excludeSpecs, staged);
+            foreach (var journal in checking)
+            {
+                var missing = FirstUnavailableJournalFile(journal, available);
+                if (missing == null) continue;
+                refused.Add(missing);
+                refusedDirectories.Add(journal.Directory);
+                if (_refusedFileNotices.TryAdd(Path.Combine(gitRoot, journal.Directory), 0))
+                    _logger.LogWarning("workspace-artifact-journal-refused durability=incomplete root={Root} path={Path}",
+                        gitRoot, missing);
+            }
+        }
+
+        var deferred = pending.Where(journal => refusedDirectories.Contains(journal.Directory))
+            .Select(journal => journal.Directory).ToArray();
+        pending.RemoveAll(journal => refusedDirectories.Contains(journal.Directory));
         return deferred;
     }
+
+    private static HashSet<string> ListAvailableJournalFiles(string gitRoot, List<string> scopes,
+        IReadOnlyList<string> excludeSpecs, bool staged)
+    {
+        if (staged)
+        {
+            var cached = RunGit(gitRoot, ["ls-files", "-z", "--cached", "--", .. scopes]);
+            var unstaged = RunGit(gitRoot, ["diff", "--name-only", "-z", "--no-renames", "--", .. scopes]);
+            if (cached.Code != 0 || unstaged.Code != 0)
+                throw new IOException($"Could not verify staged orchestrator journals: {cached.ErrorText} {unstaged.ErrorText}");
+            var available = GitPaths(cached).ToHashSet(StringComparer.Ordinal);
+            available.ExceptWith(GitPaths(unstaged));
+            if (excludeSpecs.Count > 0)
+            {
+                // Match the partial commit's diff. Applying exclude globs to
+                // ls-files --cached can prune the entire selected directory.
+                string[] diff = ["diff", "--cached", "--name-only", "-z", "--no-renames", "--", .. scopes];
+                var changed = RunGit(gitRoot, diff);
+                var permitted = RunGit(gitRoot, [.. diff, .. excludeSpecs]);
+                if (changed.Code != 0 || permitted.Code != 0)
+                    throw new IOException($"Could not verify journal commit paths: {changed.ErrorText} {permitted.ErrorText}");
+                available.ExceptWith(GitPaths(changed).Except(GitPaths(permitted), StringComparer.Ordinal));
+            }
+            return available;
+        }
+
+        var files = RunGit(gitRoot, ["ls-files", "-t", "-z", "--cached", "--others", "--deleted", "--exclude-standard",
+            "--", .. scopes]);
+        if (files.Code != 0)
+            throw new IOException($"Could not list publishable orchestrator journal files: {files.ErrorText}");
+        var entries = GitPaths(files);
+        var publishable = entries.Where(entry => entry[0] != 'R').Select(entry => entry[2..]).ToHashSet(StringComparer.Ordinal);
+        publishable.ExceptWith(entries.Where(entry => entry[0] == 'R').Select(entry => entry[2..]));
+        if (excludeSpecs.Count > 0 && entries.Any(entry => entry[0] == '?'))
+        {
+            var untracked = RunGit(gitRoot, ["ls-files", "-z", "--others", "--exclude-standard", "--", .. scopes, .. excludeSpecs]);
+            if (untracked.Code != 0)
+                throw new IOException($"Could not list untracked orchestrator journal files: {untracked.ErrorText}");
+            publishable.ExceptWith(entries.Where(entry => entry[0] == '?').Select(entry => entry[2..])
+                .Except(GitPaths(untracked), StringComparer.Ordinal));
+        }
+        return publishable;
+    }
+
+    private static string? FirstUnavailableJournalFile(JournalPublication journal, IReadOnlySet<string> available)
+    {
+        if (journal.LastSegment == 0 || !available.Contains(journal.IndexPath)) return journal.IndexPath;
+        for (var i = 0; i < journal.LastSegment; i++)
+        {
+            var segment = journal.Directory + "/" + OrchestratorLog.SegmentName(i + 1);
+            if (!available.Contains(segment)) return segment;
+        }
+        return null;
+    }
+
+    private static string ParentGitPath(string path) => path[..Math.Max(0, path.LastIndexOf('/'))];
 
     private static string[] GitPaths(GitProcessResult result) =>
         result.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries);
@@ -840,6 +955,47 @@ public sealed class WorkspaceArtifactCommitService
         RunGitRetryingIndexLock(gitRoot, ["add", mode, "--pathspec-from-file=-", "--pathspec-file-nul"],
             string.Concat(BuildLiteralPathspecs(paths).Select(path => path + "\0")), timeout);
 
+    // The sweep commits the index. An already staged blob can outlive its
+    // working file, so inspect the changed object IDs in one Git batch.
+    private List<string> FindOversizedStagedFiles(string gitRoot)
+    {
+        var staged = RunGit(gitRoot, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames",
+            "--diff-filter=ACMRTXB"]);
+        if (staged.Code != 0)
+            throw new IOException($"Could not list staged artifact blobs: {staged.ErrorText}");
+
+        var blobs = new List<(string Path, string ObjectId)>();
+        var fields = GitPaths(staged);
+        for (var i = 0; i < fields.Length; i += 2)
+        {
+            // Raw -z records have a mode/ID header followed by one literal path
+            // when rename detection is disabled. Gitlinks reference commits.
+            var header = fields[i].Split(' ');
+            if (header[1] != "160000") blobs.Add((fields[i + 1], header[3]));
+        }
+        if (blobs.Count == 0) return [];
+
+        var ids = blobs.Select(blob => blob.ObjectId).Distinct(StringComparer.Ordinal);
+        var objects = RunGit(gitRoot, ["cat-file", "--batch-check=%(objectname) %(objectsize)"],
+            string.Join('\n', ids) + "\n");
+        if (objects.Code != 0)
+            throw new IOException($"Could not measure staged artifact blobs: {objects.ErrorText}");
+
+        var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var line in objects.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fieldsForObject = line.Split(' ');
+            if (!long.TryParse(fieldsForObject[1], NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+                throw new IOException($"Could not measure staged artifact object {fieldsForObject[0]}");
+            sizes.Add(fieldsForObject[0], size);
+        }
+
+        var refused = new List<string>();
+        foreach (var (path, objectId) in blobs)
+            RefuseAboveLimit(gitRoot, path, sizes[objectId], refused);
+        return refused;
+    }
+
     private List<string> FindOversizedFiles(string gitRoot, IEnumerable<string> paths)
     {
         var refused = new List<string>();
@@ -848,16 +1004,7 @@ public sealed class WorkspaceArtifactCommitService
             try
             {
                 var file = new FileInfo(Path.Combine(gitRoot, relative));
-                if (!file.Exists) continue;
-                var limit = IsSettlementJournal(relative) ? 5L * 1024 * 1024 : _maximumFileBytes;
-                var size = file.Length;
-                if (size <= limit) continue;
-                refused.Add(relative);
-                var journal = Path.GetFileName(file.DirectoryName) == OrchestratorLog.JournalDirectory;
-                if (_refusedFileNotices.TryAdd(journal ? file.DirectoryName! : file.FullName, 0))
-                    _logger.LogWarning(
-                        "workspace-artifact-file-refused durability=incomplete root={Root} path={Path} bytes={Bytes} maximumBytes={MaximumBytes}",
-                        gitRoot, relative, size, limit);
+                if (file.Exists) RefuseAboveLimit(gitRoot, relative, file.Length, refused);
             }
             catch (IOException ex)
             {
@@ -867,6 +1014,19 @@ public sealed class WorkspaceArtifactCommitService
         return refused;
     }
 
+    private void RefuseAboveLimit(string gitRoot, string path, long size, List<string> refused)
+    {
+        var limit = IsSettlementJournal(path) ? 5L * 1024 * 1024 : _maximumFileBytes;
+        if (size <= limit) return;
+        refused.Add(path);
+        var directory = ParentGitPath(path);
+        var noticePath = Path.GetFileName(directory) == OrchestratorLog.JournalDirectory ? directory : path;
+        if (_refusedFileNotices.TryAdd(Path.Combine(gitRoot, noticePath), 0))
+            _logger.LogWarning(
+                "workspace-artifact-file-refused durability=incomplete root={Root} path={Path} bytes={Bytes} maximumBytes={MaximumBytes}",
+                gitRoot, path, size, limit);
+    }
+
     internal static bool IsSettlementJournal(string path)
         => path.Replace('\\', '/').Contains("/logs/remote-review-settlement-", StringComparison.Ordinal)
            && path.EndsWith(".json", StringComparison.Ordinal);
@@ -874,9 +1034,8 @@ public sealed class WorkspaceArtifactCommitService
     private GitProcessResult UnstageRefusedFiles(string gitRoot, IReadOnlyList<string> refused)
     {
         if (refused.Count == 0) return new GitProcessResult("", "", 0);
-        var resetArgs = new List<string> { "reset", "-q", "--" };
-        resetArgs.AddRange(BuildLiteralPathspecs(refused));
-        var reset = RunGitRetryingIndexLock(gitRoot, resetArgs);
+        var reset = RunGitRetryingIndexLock(gitRoot, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            string.Concat(BuildLiteralPathspecs(refused).Select(path => path + "\0")));
         if (reset.Code != 0)
             _logger.LogWarning("workspace-artifact refused-file reset failed root={Root} error={Error}", gitRoot, reset.ErrorText);
         return reset;
@@ -1356,7 +1515,7 @@ public sealed record WorkspaceArtifactCommitResult(
     string? Error,
     bool Deferred = false)
 {
-    /// <summary>Repository-relative evidence paths omitted because they exceed the transport cap.</summary>
+    /// <summary>Repository-relative paths that exceeded the transport cap or blocked a complete journal publication.</summary>
     public IReadOnlyList<string> RefusedEvidencePaths { get; init; } = [];
     public bool EvidenceDurabilityIncomplete => RefusedEvidencePaths.Count > 0;
 
