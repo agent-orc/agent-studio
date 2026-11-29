@@ -10,7 +10,6 @@ using AgentStudio.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -533,11 +532,124 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         }
     }
 
-    private WebApplicationFactory<Program> CreateIsolatedFactory() => new TestHostFactory().WithWebHostBuilder(builder =>
+    [Fact]
+    public async Task Networked_post_merge_routes_apply_project_binding_before_reading_or_writing()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var one = Register(factory.Services, "alpha");
+        var two = Register(factory.Services, "beta");
+        using var bound = RunnerClient(factory, "bound", [one.Id], [RunnerScopes.Claim, RunnerScopes.Completion]);
+        using var all = RunnerClient(factory, "all", [RunnerProjectBinding.AllProjects], [RunnerScopes.Claim]);
+        const string collection = "/api/runner/post-merge/projects";
+        var allowed = $"{collection}/{one.ShortCode}";
+        var foreign = $"{collection}/{two.DisplayName}";
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        factory.Services.GetRequiredService<MonolithGateStore>();
+        var now = _clock.GetUtcNow();
+        var pending = new PostMergeWindowObservation(new string('b', 40), now.AddHours(-1), now, 30, "waiting");
+        store.ObserveWindow(two.Id, pending);
+        var stateFile = Path.Combine(store.Root, two.Id + ".json");
+        var original = File.ReadAllText(stateFile);
+        var closing = new PostMergeWindowClosure(pending.TipSha, now, "no test definition");
+        var run = new PostMergeRunRecord("foreign", two.DisplayName, "window", pending.TipSha, null, null, null,
+            1, ["test"], [], "running", now, null);
+
+        using (var response = await bound.GetAsync(foreign))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/placement", pending))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/close-window", closing))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/window", pending with { ObservedAtUtc = now.AddMinutes(1) }))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsync(foreign + "/escalation-check", null))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/runs", run))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(original, File.ReadAllText(stateFile));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, ".gate-subjects")));
+
+        bound.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+        all.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+        Assert.Equal(one.Id, Assert.Single((await bound.GetFromJsonAsync<PostMergeProjectTarget[]>(collection))!).ProjectId);
+        Assert.Equal(new[] { one.Id, two.Id }.Order(),
+            (await all.GetFromJsonAsync<PostMergeProjectTarget[]>(collection))!.Select(project => project.ProjectId).Order());
+        bound.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.InstanceHeader);
+        all.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.InstanceHeader);
+
+        using (var response = await bound.GetAsync(allowed))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(pending.TipSha,
+            (await all.GetFromJsonAsync<PostMergeProjectState>(foreign))!.PendingWindow!.TipSha);
+    }
+
+    [Fact]
+    public async Task Networked_receipts_require_the_current_gate_executor()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "alpha");
+        string[] scopes = [RunnerScopes.Claim, RunnerScopes.Completion];
+        using var executor = RunnerClient(factory, "executor", [project.Id], scopes, out var executorId, gateExecutor: true);
+        using var peer = RunnerClient(factory, "peer", [project.Id], scopes);
+        using var reader = RunnerClient(factory, "reader", [project.Id], [RunnerScopes.Claim]);
+        var services = factory.Services;
+        var now = _clock.GetUtcNow();
+        var tip = new string('a', 40);
+        var placement = await services.GetRequiredService<PostMergeGateScheduler>().PlaceAsync(
+            project, tip, new(project.DisplayName, "develop", "window"), CancellationToken.None);
+        Assert.True(placement.Executor == "gate", placement.Reason);
+        var subject = Assert.IsType<string>(placement.SubjectId);
+        var route = $"/api/runner/post-merge/projects/{project.Id}/runs";
+        var running = new PostMergeRunRecord(subject, project.DisplayName, "window", tip, null, null, null,
+            1, ["test"], [], "running", now, null) { ExecutionHost = "executor" };
+        var terminal = running with { Status = "green", FinishedAtUtc = now, Verdicts = [new("test", 0, false)] };
+        var store = services.GetRequiredService<PostMergeRunStore>();
+        var stateFile = Path.Combine(store.Root, project.Id + ".json");
+        var queued = File.ReadAllText(stateFile);
+
+        using (var response = await executor.PostAsJsonAsync(route, running))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using (var response = await reader.PostAsJsonAsync(route, running))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(queued, File.ReadAllText(stateFile));
+
+        var gate = services.GetRequiredService<MonolithGateStore>()
+            .Claim(new(executorId, "test-instance"));
+        Assert.Equal(subject, gate.Subject?.SubjectId);
+        using (var response = await executor.PostAsJsonAsync(route, running with { TipSha = new string('b', 40) }))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using (var response = await peer.PostAsJsonAsync(route, running))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(queued, File.ReadAllText(stateFile));
+
+        using (var response = await executor.PostAsJsonAsync(route, running)) response.EnsureSuccessStatusCode();
+        var active = File.ReadAllText(stateFile);
+        using (var response = await peer.PostAsJsonAsync(route, terminal))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using (var response = await executor.PostAsJsonAsync(route, terminal with { Verdicts = [] }))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(active, File.ReadAllText(stateFile));
+
+        using (var response = await executor.PostAsJsonAsync(route, terminal)) response.EnsureSuccessStatusCode();
+        using (var response = await executor.PostAsJsonAsync(route, terminal)) response.EnsureSuccessStatusCode();
+        var finished = File.ReadAllText(stateFile);
+        _clock.Advance(TimeSpan.FromSeconds(121));
+        using (var response = await executor.PostAsJsonAsync(route, terminal))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(finished, File.ReadAllText(stateFile));
+        Assert.Equal(tip, store.Read(project.Id).LastGreenSha);
+        Assert.Single(store.Read(project.Id).Runs);
+    }
+
+    private WebApplicationFactory<Program> CreateIsolatedFactory(bool networked = false) => new TestHostFactory().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-        { ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*" }));
+        {
+            ["TaskRepository"] = _root,
+            ["Security:Profile"] = networked ? "networked" : "local",
+            ["AllowedHosts"] = networked ? "studio.test" : "*",
+        }));
         builder.ConfigureServices(services =>
         {
             TestHostFactory.RemoveBackgroundHostedServices(services);
@@ -545,6 +657,49 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
         });
     });
+
+    private ProjectRecord Register(IServiceProvider services, string name)
+    {
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.ListUsers().SingleOrDefault()
+            ?? security.Bootstrap(new("owner", "fixture password " + Guid.NewGuid().ToString("N"), null)).User;
+        var path = Path.Combine(_root, name);
+        Directory.CreateDirectory(path);
+        var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+        var registered = registry.Update(project.Id, new UpdateProjectRequest { RepositoryUrl = $"https://example.invalid/{name}.git" },
+            services.GetRequiredService<WorkspaceRegistry>(), owner);
+        services.GetRequiredService<ProjectSettingsService>().SetTestingStrategy(name, TestingStrategies.Fast);
+        return registered;
+    }
+
+    private static HttpClient RunnerClient(WebApplicationFactory<Program> factory, string name, string[] projects, string[] scopes)
+        => RunnerClient(factory, name, projects, scopes, out _);
+
+    private static HttpClient RunnerClient(WebApplicationFactory<Program> factory, string name,
+        string[] projects, string[] scopes, out string runnerId, bool gateExecutor = false)
+    {
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(new(name, scopes, null, null, projects)).Code);
+        runnerId = runner.Runner.Id;
+        var hosts = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        var clock = factory.Services.GetRequiredService<TimeProvider>();
+        string[] capabilities = gateExecutor
+            ? [GateCapabilities.Executor, GateCapabilities.GitMaterialization, GateCapabilities.PostMerge,
+                CapabilityProtocol.RepositoryAccess, CapabilityProtocol.GitFetch]
+            : [ReviewCapabilities.CodingExecutor];
+        hosts.Register(runnerId, new RegisterRunnerRequest(name, name, "test-instance", "1", TaskServerProtocol.Current,
+            capabilities, BootstrapMaxParallelism: 1));
+        AdvertisedCapabilityDto[] advertised = gateExecutor
+            ? [new(GateCapabilities.Executor, "executor", Identity: "gate")]
+            : [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
+                new(CapabilityProtocol.CodingPostMerge, "executor", "ready")];
+        hosts.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, "test-instance",
+            CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 180, 1, advertised));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
+        return client;
+    }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }
