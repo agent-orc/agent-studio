@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { By } from '@angular/platform-browser';
+import { AddHostWizardComponent } from '../add-host-wizard/add-host-wizard';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { RemoteHostsPanelComponent } from './remote-hosts-panel';
@@ -245,6 +247,16 @@ describe('RemoteHostsPanelComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="add-host-wizard"]')).toBeTruthy();
     expect(el.querySelector('#add-host-title')?.textContent).toContain('Add an execution host');
+
+    const wizard: AddHostWizardComponent = fixture.debugElement.query(By.directive(AddHostWizardComponent)).componentInstance;
+    wizard.name.set('unregistered-runner');
+    wizard.step.set(4);
+    wizard.smokePassed.set(true);
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="add-host-next"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="add-host-wizard"]')).toBeNull();
+    expect(service.hosts().map(host => host.id)).toEqual(['agent-runner-01']);
 
     fixture.destroy();
   });

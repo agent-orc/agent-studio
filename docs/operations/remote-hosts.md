@@ -400,7 +400,8 @@ operator can repair it before moving the card to Ready.
 
 Open **Workspace Settings > Execution Hosts > Add execution host**. The wizard introduced in
 AGT-1922 asks for a stable runner name such as `agent-runner-01` and an SSH
-target such as `runner@host.example.com`.
+target such as `runner@host.example.com`. Completing the wizard refreshes the
+host list. A new execution role appears once the server reports its registration.
 
 On Ubuntu, install the base tools and the agent host dependencies:
 

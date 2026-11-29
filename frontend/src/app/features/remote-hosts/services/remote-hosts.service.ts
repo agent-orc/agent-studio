@@ -562,28 +562,6 @@ export class RemoteHostsService {
     });
   }
 
-  /** Add the host produced by the UI-first setup wizard to this registry. */
-  addProvisionedHost(name: string, address: string): void {
-    const id = name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || `runner-${Date.now()}`;
-    const host: RemoteHost = {
-      id,
-      name: name.trim() || id,
-      role: 'remote',
-      address: address.trim(),
-      clientId: id,
-      status: 'idle',
-      os: 'Ubuntu LTS',
-      lastHeartbeatAt: new Date().toISOString(),
-      uptimeLabel: 'just provisioned',
-      capabilities: ['linux', 'git', 'node 22', 'dotnet 10', 'playwright'],
-      cliQuotas: [],
-      stats: null,
-      liveDataState: 'ready',
-    };
-    this.hosts.update((hosts) => [...hosts.filter((item) => item.id !== id), host]);
-    this.log('wizard-completed', { hostId: id, address: host.address });
-  }
-
   reprobe(id: string): void {
     const host = this.hosts().find(item => item.id === id);
     if (!host || host.busyAction || !this.http) return;

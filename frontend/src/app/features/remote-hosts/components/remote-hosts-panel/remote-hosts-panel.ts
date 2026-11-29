@@ -15,7 +15,7 @@ import {
   deriveBoardRunningTruth,
   latestHostTelemetry,
 } from '../../models/running-truth';
-import { AddHostWizardComponent, type ProvisionedHostDraft } from '../add-host-wizard/add-host-wizard';
+import { AddHostWizardComponent } from '../add-host-wizard/add-host-wizard';
 import { PurgeRetiredHostsDialogComponent } from '../purge-retired-hosts-dialog/purge-retired-hosts-dialog';
 import { type VisibleCliTaskCreated, type VisibleCliTaskWorkspace } from '../../../visible-cli-task';
 import { RunnerSetupDialogComponent } from '../runner-setup-dialog/runner-setup-dialog';
@@ -370,14 +370,9 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.openTask.emit(task);
   }
 
-  runHostEnrolled(): void {
+  completeWizard(): void {
     this.wizardOpen.set(false);
     this.service.reload();
-  }
-
-  completeWizard(host: ProvisionedHostDraft): void {
-    this.service.addProvisionedHost(host.name, host.address);
-    this.wizardOpen.set(false);
   }
 
   onCapacityChange(change: RuntimeCapacityChange): void {

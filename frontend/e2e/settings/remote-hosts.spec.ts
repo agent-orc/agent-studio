@@ -2411,7 +2411,8 @@ test.describe('Execution Hosts settings section', () => {
     await page.screenshot({ path: join(SHOT_DIR, 'remote-host-telemetry--mocked.png'), fullPage: false });
   });
 
-  test('adds a host through the guided five-step setup including deploy key', async ({ page }) => {
+  test('shows the registered runner identity after the execution host wizard', async ({ page }) => {
+    page.setDefaultTimeout(60_000);
     let providerInstalled = false;
     await page.unroute('**/api/v1/management/remote-hosts');
     await page.route('**/api/v1/management/remote-hosts/provider-auth', route => {
@@ -2429,7 +2430,7 @@ test.describe('Execution Hosts settings section', () => {
       const now = new Date();
       return route.fulfill({
         status: 200, contentType: 'application/json', body: JSON.stringify(providerInstalled ? [{
-          runnerId: 'agent-runner-02', name: 'agent-runner-02', hostId: 'agent-runner-02',
+          runnerId: 'runner_registered', name: 'agent-runner-02', hostId: 'agent-runner-02',
           instanceId: 'coding', runnerVersion: '1.2.0', protocolVersion: 2, status: 'active',
           registeredAt: now.toISOString(), lastSeenAt: now.toISOString(),
           hostAdmission: { hostId: 'agent-runner-02', admissionState: 'open' },
@@ -2445,7 +2446,8 @@ test.describe('Execution Hosts settings section', () => {
       });
     });
     await page.goto('/#/workspace/settings/remote-hosts');
-    await expect(page.getByTestId('remote-hosts-panel')).toBeVisible({ timeout: 5_000 });
+    await settingsHome(page).getByRole('button', { name: 'Environment', exact: true }).click({ timeout: 60_000 });
+    await expect(page.getByTestId('remote-hosts-panel')).toBeVisible({ timeout: 60_000 });
     await page.getByTestId('remote-hosts-add').click();
     await expect(page.getByTestId('add-host-wizard')).toBeVisible();
 
@@ -2466,12 +2468,18 @@ test.describe('Execution Hosts settings section', () => {
     await page.screenshot({ path: join(SHOT_DIR, 'remote-host-add-wizard-provider-auth-light--mocked.png'), fullPage: false });
     await setTheme(page, 'dark');
     await page.getByTestId('add-host-next').click();
-    await page.screenshot({ path: join(SHOT_DIR, 'remote-host-add-wizard--mocked.png'), fullPage: false });
+    for (const theme of ['dark', 'light'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(SHOT_DIR, `remote-host-registration-${theme}.png`), timeout: 60_000 });
+    }
     await page.getByTestId('add-host-smoke-check').check();
     await page.getByTestId('add-host-next').click();
 
     await expect(page.getByTestId('add-host-wizard')).toBeHidden();
-    await expect(page.getByTestId('remote-host-name').filter({ hasText: 'agent-runner-02' })).toBeVisible();
+    const role = page.getByTestId('remote-host-role-row').filter({ hasText: 'agent-runner-02' });
+    await expect(role).toHaveCount(1);
+    await expect(role).toHaveAttribute('data-host-row', 'runner_registered');
+    await expect(role).toHaveAttribute('data-status', 'online');
   });
 
   test('keeps an API-key renewal pending until both runner units prove a real request', async ({ page, devBackend }) => {

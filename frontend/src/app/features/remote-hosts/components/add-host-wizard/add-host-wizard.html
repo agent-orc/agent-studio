@@ -13,7 +13,7 @@
     </div>
 
     @if (kind() === 'deploy') {
-      <div class="wizard__run-host"><app-run-host-enrollment (done)="runHostEnrolled.emit()" /></div>
+      <div class="wizard__run-host"><app-run-host-enrollment (done)="completed.emit()" /></div>
     } @else {
 
     <ol class="stepper" aria-label="Host setup progress">
@@ -93,13 +93,13 @@
               <li><span>03</span><div><strong>Daemon</strong><small>systemd service is enabled and polling</small></div></li>
               <li><span>04</span><div><strong>Handoff</strong><small>One ready task returns an external completion</small></div></li>
             </ul>
-            <label class="check-card check-card--success"><input type="checkbox" data-testid="add-host-smoke-check" [ngModel]="smokePassed()" (ngModelChange)="smokePassed.set($event)" /><span><strong>Smoke check passed</strong><small>The host is ready to accept project assignments</small></span></label>
+            <label class="check-card check-card--success"><input type="checkbox" data-testid="add-host-smoke-check" [ngModel]="smokePassed()" (ngModelChange)="smokePassed.set($event)" /><span><strong>Smoke check passed</strong><small>The role appears in Execution Hosts after the server reports its registration.</small></span></label>
           }
         }
 
         <footer class="wizard__footer">
           <button class="button button--quiet" type="button" (click)="step() === 0 ? cancelled.emit() : back()">{{ step() === 0 ? 'Cancel' : 'Back' }}</button>
-          <button class="button button--primary" type="button" data-testid="add-host-next" [disabled]="!canContinue()" (click)="next()">{{ step() === 4 ? 'Add execution host' : 'Continue' }}</button>
+          <button class="button button--primary" type="button" data-testid="add-host-next" [disabled]="!canContinue()" (click)="next()">{{ step() === 4 ? 'Refresh host list' : 'Continue' }}</button>
         </footer>
       </main>
 

@@ -7,11 +7,6 @@ import { ProviderAuthStatusService } from '../../services/provider-auth-status.s
 import { RunHostEnrollmentComponent } from '../run-host-enrollment/run-host-enrollment';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 
-export interface ProvisionedHostDraft {
-  name: string;
-  address: string;
-}
-
 interface WizardStep {
   label: string;
   eyebrow: string;
@@ -37,9 +32,7 @@ const STEPS: readonly WizardStep[] = [
 })
 export class AddHostWizardComponent implements OnDestroy {
   readonly cancelled = output<void>();
-  readonly completed = output<ProvisionedHostDraft>();
-  /** F4: a run host code was issued; the host appears after its first claim. */
-  readonly runHostEnrolled = output<void>();
+  readonly completed = output<void>();
   readonly kind = signal<'execution' | 'deploy'>('execution');
   readonly kindOptions = [
     { value: 'execution', label: 'Execution host (coding and review)', testid: 'add-host-kind-execution' },
@@ -80,7 +73,7 @@ export class AddHostWizardComponent implements OnDestroy {
   next(): void {
     if (!this.canContinue()) return;
     if (this.step() === STEPS.length - 1) {
-      this.completed.emit({ name: this.name(), address: this.address() });
+      this.completed.emit();
       return;
     }
     this.step.update((value) => value + 1);

@@ -93,25 +93,12 @@ describe('RemoteHostsService', () => {
 
   it('refreshes an already loaded registry without replacing its visible entries', () => {
     svc.ensureLoaded();
-    svc.addProvisionedHost('Runner Berlin 02', 'ssh://runner@berlin.example');
+    const runner = knownRunner();
+    svc.hosts.set([runner]);
 
     svc.refresh();
 
-    expect(svc.hosts().some((host) => host.id === 'runner-berlin-02')).toBe(true);
-  });
-
-  it('adds a wizard-completed host as an idle remote runner', () => {
-    svc.ensureLoaded();
-    svc.addProvisionedHost('Runner Berlin 02', 'ssh://runner@berlin.example');
-
-    const host = svc.hosts().find((item) => item.id === 'runner-berlin-02');
-    expect(host).toMatchObject({
-      name: 'Runner Berlin 02',
-      address: 'ssh://runner@berlin.example',
-      clientId: 'runner-berlin-02',
-      role: 'remote',
-      status: 'idle',
-    });
+    expect(svc.hosts()).toEqual([expect.objectContaining({ id: runner.id })]);
   });
 
 });
