@@ -108,9 +108,9 @@ internal static class IntegrationBackendGuardCheck
             {
                 File.Delete(path);
             }
-            catch (DirectoryNotFoundException)
+            catch (DirectoryNotFoundException ex)
             {
-                // A cold checkout has no build directory yet.
+                SilentCatch.Note(ex, "Fast integration build marker directory does not exist");
             }
         }
     }

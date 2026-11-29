@@ -114,7 +114,7 @@ public sealed class StatusCommandGuardTests : IDisposable
             start.Environment["SHELL"] = "/bin/bash";
             start.Environment["CODEX_HOME"] = Path.Combine(_root, "codex-home");
             start.Environment["STATUS_GUARD_TEST_AUTH"] = Guid.NewGuid().ToString("N");
-            guard.Apply(start, CliSelection.CodexCli);
+            guard.Apply(start.ArgumentList, CliSelection.CodexCli);
         }, stdin: "");
 
         Assert.True(result.Exit == 0, result.Error + result.Out);
@@ -174,7 +174,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         var guard = Prepare(Spec(CliSelection.ClaudeCli, 2));
         var start = new ProcessStartInfo("claude") { ArgumentList = { "-p" } };
-        guard.Apply(start, CliSelection.ClaudeCli);
+        guard.Apply(start.ArgumentList, CliSelection.ClaudeCli);
         Assert.Equal("--settings", start.ArgumentList[1]);
         using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[2]));
         var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
@@ -232,7 +232,7 @@ public sealed class StatusCommandGuardTests : IDisposable
 
         var start = new ProcessStartInfo(cliType) { ArgumentList = { "--prompt", "Do the work" } };
         start.Environment["BASH_ENV"] = "/existing/startup.sh";
-        new StatusCommandGuard(spec.StatusGuardDirectory!, 180).Apply(start, cliType);
+        new StatusCommandGuard(spec.StatusGuardDirectory!, 180).Apply(start.ArgumentList, cliType);
         Assert.Equal(["--prompt", "Do the work"], start.ArgumentList);
         Assert.Equal("/existing/startup.sh", start.Environment["BASH_ENV"]);
     }
@@ -288,7 +288,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         Action<ProcessStartInfo>? customize = null)
     {
         var start = new ProcessStartInfo("claude");
-        guard.Apply(start, CliSelection.ClaudeCli);
+        guard.Apply(start.ArgumentList, CliSelection.ClaudeCli);
         using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[1]));
         var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
         return Run("/bin/bash", ["-c", hook.GetProperty("command").GetString()!], customize, HookInput(command));
