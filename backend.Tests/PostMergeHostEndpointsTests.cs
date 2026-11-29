@@ -207,8 +207,11 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Null(legacy.Verdicts[0].DurationMs);
     }
 
-    [Fact]
-    public async Task PosixShardReceiptPreservesALeadingBackslashInADirectoryName()
+    [Theory]
+    [InlineData(@"/\runner/post-merge-posix")]
+    [InlineData("///post-merge-posix")]
+    [InlineData(@"////\runner/post-merge-posix")]
+    public async Task PosixShardReceiptAcceptsPosixRootsAndLiteralBackslashes(string runDirectory)
     {
         using var factory = CreateIsolatedFactory();
         using var client = factory.CreateClient();
@@ -240,7 +243,6 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
                 new($"{command} --settings '{directory}{separator}shard-1.runsettings'", 0, false) { SuiteId = "tests" },
             ],
         };
-        const string runDirectory = @"/\runner/post-merge-posix";
         foreach (var invalid in new[]
                  {
                      Receipt(runDirectory, separator: @"\"),
