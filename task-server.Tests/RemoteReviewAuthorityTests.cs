@@ -1732,16 +1732,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal("CommandSubjectMismatch", subjectMismatch.FailureClassification);
     }
 
-    // AGT-2819: a test command that is red on the merge base too no longer
-    // settles as a silent Pass. It settles as the integration branch's own
-    // defect, and only a failure name the merge base did not have is charged to
-    // the card.
+    // A red baseline can explain a pre-existing failure. Under AGT-4326,
+    // a new assertion also needs exact-test evidence before it can be attributed.
     [Theory]
-    [InlineData(false, "ReviewInfra")]
-    [InlineData(true, "ReviewInfra")]
+    [InlineData(false, DeliveryFailureDiagnosis.Environment)]
+    [InlineData(true, "DiagnosisEvidenceInvalid")]
     public async Task Baseline_evidence_allows_only_pre_existing_nonzero_test_commands(
         bool hasNewFailure,
-        string expectedOutcome)
+        string expectedClassification)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
@@ -1796,8 +1794,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             "review-a",
             default);
 
-        Assert.Equal(expectedOutcome, report.Outcome);
-        Assert.Equal(DeliveryFailureDiagnosis.Environment, report.FailureClassification);
+        Assert.Equal("ReviewInfra", report.Outcome);
+        Assert.Equal(expectedClassification, report.FailureClassification);
     }
 
     /// <summary>
@@ -2223,8 +2221,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 ExitCode = 1,
                 BaselineSha = new string('c', 40),
                 BaselineExitCode = 1,
-                NewFailures = ["Tests.TestClockGuardTests.Test_files_do_not_read_the_wall_clock"],
-                PreExistingFailures = [],
+                NewFailures = [],
+                PreExistingFailures = ["Product.ExistingFailure"],
                 RetryPerformed = true,
             }).ToArray(),
             Verdicts =
@@ -2232,8 +2230,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 new ReviewVerdictDto(
                     "build-tests",
                     "block",
-                    "NewTestFailures",
-                    "1 new failure; Step verify-3 is already exiting 1 on the merge base.")
+                    "BaselineCompared",
+                    "Step verify-3 exits 1 on both the delivery and the merge base.")
             ],
         };
 

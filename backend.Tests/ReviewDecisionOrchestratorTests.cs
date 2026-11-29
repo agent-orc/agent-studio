@@ -79,6 +79,9 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     private readonly string _watchPath;
     private readonly TimelineLog _timeline = new(NullLogger<TimelineLog>.Instance);
     private const string Project = "demo";
+    private const string ReceiptPath = "backend/Other.cs";
+    private const string ReceiptFailureVerdict =
+        $"[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A write failure leaves the receipt marked complete in {ReceiptPath}.; evidence_checked={ReceiptPath} SaveReceipt; missing=The error branch must leave the receipt pending.]]\n[[TASK_DONE]]";
 
     public ReviewDecisionOrchestratorTests()
     {
@@ -1968,11 +1971,12 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         // concerns. The finding moves to one linked follow-up card, so the
         // delivery reaches human review without another automatic fix round.
         // Seeded in the flat task store because the follow-up card lands there.
+        var repository = SeedCitedReviewRepository("budget-spent", ReceiptPath);
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
-            "code-quality" => "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A write failure leaves the receipt marked complete in backend/Other.cs.; evidence_checked=backend/Other.cs SaveReceipt; missing=The error branch must leave the receipt pending.]]\n[[TASK_DONE]]",
+            "code-quality" => ReceiptFailureVerdict,
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
-        }, withTaskMutations: true);
+        }, withTaskMutations: true, repository: repository);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _workspace,
@@ -1996,7 +2000,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder, "logs"));
         File.WriteAllText(Path.Combine(folder, "logs", "cli-output.log"),
             $"[12:00:00.000] [stdout] starting{Environment.NewLine}[12:00:01.000] [stdout] [[TASK_DONE]]{Environment.NewLine}");
-        SeedLocalReviewDelivery(folder);
+        SeedLocalReviewDelivery(folder, repository);
         File.WriteAllText(Path.Combine(folder, ReviewRoundBudgetStore.FileName),
             System.Text.Json.JsonSerializer.Serialize(new ReviewRoundBudgetLedger(
                     Enumerable.Range(1, 3).Select(round =>
@@ -2052,10 +2056,11 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     [Fact]
     public async Task TaskDone_NonTestBlockAfterCardBudgetSpent_AcceptsWithOneFollowUpAndReceipt()
     {
+        var repository = SeedCitedReviewRepository("budget-code-block", ReceiptPath);
         var (orchestrator, scanner, sourceId) = SpentCardBudgetDelivery("budget-code-block",
             aspect => aspect == "code-quality"
-                ? "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A write failure leaves the receipt marked complete in backend/Other.cs.; evidence_checked=backend/Other.cs SaveReceipt; missing=The error branch must leave the receipt pending.]]\n[[TASK_DONE]]"
-                : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
+                ? ReceiptFailureVerdict
+                : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]", repository);
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
 
@@ -2101,9 +2106,9 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     /// Review plane already spent: four journaled finding rounds on the timeline.
     /// </summary>
     private (ReviewDecisionOrchestrator Orchestrator, TaskScannerService Scanner, string SourceId)
-        SpentCardBudgetDelivery(string id, Func<string, string> aspectStub)
+        SpentCardBudgetDelivery(string id, Func<string, string> aspectStub, string? repository = null)
     {
-        var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspectStub, withTaskMutations: true);
+        var orchestrator = BuildOrchestratorWithAspects(aspectStub, withTaskMutations: true, repository: repository);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _workspace,
@@ -2127,7 +2132,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder, "logs"));
         File.WriteAllText(Path.Combine(folder, "logs", "cli-output.log"),
             $"[12:00:00.000] [stdout] starting{Environment.NewLine}[12:00:01.000] [stdout] [[TASK_DONE]]{Environment.NewLine}");
-        SeedLocalReviewDelivery(folder);
+        SeedLocalReviewDelivery(folder, repository);
         for (var round = 1; round <= CardRoundBudget.DefaultRoundsPerCard; round++)
             _timeline.Append(folder, TimelineEventKinds.QualityLoopReopened, TimelineActors.QualityLoop,
                 $"Seeded review finding round {round}.",
@@ -2379,10 +2384,12 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     [InlineData("The product returns no parseable verdict when input is valid")]
     public async Task TaskDone_ProductBlockWithInfrastructureWords_ReissuesForCoding(string summary)
     {
-        SeedReviewJobWithDone("product-block");
+        const string citedPath = "backend/Resume.cs";
+        var repository = SeedCitedReviewRepository("product-block", citedPath);
+        SeedReviewJobWithDone("product-block", repository: repository);
         var orchestrator = BuildOrchestratorWithAspects(aspect => aspect == "code-quality"
-            ? $"[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary={summary}; evidence_checked=backend/Resume.cs ResumePending; missing=ResumePending drops the recorded result.]]\n[[TASK_DONE]]"
-            : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
+            ? $"[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary={summary}; evidence_checked={citedPath} ResumePending; missing=ResumePending drops the recorded result.]]\n[[TASK_DONE]]"
+            : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]", repository: repository);
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
 
@@ -2745,14 +2752,15 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             FollowUp: string.Empty));
     }
 
-    private static void SeedLocalReviewDelivery(string folder)
+    private static void SeedLocalReviewDelivery(string folder, string? repository = null)
     {
         var startedAt = new DateTime(2026, 11, 26, 10, 0, 0, DateTimeKind.Utc);
         File.WriteAllText(TaskPaths.SessionEventsLog(folder), System.Text.Json.JsonSerializer.Serialize(new SessionEvent
         {
             Ts = startedAt, Kind = "start", Status = "completed", Result = "done",
             FinishedAt = startedAt.AddMinutes(1), ExitCode = 0, CapturedSessionId = "local-session",
-            HeadShaBefore = new string('0', 40), HeadShaAfter = new string('a', 40),
+            HeadShaBefore = repository is null ? new string('0', 40) : RunRequiredGit(repository, "rev-parse develop"),
+            HeadShaAfter = repository is null ? new string('a', 40) : RunRequiredGit(repository, "rev-parse HEAD"),
         }) + "\n");
         CompletionContentEvidence.StampLocalRun(folder);
     }
@@ -2763,7 +2771,8 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         IReadOnlyList<string>? initialTags = null,
         string agent = CliTypes.Claude,
         string? mode = null,
-        bool withLocalDelivery = true)
+        bool withLocalDelivery = true,
+        string? repository = null)
     {
         var dir = Path.Combine(_watchPath, TaskStates.AutoReview, slug);
         Directory.CreateDirectory(Path.Combine(dir, "logs"));
@@ -2776,7 +2785,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "task.json"),
             $"{{\"id\":\"{slug}\",\"title\":\"{slug} title\",\"state\":\"{TaskStates.AutoReview}\",\"order\":1,\"agent\":\"{agent}\",\"cliType\":\"{agent}\"{modeJson}{tagsJson}}}");
         File.WriteAllText(Path.Combine(dir, "prompt.md"), $"# {slug}\n\nDo the thing.\n");
-        if (withLocalDelivery) SeedLocalReviewDelivery(dir);
+        if (withLocalDelivery) SeedLocalReviewDelivery(dir, repository);
         var suffix = includeRunnerActiveClearedMarker
             ? $"[12:00:02.000] [orchestrator] [decision] Runner active state cleared: job moved out of 3-progress externally (3-progress -> 4-auto-review){Environment.NewLine}"
             : string.Empty;
@@ -2858,7 +2867,8 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         IReadOnlyList<string>? aspectRunners = null,
         AutoReviewStatusSnapshot? statusSnapshot = null,
         bool withTaskMutations = false,
-        PipelineExecutionLog? pipelineLog = null)
+        PipelineExecutionLog? pipelineLog = null,
+        string? repository = null)
     {
         var dict = new Dictionary<string, string?>
         {
@@ -2870,6 +2880,8 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             ["ReviewDecisionOrchestrator:CallsPerHour"] = "100",
             ["ReviewDecisionOrchestrator:AspectsEnabled"] = "true"
         };
+        if (repository is not null)
+            dict["WatchPaths:0:RepositoryPath"] = repository;
         if (aspectRunners != null)
         {
             for (var i = 0; i < aspectRunners.Count; i++)
@@ -2904,6 +2916,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             timeline: _timeline,
             sessions: new TaskSessionLog(scanner, NullLogger<TaskSessionLog>.Instance),
+            git: repository is null ? null : new GitService(NullLogger<GitService>.Instance, scanner, config),
             pipelineLog: pipelineLog,
             taskMutations: withTaskMutations ? BuildTaskMutations(scanner, config) : null);
         return orchestrator;
@@ -3225,6 +3238,24 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             }
         }
         return repo;
+    }
+
+    private string SeedCitedReviewRepository(string taskId, string changedPath)
+    {
+        var repository = SeedBranchDiffRepo(taskId, commitCount: 0);
+        var file = Path.Combine(repository, changedPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "// Delivery under review.\n");
+        RunRequiredGit(repository, "add -A");
+        RunRequiredGit(repository, "commit -q -m delivery");
+        return repository;
+    }
+
+    private static string RunRequiredGit(string repository, string args)
+    {
+        var (output, error, exitCode) = RunGit(repository, args);
+        Assert.True(exitCode == 0, $"git {args} exited with {exitCode}: {error}");
+        return output.Trim();
     }
 
     private static GitService BuildGitServiceForRepo(string repo)
