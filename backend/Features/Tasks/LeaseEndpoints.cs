@@ -2505,6 +2505,12 @@ public static class LeaseEndpoints
                     _ => $"TASK_{outcome.ToUpperInvariant()}",
                 },
             };
+            if (tokenReceipt.StatusCommands is { } statusCommands)
+            {
+                details["commandCalls"] = statusCommands.CommandCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["delayedCommandCalls"] = statusCommands.DelayedCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["repeatedStatusCommandShare"] = statusCommands.RepeatedStatusShare.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             if (reviewAttemptRequest?.Plan?.DeepReviewDecision is { } deepReview)
             {
                 details["deepReviewReceiptId"] = deepReview.ReceiptId;
@@ -3694,7 +3700,8 @@ public static class LeaseEndpoints
             RunTimeoutSeconds: operatorLimit ?? emergency.Item1,
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
             TaskTitle: task.Title,
-            AllowWebAccess: task.AllowWebAccess);
+            AllowWebAccess: task.AllowWebAccess,
+            StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds);
     }
 
     internal static string? BuildModeFraming(
