@@ -102,7 +102,8 @@ public sealed class PostMergeRunCommand
         return await new PostMergeRunCommand(options, output, TimeProvider.System, http).ExecuteAsync(ct);
     }
 
-    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false)
+    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false,
+        bool deferNightlyRecovery = false, bool recoveryOnly = false)
     {
         if (_options.DryRun)
         {
@@ -137,7 +138,7 @@ public sealed class PostMergeRunCommand
             }
             else
             {
-                if (placementOnly) return 0;
+                if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 if (_journal.Terminal is not null)
                 {
                     await DeliverTerminalAsync(ct);
@@ -153,6 +154,7 @@ public sealed class PostMergeRunCommand
                 return await ExecuteOwnedAsync(ct);
             }
         }
+        if (recoveryOnly) return 0;
         using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
             escalation.EnsureSuccessStatusCode();
         var host = _probeHost();
@@ -548,7 +550,7 @@ public sealed class PostMergeRunCommand
     private string CommandWorkspace => Path.Combine(_options.Checkout, ".post-merge-work", _journal!.Owner);
     private string ShortTempRoot => ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), CommandWorkspace, "pm-");
 
-    internal string? RecoveryOwner() => File.Exists(JournalPath) ? ReadJournal().Owner : null;
+    internal PostMergeHostJournal? RecoveryJournal() => File.Exists(JournalPath) ? ReadJournal() : null;
 
     internal PostMergeHostJournal ReadJournal()
         => JsonSerializer.Deserialize<PostMergeHostJournal>(File.ReadAllText(JournalPath), Json)
