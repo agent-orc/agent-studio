@@ -633,7 +633,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         using (var response = await executor.PostAsJsonAsync(route, terminal)) response.EnsureSuccessStatusCode();
         using (var response = await executor.PostAsJsonAsync(route, terminal)) response.EnsureSuccessStatusCode();
         var finished = File.ReadAllText(stateFile);
-        _clock.Advance(TimeSpan.FromMinutes(5));
+        _clock.Advance(TimeSpan.FromSeconds(121));
         using (var response = await executor.PostAsJsonAsync(route, terminal))
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(finished, File.ReadAllText(stateFile));
@@ -690,10 +690,12 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             : [ReviewCapabilities.CodingExecutor];
         hosts.Register(runnerId, new RegisterRunnerRequest(name, name, "test-instance", "1", TaskServerProtocol.Current,
             capabilities, BootstrapMaxParallelism: 1));
-        if (!gateExecutor)
-            hosts.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, "test-instance",
-                CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 120, 1,
-                [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"), new(CapabilityProtocol.CodingPostMerge, "executor", "ready")]));
+        AdvertisedCapabilityDto[] advertised = gateExecutor
+            ? [new(GateCapabilities.Executor, "executor", Identity: "gate")]
+            : [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
+                new(CapabilityProtocol.CodingPostMerge, "executor", "ready")];
+        hosts.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, "test-instance",
+            CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 180, 1, advertised));
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
         return client;
