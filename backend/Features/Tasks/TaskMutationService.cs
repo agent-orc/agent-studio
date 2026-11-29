@@ -1726,20 +1726,37 @@ public class TaskMutationService
     {
         if (!Directory.Exists(folderPath)) return false;
         var normalizedPhase = phase ?? "";
-        if (TaskJsonFile.TryReadStringField(folderPath, "phase", _logger, out var currentPhase)
-            && string.Equals(currentPhase ?? "", normalizedPhase, StringComparison.Ordinal))
-            return true;
-
-        return TaskJsonFile.UpdateFields(
-            folderPath,
-            new Dictionary<string, object>
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (TaskJsonFile.TryReadStringField(folderPath, "phase", _logger, out var currentPhase)
+                && string.Equals(currentPhase ?? "", normalizedPhase, StringComparison.Ordinal))
             {
-                ["phase"] = normalizedPhase,
-                ["phaseEnteredAt"] = string.IsNullOrWhiteSpace(phase)
-                    ? ""
-                    : DateTime.UtcNow.ToString("o"),
-            },
-            _logger, _keyFileWriter) && Updated(folderPath);
+                // A previous rename can be visible before its directory flush succeeds.
+                // Confirm that rename without rewriting the phase or its entry timestamp.
+                try
+                {
+                    AtomicJsonFileWriter.FlushDirectory(Path.Combine(folderPath, "task.json"));
+                    return true;
+                }
+                catch (DirectoryDurabilityException ex)
+                {
+                    _logger.LogError(ex, "Could not confirm task phase durability at {Dir}", folderPath);
+                    return false;
+                }
+            }
+
+            if (!TaskJsonFile.UpdateFields(
+                folderPath,
+                new Dictionary<string, object>
+                {
+                    ["phase"] = normalizedPhase,
+                    ["phaseEnteredAt"] = string.IsNullOrWhiteSpace(phase)
+                        ? ""
+                        : DateTime.UtcNow.ToString("o"),
+                },
+                _logger, _keyFileWriter)) return false;
+        }
+        return Updated(folderPath);
     }
 
     /// <summary>

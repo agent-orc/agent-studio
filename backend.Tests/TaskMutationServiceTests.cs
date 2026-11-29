@@ -192,6 +192,39 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
         }
     }
 
+    [Theory]
+    [InlineData(LifecyclePhases.ExecutionRunning)]
+    [InlineData(null)]
+    public void Same_phase_retry_requires_directory_flush_and_preserves_task_json(string? phase)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var card = host.CreateCard();
+        var path = Path.Combine(card.FolderPath, "task.json");
+        Assert.True(host.Mutations.SetJobPhase(card.FolderPath, LifecyclePhases.QuotaWaiting));
+
+        var flushes = 0;
+        string replacement;
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(
+            _ => 42, _ => { flushes++; return -1; }, _ => { }))
+        {
+            Assert.False(host.Mutations.SetJobPhase(card.FolderPath, phase));
+            Assert.Equal(phase ?? "", ReadField(path, "phase"));
+            replacement = File.ReadAllText(path);
+
+            Assert.False(host.Mutations.SetJobPhase(card.FolderPath, phase));
+            Assert.Equal(2, flushes);
+            Assert.Equal(replacement, File.ReadAllText(path));
+        }
+
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(
+            _ => 42, _ => { flushes++; return 0; }, _ => { }))
+        {
+            Assert.True(host.Mutations.SetJobPhase(card.FolderPath, phase));
+            Assert.Equal(3, flushes);
+            Assert.Equal(replacement, File.ReadAllText(path));
+        }
+    }
+
     private static string? ReadField(string path, string field)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(path));
