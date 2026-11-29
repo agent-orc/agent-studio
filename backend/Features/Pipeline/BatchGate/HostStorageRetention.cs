@@ -1,3 +1,4 @@
+using AgentStudio.Diagnostics;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
@@ -68,7 +69,14 @@ public static partial class HostStorageRetention
             return 0;
         }
         using var pinnedInstances = anchor;
+        using var deletion = new InstanceDeletionWorker(pinnedInstances.AncestorDescriptors.ToArray());
+        if (!deletion.Available)
+        {
+            log($"instance-retention-skipped path={currentRoot} reason=unavailable-deletion-confinement");
+            return 0;
+        }
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var deadline = now.AddDays(-Math.Max(1, retentionDays));
         var removed = 0;
         var reported = 0;
         foreach (var entry in Directory.EnumerateDirectories(pinnedInstances.IoPath))
@@ -87,17 +95,39 @@ public static partial class HostStorageRetention
                     {
                         var pinnedCandidate = pinnedInstances.OpenChild(name);
                         directories.Add(pinnedCandidate);
-                        reason = InspectInstance(pinnedCandidate, now.AddDays(-Math.Max(1, retentionDays)),
-                            directories, out var hasOrigin);
+                        reason = InspectInstance(pinnedCandidate, deadline, directories, out var hasOrigin);
                         if (reason == "empty")
                         {
                             beforeDelete?.Invoke(candidate);
-                            // Every deletion is relative to the inspected parent handle.
-                            // No recursive delete can consume newly written evidence.
-                            for (var i = directories.Count - 1; i > 0; i--)
-                                directories[i].DeleteEmpty();
-                            if (hasOrigin) pinnedCandidate.DeleteOrigin();
-                            pinnedCandidate.DeleteEmpty();
+                            deletion.Run(() =>
+                            {
+                                foreach (var directory in directories) directory.VerifyLocation();
+                                // Linux serializes cross-directory renames with other
+                                // reparenting on the filesystem. Claim entries into a sibling
+                                // before unlinking, so unlink cannot follow the candidate.
+                                using var staging = OperatingSystem.IsLinux() && (hasOrigin || directories.Count > 1)
+                                    ? pinnedInstances.CreateStagingDirectory()
+                                    : null;
+                                try
+                                {
+                                    for (var i = directories.Count - 1; i > 0; i--)
+                                        directories[i].DeleteEmpty(staging);
+                                    if (hasOrigin) pinnedCandidate.DeleteOrigin(staging, deadline.UtcDateTime);
+                                    pinnedCandidate.DeleteEmpty();
+                                }
+                                finally
+                                {
+                                    if (staging is not null)
+                                    {
+                                        // A failed restoration can leave content in staging.
+                                        try { staging.DeleteEmpty(); }
+                                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                                        {
+                                            SilentCatch.Note(error, "Instance retention staging directory kept for a later sweep");
+                                        }
+                                    }
+                                }
+                            });
                             removed++;
                             reason = "deleted";
                         }

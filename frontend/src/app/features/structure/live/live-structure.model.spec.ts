@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canvasFacts, canvasGaps, containerScale, levelOf, nodeFacts, sourceGap } from './live-structure.facts';
-import { liveSourcesFixture, liveStructureFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from './live-structure.fixtures';
+import { liveSourcesFixture, liveStructureFixture, multiHostBackupFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from './live-structure.fixtures';
 import { layoutLiveScene } from './live-structure.layout';
 import { NOT_OBSERVED, buildLiveScene, descendants, subtreeWarnings, type LiveNode, type LiveRect } from './live-structure.model';
 import { NO_SOURCES } from './live-structure.sources';
@@ -20,6 +20,20 @@ describe('live structure scene (AGT-4024)', () => {
     expect(node('machine:studio-server', s).name).toBe('Studio server');
     const names = s.order.map(item => item.name);
     for (const reported of ['review-1', 'gate-1', 'linux-vm', 'home-lab', 'runner-host', 'old-host']) expect(names).not.toContain(reported);
+  });
+
+  it('preserves zero traffic and queue samples and identifies expired API data', () => {
+    const data = structuredClone(liveStructureFixture);
+    const api = data.nodes.find(item => item.id === 'component:studio-server:api')!;
+    const sample = { observedAt: '2026-11-17T11:55:00Z', freshUntil: '2026-11-17T11:56:00Z', observedBy: 'API' };
+    api.facts = { ...api.facts, api: { sample, requestsInFlight: 0, requestsPerSecond: 0,
+      queues: { queuedTasks: 0, review: null, coding: null, integration: null, postMerge: null, gate: null } } };
+    data.generatedAt = '2026-11-17T12:00:00Z';
+    const scene = buildLiveScene(data, NO_SOURCES);
+    const facts = nodeFacts(scene.byId.get(api.id)!, scene);
+    expect(scene.queued).toBe(0);
+    expect(facts.find(fact => fact.key === 'requests')?.values).toContain('0.0 req/s');
+    expect(facts.find(fact => fact.key === 'api-age')?.values).toContain('5 min ago');
   });
 
   it('nests machine, virtual machine, container and the services in it', () => {
@@ -55,8 +69,78 @@ describe('live structure scene (AGT-4024)', () => {
     expect(s.links.find(link => link.layer === 'backup')?.broken).toBe(true);
     const blind = buildLiveScene(liveStructureFixture, NO_SOURCES);
     expect(blind.backup.observed).toBe(false);
+    expect([blind.backup.covered, blind.backup.locations]).toEqual([0, 4]);
     expect(blind.backup.target?.health.word).toBe('Not observed');
     expect(blind.order.flatMap(item => item.warnings).some(w => w.title.startsWith('Backups'))).toBe(false);
+  });
+
+  it('counts present locations across hosts and keeps uncovered warnings with their reporters in either node order', () => {
+    for (const nodes of [multiHostBackupFixture.nodes, [...multiHostBackupFixture.nodes].reverse()]) {
+      const s = buildLiveScene({ ...multiHostBackupFixture, nodes }, liveSourcesFixture);
+      const studio = node('machine:studio-server#storage', s);
+      const storage = node('machine:storage-host#storage', s);
+      // Both hosts report the same workspace setting. The wire identifies each location by machine and role, without sending its path.
+      expect(studio.locations[0].sourceRef).toBe(storage.locations[0].sourceRef);
+      expect(studio.disks[0].mount).toBe(storage.disks[0].mount);
+      expect(s.backup).toMatchObject({ covered: 1, locations: 2, health: { word: 'Backups not configured' } });
+      const uncovered = s.warnings.filter(warning => warning.id.endsWith('#uncovered'));
+      expect(uncovered.map(warning => warning.node.id)).toEqual([storage.id]);
+      expect(uncovered[0]).toMatchObject({ title: '1 data location has no copy', detail: expect.stringContaining('Storage host workspace') });
+      expect(s.outside.filter(item => item.kind === 'target').map(item => item.id)).toEqual(['backup-target']);
+      expect(s.links.filter(link => link.layer === 'backup').map(link => [link.a.id, link.b.id])).toEqual([[studio.id, 'backup-target']]);
+      expect(s.warnings.filter(warning => warning.id.endsWith('#backup')).map(warning => warning.node.id)).toEqual([studio.id]);
+    }
+  });
+
+  it('counts a location once when its storage strip and another node on the same host repeat it', () => {
+    const data = structuredClone(multiHostBackupFixture);
+    const host = data.nodes.find(item => item.id === 'machine:storage-host')!;
+    const locations = host.facts!.dataLocations!;
+    locations.push({ ...locations[0] });
+    data.nodes.push({ ...host, id: 'component:storage-host:worker', kind: 'process', label: 'Worker', parentId: host.id,
+      facts: { hostId: host.facts!.hostId, dataLocations: [locations[0]] } });
+
+    for (const nodes of [data.nodes, [...data.nodes].reverse()]) {
+      const s = buildLiveScene({ ...data, nodes }, liveSourcesFixture);
+      const storage = node('machine:storage-host#storage', s);
+      expect(s.backup).toMatchObject({ covered: 1, locations: 2 });
+      expect(storage.locations).toHaveLength(2);
+      expect(nodeFacts(storage, s).find(fact => fact.key === 'coverage')?.values[0]).toBe('0 of 1 data locations');
+      expect(s.warnings.filter(warning => warning.id.endsWith('#uncovered')).map(warning => [warning.node.id, warning.title]))
+        .toEqual([[storage.id, '1 data location has no copy']]);
+    }
+  });
+
+  it.each(['before', 'after'] as const)('keeps present locations when absent duplicates appear %s them', position => {
+    const data = structuredClone(multiHostBackupFixture);
+    for (const hostId of ['machine:studio-server', 'machine:storage-host']) {
+      const locations = data.nodes.find(item => item.id === hostId)!.facts!.dataLocations!;
+      const absent = { ...locations[0], exists: false, sizeBytes: null, sizeComplete: false, backupCovered: false, coverage: 'none' as const };
+      if (position === 'before') locations.unshift(absent);
+      else locations.push(absent);
+    }
+
+    const s = buildLiveScene(data, liveSourcesFixture);
+    const studio = node('machine:studio-server#storage', s);
+    const storage = node('machine:storage-host#storage', s);
+    expect(s.backup).toMatchObject({ covered: 1, locations: 2 });
+    expect(nodeFacts(studio, s).find(fact => fact.key === 'coverage')?.values[0]).toBe('1 of 1 data locations');
+    expect(nodeFacts(storage, s).find(fact => fact.key === 'coverage')?.values[0]).toBe('0 of 1 data locations');
+    expect(s.warnings.filter(warning => warning.id.endsWith('#uncovered')).map(warning => [warning.node.id, warning.title]))
+      .toEqual([[storage.id, '1 data location has no copy']]);
+  });
+
+  it('counts backup and both as covered, and keeps git-only and unobserved locations out of the no-copy warnings', () => {
+    const s = buildLiveScene({ ...liveStructureFixture, nodes: liveStructureFixture.nodes.map(item => item.id === 'machine:studio-server'
+      ? { ...item, facts: { ...item.facts, dataLocations: item.facts?.dataLocations?.map(location => {
+        if (location.role === 'workspace-repository') return { ...location, backupCovered: true, coverage: 'both' };
+        if (location.role === 'application-state') return { ...location, backupCovered: true, coverage: 'backup' };
+        return location;
+      }) } } : item) }, NO_SOURCES);
+    expect(s.backup).toMatchObject({ covered: 2, locations: 4, observed: false });
+    const uncovered = s.warnings.filter(warning => warning.id.endsWith('#uncovered'));
+    expect(uncovered).toHaveLength(1);
+    expect(uncovered[0].detail).toBe('Secrets key: neither a backup source nor a git remote covers it.');
   });
 
   it('never invents a value: what no source reports is a not observed fact', () => {

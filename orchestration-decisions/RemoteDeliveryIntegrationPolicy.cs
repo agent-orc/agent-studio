@@ -249,6 +249,14 @@ public static class ReviewMeasurementPolicy
     public static Contract.ReviewReportRequest NormalizeReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
     {
+        // Measurements from a stopped attempt cannot replace the host failure
+        // that keeps its bounded retry off the same host.
+        if (Contract.ReviewCheckoutReadPolicy.IsFailure(request))
+            return request;
+
+        var incomplete = plan?.Commands.Where(command => command.RequiredTests is not null)
+            .Select(command => (Command: command, Reason: Contract.ReviewRequiredTestPolicy.Missing(command, request)))
+            .Where(item => item.Reason is not null).ToArray() ?? [];
         var commands = request.Commands.Select(command => IsRedBaseline(
             plan?.Commands.FirstOrDefault(step => step.StepId == command.StepId), command, request.Commands)
             ? command with { Diagnosis = new("IntegrationBranchDefect", 1,
@@ -266,6 +274,24 @@ public static class ReviewMeasurementPolicy
             };
         }).ToArray();
         var normalized = Contract.ReviewReportDiagnosisPolicy.Normalize(request with { Commands = commands, Verdicts = verdicts }, plan);
+        if (incomplete.Length > 0)
+        {
+            var missing = incomplete.Select(item => new Contract.ReviewVerdictDto(item.Command.Aspect,
+                "concerns", Contract.ReviewRequiredTestPolicy.Incomplete, $"{item.Command.StepId}: {item.Reason}",
+                $"command:{item.Command.StepId}", "completed required tests")).ToArray();
+            var priorSummary = request.Outcome == "ReviewInfra" ? request.Summary : null;
+            var details = missing.Select(verdict => verdict.Summary)
+                .Where(detail => priorSummary?.Contains(detail, StringComparison.Ordinal) != true);
+            normalized = normalized with
+            {
+                Outcome = "ReviewInfra",
+                FailureClassification = request.Outcome == "ReviewInfra" && request.FailureClassification is not null
+                    ? request.FailureClassification : Contract.ReviewRequiredTestPolicy.Incomplete,
+                Summary = string.Join(" ", new[] { priorSummary }.Concat(details).Where(summary => !string.IsNullOrEmpty(summary))),
+                Verdicts = normalized.Verdicts.Where(verdict => !incomplete.Any(item =>
+                    verdict.Aspect == item.Command.Aspect && CitesStep(verdict, item.Command.StepId))).Concat(missing).ToArray(),
+            };
+        }
         // Citation and diff normalization above may downgrade a purported
         // product block. Only a still-blocking, confirmed product finding wins.
         if (normalized.Verdicts.Any(verdict => verdict.Diagnosis?.ChargesCard == true
@@ -275,6 +301,7 @@ public static class ReviewMeasurementPolicy
                     ? normalized.FailureClassification ?? "ReviewFinding"
                     : Contract.DeliveryFailureDiagnosis.Product,
                 Summary = Summary(plan, normalized.Verdicts) };
+        if (incomplete.Length > 0) return normalized;
         // Settlement shares the deterministic build/test dispositions with
         // delivery admission. Semantic aspects keep their grading path: a
         // reviewer concern or an omitted aspect verdict is not an incomplete

@@ -208,6 +208,7 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Pipeline.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
+    public string? UncoveredPublication { get; init; }
 }
 
 /// <summary>Result of <c>POST /api/tasks/{id}/restore-from-failed-pickup</c>.</summary>

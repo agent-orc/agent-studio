@@ -1,14 +1,17 @@
 import { StepFailure } from '../../scripts/release/product-scenario/runner.mjs';
+import { findFixtureJob } from './deploy-job.mjs';
 
 export async function runFixtureRelease(step, ctx, record, site) {
   const readEnvironments = () => ctx.owner.environments(ctx.state.project.name);
   async function deploymentView(kind, artifacts) {
     const view = await readEnvironments();
     const target = view.environments.find(item => item.declaration.kind === kind);
-    const job = view.jobs.find(item => item.status === 'queued' && item.environmentId === target?.declaration.id
-      && artifacts.includes(item.artifact));
+    if (!target) return view;
+    const job = findFixtureJob(view, target.declaration.id, artifacts);
     if (!job) return view;
-    record.note(kind + 'Job', await site.deploy(job.environmentId, job.artifact));
+    const result = await site.deployJob(job.id);
+    if (!result) return view;
+    record.note(kind + 'Job', result);
     return readEnvironments();
   }
 

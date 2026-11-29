@@ -65,7 +65,7 @@ public sealed class TaskServerPlaneProxyTests
     }
 
     [Fact]
-    public void Proxy_maps_project_authorized_card_writes_and_the_catch_all_v1_surface()
+    public void Proxy_maps_the_project_scoped_ledger_card_writes_and_v1_fallback()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["TaskServer:BaseUrl"] = "http://127.0.0.1:5071";
@@ -81,6 +81,7 @@ public sealed class TaskServerPlaneProxyTests
             .ToList();
         Assert.Equal(
         [
+            "/api/v1/projects/{project}/model-calls/{segment}",
             "/api/v1/studio/tasks",
             "/api/v1/projects/{projectId}/tasks",
             "/api/v1/projects/{projectId}/tasks/{taskId}/magazine-deliverable",

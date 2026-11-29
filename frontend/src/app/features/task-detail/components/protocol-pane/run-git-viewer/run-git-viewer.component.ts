@@ -7,8 +7,10 @@ import {
   output,
   signal,
   DoCheck,
+  OnDestroy,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
+import { Subscription } from 'rxjs';
 import type { TaskInfo } from '../../../../../models/task.model';
 import type { RunFileChange, RunRecord } from '../../../../../features/run-timeline';
 import { OverlayPortalDirective } from '@studio/ui/directives/overlay-portal.directive';
@@ -27,6 +29,12 @@ import {
 } from './diff-utils';
 import { isLargeDiff, describeDiffSize } from '../../../../../utils/large-diff-gate';
 
+interface RunLoadContext {
+  jobId: string;
+  watchPath: string;
+  runIndex: number;
+}
+
 @Component({
   selector: 'app-run-git-viewer',
   standalone: true,
@@ -35,7 +43,7 @@ import { isLargeDiff, describeDiffSize } from '../../../../../utils/large-diff-g
   templateUrl: './run-git-viewer.component.html',
   styleUrl: './run-git-viewer.component.scss',
 })
-export class RunGitViewerComponent implements DoCheck {
+export class RunGitViewerComponent implements DoCheck, OnDestroy {
   readonly job = input<TaskInfo | null>(null);
   readonly run = input<RunRecord | null>(null);
   readonly visible = input<boolean>(false);
@@ -113,19 +121,48 @@ export class RunGitViewerComponent implements DoCheck {
   });
 
   private readonly runGitCache = inject(RunGitCacheService);
-  private currentLoadKey = '';
+  private readonly highlight = highlightBlock;
+  private readonly loadContext = computed<RunLoadContext | null>(() => {
+    const job = this.job();
+    const run = this.run();
+    return this.visible() && job && run
+      ? { jobId: job.id, watchPath: job.watchPath, runIndex: run.index }
+      : null;
+  }, {
+    equal: (a, b) => a?.jobId === b?.jobId && a?.watchPath === b?.watchPath && a?.runIndex === b?.runIndex,
+  });
+  private activeContext: RunLoadContext | null = null;
+  private runReads = new Subscription();
+  private diffRead: Subscription | null = null;
 
   ngDoCheck(): void {
-    const v = this.visible();
-    const j = this.job();
-    const r = this.run();
-    const key = v && j && r ? `${j.id}::${r.index}` : '';
-    if (key && key !== this.currentLoadKey) {
-      this.currentLoadKey = key;
-      this.loadFiles();
-    } else if (!key) {
-      this.currentLoadKey = '';
-    }
+    const context = this.loadContext();
+    if (context === this.activeContext) return;
+
+    this.runReads.unsubscribe();
+    this.runReads = new Subscription();
+    this.diffRead = null;
+    this.activeContext = context;
+    this.files.set([]);
+    this.filesState.set(context ? 'loading' : 'idle');
+    this.filesError.set(null);
+    this.selectedPath.set(null);
+    this.activePath.set(null);
+    this.diffText.set('');
+    this.diffState.set('idle');
+    this.diffError.set(null);
+    this.highlightedLines.set(null);
+
+    if (context) this.loadFiles(context);
+  }
+
+  ngOnDestroy(): void {
+    this.activeContext = null;
+    this.runReads.unsubscribe();
+  }
+
+  private isCurrentRun(context: RunLoadContext): boolean {
+    return this.activeContext === context && this.loadContext() === context;
   }
 
   copyLabel(): string {
@@ -230,18 +267,12 @@ export class RunGitViewerComponent implements DoCheck {
     this.expanded.set(next);
   }
 
-  private loadFiles(): void {
-    const job = this.job(), run = this.run();
-    if (!job || !run) return;
+  private loadFiles(context: RunLoadContext): void {
     perfMark('run-files-fetch');
-    this.filesState.set('loading');
-    this.filesError.set(null);
-    this.selectedPath.set(null);
-    this.diffText.set('');
-    this.diffState.set('idle');
-    this.highlightedLines.set(null);
-    this.runGitCache.getFiles(job.id, run.index, job.watchPath).subscribe({
+    const { jobId, runIndex, watchPath } = context;
+    this.runReads.add(this.runGitCache.getFiles(jobId, runIndex, watchPath).subscribe({
       next: (res) => {
+        if (!this.isCurrentRun(context)) return;
         this.files.set(res.files ?? []);
         const e = new Set<string>(['']);
         for (const f of res.files ?? []) {
@@ -254,13 +285,14 @@ export class RunGitViewerComponent implements DoCheck {
         perfMark('run-files-rendered');
         perfMeasure('run-files-fetch-to-rendered', 'run-files-fetch', 'run-files-rendered');
         const leaf = findFirstLeaf(this.rootChildren());
-        if (leaf) { this.selectedPath.set(leaf.fullPath); this.loadDiff(leaf.fullPath); }
+        if (leaf) { this.selectedPath.set(leaf.fullPath); this.loadDiff(leaf.fullPath, context); }
       },
       error: (err) => {
+        if (!this.isCurrentRun(context)) return;
         this.filesError.set(err?.error?.error || err?.message || 'Could not load files.');
         this.filesState.set('error');
       },
-    });
+    }));
   }
 
   revealCurrentDiff(): void {
@@ -278,16 +310,22 @@ export class RunGitViewerComponent implements DoCheck {
     if (path) this.highlightCurrentDiff(path);
   }
 
-  private loadDiff(path: string): void {
-    const job = this.job(), run = this.run();
-    if (!job || !run) return;
+  private loadDiff(path: string, context = this.activeContext): void {
+    if (!context || !this.isCurrentRun(context)) return;
+    this.diffRead?.unsubscribe();
+    // The selection scope outlives the HTTP read so highlighting can finish.
+    const read = new Subscription();
+    this.diffRead = read;
+    this.runReads.add(read);
+    const { jobId, runIndex, watchPath } = context;
     perfMark('run-diff-fetch');
     this.diffState.set('loading');
     this.diffError.set(null);
     this.diffText.set('');
     this.highlightedLines.set(null);
-    this.runGitCache.getDiff(job.id, run.index, path, job.watchPath).subscribe({
+    read.add(this.runGitCache.getDiff(jobId, runIndex, path, watchPath).subscribe({
       next: (res) => {
+        if (read.closed || !this.isCurrentRun(context)) return;
         this.diffText.set(res.diff ?? '');
         this.diffState.set('loaded');
         perfMark('run-diff-rendered');
@@ -297,24 +335,28 @@ export class RunGitViewerComponent implements DoCheck {
         if (!this.diffGated()) this.highlightCurrentDiff(path);
       },
       error: (err) => {
+        if (read.closed || !this.isCurrentRun(context)) return;
         this.diffError.set(err?.error?.error || err?.message || 'Could not load diff.');
         this.diffState.set('error');
       },
-    });
+    }));
   }
 
   private async highlightCurrentDiff(forPath: string): Promise<void> {
+    const context = this.activeContext;
+    const read = this.diffRead;
+    if (!context || !read || !this.isCurrentRun(context) || this.diffState() !== 'loaded') return;
     const lang = detectLanguage(forPath);
     if (!lang) { this.highlightedLines.set(null); return; }
     const lines = this.diffLines();
     const tasks = lines.map(async (line) => {
       if (line.kind === 'add' || line.kind === 'del' || line.kind === 'ctx') {
-        const { html } = await highlightBlock(line.body, lang);
+        const { html } = await this.highlight(line.body, lang);
         return { ...line, highlightedHtml: html };
       }
       return { ...line, highlightedHtml: null };
     });
     const highlighted = await Promise.all(tasks);
-    if (this.selectedPath() === forPath) this.highlightedLines.set(highlighted);
+    if (!read.closed && this.isCurrentRun(context)) this.highlightedLines.set(highlighted);
   }
 }

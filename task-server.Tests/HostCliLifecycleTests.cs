@@ -12,6 +12,23 @@ public sealed class HostCliLifecycleTests
         new(2026, 9, 12, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task Update_requests_use_the_default_rollout_pair_after_drain()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = new TaskServerStore(
+            Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        await AdvertiseAsync(store, clock, activeSlots: 0, current: true);
+
+        var update = await store.RequestHostCliUpdateAsync("host-a", "operator", default);
+
+        Assert.Equal(CliUpdateStates.Ready, update.State);
+        Assert.Equal("0.172.0", update.CodexTargetVersion);
+        Assert.Equal("2.1.332", update.ClaudeTargetVersion);
+    }
+
+    [Fact]
     public async Task Snapshot_serializes_cli_versions_paths_targets_and_check_time()
     {
         using var temp = new TempDirectory();

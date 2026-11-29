@@ -31,21 +31,34 @@ public static class OperatorEndpoints
                 return Results.BadRequest(new { error = "invalid-cursor", message = "after must be a cursor from this stream." });
             var reader = ReaderFor(context, projects);
             var page = log.Read(cursor, Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit),
-                item => OperatorDecisionPolicy.Shows(item, reader));
+                item => Shows(item, reader, context, projects));
             return Results.Ok(new OperatorDecisionsResponse(page.Events, Format(page.Cursor), Format(page.Head),
                 page.Oldest is { } oldest ? Format(oldest) : null, page.HasMore, page.Gap,
                 (int)log.Retention.TotalHours));
         });
 
+        group.MapDecisionDeskReadEndpoints();
+        group.MapDecisionDeskActionEndpoints();
+
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
-        group.MapGet("/attention", async (HttpContext context, OperatorDecisionPublisher publisher,
-            ProjectRegistry projects, CancellationToken ct) =>
+        group.MapGet("/attention", async (HttpContext context, OperatorAttentionReadModel attention, CancellationToken ct)
+            => Results.Ok(await attention.Read(context, ct)));
+
+        group.MapPost("/attention/dismiss", async (AttentionDismissRequest request, HttpContext context,
+            OperatorAttentionReadModel attention, OperatorAttentionDismissals dismissals, CancellationToken ct) =>
         {
-            var archivedNames = projects.List().Where(project => project.Archived)
-                .Select(project => project.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return Results.Ok(OperatorAttention.Project(await publisher.CurrentFactsAsync(ct),
-                ReaderFor(context, projects), project => !archivedNames.Contains(project)));
+            if (string.IsNullOrWhiteSpace(request.Reason) || request.Ids is not { Length: > 0 }
+                || request.Ids.Any(string.IsNullOrWhiteSpace))
+                return Results.BadRequest(new { error = "Provide occurrence IDs and a dismissal reason." });
+            var ids = request.Ids.ToHashSet(StringComparer.Ordinal);
+            var current = await attention.Read(context, ct);
+            var items = current.Items.Where(item => ids.Contains(item.Id)).ToArray();
+            if (items.Length != ids.Count)
+                return Results.Conflict(new { error = "The group changed. Refresh attention and try again." });
+            if (items.Any(item => !item.CanDismiss)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            dismissals.Dismiss(items, Actor(context), request.Reason.Trim());
+            return Results.NoContent();
         });
 
         group.MapGet("/decisions/stream", async (HttpContext context, OperatorDecisionLog log,
@@ -77,7 +90,7 @@ public static class OperatorEndpoints
                 var first = true;
                 while (!ct.IsCancellationRequested)
                 {
-                    var page = log.Read(cursor, DefaultLimit, item => OperatorDecisionPolicy.Shows(item, reader));
+                    var page = log.Read(cursor, DefaultLimit, item => Shows(item, reader, context, projects));
                     if (first && page.Gap)
                         await WriteFrameAsync(context, null, "stream.gap", new
                         {
@@ -143,6 +156,12 @@ public static class OperatorEndpoints
     }
 
     /// <summary>The project scope of the caller; the local profile has no principal and reads everything.</summary>
+    private static bool Shows(OperatorDecisionEvent item, OperatorDecisionReader reader,
+        HttpContext context, ProjectRegistry projects)
+        => OperatorDecisionPolicy.Shows(item, reader)
+           && (item.Type != OperatorDecisionTypes.AcceptanceCandidateChanged
+               || ProjectAccessAuthorization.AllowsTasks(context, [item.Project], IamPermissions.ProjectRead, projects));
+
     internal static OperatorDecisionReader ReaderFor(HttpContext context, ProjectRegistry projects)
     {
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human

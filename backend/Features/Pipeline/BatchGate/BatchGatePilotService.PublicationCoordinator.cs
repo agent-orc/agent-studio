@@ -76,15 +76,19 @@ public sealed partial class BatchGatePilotService
             ct.ThrowIfCancellationRequested();
             try
             {
-            // Older recovery marked Paused terminal. A pause remains resumable,
-            // so that marker must not suppress a later publication flight.
-            if (_store.ReadPublicationRecovery(manifest.BatchId) is { Settled: true } recovery
-                && recovery.Reason != "terminal-paused") continue;
+            var recovery = _store.ReadPublicationRecovery(manifest.BatchId);
+            if (recovery?.IsFinal == true) continue;
+            if (recovery is { Attempts: >= PublicationRecoveryAttempts })
+            {
+                SettlePublicationRecovery(manifest, recovery.Attempts, recovery.Reason);
+                continue;
+            }
+            var failures = recovery?.Attempts ?? 0;
             var phase = _store.LatestState(manifest.BatchId).Phase;
             if (phase is BatchPhase.Abandoned
                 || phase is (BatchPhase.Published or BatchPhase.Red) && manifest.Members.All(settled))
             {
-                SettlePublicationRecovery(manifest, 0, "terminal-" + phase.ToString().ToLowerInvariant());
+                SettlePublicationRecovery(manifest, failures, "terminal-" + phase.ToString().ToLowerInvariant());
                 continue;
             }
             if (phase is not (BatchPhase.Publishing or BatchPhase.Published)) continue;
@@ -95,7 +99,7 @@ public sealed partial class BatchGatePilotService
                     && released.BatchRunId == publication.BatchRunId
                     && released.CandidateSha == publication.VerifiedRemoteSha))
             {
-                SettlePublicationRecovery(manifest, 0, "terminal-published");
+                SettlePublicationRecovery(manifest, failures, "terminal-published");
                 continue;
             }
             if (phase == BatchPhase.Publishing)
@@ -285,15 +289,17 @@ public sealed partial class BatchGatePilotService
             catch (Exception ex)
             {
                 var attempts = (_store.ReadPublicationRecovery(manifest.BatchId)?.Attempts ?? 0) + 1;
-                // Stop automatic retries after the durable budget, preserving any
-                // fenced Publishing hold until remote attribution is resolved.
-                if (attempts >= PublicationRecoveryAttempts)
-                    SettlePublicationRecovery(manifest, attempts,
-                        ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
-                            ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted");
-                else
-                    _store.RecordPublicationRecovery(manifest.BatchId,
-                        new(attempts, ex.GetType().Name, _time.GetUtcNow(), false));
+                var exhausted = attempts >= PublicationRecoveryAttempts;
+                var reason = ex.GetType().Name;
+                if (exhausted)
+                    reason = ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
+                        ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted";
+                // Checkpoint the spent budget before attempting its receipt. A
+                // failed receipt write can then retry without releasing the hold.
+                var recorded = _store.RecordPublicationRecovery(manifest.BatchId,
+                    new(attempts, reason, _time.GetUtcNow(), false));
+                if (exhausted && recorded is not null)
+                    SettlePublicationRecovery(manifest, recorded.Attempts, recorded.Reason);
             }
         }
     }

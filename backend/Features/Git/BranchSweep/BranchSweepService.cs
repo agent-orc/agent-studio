@@ -41,8 +41,7 @@ public sealed class BranchSweepService
     private readonly GitService _git;
     private readonly AgentStudio.Registry.ProjectRegistry _projects;
     private readonly ProjectSettingsService _settings;
-    private readonly TaskScannerService _tasks;
-    private readonly AttemptAuthorityService _attempts;
+    private readonly BranchRetentionBoundary _boundary;
     private readonly BranchSweepReportStore _reports;
     private readonly ILogger<BranchSweepService> _logger;
     private readonly TimeProvider _time;
@@ -57,13 +56,13 @@ public sealed class BranchSweepService
         BranchSweepReportStore reports,
         ILogger<BranchSweepService> logger,
         TimeProvider? time = null,
-        AgentMessageBusBridge? bus = null)
+        AgentMessageBusBridge? bus = null,
+        IConfiguration? configuration = null)
     {
         _git = git;
         _projects = projects;
         _settings = settings;
-        _tasks = tasks;
-        _attempts = attempts;
+        _boundary = new BranchRetentionBoundary(git, tasks, attempts, configuration, logger);
         _reports = reports;
         _logger = logger;
         _time = time ?? TimeProvider.System;
@@ -78,7 +77,7 @@ public sealed class BranchSweepService
         foreach (var project in _projects.List())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var root = _git.ResolveProjectRepoRoot(project.Id);
+            var root = _git.ResolveProjectRepoRoot(project.DisplayName);
             if (string.IsNullOrWhiteSpace(root)) continue;
             string normalized;
             try { normalized = Path.GetFullPath(root); }
@@ -129,7 +128,7 @@ public sealed class BranchSweepService
         var candidates = classification.Candidates;
         var deletions = mode == BranchSweepModes.Reclaim
             ? DeleteRefs(
-                classification.RepositoryPath!,
+                project, classification.RepositoryPath!,
                 candidates.Where(candidate => candidate.Eligible).ToList(),
                 cancellationToken)
             : [];
@@ -209,6 +208,7 @@ public sealed class BranchSweepService
             .ToDictionary(candidate => candidate.Ref, StringComparer.Ordinal);
 
         var confirmed = new List<BranchSweepCandidate>();
+        var confirmedRefs = new HashSet<string>(StringComparer.Ordinal);
         var rejected = new List<BranchSweepDeletion>();
         foreach (var item in request?.Items ?? [])
         {
@@ -227,11 +227,11 @@ public sealed class BranchSweepService
                     "Tip changed after the report was produced; kept."));
                 continue;
             }
-            confirmed.Add(candidate);
+            if (confirmedRefs.Add(candidate.Ref)) confirmed.Add(candidate);
         }
 
         var actions = rejected
-            .Concat(DeleteRefs(classification.RepositoryPath!, confirmed, cancellationToken))
+            .Concat(DeleteRefs(project, classification.RepositoryPath!, confirmed, cancellationToken))
             .ToList();
         var deleted = actions.Count(action => action.Deleted);
         _logger.LogInformation(
@@ -294,8 +294,7 @@ public sealed class BranchSweepService
             .Select(worktree => worktree.Branch!)
             .ToHashSet(StringComparer.Ordinal);
 
-        var taskStates = BuildTaskStateIndex(project, out var openKeys);
-        var openRefs = BuildOpenCardRefIndex(openKeys);
+        var authority = _boundary.Collect(project, root);
 
         var candidates = new List<BranchSweepCandidate>();
         foreach (var reference in _git.ListRefs(root, RemoteRefRoot))
@@ -309,7 +308,7 @@ public sealed class BranchSweepService
             if (branch.Length == 0 || branch == "HEAD") continue;
 
             var taskKey = BranchSweepPolicy.DeriveTaskKey(branch);
-            candidates.Add(BranchSweepPolicy.Classify(
+            var candidate = BranchSweepPolicy.Classify(
                 new BranchSweepObservation(
                     branch,
                     reference.Sha,
@@ -321,113 +320,45 @@ public sealed class BranchSweepService
                     develop is not null,
                     checkedOut.Contains(branch),
                     taskKey,
-                    taskKey is null ? null : taskStates.GetValueOrDefault(taskKey),
-                    openRefs.Contains(branch)),
+                    taskKey is null ? null : authority.TaskStatesByKey.GetValueOrDefault(taskKey),
+                    authority.ReferencedByOpenCard(branch)),
                 now,
-                windows));
+                windows);
+            var protection = authority.ProtectionFor(branch, reference.Sha);
+            candidates.Add(protection is { } keep
+                ? candidate with
+                {
+                    Eligible = false,
+                    Decision = keep.ToString(),
+                    Reason = BranchRetentionPolicy.ReasonFor(keep),
+                }
+                : candidate);
         }
 
         candidates.Sort((left, right) => string.CompareOrdinal(left.Ref, right.Ref));
         return new Classification(root, candidates, null);
     }
 
-    /// <summary>
-    /// Lane state for this project's cards, indexed by every identifier a ref
-    /// name can carry. Managed refs are named after the card key
-    /// (<c>info.Key</c>) with the internal task key and the job id as the
-    /// historical fallbacks, exactly the ladder
-    /// <c>TaskTransitionService.TriggerBranchReclaimAfterArchive</c> uses. A ref
-    /// whose key is absent from this index is an orphan and the policy decides
-    /// it by the age rule of its class.
-    /// <paramref name="openKeys"/> carries every identifier of the non-archived
-    /// cards: remote runs address attempt authority by the card key, local
-    /// runs by the internal task key.
-    /// </summary>
-    private Dictionary<string, string> BuildTaskStateIndex(string project, out IReadOnlyList<string> openKeys)
-    {
-        var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var open = new List<string>();
-        foreach (var task in _tasks.ScanAllJobsWithArchive())
-        {
-            if (!string.Equals(task.ProjectName, project, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!string.IsNullOrWhiteSpace(task.Key)) index[task.Key!] = task.State;
-            if (!string.IsNullOrWhiteSpace(task.TaskKey)) index.TryAdd(task.TaskKey, task.State);
-            if (!string.IsNullOrWhiteSpace(task.Id)) index.TryAdd(task.Id, task.State);
-            if (!string.Equals(task.State, TaskStates.Archive, StringComparison.Ordinal))
-            {
-                open.AddRange(new[] { task.Key, task.TaskKey, task.Id }
-                    .Where(key => !string.IsNullOrWhiteSpace(key))
-                    .Select(key => key!));
-            }
-        }
-        openKeys = open;
-        return index;
-    }
-
-    /// <summary>
-    /// Branch names still referenced by an open (non-archived) card through its
-    /// indexed delivery refs. These are recovery sources, so the sweep keeps
-    /// them regardless of age. Earlier attempts of a card that stays open
-    /// (salvage and recovery refs) move to the authority archive after the
-    /// hot-store retention window, so archived attempts count as well.
-    /// </summary>
-    private HashSet<string> BuildOpenCardRefIndex(IReadOnlyList<string> openKeys)
-    {
-        var refs = new HashSet<string>(StringComparer.Ordinal);
-        if (openKeys.Count == 0) return refs;
-        foreach (var indexed in _attempts.GetIndexedDeliveryRefs(openKeys, includeArchived: true))
-        {
-            var branch = ToBranchName(indexed.Ref);
-            if (branch is not null) refs.Add(branch);
-        }
-        return refs;
-    }
-
-    internal static string? ToBranchName(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var branch = value.Trim();
-        foreach (var prefix in new[] { "refs/remotes/origin/", "refs/heads/", "origin/" })
-        {
-            if (branch.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                branch = branch[prefix.Length..];
-                break;
-            }
-        }
-        return branch.Length == 0 ? null : branch;
-    }
-
-    /// <summary>
-    /// The only side effect that removes refs. Deletions go out in batches of at
-    /// most <see cref="GitService.MaxRefsPerDeletePush"/> refs per push, with
-    /// the expected tip leased per ref, so a branch that moved since
-    /// classification is kept rather than truncated.
-    /// </summary>
     private IReadOnlyList<BranchSweepDeletion> DeleteRefs(
+        string project,
         string repositoryPath,
         IReadOnlyList<BranchSweepCandidate> candidates,
         CancellationToken cancellationToken)
     {
-        if (candidates.Count == 0) return [];
         var byRef = candidates.ToDictionary(candidate => candidate.Ref, StringComparer.Ordinal);
-        var outcomes = _git.DeleteRemoteBranchesAtTip(
-            repositoryPath,
-            candidates.Select(candidate => (candidate.Ref, candidate.TipSha)).ToList(),
-            cancellationToken: cancellationToken);
-
-        return outcomes
+        return _boundary.DeleteAtTip(
+                project,
+                repositoryPath,
+                candidates.Select(candidate => (candidate.Ref, candidate.TipSha)).ToList(),
+                remote: true,
+                dryRun: false,
+                cancellationToken)
             .Select(outcome =>
             {
-                var candidate = byRef.GetValueOrDefault(outcome.Branch);
+                var candidate = byRef[outcome.Branch];
                 return new BranchSweepDeletion(
-                    outcome.Branch,
-                    candidate?.Class ?? BranchSweepClasses.Unmanaged,
-                    candidate?.TipSha ?? string.Empty,
-                    outcome.Deleted,
-                    outcome.Deleted
-                        ? candidate?.Reason ?? "Deleted."
-                        : outcome.Error ?? "Deletion failed; ref kept.");
+                    outcome.Branch, candidate.Class, candidate.TipSha,
+                    outcome.Deleted, outcome.Reason ?? candidate.Reason);
             })
             .ToList();
     }

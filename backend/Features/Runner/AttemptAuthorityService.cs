@@ -1667,6 +1667,18 @@ public sealed partial class AttemptAuthorityService
             return FindReview(reviewAttemptId) is { } review && IsReviewedDeliveryCurrentLocked(review);
     }
 
+    // Missing authority is common for legacy or externally owned reviews.
+    // Only a known replacement proves that the queued generation lost ownership.
+    internal bool HasSupersededReviewedDelivery(string taskKey, string reviewAttemptId, string resultSha)
+    {
+        lock (_gate)
+            return FindReview(reviewAttemptId) is { } review && Same(taskKey, review.TaskKey)
+                && Same(resultSha, review.Subject.ExpectedResultSha)
+                && (review.State == AttemptLifecycleState.Superseded
+                    || CurrentReview(review.TaskKey) is { } current && !Same(current.AttemptId, review.AttemptId)
+                    || CurrentRun(review.TaskKey) is { } run && !Same(run.AttemptId, review.SourceRunAttemptId));
+    }
+
     private bool IsReviewedDeliveryCurrentLocked(ReviewAttemptRecord review)
         => CurrentRun(review.TaskKey) is { State: AttemptLifecycleState.Completed } run
            && Same(run.AttemptId, review.SourceRunAttemptId)
@@ -1835,6 +1847,22 @@ public sealed partial class AttemptAuthorityService
             review.PendingInfrastructureRetryNumber = null;
             review.PendingInfrastructureRetryReason = null;
             PersistLocked();
+        }
+    }
+
+    internal bool ReviewCheckoutRetryFailedOnHost(string attemptId, string hostId)
+    {
+        lock (_gate)
+        {
+            var cursor = FindReview(attemptId);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (cursor?.SourceReviewAttemptId is { Length: > 0 } source && visited.Add(source))
+            {
+                cursor = FindReview(source);
+                if (MonolithTransitionAdapter.ReviewCheckoutFailedOnHost(cursor?.FailureClassification, cursor?.Lease?.HostId, hostId))
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -2167,6 +2195,14 @@ public sealed partial class AttemptAuthorityService
     public AttemptWriteResult ReplanPendingReview(
         string attemptId,
         AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
+        => ReplanPendingReview(attemptId, plan, observed: null);
+
+    internal AttemptWriteResult ReplanPendingReview(
+        ReviewAttemptDto observed, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
+        => ReplanPendingReview(observed.AttemptId, plan, observed);
+
+    private AttemptWriteResult ReplanPendingReview(
+        string attemptId, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan, ReviewAttemptDto? observed)
     {
         ArgumentNullException.ThrowIfNull(plan);
         lock (_gate)
@@ -2180,6 +2216,11 @@ public sealed partial class AttemptAuthorityService
                     attemptId,
                     "ReviewAttempt is no longer queued; a claimed attempt keeps its frozen plan.",
                     ReviewAttempt: ToDto(review));
+            if (observed is not null && (!IsCurrentReview(review) || !IsReviewedDeliveryCurrentLocked(review)
+                || review.LastFence != observed.LastFence || review.AuthorityEpoch != observed.AuthorityEpoch
+                || !ReferenceEquals(review.Subject.Plan, observed.Subject.Plan)))
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, attemptId,
+                    "ReviewAttempt changed since capability inventory was observed.", ReviewAttempt: ToDto(review));
 
             try
             {
@@ -2609,6 +2650,14 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber);
         return builder.ToImmutable();
+    }
+
+    /// <summary>One pass over the run records for a read of card quota waits.</summary>
+    internal IReadOnlyDictionary<string, DateTime> LatestRunStarts()
+    {
+        lock (_gate)
+            return _state.RunAttempts.GroupBy(run => run.TaskKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.Max(run => run.CreatedAt), StringComparer.OrdinalIgnoreCase);
     }
 
     public AttemptAuthorityProjection GetTaskProjection(string taskKey, bool includeArchived = false)

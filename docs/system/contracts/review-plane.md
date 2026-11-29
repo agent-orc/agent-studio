@@ -43,6 +43,23 @@ a request whose fence or epoch does not match the current record fails closed
 (`StaleFence`, `AuthorityEpochMismatch`, `Superseded`) rather than silently
 applying.
 
+## Empty claims and checkout-read recovery
+
+Review executors log each change in their empty-claim reason and repeat a
+continuing reason at most every 15 minutes. The production claim endpoint keeps
+the latest empty answer from each registered executor instance. The queue
+watchdog and lane-drain warning include these answers while the polls are fresh.
+
+When the queue exceeds the claim stagnation threshold and a recent poll was
+refused because of a Codex checkout-read failure, the watchdog lifts the
+executor-wide pause. The checkout-read capability remains blocked, so ordinary
+review admission can again offer work that the executor can run. The watchdog
+records the change in the oldest pending card's timeline and the project's
+Operations feed. The Task Server records the repair in the workspace under
+`.metadata/review-claim-recovery/` before lifting the pause. The watchdog
+replays unfinished writes after restart. Both logs recognize the same receipt
+ID, and the watchdog removes the pending record after both writes succeed.
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject
@@ -343,6 +360,32 @@ another idle host as able to serve a private review only when that host holds
 the same proven read key, so the coding host keeps a review no other host can
 clone. See
 [review.md](../domains/review.md#private-repository-access-agt-3077).
+
+## Checkout access for Codex aspects
+
+An agent aspect declares checkout access with `requiresCheckoutReads: true`.
+Concept-fit always reads the delivery checkout, including in older plans that
+omit the field. Other aspects with the field absent or false can use Codex
+without a checkout-read proof. A checkout-reading aspect routed to Codex
+requires a fresh `review:codex-checkout-read` advertisement from the executor's
+current instance. When that proof is missing, routing can select an eligible
+provider such as Claude without changing the authored step digest. If neither
+route is eligible on that executor, its claim scan continues to later reviews.
+
+A denied bubblewrap namespace setup can fail a tool call while the Codex
+process exits successfully. A matching diagnostic in a failed command event
+or a failed CLI's stderr triggers a repeat of the read-only startup probe
+against a runner-owned temporary file. Only a namespace denial from that
+probe establishes `ReviewInfra / ReviewerCheckoutReadUnavailable`. The report
+carries the lease's host and the confirmed diagnostic. The retry excludes
+the hosts that failed this way earlier in the same chain. Lease, subject and
+library-step checks still apply. Once the failure is attributed, partial review evidence and
+generic toolchain or verdict classification cannot replace the host diagnosis.
+The report carries the command and artifact digests collected before the stop.
+
+Operator review retry checks the fenced lane change for a review settlement
+park and the current delivery identity. The platform can refresh the result
+scaffold during that park without changing the retry's delivery identity.
 
 ## Runner-side changes
 

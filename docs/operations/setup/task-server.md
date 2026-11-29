@@ -733,6 +733,10 @@ The Studio BFF (`studio-bff`) reads two settings of its own:
   deployments require a signed-in owner or operator.
 - `GET /api/v1/management/invariants` reports invariant definitions, recent
   violations, and pending idempotent runner actions.
+- `GET /api/v1/management/work-placement-modes` reports the placement, gate
+  admission and attempt credential settings used in Operations Structure.
+  See the [placement modes API](./structure-placement.md#task-server-placement-modes-api)
+  for its response fields and Studio fallback behavior.
 - `GET /api/v1/protocol` publishes the compatibility range. Every versioned
   resource request must carry `X-Task-Protocol-Version`. An unsupported or
   missing version gets HTTP 426 with a structured reason before any mutation.

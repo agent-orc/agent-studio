@@ -1,6 +1,8 @@
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Watcher;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
@@ -188,6 +190,7 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
     // A closed manifest never changes, and a published or abandoned batch
     // never changes phase again: each is read once per folder.
     private readonly Dictionary<string, BatchGateManifest> _manifests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _superseded = new(StringComparer.Ordinal);
     private readonly HashSet<string> _settled = new(StringComparer.Ordinal);
 
     public IReadOnlyList<string> Types { get; } =
@@ -206,6 +209,7 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
                 // and reported below; it is read again on the next sweep.
                 if (!store.TryReadManifestIn(folder, out manifest)) continue;
                 _manifests[folder] = manifest;
+                if (manifest.ReformedFromBatchId is { } previous) _superseded.Add(previous);
             }
             var state = LatestState(folder);
             if (state?.Reason == BatchGateStore.StateUnreadableReason) continue;
@@ -217,7 +221,15 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
             }
             batches.Add((manifest, state));
         }
-        var facts = OperatorDecisionFacts.FromBatches(batches).ToList();
+        batches.RemoveAll(batch => _superseded.Contains(batch.Item1.BatchId));
+        var flights = new Dictionary<string, BatchFlightClaim?>(StringComparer.OrdinalIgnoreCase);
+        var facts = OperatorDecisionFacts.FromBatches(batches, manifest =>
+        {
+            var project = manifest.Scope.Project;
+            if (!flights.TryGetValue(project, out var claim))
+                flights[project] = claim = store.LiveFlightClaim(project, new DateTimeOffset(nowUtc));
+            return claim;
+        }, state => state.BatchRunId is { } runId ? store.ReadVerdict(state.BatchId, runId) : null).ToList();
         facts.AddRange(OperatorDecisionFacts.FromQuarantinedBatchRecords(store.ListQuarantined()));
         if (pilot is not null)
             foreach (var (manifest, state) in batches)
@@ -228,8 +240,8 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.BatchRunningWithoutGate,
                     $"{OperatorDecisionTypes.BatchRunningWithoutGate}|{manifest.BatchId}|{state.RecordedAtUtc:O}",
                     manifest.Scope.Project, cards.Length == 1 ? cards[0] : null,
-                    $"Batch running without a live gate: recovery has not run ({delay.Reason}). "
-                        + $"Next automatic retry at {delay.NextRetryAtUtc:HH:mm:ss} UTC.",
+                    $"Batch running without a live gate. Batch gate recovery owns the retry ({delay.Reason}). "
+                        + $"Next automatic retry at {delay.NextRetryAtUtc:yyyy-MM-dd HH:mm:ss} UTC.",
                     state.RecordedAtUtc.UtcDateTime,
                     [new OperatorEvidenceLink("batch-gate-state", "/api/projects/"
                         + Uri.EscapeDataString(manifest.Scope.Project) + "/batch-gate/state")], cards));
@@ -308,18 +320,34 @@ public sealed class OperatorBlockedPublicationFactSource(
 }
 
 /// <summary>Provider limits the runners recorded per CLI.</summary>
-public sealed class OperatorProviderLimitFactSource(ProviderLimitRegistry limits, AgentStudio.Cli.ModelSelectionLedger? selection = null) : IOperatorDecisionFactSource
+public sealed class OperatorProviderLimitFactSource(ProviderLimitRegistry limits,
+    AgentStudio.Cli.ModelSelectionLedger? selection = null, AgentStudio.Cli.QuotaService? quota = null) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.QuotaExhausted];
 
     public IReadOnlyList<OperatorDecisionFact>? Collect(DateTime nowUtc)
         => selection is null ? OperatorDecisionFacts.FromProviderLimits(limits.Active(nowUtc))
-            : selection.Active().Where(entry => entry.Kind == "waiting" && entry.Rule != "pin"
-                && !entry.NearbyResetWait)
+            : FromWaits(selection.Active(), nowUtc, quota is null ? null : quota.GetCachedFor);
+
+    internal static IReadOnlyList<OperatorDecisionFact> FromWaits(IEnumerable<AgentStudio.Cli.ModelSelectionEvent> waits,
+        DateTime nowUtc, Func<string, AgentStudio.Shared.QuotaSnapshot?>? snapshot = null)
+        => waits.Where(entry => entry.Kind == "waiting" && entry.Rule != "pin"
+                && !entry.NearbyResetWait && ((entry.Quota?.ResetAt ?? entry.ReturnToPrimaryAt) is not { } reset || reset > nowUtc)
+                && !WindowRestarted(entry, snapshot))
                 .Select(entry => new OperatorDecisionFact(OperatorDecisionTypes.QuotaExhausted,
                     "model-class-wait:" + entry.Id, entry.Project, entry.TaskKey, entry.Reason, entry.At.UtcDateTime,
                     [new OperatorEvidenceLink("Model routing", "/api/model-selection/events?eventId=" + entry.Id)]))
                 .ToArray();
+
+    private static bool WindowRestarted(AgentStudio.Cli.ModelSelectionEvent wait,
+        Func<string, AgentStudio.Shared.QuotaSnapshot?>? read)
+    {
+        if (wait.Quota is not { Provider: { } provider, Window: { } label }
+            || read?.Invoke(provider) is not { Suspicious: false, Error: null } snapshot) return false;
+        return snapshot.Windows.Any(window => string.Equals(window.Label, label, StringComparison.OrdinalIgnoreCase)
+            && window.ProjectionSuspiciousReason is null && window.ObservedStartAt > wait.At.UtcDateTime
+            && window.ObservedStartAt <= snapshot.FetchedAt);
+    }
 }
 
 /// <summary>
@@ -336,7 +364,7 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
     public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
         => missing().Select(coverage => new OperatorDecisionFact(
             OperatorDecisionTypes.PostMergeRunsMissing,
-            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.PendingWindow?.OpenedAtUtc?.ToString("O") ?? coverage.LastMeasuredTipSha ?? "never"}",
+            $"{OperatorDecisionTypes.PostMergeRunsMissing}|{coverage.Project}|{coverage.PendingWindow?.OpenedAtUtc?.ToString("O") ?? coverage.LastMeasuredTipSha ?? "never"}|{coverage.DevelopTipSha}",
             coverage.Project, null, coverage.Message,
             coverage.PendingWindow?.OpenedAtUtc is { } opened
                 ? opened.AddMinutes(Math.Max(1, coverage.PendingWindow.WindowMinutes) * 3).UtcDateTime
@@ -346,13 +374,8 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
 }
 
 /// <summary>
-/// RT-1 (AGT-3988): one Needs you item per open post-merge incident whose
-/// owner question was asked (two hours of incident age). The occurrence is the
-/// project, the fingerprint and the incident start, so a repeated red receipt
-/// of the same incident never adds a second item, and a green receipt that
-/// resolves the incident clears it. The answer is applied through the
-/// existing routes: a revert or fix-forward note on the repair card, or the
-/// project's testing strategy, which stays an owner setting.
+/// Projects post-merge repair observations and unresolved owner choices from durable receipts.
+/// Legacy timer and budget records stay in the journal when their open item clears.
 /// </summary>
 public sealed class OperatorPostMergeRedIncidentFactSource(
     Func<IEnumerable<(string Project, AgentStudio.TaskServer.Contracts.PostMergeProjectState State)>> states,
@@ -366,10 +389,17 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
     {
         var facts = new List<OperatorDecisionFact>();
         var pickupCards = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (project, state) in states())
+        var branches = states().ToArray();
+        var lastGreen = branches.ToDictionary(branch => branch.Project,
+            branch => branch.State.Runs.Where(run => run.Status == "green").Max(run => run.FinishedAtUtc),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var (project, state) in branches)
         foreach (var incident in state.Incidents ?? [])
         {
             if (incident.ResolvedAtUtc is not null) continue;
+            var lastRed = state.Runs.LastOrDefault(run => run.Status == "red" && run.Id == incident.LatestEvidenceRunId);
+            if (incident.TestId is null
+                && lastGreen.GetValueOrDefault(project) > (lastRed?.FinishedAtUtc ?? incident.FirstRedAtUtc)) continue;
             var lane = cardState?.Invoke(project, incident.RepairCardId);
             if (state.DevelopState == "red" && cardState is not null
                 && AgentStudio.Runner.MonolithTransitionAdapter.RedRepairPickupOverdue(
@@ -400,21 +430,24 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
                 var tests = incident.FailingTests.Count == 0 ? "unknown" : string.Join(", ", incident.FailingTests.Take(5))
                     + (incident.FailingTests.Count > 5 ? $" and {incident.FailingTests.Count - 5} more" : "");
                 var tip = question.RedTipSha is { Length: >= 12 } sha ? sha[..12] : question.RedTipSha ?? "unknown";
+                var automatic = IsLegacyAutomaticQuestion(question, incident.TestId);
                 var reason = $"Post-merge incident {incident.Fingerprint} since "
                     + $"{incident.FirstRedAtUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Latest red receipt "
                     + $"{question.RedRunId ?? "unknown"} at {tip}"
                     + (receipt?.FinishedAtUtc is { } finished ? $" ({finished.UtcDateTime:yyyy-MM-dd HH:mm} UTC)" : "")
                     + $". Failing tests: {tests}. Attributed merge: {incident.AttributedMerge ?? "none"}. "
-                    + "Options: " + string.Join("; ", question.Options.Select(option => OptionText(option, incident)))
-                    + $". Recommended: {OptionText(question.Recommended, incident)}, because {Lower(question.RecommendationReason)}"
-                    + " Studio moves no card and keeps the project's test placement until you answer.";
+                    + (automatic
+                        ? $"The repair card owns recovery ({OptionText(incident.Action, incident)})."
+                        : "Options: " + string.Join("; ", question.Options.Select(option => OptionText(option, incident)))
+                            + $". Recommended: {OptionText(question.Recommended, incident)}, because {Lower(question.RecommendationReason)}"
+                            + " Studio moves no card and keeps the project's test placement until you answer.");
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.PostMergeRedIncident,
                     $"{OperatorDecisionTypes.PostMergeRedIncident}|{project}|{incident.Fingerprint}|{incident.FirstRedAtUtc:O}"
                         + (question.Reason is null ? "" : $"|{incident.TestId}|{question.Reason}"),
                     project, card, reason, asked.UtcDateTime, evidence,
                     Title: incident.TestId is null ? $"{project} · develop red for two hours"
                         : $"{project} · {QuestionTitle(question.Reason)}: {incident.TestId}",
-                    OwnerOptions: question.Options.Select(option => new OperatorOwnerOption(option,
+                    OwnerOptions: automatic ? null : question.Options.Select(option => new OperatorOwnerOption(option,
                         OptionText(option, incident), option == question.Recommended)).ToArray()));
             }
         }
@@ -422,19 +455,29 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         foreach (var item in state.OwnerItems.Where(i => !state.ClosedIncidents.Contains(i.Incident)))
         {
             var budget = item.Operation == "budget";
+            if (budget && lastGreen.GetValueOrDefault(project) > item.ExpiresAt.AddHours(-24)) continue;
             facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.PostMergeRedIncident,
                 $"{OperatorDecisionTypes.PostMergeRedIncident}|{project}|guardian|{item.Id}", project, null,
-                $"Line guardian requests {item.Operation} for {item.Incident}. Recommended: {item.Recommended}. "
-                    + $"Any grant expires at {item.ExpiresAt:O} and permits at most {item.UseCap} use(s). Rules keep running.",
+                budget ? $"Line guardian budget exhausted for {item.Incident}. {LineGuardianPolicy.BudgetDisposition}"
+                    : $"Line guardian requests {item.Operation} for {item.Incident}. Recommended: {item.Recommended}. "
+                        + $"Any grant expires at {item.ExpiresAt:O} and permits at most {item.UseCap} use(s).",
                 item.ExpiresAt.AddHours(-24).UtcDateTime,
                 [new("guardian evidence", "/api/projects/" + Uri.EscapeDataString(project) + "/line-guardian")],
                 Title: project + (budget ? " · Guardian budget exhausted" : " · Guardian owner grant requested"),
                 OwnerOptions: budget
-                    ? [new("KeepHeld", "Keep held and review budget", true)]
+                    ? null
                     : [new("Refuse", "Refuse", true), new("GrantWithExpiry", "Grant with expiry and use cap", false)]));
         }
         return facts;
     }
+
+    private static bool IsLegacyAutomaticQuestion(PostMergeOwnerQuestion question, string? testId)
+        => question.Reason is nameof(RedTestOwnerReason.LineStopAge) or nameof(RedTestOwnerReason.RenewalLimit)
+                or nameof(RedTestOwnerReason.RepairNotInProgress) or nameof(RedTestOwnerReason.CapExceeded)
+                or nameof(RedTestOwnerReason.Relapse)
+            || question.Reason is null && testId is null
+                && question.Options.SequenceEqual([nameof(RedDevelopOwnerOption.RevertAttributedMerge),
+                    nameof(RedDevelopOwnerOption.KeepFixingForward), nameof(RedDevelopOwnerOption.SwitchProjectToStrict)]);
 
     private static string QuestionTitle(string? reason) => reason switch
     {
@@ -447,13 +490,13 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         _ => "Test incident needs a decision",
     };
 
-    private static string OptionText(string option, AgentStudio.TaskServer.Contracts.PostMergeIncident incident) => option switch
+    private static string OptionText(string option, PostMergeIncident incident) => option switch
     {
-        nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.RevertAttributedMerge) =>
+        nameof(RedDevelopOwnerOption.RevertAttributedMerge) or nameof(RedDevelopRepairAction.Revert) =>
             incident.AttributedMerge is { } merge
                 ? $"revert the attributed merge {(merge.Length >= 12 ? merge[..12] : merge)}"
                 : "revert the attributed merge (none attributed yet)",
-        nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.KeepFixingForward) => "keep fixing forward",
+        nameof(RedDevelopOwnerOption.KeepFixingForward) or nameof(RedDevelopRepairAction.FixForward) => "keep fixing forward",
         nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.SwitchProjectToStrict) =>
             "switch the project to strict until develop is green",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.Extend24Hours) => "extend 24 hours",

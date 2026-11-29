@@ -230,7 +230,6 @@ public sealed partial class PostMergeIncidentService
                 GuardianClosed(project, GuardianIncidentKey(closed.TestId!, closed.Fingerprint, closed.FirstRedAtUtc));
             }
         }
-        if (overdue) return;
         // A failed prepare/build has no per-test ledger. Keep the compatibility
         // repair path until producers supply an explicit twice-confirmed receipt.
         var current = _store.Read(project.Id);
@@ -238,9 +237,14 @@ public sealed partial class PostMergeIncidentService
         var lineStop = openStops.FirstOrDefault()?.LineStopReason;
         var stoppedTests = openStops.Select(item => item.TestId).Where(test => test is not null).Distinct().ToArray();
         if (stoppedTests.Length > 0) lineStop += " " + string.Join(", ", stoppedTests);
+        // A retry must project the durable incident even when its decision log
+        // was written before an interrupted disposition write.
+        if (overdue && (lineStop == current.LineStop || lineStop is null
+            && !(current.Incidents ?? []).Any(item => item.TestId is not null && item.LineStopReason is { } prior
+                && current.LineStop?.StartsWith(prior, StringComparison.Ordinal) == true))) return;
         var inconclusive = decisions.Any(decision => decision.Decisions.Any(action => action.Action == RedTestAction.MarkInconclusive));
         _store.SetDevelopDisposition(project.Id, MonolithTransitionAdapter.QuarantineDevelopState(lineStop), lineStop,
-            inconclusive ? run.Id : null);
+            overdue ? current.InconclusiveRunId : inconclusive ? run.Id : null);
     }
 
     private RedTestTriageFacts Facts(ProjectRecord project, PostMergeRunRecord run, PostMergeTestVerdict test,
@@ -390,10 +394,10 @@ public sealed partial class PostMergeIncidentService
             return prior.Id;
         }
         var route = RepairRoute(project, RedTestModelRung.Medium);
-        var cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+        var cardId = _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
         {
-            Project = project.Id, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
-            Order = 0, CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource, CreatedBy = principal,
+            Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
+            Order = 0, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,
             PromptMarkdown = Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
@@ -405,7 +409,7 @@ public sealed partial class PostMergeIncidentService
 
     private ModelRoutingTier RepairTier(RedTestModelRung rung)
     {
-        var rank = rung switch { RedTestModelRung.Medium => 2, RedTestModelRung.High => 3, _ => 4 };
+        var rank = rung == RedTestModelRung.Medium ? 3 : 4;
         if (_routingMode?.EconomyMode == true) rank = Math.Max(2, rank - _routing.Policy.EconomyMode.DowngradeSteps);
         return _routing.Policy.Tiers.Where(tier => tier.Rank <= rank).MaxBy(tier => tier.Rank)!;
     }

@@ -37,6 +37,27 @@ delivery.
 Version: 2026-11-28
 Status: System-of-record map for Remote Review material, semantic verdicts, and grading.
 
+## Required fast-review tests (AGT-4483)
+
+Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
+For a .NET delivery, the fast review freezes one bounded VSTest command for
+these classes in the declared backend test assembly. Its guard and affected
+filters exclude the cases that command covers. The plan retains the rest of
+an affected filter, including classes with the same short name in another
+namespace. Existing `ReviewBase` trait checks and the standalone engine
+contract remain in the plan. An unavailable delivery diff retains the required
+command. A known documentation-only diff keeps its usual plan.
+
+The runner records the filter, checkout and tree, VSTest report digest, and
+individual case outcomes. Every required class must have an executed case.
+Missing, aborted, empty or mismatched evidence leaves the measurement
+incomplete. A red run uses the same selection on the merge base and in a clean
+candidate repeat. Candidate-only assertions use the existing bounded controls.
+For a theory, the exact method filter selects its rows and the receipts must
+show the same row failing on the candidate and passing on the base. Inherited
+failures retain the integration-branch decision. The integration and deployment
+verification settings continue to govern their existing checks.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
@@ -71,12 +92,18 @@ Assertion fingerprints require the exact test heading, a complete diagnostic
 block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
-stack source locations are normalized. Missing locations or ambiguous output
-remain incomplete evidence. Report grading requires retained controls before
+stack source locations are normalized. Passing and skipped sibling output stays
+outside the selected diagnostic, including indented result headings, summaries
+and stack frames inside captured output. A detached stack can still make the
+diagnostic ambiguous after an output separator, another test result or a run
+summary. Missing locations and ambiguous output remain incomplete evidence.
+Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
-scope. A clean repeat that passed keeps its existing disposition.
+scope. Grading uses the original candidate failure set when it is available.
+A failure first seen in the clean repeat cannot supply an original assertion.
+A clean repeat that passed keeps its existing disposition.
 
 When a deterministic command is red on a stale merge base and the fetched target
 has advanced, the review host measures the command on a clean target checkout.
@@ -119,13 +146,43 @@ review host checks relative file references in declared tool and preparation
 commands against that commit and the delivery's Git tree. If the plan commit
 contains a file that the delivery tree lacks, the attempt ends as
 `DeliveryPredatesReviewPlan`. Option **(b)** is implemented: the card receives
-an automatic merge round whose prompt names the full immutable result ref and
-asks the agent to merge the target branch, resolve conflicts, and submit the
-new delivery. A merge conflict is handled by that round. The attempt runs no
-review commands and spends no review infrastructure retry. A shell exit 127
-with no such Git-tree skew remains `ReviewInfra/ToolUnavailable` when the host
-lacks the declared binary. A delivery that contains the file runs its plan as
-before.
+an automatic preparation round whose prompt names the full immutable result
+ref and exact plan commit. Git and workspace preparation remain platform-owned;
+the run resolves content conflicts and submits the prepared delivery. The skew
+attempt runs no review commands and spends no review infrastructure retry.
+A shell exit 127 with no such Git-tree skew remains
+`ReviewInfra/ToolUnavailable` when the host lacks the declared binary. A delivery
+that contains the file runs its plan as before.
+
+AGT-4101 bounds the monolith `PlanMergeRound` continuation with the shared
+lifetime `CardRoundBudget` allowance (`OperatorSweeps:MaxRoundsPerCard`, default
+4). Before Ready, an atomic `logs/review-plan-skew-allowance.json` reservation
+binds the accepted settlement key, review attempt, immutable delivery SHA and
+plan commit. A replay reuses that reservation. The common counter counts its
+`card_round_budget_disposition` receipt and the later `quality_loop_reopened`
+receipt once per attempt, including older skew reopen receipts. Reservation
+survives a crash before the lane move; the existing keyed continuation replay
+finishes an interrupted move or its prompt/receipt projection without charging
+again. New delivery SHAs and target commits do not replenish the allowance.
+
+A pending recovery review rebuilds its delivery-specific plan against the
+pinned target commit before claim. Target ref movement alone retains the pin.
+A changed build-profile fingerprint or authored brief explicitly replaces the
+pin with the new plan commit and records `review_attempt_replanned` with cause
+`review-plan-skew-plan-replaced`. It retains all spent reservations. A delivered
+review outcome releases the active pin while retaining the lifetime allowance.
+A legacy settlement uses the executor's fetched target SHA when available;
+without a valid plan identity it cannot open a preparation round.
+
+On exhaustion the source enters `machine-blocker-quarantine` in Escalated with
+its immutable delivery retained and acceptance evidence still unsatisfied. A
+stable creation identity produces one linked configuration repair in Ready,
+with no dependency on the quarantined source. Creation, reference projection
+and continuation completion repair on replay. The repair diagnoses plan churn
+and verification preparation inputs on its platform-assigned base. This path
+creates no operator decision request or operator escalation notification and
+never overrides an existing human lane hold. The separate Engine review action
+applier is outside this monolith continuation contract.
 
 ## Host source cache startup
 
@@ -202,6 +259,12 @@ The plan redacts credentials in that text and the generated summary before
 freezing the prompt. If `results/` or its `status.md` is a symbolic link, the
 plan withholds the agent report and says so in the status text. The review
 inventory excludes the report excerpt when the status text carries it.
+
+Local and remote coding prompts share the
+[code quality checklist](../../../prompts/runtime/code-quality-checklist.md)
+with the stock code-quality aspect. Authors check the intended merge-base diff
+and record brief citations for applicable checks in existing delivery evidence.
+The review applies the same severity criteria to its supplied material.
 
 ### Where the shared prefix reaches Claude (AGT-3971)
 
@@ -334,15 +397,17 @@ and its verdict is reported as `deep-review` beside the aspect verdicts.
 The run-completion timeline names the receipt, and report projection records a
 `post-deep-review-decision` pipeline row before the deep-review verdict row.
 
-The engine policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
+The shared policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
 the card's Token Economy correctness floor, changed paths and line count, prior
 blocks, gate failures, delivered rounds, and quota admission. It defaults to
-`gpt-6-sol` at `medium`; P0, critical correctness floors, and touched security
+`gpt-6.2-sol` at `medium`. P0, critical correctness floors, and touched security
 or auth feature code, attempt authority, transition decisions, or deep-review
-policy require `xhigh`. Unknown diff size is recorded in the receipt without
-selecting review. Available quota never raises the effort. A capped route can suppress
+policy use the owner-approved `gpt-6.2-sol` at `high` route. Unknown diff size
+is recorded in the receipt without selecting review. Available quota never
+raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
-quota. The plan refuses a quota fallback that would replace its frozen route.
+quota. Ordinary quota fallback defers to the frozen route. An explicit operator
+fallback switch follows the existing admission policy.
 Quota-deferred attempts have a short claim cooldown so other queued reviews can run.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
@@ -464,7 +529,8 @@ lifetime per card; the reissue limit applies to the current review epoch.
 The task detail shows the delivered round count, limit, and aspect
 that spent the budget. Automatic continuation admission also checks the
 per-card `CardRoundBudget` (default 4), which counts reissues, review finding
-and concern reopens, and automatic continuations across all epochs.
+and concern reopens, plan-skew reservations, and automatic continuations across
+all epochs. A plan-skew reservation and its reopen receipt spend one round.
 
 An aspect's consecutive block streak keys on its aspect id, independent of the
 finding summary or epoch. After two prior consecutive blocks, or when the
@@ -567,8 +633,10 @@ actionable `concerns` verdict gets one automatic coding round by default; the
 project setting `maxReviewConcernRounds` sets the bound and `0` disables it.
 Actionable means the reviewer names a file or symbol in the delivery and a
 missing or wrong behavior. Style, naming, duplication without a behavioral gap,
-and findings with no named location remain advisory. The same classification
-applies to a block downgraded for missing review-material citation. The fix
+and findings with no named location remain advisory. Code-quality area feedback
+and uncorroborated claims remain advisory even when their text names a location
+and a possible failure. A code-quality block downgraded for missing citation or
+missing changed-path evidence cannot open a concern round. The fix
 round uses the reviewer summary and `missing` text as quoted data. It must also
 fit the card-round and lifetime delivered-review budgets. The batch gate state
 lists cards in Ready or Progress that wait for this fix, with the review attempt,
@@ -621,6 +689,56 @@ never close the block early.
 Run-history consumers, including Result-summary round ledgers, use the contract
 field names `trigger`, `triggeredBy`, `triggerReason`, and `triggerSource` from
 `run-record.schema.json`; they do not derive a trigger from legacy `intent`.
+
+### Remote Code Quality finding records
+
+Remote Code Quality reports an independent claim for each blocker. The server
+assigns a card-scoped ID from the cited subject, stable contract and specific
+violation. Reviewers record line numbers and observations in evidence, so
+updated evidence preserves the ID of the same violation. Different violations
+of the same contract have distinct IDs.
+
+Put each record on its own line before the standard `[[ASPECT_VERDICT: ...]]`
+sentinel. Use the literal prefix, one space, then one JSON object. Each required
+field is a nonblank string of at most 500 characters with no control characters.
+Keep each record within 4,096 characters. Malformed records are ignored.
+The sentinel still follows the [verdict citation contract](#verdict-citation-contract).
+
+- `REVIEW_FINDING` requires `subject` (repository-relative path and stable symbol
+  when available), `contract` (the invariant), `violation` (the specific defect
+  and its consequence), and `evidence` (a changed path with a line or diff
+  hunk citation). Use `path/to/file.cs:42`, `path/to/file.cs:42-45`,
+  `path/to/file.cs#L42-L45`, or `path/to/file.cs @@ -40,3 +41,5 @@`.
+  Repeat the same `subject`, `contract`, and `violation` with a current location
+  on the previously cited file to confirm an exact recurrence.
+- `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
+  the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
+  `evidence` (the observation supporting the disposition). For `still-present`,
+  cite a current location on the previously cited file in the delivery diff and
+  include a cited `block` aspect verdict.
+  Use `addressed` for a fix and `withdrawn` for a refuted claim.
+
+```text
+REVIEW_FINDING {"subject":"runner/ReviewParser.cs ReadAssertion","contract":"Preserve failed test identity.","violation":"A passing sibling contaminates the diagnostic fingerprint.","evidence":"runner/ReviewParser.cs:42"}
+REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","disposition":"addressed","evidence":"runner/ReviewParser.cs:19 now preserves the selected heading."}
+[[ASPECT_VERDICT: status=block; classification=quality-independent; summary=Sibling output changes the fingerprint.; evidence_checked=runner/ReviewParser.cs:42; missing=Isolate the selected diagnostic.; previous_evidence_checked=runner/ReviewParser.cs:19; previous_recheck=The parser now preserves the selected heading.]]
+[[TASK_DONE]]
+```
+
+Omit unchecked items. A `still-present` recheck with insufficient evidence
+leaves the finding open with its previous evidence unless a valid finding
+record confirms it. Settlement marks these unconfirmed or omitted claims and
+carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
+finding record in place.
+
+The Remote Review settlement stores the finding record, and the next claim
+supplies its open findings to Code Quality. Coding starts record the IDs routed
+in their fix prompt in `reviewFindingIds` on monolith session events and
+`findingIds` on standalone continuation-consumption receipts. Join on the run
+attempt or run ID. A single run can reference several findings and carries one
+measured token total. Legacy verdicts retain their existing follow-up format.
+
+### Verification after a review-driven coding round
 
 After a review-driven coding round, deterministic build, test, and lint steps
 always execute. `ScopedReviewPolicy` reruns the aspect that raised the finding.
@@ -710,13 +828,27 @@ the existing authority scheduler while its two-retry budget remains. A scheduled
 retry counts as an owner. Once the budget is spent, escalation names the review
 classification and summary.
 
+The monolith exhaustion reason carries the final infrastructure
+classification, the failed phase when supported, and attempt-chain evidence.
+For a classification without a known phase, a command can supply the phase
+when its diagnosis matches the terminal classification and all matching
+commands agree. Other command failures remain in the attempt evidence.
+Exact checkout proof requires the result HEAD and its measured tree. A report
+with only the expected SHA can still be a pre-checkout failure. Source and baseline failures give
+their own recovery conditions. Ancestry is only used by a park with an
+ancestry condition, including existing historical markers. Preparation,
+verification and unclassified failures identify review infrastructure recovery.
+
 The watchdog park uses the `environmental` category with the
 `auto-review-stranded` cause detail and records the completed run time, last
 review outcome and retry state. Its recall
 condition checks whether the immutable delivery is still available for review.
-On an unchanged parked card, `POST /api/tasks/{jobId}/review/retry` moves the
-same delivery back to Auto Review and mints a fresh ReviewAttempt. The card also
-links the intervention receipt. Its Undo restores Auto Review only while the
+The scheduled recall sweep can retry the first matching watchdog park for a
+delivery when the immutable run is ready and an applicable retry budget remains.
+The sweep uses the existing retry operation, which checks the park receipt and
+task write before restoring Auto Review and starting a new ReviewAttempt.
+`POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
 when the card remains without an owner. After Undo, the watchdog waits one full
@@ -785,10 +917,9 @@ sections, operator directions, recommendations for open
 decisions, and implementation-card source data. A contradiction is a blocking
 finding. The project pipeline-step setting `aspect-concept-fit` resolves its
 enabled state, prompt override, CLI, model, and thinking level like other
-aspects. Its default route is the bounded support aspect route from
-`PipelineStepModelDefaults`. A Dossier-only plan whose `concept-fit` is
-disabled carries the completion-only command, so the subject stays admissible
-and settles `Inconclusive` for the missing aspect.
+aspects. Its Codex default is `gpt-6.2-sol` at `medium`. If `concept-fit` is
+disabled, a Dossier-only plan carries the completion-only command so the
+subject stays admissible and settles `Inconclusive` for the missing aspect.
 
 The concept ReviewSubject stores the SHA-256 of the complete `prompt.md` in
 both its requirements identity and frozen review plan. Its frozen plan also
@@ -1495,6 +1626,28 @@ grades as Pass with concerns and the acceptance rail does not reissue or
 escalate on the uncited refusal. `orchestrator-engine/CouncilLoop` still records
 that verdict in its finding count but explicitly excludes the
 `block-without-citation` classification from its blocker count.
+
+The current code-quality prompt requires `quality-confirmed` for a blocker.
+The summary describes the condition and observable shipping consequence,
+`evidence_checked` cites the delivered path and relevant hunk, symbol or
+command, and `missing` identifies the broken branch or contract. Executable
+runbook failures qualify. Shippable structure, naming, comment and scope
+suggestions use `quality-advisory`. Requirement fit and tests and evidence
+own brief coverage and missing proof respectively.
+
+A follow-up prompt includes the previous attempt, finding and citation. For a
+`quality-rechecked` pass or block, the evidence must match the previous citation
+in full and the summary must describe the current observation. A repeated block
+still needs a shipping consequence and the citation must identify a changed
+delivery path. An inconclusive or omitted recheck becomes a concern that retains
+the prior attempt, finding, and citation for human review. A different defect may
+block with `quality-independent` when its own delivery citation is accompanied
+by `previous_evidence_checked` matching the full prior citation and
+`previous_recheck` recording the current observation. The same citation in
+`evidence_checked` uses the same-contract route. The worker and report
+admission enforce the fields and citation match. The observations are reviewer
+statements. Frozen prompts without the code-quality evidence section retain
+the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.
@@ -2254,8 +2407,13 @@ records a lane timeline entry and requests fresh review.
 A pending canonical review's sealed requirements and live host capability
 advertisements are authoritative for verification placement. With a standalone
 Task Server, the configured authority supplies the inventory; the local registry
-is not an empty-fleet fallback. A failed inventory read records unknown
-feasibility under the same deadline. A matching review
+is not an empty-fleet fallback. The orchestrator shares remote inventory reads
+across cards and concurrent post-processing for 30 seconds, including failed
+reads. Each card evaluates host heartbeat and advertisement freshness at the
+current time and revalidates the pending review plan after the read. At the
+deadline, a cached absence requires confirmation from the Task Server before
+quarantine or optional-command removal. A failed confirmation keeps the review
+pending with its original deadline until inventory is available. A matching review
 host claims the same immutable result through the existing review admission;
 this preflight never grants a lease or manufactures verification evidence.
 Expired advertisements, stale heartbeats and drained or unhealthy capabilities

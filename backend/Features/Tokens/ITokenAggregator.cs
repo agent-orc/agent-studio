@@ -32,8 +32,11 @@ public interface ITokenAggregator
     /// <summary>Per-project lifetime totals + per-model split + estimated USD.</summary>
     TokenSummary LifetimeSummary(string projectName, string watchPath);
 
-    /// <summary>Workspace-wide aggregate across every watched project.</summary>
+    /// <summary>Live aggregate over the supplied projects, without publishing a cache entry.</summary>
     TokenSummaryAggregate WorkspaceAggregate(IEnumerable<(string Name, string WatchPath)> projects);
+
+    /// <summary>Live aggregate over every watched project, published to the workspace cache.</summary>
+    TokenSummaryAggregate RefreshWorkspaceAggregate();
 
     /// <summary>Last persisted workspace aggregate, used for instant status-bar rendering.</summary>
     TokenSummaryAggregate? CachedWorkspaceAggregate();

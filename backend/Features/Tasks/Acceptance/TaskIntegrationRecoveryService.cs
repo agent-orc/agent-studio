@@ -142,7 +142,7 @@ public sealed class TaskIntegrationRecoveryService
 
         if (!ContinuationBaseStore.Save(current.FolderPath, new ContinuationBaseRecord(
                 subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
-                ContinuationBaseReasons.ContinueRoundResult, subject.RunAttemptId, DateTime.UtcNow)))
+                ContinuationBaseReasons.ContinueRoundResult, subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
             return Failed("The integration recovery delivery base could not be persisted.");
 
         var supersession = _mutations.SupersedeCurrentDeliveryOnFolder(
@@ -203,7 +203,7 @@ public sealed class TaskIntegrationRecoveryService
             subject.ResultSha,
             conflict?.ConflictedFiles ?? [],
             prompt,
-            "Verify the updated delivery with the relevant focused checks, then run the required deterministic delivery gate."));
+            MechanicalRoundDelta.ConflictVerification));
 
         // The operator receipt is written while the card is still in review:
         // once it enters Ready a runner may claim it and move the folder.
@@ -262,6 +262,8 @@ public sealed class TaskIntegrationRecoveryService
             ["reason"] = failureCode,
             ["supersededCommits"] = Invariant(supersession.MarkedCommits),
         };
+        if (conflict?.ConflictedFiles is { Count: > 0 } paths)
+            details["conflictedFiles"] = string.Join(", ", paths);
         if (retryNumber is not null)
             details["retryNumber"] = Invariant(retryNumber.Value);
         if (attemptEpoch is not null)
@@ -365,7 +367,8 @@ public sealed class TaskIntegrationRecoveryService
             job.Key ?? job.Id, subject.ImmutableResultRef ?? subject.ResultRef, subject.ResultSha,
             integrationBranch, "merge-into-develop", "The reviewed delivery did not integrate.",
             conflictReport,
-            evidence: $"Platform preparation owns merging 'origin/{integrationBranch}' at its exact fetched SHA into the pinned delivery.");
+            evidence: $"Platform preparation owns merging 'origin/{integrationBranch}' at its exact fetched SHA into the pinned delivery.",
+            focusConflictResolution: true);
     }
 
     private static TaskIntegrationRecoveryResult Failed(

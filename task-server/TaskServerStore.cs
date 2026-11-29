@@ -137,9 +137,11 @@ public sealed partial class TaskServerStore
         ILogger<TaskServerStore>? logger,
         IWorkspaceQuotaAdmission? workspaceQuota = null,
         TaskServerModelSelectionPoster? selectionPoster = null,
-        IModelRouteAdmission? modelRouteAdmission = null)
+        IModelRouteAdmission? modelRouteAdmission = null,
+        IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null)
     {
         _options = options.Value;
+        _authorCheckOptions = authorCheckOptions;
         _clock = clock;
         _resultSummaries = resultSummaries;
         _operationalEvents = operationalEvents;
@@ -1330,6 +1332,8 @@ public sealed partial class TaskServerStore
             UPDATE runs
                SET status = 'running'
              WHERE id = $attempt;
+            DELETE FROM runner_reconciliation_actions
+             WHERE run_id = $attempt AND action = 'terminate-process';
             """, ct, transaction,
             ("$expires", Iso(expiresAt)),
             ("$attempt", reported.AttemptId));
@@ -4164,6 +4168,7 @@ public sealed partial class TaskServerStore
                 issued_at TEXT,
                 expires_at TEXT,
                 lease_expiry_at TEXT,
+                root_slot INTEGER NOT NULL DEFAULT 0,
                 revoked_at TEXT,
                 revocation_status TEXT,
                 deletion_status TEXT,
@@ -4286,6 +4291,13 @@ public sealed partial class TaskServerStore
                 retired_generation TEXT NOT NULL,
                 retired_at TEXT NOT NULL,
                 PRIMARY KEY(installation_id, host_id, credential_id, source_instance_id)
+            );
+            CREATE TABLE IF NOT EXISTS provider_account_bindings(
+                runner_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY(runner_id, provider)
             );
             CREATE TABLE IF NOT EXISTS provider_renewal_operations(
                 operation_id TEXT PRIMARY KEY,
@@ -4539,6 +4551,16 @@ public sealed partial class TaskServerStore
                 acknowledged_at TEXT NOT NULL,
                 retain_until TEXT NOT NULL,
                 CHECK ((immutable_remote_ref IS NULL) <> (source_bundle_digest IS NULL))
+            );
+            CREATE TABLE IF NOT EXISTS github_write_observations(
+                caller TEXT NOT NULL,
+                repository TEXT NOT NULL,
+                transport TEXT NOT NULL,
+                succeeded_at TEXT NOT NULL,
+                fetch_repository TEXT,
+                fetch_transport TEXT,
+                commits_to_publish INTEGER,
+                PRIMARY KEY (caller, repository, transport)
             );
             CREATE TABLE IF NOT EXISTS result_ref_gc(
                 run_id TEXT PRIMARY KEY REFERENCES result_handoffs(run_id),
@@ -4867,6 +4889,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runner_capabilities", "credential_observed_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "last_real_success_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "expiry_provenance", "TEXT", ct);
+        await EnsureColumnAsync(connection, "attempt_credential_issuances", "root_slot", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "access_token_expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "effective_source", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "native_file_shadowed", "INTEGER", ct);
@@ -5199,7 +5222,7 @@ public sealed partial class TaskServerStore
         }
     }
 
-    private void RequireWritable()
+    internal void RequireWritable()
     {
         if (!AuthorityReady) throw new InvalidOperationException("Lease and fence authority is not ready.");
         if (_mode is TaskServerMode.ReadOnly or TaskServerMode.Maintenance)
@@ -5617,7 +5640,8 @@ public sealed partial class TaskServerStore
         return normalized;
     }
 
-    private static async Task ValidateRunnerAsync(SqliteConnection connection, SqliteTransaction transaction, string runnerId, string instanceId, CancellationToken ct)
+    private static async Task ValidateRunnerAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runnerId, string instanceId, CancellationToken ct, bool allowPilotPlacement = false)
     {
         await using var command = Command(connection,
             "SELECT instance_id, protocol_version, status, capabilities_json FROM runners WHERE id = $id;", transaction, ("$id", runnerId));
@@ -5630,6 +5654,9 @@ public sealed partial class TaskServerStore
         if (!string.Equals(reader.GetString(2), "active", StringComparison.Ordinal))
             throw new TaskServerConflictException("runner-not-active", "Runner is not active.");
         var capabilities = JsonSerializer.Deserialize<string[]>(reader.GetString(3)) ?? [];
+        if (allowPilotPlacement && capabilities.Contains(PostWorkCapabilities.Executor, StringComparer.Ordinal)
+            && capabilities.Contains(AuthorCheckProtocol.Kind, StringComparer.Ordinal))
+            return;
         if (!capabilities.Contains(ReviewCapabilities.CodingExecutor, StringComparer.Ordinal)
             || capabilities.Contains(ReviewCapabilities.ReviewExecutor, StringComparer.Ordinal))
             throw new TaskServerConflictException(

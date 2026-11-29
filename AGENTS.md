@@ -115,8 +115,9 @@ apply only under `frontend/`.
 
 ## Runtime And Stable
 
-- Playwright specs in a task worktree use `npm --prefix frontend run e2e`.
-  It publishes the backend and builds the frontend once on the runner, then
+- Use `scripts/agent-check.sh frontend-e2e <paths>` for focused Playwright
+  specs in a task worktree. It wraps the existing `npm run e2e` script, which
+  publishes the backend and builds the frontend once on the runner, then
   serves those assets on isolated ports. Reuse the prebuilt assets for focused
   specs; do not start `ng serve` or `dotnet run` for routine Playwright checks.
 - Dev backend port 5030 is offline by default. Agents may bring it up only via a
@@ -132,14 +133,46 @@ apply only under `frontend/`.
 
 ## Verification
 
-- Run builds and tests in the foreground with a timeout appropriate to the
-  command, or start them in the background and use one blocking command to wait
-  (for example, `wait <pid>` in the launching shell or
-  `timeout 20m tail --pid=<pid> -f /dev/null`), then read the end of the log once.
-- Do not poll logs in a loop of separate commands. If a command can outlast the
-  tool's per-call limit, wait in blocks of at least five minutes.
-- Each check re-sends the whole conversation, and builds on the shared host take
-  minutes.
+- Use [`scripts/agent-check.sh`](scripts/agent-check.sh) for builds, focused
+  tests, guards, and lint while working. Run it once in the foreground and
+  use the summary it returns. Read its full log only if the finished summary
+  leaves a specific failure unresolved. Never poll build or test logs.
+- Run `scripts/agent-check.sh build` for the solution build,
+  `scripts/agent-check.sh test <class-or-filter> --project <alias>` for a
+  focused .NET check, and `scripts/agent-check.sh guards` for all .NET guard
+  checks. Run `scripts/agent-check.sh test --help` for project aliases.
+  Omit `--project` to search all review-plan test projects.
+- Use `scripts/agent-check.sh frontend-lint` for frontend lint,
+  `scripts/agent-check.sh frontend-specs <paths>` for Angular unit specs, and
+  `scripts/agent-check.sh frontend-e2e <paths>` for focused Playwright specs.
+  Give frontend paths relative to `frontend/`. The wrapper also exposes
+  `release-build`, `frontend-build`, `docs`, and `self-test`.
+- The wrapper applies a timeout based on the check and host load, and
+  overlapping identical checks in the same attempt share a result.
+- Under Codex, run every command that may take longer than 30 seconds in one
+  `exec` tool script. Keep the `write_stdin` loop inside that script so the model
+  receives control when the command finishes. Give the shell command its own
+  timeout shorter than the script's yield and print only the output tail. Allow
+  for the wrapper's load-adjusted timeout up to the tool's limit.
+
+  ```js
+  // @exec: {"yield_time_ms": 1800000}
+  let r = await tools.exec_command({cmd: "timeout 1500 scripts/agent-check.sh test TransitionDecisionBoundaryTests --project backend", yield_time_ms: 1000});
+  let out = r.output;
+  while (r.exit_code == null) {
+    r = await tools.write_stdin({session_id: r.session_id, chars: "", yield_time_ms: 60000});
+    out += r.output;
+  }
+  text(out.slice(-6000));
+  text(`Exit code: ${r.exit_code}`);
+  ```
+
+- Under Claude Code, run the command in the foreground in one Bash call and set
+  its `timeout` to fit the command. Claude Code 2.1.327 defaults to 120,000 ms with
+  a 600,000 ms maximum by default. For longer commands the host can raise the
+  maximum with `BASH_MAX_TIMEOUT_MS`.
+- Keep waits in the original tool call. Separate `sleep`, `wait`, empty
+  `write_stdin`, and repeated status calls resend the conversation.
 - Regression reports need data first: reproduce, measure, find the test gap,
   write the failing regression test, fix, then repeat the original measurement.
 - Prompt changes under `prompts/runtime/` are CLI behavior changes. Run the
