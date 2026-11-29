@@ -267,6 +267,13 @@
       "strategy": "Split workspace preparation, baseline comparison and review material into responsibility-specific partial files, preserving execution order and per-attempt state.",
       "lines": 4864,
       "bytes": 246916
+    },
+    {
+      "path": "runner.Tests/RemoteReviewWorkspaceTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split workspace tests into partial fixtures for semantic aspects and verdict parsing, baseline comparison and retries, and checkout and dependency preparation. Share the repository and workspace fixture builders.",
+      "lines": 4687,
+      "bytes": 235606
     }
   ]
 }

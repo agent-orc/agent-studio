@@ -54,10 +54,15 @@ public sealed class ReviewFindingIdentityTests
 
     [Theory]
     [InlineData("ProductFailure", "Parser still selects the wrong test.", false)]
+    [InlineData("ProductFailure", Parser, false)]
+    [InlineData("ProductFailure", Parser + " was inspected.", false)]
     [InlineData("ProductFailure", "runner/OtherParser.cs:41", false)]
+    [InlineData("ProductFailure", "backend/OperatorBatchService.cs:41", false)]
     [InlineData("Pass", Parser + ":41", false)]
     [InlineData("ProductFailure", Parser + ":41", true)]
-    public void Explicit_recurrence_requires_a_block_with_changed_path_evidence(
+    [InlineData("ProductFailure", Parser + "#L41-L45", true)]
+    [InlineData("ProductFailure", Parser + " @@ -40,3 +41,5 @@", true)]
+    public void Explicit_recurrence_requires_a_block_with_a_location_on_the_prior_cited_file(
         string outcome, string evidence, bool confirmed)
     {
         var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
@@ -81,6 +86,25 @@ public sealed class ReviewFindingIdentityTests
             Assert.Equal(original, Assert.Single(round.OpenFindings));
             Assert.Null(verdict.FindingClaims);
         }
+    }
+
+    [Theory]
+    [InlineData(Parser)]
+    [InlineData("backend/OperatorBatchService.cs:41")]
+    public void A_repeated_claim_without_a_matching_location_leaves_the_prior_id_unrouted(string evidence)
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var prior = Assert.Single(first.OpenFindings);
+        var related = claim with { Violation = "A diagnostic boundary drops output.", Evidence = Parser + ":45" };
+
+        var next = Settle(first, "ProductFailure", [claim with { Evidence = evidence }, related]);
+
+        Assert.Equal(new ReviewFindingRecheck(prior.Id!, "not-rechecked"), Assert.Single(next.FindingRound!.Rechecks));
+        Assert.Contains(prior, next.FindingRound.OpenFindings);
+        var routed = ReviewFollowUpFinding.FromVerdict(Assert.Single(next.Verdicts)).ToArray();
+        Assert.Equal(related.Violation, Assert.Single(routed).Summary);
+        Assert.DoesNotContain(routed, item => item.FindingId == prior.Id);
     }
 
     [Fact]

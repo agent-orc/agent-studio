@@ -680,12 +680,15 @@ The sentinel still follows the [verdict citation contract](#verdict-citation-con
 - `REVIEW_FINDING` requires `subject` (repository-relative path and stable symbol
   when available), `contract` (the invariant), `violation` (the specific defect
   and its consequence), and `evidence` (a changed path with a line or diff
-  citation). Repeat the same `subject`, `contract`, and `violation` with current
-  evidence to confirm an exact recurrence.
+  hunk citation). Use `path/to/file.cs:42`, `path/to/file.cs:42-45`,
+  `path/to/file.cs#L42-L45`, or `path/to/file.cs @@ -40,3 +41,5 @@`.
+  Repeat the same `subject`, `contract`, and `violation` with a current location
+  on the previously cited file to confirm an exact recurrence.
 - `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
   the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
   `evidence` (the observation supporting the disposition). For `still-present`,
-  use a current changed-path citation and a cited `block` aspect verdict.
+  cite a current location on the previously cited file in the delivery diff and
+  include a cited `block` aspect verdict.
   Use `addressed` for a fix and `withdrawn` for a refuted claim.
 
 ```text

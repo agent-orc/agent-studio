@@ -6,6 +6,10 @@ namespace AgentStudio.TaskServer.Contracts;
 public static class ReviewDiffEvidencePolicy
 {
     public const string ConcernClassification = "review-concern-no-diff-evidence";
+    private const string PathStart = @"(?<![\w./\\-])";
+    private const string PathEnd = @"(?![\w./\\-])";
+    private const string Location =
+        @"(?::[1-9][0-9]*(?:-[1-9][0-9]*)?|#L[1-9][0-9]*(?:-L[1-9][0-9]*)?|\s+@@ -[0-9]+(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@)(?![\w:-])";
 
     public static ReviewVerdictDto Normalize(
         ReviewVerdictDto verdict, IReadOnlyList<string> changedPaths)
@@ -38,10 +42,15 @@ public static class ReviewDiffEvidencePolicy
     }
 
     internal static bool CitesChangedPath(string? evidence, IReadOnlyList<string> changedPaths)
-        => changedPaths.Any(path =>
-            !string.IsNullOrWhiteSpace(path)
-            && evidence is not null
-            && Regex.IsMatch(evidence,
-                @"(?<![\w./\\-])" + Regex.Escape(path) + @"(?![\w./\\-])",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+        => changedPaths.Any(path => CitesPath(evidence, path, PathEnd));
+
+    internal static bool CitesChangedLocation(
+        string evidence, IReadOnlyList<string> changedPaths, string? previousEvidence)
+        => changedPaths.Any(path => CitesPath(evidence, path, Location)
+            && (previousEvidence is null || CitesPath(previousEvidence, path, PathEnd)));
+
+    private static bool CitesPath(string? evidence, string path, string suffix)
+        => !string.IsNullOrWhiteSpace(path) && evidence is not null
+            && Regex.IsMatch(evidence, PathStart + Regex.Escape(path) + suffix,
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }
