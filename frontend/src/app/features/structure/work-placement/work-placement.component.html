@@ -1,0 +1,132 @@
+<section class="placement" [attr.lang]="language" aria-labelledby="placement-title" data-testid="work-placement">
+  <header class="placement-heading">
+    <div>
+      <h2 id="placement-title" tabindex="-1">{{ t.title }}</h2>
+      <p>{{ t.intro }}</p>
+    </div>
+    @if (data(); as result) {
+      <label class="placement-project">
+        {{ t.project }}
+        <select [value]="project()" (change)="read($any($event.target).value)">
+          <option value="" [selected]="!project()">{{ t.all }}</option>
+          @for (item of result.projects; track item.id) {
+            <option [value]="item.id" [selected]="project() === item.id">{{ item.name }}</option>
+          }
+        </select>
+      </label>
+    }
+  </header>
+
+  @if (failed()) {
+    <p role="alert" class="placement-feedback">{{ t.error }}
+      <button type="button" class="btn btn--secondary" (click)="refreshUnlessBusy()">{{ t.retry }}</button>
+    </p>
+  }
+  @if (busy() && (!data() || project() !== (data()?.project ?? ''))) {
+    <p role="status" class="placement-feedback">{{ t.loading }}</p>
+  }
+  @if (data(); as result) {
+    @if (!failed() && project() === (result.project ?? '')) {
+      <section class="placement-section" aria-labelledby="placement-load">
+        <h3 id="placement-load">{{ t.capacity }}</h3>
+        @if (result.unevenLoad) {
+          <p class="placement-imbalance"><sui-status-indicator tone="warning" [wrap]="true" [compact]="true" [label]="t.imbalance" /></p>
+        }
+        @if (!result.hosts.length) { <p>{{ t.noHosts }}</p> }
+        <ul class="placement-hosts">
+          @for (host of result.hosts; track host.id) {
+            <li>
+              <strong>{{ host.name }}</strong>
+              @if (host.taskServer || host.publicWeb) {
+                <small>{{ host.taskServer ? t.taskServer : '' }}{{ host.taskServer && host.publicWeb ? ' · ' : '' }}{{ host.publicWeb ? t.publicWeb : '' }}</small>
+              }
+              @if (host.load !== null || host.cpu !== null || host.cores !== null) {
+                <div class="placement-metrics">
+                  @if (host.load !== null) { <span><b>{{ number(host.load) }}</b> {{ t.load }}</span> }
+                  @if (host.cores !== null) { <span><b>{{ number(host.cores) }}</b> {{ t.cores }}</span> }
+                  @if (host.cpu !== null) { <span><b>{{ percent(host.cpu) }}</b> {{ t.cpu }}</span> }
+                </div>
+                @if (host.cpu !== null) {
+                  <div class="placement-cpu" aria-hidden="true" [attr.data-pressure]="host.pressure">
+                    <span [style.inline-size.%]="host.cpu"></span>
+                  </div>
+                }
+              } @else { <small>{{ t.notObserved }}</small> }
+              @if (host.pressure === 'full' || host.pressure === 'idle') {
+                <sui-status-indicator [tone]="host.pressure === 'full' ? 'warning' : 'neutral'" [label]="t[host.pressure]" />
+              }
+            </li>
+          }
+        </ul>
+      </section>
+
+      @if (result.hosts.length) {
+        <section class="placement-section" aria-labelledby="placement-matrix">
+          <h3 id="placement-matrix">{{ t.matrix }}</h3>
+          <div class="placement-matrix" role="table" aria-labelledby="placement-matrix"
+               [style.--placement-host-count]="result.hosts.length">
+            <div class="placement-row placement-row--head" role="row">
+              <span role="columnheader">{{ t.work }}</span>
+              @for (host of result.hosts; track host.id) {
+                <strong role="columnheader">{{ host.name }}</strong>
+              }
+            </div>
+            @for (work of workTypes; track work) {
+              <div class="placement-row" role="row" [attr.data-work]="work">
+                <strong role="rowheader">{{ t[work] }}</strong>
+                @for (host of result.hosts; track host.id) {
+                  <div class="placement-cell" role="cell" [attr.data-host]="host.id">
+                    <strong class="placement-phone-host" aria-hidden="true">{{ host.name }}</strong>
+                    @if (cell(host, work); as item) {
+                      <sui-status-indicator [tone]="cellTone[item.state]" [compact]="true" [wrap]="true" [label]="t[item.state]" />
+                      <p>{{ reason(item) }}</p>
+                      @if (item.busy !== null || item.free !== null) {
+                        <small>{{ item.busy === null ? '–' : number(item.busy) }} {{ t.busy }} ·
+                          {{ item.free === null ? '–' : number(item.free) }} {{ t.free }}</small>
+                      } @else if (item.slots !== null) {
+                        <small>{{ number(item.slots) }} {{ t.slots }} · {{ t.slotsUnknown }}</small>
+                      }
+                      @if (item.runnerId && (item.reason === 'provider' || item.reason === 'push')) {
+                        <a [href]="hostLink(item.runnerId)">{{ t.route }}</a>
+                      }
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+          <p class="placement-note">{{ t.scopeNote }}
+            @if (result.sshHost) { {{ t.gateTarget }} · {{ result.sshHost }}. }
+          </p>
+        </section>
+      }
+
+      <section class="placement-section" aria-labelledby="placement-progress">
+        <h3 id="placement-progress">{{ t.progress }}</h3>
+        <p class="placement-note">{{ t.specialNote }}</p>
+        <ul class="placement-blocks">
+          @for (block of result.blocks; track block.id) {
+            <li>
+              <strong>{{ t[block.id] }}</strong>
+              <sui-status-indicator [tone]="blockTone[block.state]" [wrap]="true" [label]="t[block.state]" />
+              <small>{{ block.id === 'enroll' ? t.enrollmentSource : block.source }}@if (block.mode) { · {{ block.mode }} }</small>
+            </li>
+          }
+        </ul>
+      </section>
+
+      @if (result.enrollOnHost || pinned()) {
+        <section class="placement-section placement-next" aria-labelledby="placement-next">
+          <h3 id="placement-next">{{ t.next }}</h3>
+          @if (result.enrollOnHost) {
+            <p>{{ t.enrollFor }} <strong>{{ result.enrollOnHost }}</strong>.</p>
+            <a class="btn btn--secondary" [href]="hostLink()">{{ t.enrollAction }}</a>
+          } @else if (pinned(); as item) {
+            <p>{{ t.pinFor }} <strong>{{ item.name }}</strong>.</p>
+            <button type="button" class="btn btn--secondary" (click)="openProjectSettings(item.name)">{{ t.pinAction }}</button>
+          }
+        </section>
+      }
+    }
+  }
+</section>

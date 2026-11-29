@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using AgentStudio.Operator;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -22,11 +23,11 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "operator-decision-publisher-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeTimeProvider _clock = new(DateTimeOffset.Parse("2026-11-04T09:00:00Z"));
+    private readonly PublisherClock _clock = new(DateTimeOffset.Parse("2026-11-04T09:00:00Z"));
     private readonly OperatorDecisionOptions _options = new(
         TimeSpan.FromSeconds(5), TimeSpan.FromHours(24), TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(15));
-    private volatile TaskInfo[]? _tasks = [];
-    private volatile ReviewInfrastructureRetryDue[] _scheduledRetries = [];
+    private TaskInfo[]? _tasks = [];
+    private ReviewInfrastructureRetryDue[] _scheduledRetries = [];
 
     [Fact]
     public async Task Each_event_type_follows_its_fact_within_ten_seconds_and_only_once()
@@ -39,6 +40,12 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         var gateHost = new GateHostOutageMonitor(_clock, unreachableAfter: 1);
         var leases = new WatcherLeaseService(Path.Combine(_root, "operator"), _options, log,
             new ControlPlaneAuditLog(Path.Combine(_root, "security"), _clock), _clock);
+        var security = new AccessSecurityStore(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["Secrets:KeyFile"] = Path.Combine(_root, "security", "test.kek"),
+            }).Build(), NullLogger<AccessSecurityStore>.Instance, _clock);
         using var publisher = new OperatorDecisionPublisher(log,
             [
                 new OperatorTaskFactSource(() => _tasks,
@@ -57,6 +64,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                     : null),
                 new OperatorProviderLimitFactSource(limits),
                 new OperatorGateHostFactSource(gateHost, batches),
+                new OperatorApprovalFactSource(security),
                 new OperatorReviewRetryFactSource(() => _scheduledRetries, () => false,
                     new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
                         { ["Runner:ReviewInfrastructureRetry:Enabled"] = "false" }).Build()),
@@ -68,7 +76,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         pushes.MarkPushPending("alpha", "job-8", Sha);
         _clock.Advance(TimeSpan.FromMinutes(3) - TimeSpan.FromSeconds(2));
         await publisher.StartAsync(CancellationToken.None);
-        await WaitUntil(() => publisher.IntervalWaits >= 1);
+        await _clock.WaitForTimerAsync();
         Assert.Equal(0, log.Head);
 
         var factTime = _clock.GetUtcNow().UtcDateTime;
@@ -110,6 +118,12 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         ];
         _scheduledRetries = [new ReviewInfrastructureRetryDue(
             "review-A-11", "A-11", 1, 3, "host unavailable", factTime.AddMinutes(1))];
+        var (approval, created) = security.RequestOperatorApproval(new OperatorApprovalRequestFacts(
+            "agent", "session", "operator-agent:agent/session:session", "human:owner",
+            OperatorOperationCatalog.Find(OperatorOperationIds.DataDelete)!, "DELETE", "/api/tasks/alpha-card",
+            "?project=alpha", null, "sha256:aa", "project:alpha/task:alpha-card",
+            OperatorInstructionSources.OwnerChat, "Remove the duplicate card"));
+        Assert.True(created);
         cases.Save(_root, Case("host-offline", factTime));
         cases.Save(_root, Case("idle-capacity", factTime));
         cases.Save(_root, Case("batch-gate-stuck", factTime));
@@ -125,27 +139,23 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         gateHost.TransportFailed("ssh: connect to host 172.30.83.1 port 12222: Connection refused");
         Assert.Equal(WatcherLeaseOutcome.Granted, leases.Acquire("service-account:watcher", new WatcherLeaseRequest("laptop")).Outcome);
 
-        _clock.Advance(TimeSpan.FromSeconds(5));
-        await WaitUntil(() => Types(log).IsSupersetOf(seededTypes));
+        _clock.Advance(_options.SweepInterval);
+        await _clock.WaitForTimerAsync();
 
         var events = log.Read(0, 1000, _ => true).Events;
-        foreach (var type in seededTypes)
-        {
-            var published = events.Where(item => item.Type == type).ToArray();
-            Assert.NotEmpty(published);
-            Assert.All(published, item => Assert.InRange(item.Time - expected[type], TimeSpan.Zero, Limit));
-        }
+        Assert.Equal(seededTypes.Order(StringComparer.Ordinal), events.Select(item => item.Type).Order(StringComparer.Ordinal));
+        foreach (var item in events)
+            Assert.InRange(item.Time - expected[item.Type], TimeSpan.Zero, Limit);
         Assert.Equal("A-8", events.Single(item => item.Type == OperatorDecisionTypes.PushPendingOverdue).CardKey);
         Assert.Equal("A-7", events.Single(item => item.Type == OperatorDecisionTypes.PushBlocked).CardKey);
         Assert.Equal(["A-11"], events.Single(item => item.Type == OperatorDecisionTypes.ReviewRetrySchedulerStalled).Cards);
-        // Task facts suppress legacy quota waits; the provider source owns this one item.
-        Assert.Single(events, item => item.Type == OperatorDecisionTypes.QuotaExhausted);
+        Assert.Equal($"{OperatorDecisionTypes.OperatorApprovalPending}|{approval.Id}",
+            events.Single(item => item.Type == OperatorDecisionTypes.OperatorApprovalPending).Fact);
 
         // Facts that last are not published again by later sweeps.
         var head = log.Head;
-        var waits = publisher.IntervalWaits;
-        _clock.Advance(TimeSpan.FromSeconds(5));
-        await WaitUntil(() => publisher.IntervalWaits > waits);
+        _clock.Advance(_options.SweepInterval);
+        await _clock.WaitForTimerAsync();
         Assert.Equal(head, log.Head);
         await publisher.StopAsync(CancellationToken.None);
     }
@@ -198,16 +208,6 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         => new(log, [new OperatorTaskFactSource(() => _tasks, _ => null), .. more], _options, _clock,
             NullLogger<OperatorDecisionPublisher>.Instance);
 
-    private static HashSet<string> Types(OperatorDecisionLog log)
-        => log.Read(0, 1000, _ => true).Events.Select(item => item.Type).ToHashSet(StringComparer.Ordinal);
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        // Synchronisation with the background loop only; the measured times come from the fake clock.
-        for (var attempt = 0; attempt < 600 && !condition(); attempt++) await Task.Delay(50);
-        Assert.True(condition());
-    }
-
     private static TaskInfo Card(string key, string state, DateTime at) => new()
     {
         Id = key, Key = key, ProjectName = "alpha", State = state, EnteredLaneAt = at, CreatedAt = at,
@@ -258,6 +258,21 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc) => Fail
             ? throw new IOException("store unavailable")
             : [new OperatorDecisionFact(OperatorDecisionTypes.BatchRed, "batch.red|b1|t0", "alpha", null, "red", nowUtc, [])];
+    }
+
+    private sealed class PublisherClock(DateTimeOffset now) : FakeTimeProvider(now)
+    {
+        private readonly Channel<bool> _timers = Channel.CreateUnbounded<bool>();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            // A registered interval timer means the preceding sweep has finished.
+            _timers.Writer.TryWrite(true);
+            return timer;
+        }
+
+        public ValueTask<bool> WaitForTimerAsync() => _timers.Reader.ReadAsync();
     }
 
     public void Dispose()

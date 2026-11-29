@@ -12,6 +12,10 @@ public sealed class PostMergeRunStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _root;
     private readonly object _gate = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _claims = new();
+
+    // Serialize route writes with lease changes, including asynchronous gate placement.
+    internal SemaphoreSlim ClaimLock(string projectId) => _claims.GetOrAdd(projectId, _ => new(1));
 
     private readonly Dictionary<string, (DateTime WriteTime, long Length, PostMergeAcceptanceEvidence Evidence)> _acceptance = [];
 
@@ -208,6 +212,7 @@ public sealed class PostMergeRunStore
             _ => new List<PostMergeCommandVerdict>(), StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var shardIds = new HashSet<(string Command, int Index)>();
+        var shardDirectories = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var verdict in run.Verdicts)
         {
             if (verdict is null || string.IsNullOrWhiteSpace(verdict.Command) || !seen.Add(verdict.Command))
@@ -244,7 +249,13 @@ public sealed class PostMergeRunStore
             const string escapedQuote = "'\\''";
             if (settingsArgument.Replace(escapedQuote, "", StringComparison.Ordinal).Contains('\''))
                 return false;
-            var settings = settingsArgument.Replace(escapedQuote, "'", StringComparison.Ordinal).Replace('\\', '/');
+            var settings = settingsArgument.Replace(escapedQuote, "'", StringComparison.Ordinal);
+            // Windows drive and UNC roots can use either separator, regardless
+            // of the host OS. A backslash in a POSIX path is part of the filename.
+            var uncRoot = settings is ['/' or '\\', '/' or '\\', not ('/' or '\\'), ..];
+            var driveRoot = settings is [var drive, ':', '/' or '\\', ..] && char.IsAsciiLetter(drive);
+            if (uncRoot || driveRoot)
+                settings = settings.Replace('\\', '/');
             var marker = "/post-merge-" + active.Id + "/shard-";
             var markerIndex = settings.LastIndexOf(marker, StringComparison.Ordinal);
             if (markerIndex < 0 || !settings.EndsWith(".runsettings", StringComparison.Ordinal)
@@ -252,6 +263,9 @@ public sealed class PostMergeRunStore
                 || index < 0 || index >= count
                 || settings[(markerIndex + marker.Length)..] != index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".runsettings"
                 || !shardIds.Add((original, index))) return false;
+            var directory = settings[..settings.LastIndexOf('/')];
+            if (!shardDirectories.TryAdd(original, directory) && shardDirectories[original] != directory)
+                return false;
             coverage[original].Add(verdict);
         }
         foreach (var (command, verdicts) in coverage)
@@ -271,10 +285,6 @@ public sealed class PostMergeRunStore
                 || !ShardCount(run.Envelope?.ShardPlan, suite, out var completed)
                 || !int.TryParse(completed, out var count)
                 || (run.Status == "green" ? verdicts.Count != count : verdicts.Count > count)) return false;
-            // Paths are shard identities, even if a command uses different separators.
-            var paths = verdicts.Select(verdict => verdict.Command.Replace('\\', '/')).ToArray();
-            if (paths.Select(path => path[..path.LastIndexOf('/')]).Distinct(StringComparer.Ordinal).Count() != 1)
-                return false;
         }
         return run.Status != "green" || active.Commands.Count > 0;
     }
@@ -313,8 +323,18 @@ public sealed class PostMergeRunStore
         lock (_gate) return ReadCustodyLocked(projectId);
     }
 
+    internal PostMergeWindowGrant? ReadGrant(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.Grant;
+    }
+
+    internal void WriteGrant(string projectId, PostMergeWindowGrant? grant)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), grant: grant, replaceGrant: true);
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -345,13 +365,15 @@ public sealed class PostMergeRunStore
             ?? throw new IOException($"Post-merge state for {projectId} is empty.");
 
     private void WriteLocked(string projectId, PostMergeProjectState state,
-        PostMergeCustody? custody = null, bool replaceCustody = false)
+        PostMergeCustody? custody = null, bool replaceCustody = false,
+        PostMergeWindowGrant? grant = null, bool replaceGrant = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var document = JsonSerializer.SerializeToNode(state, Json)!;
         var previous = ReadMetadata(path);
+        document["grant"] = JsonSerializer.SerializeToNode(replaceGrant ? grant : previous?.Grant, Json);
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
@@ -380,3 +402,5 @@ internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastRe
     string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version);
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
+
+internal sealed record PostMergeWindowGrant(string RunnerId, string InstanceId, string HostId, PostMergeGrant Lease);

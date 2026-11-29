@@ -233,6 +233,12 @@ freezing the prompt. If `results/` or its `status.md` is a symbolic link, the
 plan withholds the agent report and says so in the status text. The review
 inventory excludes the report excerpt when the status text carries it.
 
+Local and remote coding prompts share the
+[code quality checklist](../../../prompts/runtime/code-quality-checklist.md)
+with the stock code-quality aspect. Authors check the intended merge-base diff
+and record brief citations for applicable checks in existing delivery evidence.
+The review applies the same severity criteria to its supplied material.
+
 ### Where the shared prefix reaches Claude (AGT-3971)
 
 Claude Code sets prompt-cache breakpoints only at the end of its system prompt
@@ -364,15 +370,17 @@ and its verdict is reported as `deep-review` beside the aspect verdicts.
 The run-completion timeline names the receipt, and report projection records a
 `post-deep-review-decision` pipeline row before the deep-review verdict row.
 
-The engine policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
+The shared policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
 the card's Token Economy correctness floor, changed paths and line count, prior
 blocks, gate failures, delivered rounds, and quota admission. It defaults to
-`gpt-6-sol` at `medium`; P0, critical correctness floors, and touched security
+`gpt-6.2-sol` at `medium`. P0, critical correctness floors, and touched security
 or auth feature code, attempt authority, transition decisions, or deep-review
-policy require `xhigh`. Unknown diff size is recorded in the receipt without
-selecting review. Available quota never raises the effort. A capped route can suppress
+policy use the owner-approved `gpt-6.2-sol` at `high` route. Unknown diff size
+is recorded in the receipt without selecting review. Available quota never
+raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
-quota. The plan refuses a quota fallback that would replace its frozen route.
+quota. Ordinary quota fallback defers to the frozen route. An explicit operator
+fallback switch follows the existing admission policy.
 Quota-deferred attempts have a short claim cooldown so other queued reviews can run.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
@@ -598,8 +606,10 @@ actionable `concerns` verdict gets one automatic coding round by default; the
 project setting `maxReviewConcernRounds` sets the bound and `0` disables it.
 Actionable means the reviewer names a file or symbol in the delivery and a
 missing or wrong behavior. Style, naming, duplication without a behavioral gap,
-and findings with no named location remain advisory. The same classification
-applies to a block downgraded for missing review-material citation. The fix
+and findings with no named location remain advisory. Code-quality area feedback
+and uncorroborated claims remain advisory even when their text names a location
+and a possible failure. A code-quality block downgraded for missing citation or
+missing changed-path evidence cannot open a concern round. The fix
 round uses the reviewer summary and `missing` text as quoted data. It must also
 fit the card-round and lifetime delivered-review budgets. The batch gate state
 lists cards in Ready or Progress that wait for this fix, with the review attempt,
@@ -816,10 +826,9 @@ sections, operator directions, recommendations for open
 decisions, and implementation-card source data. A contradiction is a blocking
 finding. The project pipeline-step setting `aspect-concept-fit` resolves its
 enabled state, prompt override, CLI, model, and thinking level like other
-aspects. Its default route is the bounded support aspect route from
-`PipelineStepModelDefaults`. A Dossier-only plan whose `concept-fit` is
-disabled carries the completion-only command, so the subject stays admissible
-and settles `Inconclusive` for the missing aspect.
+aspects. Its Codex default is `gpt-6.2-sol` at `medium`. If `concept-fit` is
+disabled, a Dossier-only plan carries the completion-only command so the
+subject stays admissible and settles `Inconclusive` for the missing aspect.
 
 The concept ReviewSubject stores the SHA-256 of the complete `prompt.md` in
 both its requirements identity and frozen review plan. Its frozen plan also
@@ -1526,6 +1535,28 @@ grades as Pass with concerns and the acceptance rail does not reissue or
 escalate on the uncited refusal. `orchestrator-engine/CouncilLoop` still records
 that verdict in its finding count but explicitly excludes the
 `block-without-citation` classification from its blocker count.
+
+The current code-quality prompt requires `quality-confirmed` for a blocker.
+The summary describes the condition and observable shipping consequence,
+`evidence_checked` cites the delivered path and relevant hunk, symbol or
+command, and `missing` identifies the broken branch or contract. Executable
+runbook failures qualify. Shippable structure, naming, comment and scope
+suggestions use `quality-advisory`. Requirement fit and tests and evidence
+own brief coverage and missing proof respectively.
+
+A follow-up prompt includes the previous attempt, finding and citation. For a
+`quality-rechecked` pass or block, the evidence must match the previous citation
+in full and the summary must describe the current observation. A repeated block
+still needs a shipping consequence and the citation must identify a changed
+delivery path. An inconclusive or omitted recheck becomes a concern that retains
+the prior attempt, finding, and citation for human review. A different defect may
+block with `quality-independent` when its own delivery citation is accompanied
+by `previous_evidence_checked` matching the full prior citation and
+`previous_recheck` recording the current observation. The same citation in
+`evidence_checked` uses the same-contract route. The worker and report
+admission enforce the fields and citation match. The observations are reviewer
+statements. Frozen prompts without the code-quality evidence section retain
+the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.

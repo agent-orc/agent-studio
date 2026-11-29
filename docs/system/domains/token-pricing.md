@@ -14,7 +14,7 @@
 All historical cost callers use injectable `ITokenPricing`, implemented by
 `TokenPricingService` in `backend/Features/Tokens/Pricing/TokenPricing.cs`.
 The package-specific implementation in
-`backend/Features/Tokens/Pricing/TokenEconomyPriceProvider.cs` adapts
+[`TokenEconomyPriceProvider.cs`](../../../task-server/Pricing/TokenEconomyPriceProvider.cs) adapts
 `TokenEconomy.ModelPriceCatalog.Default` and its historical pricing API.
 
 Fable 5.2 uses the published catalogue entry when present. With 0.3.7,
@@ -26,6 +26,13 @@ at USD 16 input / 80 output per million tokens; Studio's existing ledger is a
 Standard API list-price estimate and does not infer fast mode from a model ID.
 Fable 5.2 has a 1M context window and 128K maximum output.
 [Provider pricing](https://platform.claude.com/docs/en/about-claude/pricing).
+
+The Studio owner selected GPT-6.2 Sol at medium as the standard Codex route
+on 28 November 2026 (AGT-4379). Hard cards use high. GPT-6.2 Astra is the
+strong tier for explicit selection. Their default Codex context windows are
+500,000 and 272,000 tokens, respectively. GPT-6.2 Sol matches GPT-6.1 Sol's
+base input, cached input and output rates. Astra costs four times Sol at
+the same tariff. See the [model routing policy](model-routing-policy.md).
 
 GPT-6.2 uses the published catalogue entry when present. TokenEconomy 0.3.7
 (and the newer 0.3.8 and 0.3.9) carry none, so `TokenEconomyPriceProvider`
@@ -46,7 +53,7 @@ list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
 before 2026-11-17 stay `NoPriceForDate`.
 
-The adapter is exposed through `ITokenPriceProvider`. `AddTokenUsage` registers
+The adapter is exposed through `ITokenPriceProvider` and the scalar `ITokenPricing` contract. `AddTokenUsage` registers
 one singleton provider and one singleton `ITokenPricing` service. There is no
 static pricing facade or independently constructed runtime pricing instance.
 `TokenEconomyPriceProvider` is the only production class that reads the price

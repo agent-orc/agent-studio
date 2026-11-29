@@ -344,6 +344,32 @@ the same proven read key, so the coding host keeps a review no other host can
 clone. See
 [review.md](../domains/review.md#private-repository-access-agt-3077).
 
+## Checkout access for Codex aspects
+
+An agent aspect declares checkout access with `requiresCheckoutReads: true`.
+Concept-fit always reads the delivery checkout, including in older plans that
+omit the field. Other aspects with the field absent or false can use Codex
+without a checkout-read proof. A checkout-reading aspect routed to Codex
+requires a fresh `review:codex-checkout-read` advertisement from the executor's
+current instance. When that proof is missing, routing can select an eligible
+provider such as Claude without changing the authored step digest. If neither
+route is eligible on that executor, its claim scan continues to later reviews.
+
+A denied bubblewrap namespace setup can fail a tool call while the Codex
+process exits successfully. A matching diagnostic in a failed command event
+or a failed CLI's stderr triggers a repeat of the read-only startup probe
+against a runner-owned temporary file. Only a namespace denial from that
+probe establishes `ReviewInfra / ReviewerCheckoutReadUnavailable`. The report
+carries the lease's host and the confirmed diagnostic. The retry excludes
+the hosts that failed this way earlier in the same chain. Lease, subject and
+library-step checks still apply. Once the failure is attributed, partial review evidence and
+generic toolchain or verdict classification cannot replace the host diagnosis.
+The report carries the command and artifact digests collected before the stop.
+
+Operator review retry checks the fenced lane change for a review settlement
+park and the current delivery identity. The platform can refresh the result
+scaffold during that park without changing the retry's delivery identity.
+
 ## Runner-side changes
 
 - `TaskServerClient.ReportReviewAsync` uses a fixed 10-second timeout

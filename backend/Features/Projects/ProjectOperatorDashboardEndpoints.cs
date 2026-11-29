@@ -9,6 +9,7 @@ using AgentStudio.Git;
 using AgentStudio.Runner;
 using AgentStudio.Host;
 using AgentStudio.Diagnostics;
+using AgentStudio.Shared;
 using System.Net.Http.Json;
 
 namespace AgentStudio.Projects;
@@ -44,6 +45,54 @@ public static class ProjectOperatorDashboardEndpoints
             return context.Request.Headers.IfNoneMatch.ToString() == tag
                 ? Results.StatusCode(StatusCodes.Status304NotModified)
                 : Results.Ok(response);
+        });
+
+        app.MapGet("/api/v1/operations/structure/work-placement", async Task<IResult> (
+            HttpContext context, string? project, ProjectRegistry projects, ProjectSettingsService projectSettings,
+            StructureSnapshotService structure, IConfiguration configuration, ClaimedGateCanaryLedger canary,
+            GateSlotUsageTracker gateSlots, IHttpClientFactory clients, TimeProvider clock, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var read = await structure.ReadAsync(null, null, ct);
+            if (read.Response is not { } response)
+                return Results.Problem(read.Error ?? "Structure is unavailable.", statusCode: 503);
+            var inputs = await structure.InputsAsync(ct);
+            var remote = TaskServerPlaneProxy.IsConfigured(configuration);
+            var mode = GateTransportSelectionPolicy.Mode(configuration, remote);
+            var canaryProjects = GateTransportSelectionPolicy.CanaryProjects(configuration);
+            var passed = canary.Passed;
+            bool UsesClaimedGate(string? name) => GateTransportSelectionPolicy.Decide(mode, "merge-into-develop-build-gate",
+                name, canaryProjects, passed).Route == GateTransportRoute.Claimed;
+            var locations = projects.List().Where(item => !item.Archived)
+                .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .Select(item => new WorkPlacementProject(item.Id, item.DisplayName,
+                    ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings.Get(item.DisplayName)),
+                    UsesClaimedGate(item.DisplayName))).ToArray();
+            WorkPlacementModesDto? modes = null;
+            if (remote)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                try
+                {
+                    modes = await clients.CreateClient(TaskServerPlaneProxy.ClientName)
+                        .GetFromJsonAsync<WorkPlacementModesDto>("/api/v1/management/work-placement-modes", deadline.Token);
+                }
+                catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                    && !ct.IsCancellationRequested)
+                {
+                    SilentCatch.Warn(ex, "Work placement: Task Server modes unavailable");
+                }
+            }
+            var sshSlots = gateSlots.ReportedOrLocalSnapshot();
+            var settings = new WorkPlacementSettings(mode, UsesClaimedGate(null),
+                ClaimedBatchGateRunner.Mode(configuration) == ClaimedBatchGateRunner.ExecutionMode,
+                sshSlots.Total, SecurityProfiles.IsLocal(configuration),
+                modes?.DynamicPlacementMode ?? (!remote ? "off" : null), modes?.GateAdmissionMode ?? (!remote ? "slot" : null),
+                !string.IsNullOrWhiteSpace(inputs.Context.Installation?.GateSshHost),
+                modes?.AttemptCredentialCanaryEnabled ?? (!remote ? false : null), sshSlots.Busy);
+            return Results.Ok(WorkPlacementProjection.Build(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
+                locations, project, settings, clock.GetUtcNow().UtcDateTime));
         });
 
         app.MapGet("/api/v1/operations/structure/library", async (StructureLibraryService library,
