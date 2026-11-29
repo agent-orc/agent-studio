@@ -3711,6 +3711,13 @@
           <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
           <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
         </tr>
+        <tr id="case-review-result-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-result-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed a result heading before its own stack frame, and the mixed run reached <code>ReviewInfra</code>.</td>
+          <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
+          <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
