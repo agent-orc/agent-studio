@@ -5,6 +5,8 @@ namespace AgentStudio.TaskServer;
 public static class OperatorCaseJournal
 {
     public const string ProjectionActor = "operator-case-api";
+    private sealed record ProjectionCandidate(string? Actor, string? Text, string[]? AuditIds);
+
     // The caller holds its existing operator-log gate. An atomic replacement
     // keeps a failed projection from leaving a partial JSONL line behind.
     public static void Project(string path, string reference, Func<long, object> createEntry)
@@ -15,11 +17,9 @@ public static class OperatorCaseJournal
             foreach (var line in File.ReadLines(path))
             {
                 cursor++;
-                using var entry = JsonDocument.Parse(line);
-                if (entry.RootElement.GetProperty("Actor").GetString() == ProjectionActor
-                    && entry.RootElement.GetProperty("AuditIds").EnumerateArray()
-                    .Any(id => id.GetString() == reference)
-                    && entry.RootElement.GetProperty("Text").GetString() == $"Operator case {reference}.")
+                var entry = JsonSerializer.Deserialize<ProjectionCandidate>(line);
+                if (entry?.Actor == ProjectionActor && entry.Text == $"Operator case {reference}."
+                    && entry.AuditIds?.Contains(reference, StringComparer.Ordinal) == true)
                     return;
             }
         }

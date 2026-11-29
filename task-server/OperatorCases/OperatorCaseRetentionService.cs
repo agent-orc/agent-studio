@@ -13,6 +13,11 @@ public sealed class OperatorCaseRetentionService(Func<OperatorCaseStore?> author
             {
                 authority()?.Sweep(stoppingToken);
             }
+            catch (AggregateException exception)
+            {
+                logger.LogWarning("Operator case retention or journal projection remains pending for {CaseCount} cases",
+                    exception.InnerExceptions.Count);
+            }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
                 logger.LogWarning("Operator case retention or journal projection failed: {ErrorType}", exception.GetType().Name);

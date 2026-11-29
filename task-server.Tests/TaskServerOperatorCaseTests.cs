@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -170,6 +171,43 @@ public sealed class TaskServerOperatorCaseTests
     }
 
     [Fact]
+    public async Task Missing_revisions_cannot_move_the_original_action_time_after_restart()
+    {
+        using var root = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var credential = Guid.NewGuid().ToString("N");
+        var occurredAtUtc = Start.AddMinutes(2);
+        var actual = new
+        {
+            disposition = "no-action", actorKind = "human", actor = "operator-a", occurredAtUtc,
+            attestation = "Left the loop running.",
+        };
+        var missing = new { disposition = "missing", occurredAtUtc };
+        string revisions;
+        OperatorCaseReceipt original, lastMissing;
+        await using (var first = new Factory(root.Path, clock, credential, null, null))
+        {
+            using var studio = Client(first, credential);
+            await SeedProjects(studio);
+            var opened = await Post(studio, PathA, Case("loop", "Observed load."));
+            revisions = $"{PathA}/{opened.CaseId}/revisions";
+            await Post(studio, revisions, Update(1, "advice", new { decision = "no-action", receivingOwner = "operator-a" }));
+            clock.Advance(TimeSpan.FromMinutes(3));
+            original = await Post(studio, revisions, Update(2, "action", actual));
+            var firstMissing = await Post(studio, revisions, Update(3, "action", missing, original.Revision));
+            lastMissing = await Post(studio, revisions, Update(4, "action", missing, firstMissing.Revision));
+        }
+
+        await using var restarted = new Factory(root.Path, clock, credential, null, null);
+        using var owner = Client(restarted, credential);
+        await Refused(owner, revisions, Update(5, "action", actual with { occurredAtUtc = Start.AddMinutes(1) }, lastMissing.Revision),
+            HttpStatusCode.Conflict, "action-time-is-immutable");
+        Assert.Equal(original, await Post(owner, revisions, Update(2, "action", actual)));
+        var corrected = await Post(owner, revisions, Update(5, "action", actual, lastMissing.Revision));
+        Assert.Equal(6, corrected.Revision);
+    }
+
+    [Fact]
     public void A_failed_journal_projection_retries_the_same_durable_case()
     {
         using var root = new TempDirectory();
@@ -184,6 +222,50 @@ public sealed class TaskServerOperatorCaseTests
         Assert.Equal(saved, afterRestart.Create("workspace", "alpha", "operator", request));
         Assert.Equal(saved, afterRestart.Create("workspace", "alpha", "operator", request));
         Assert.Equal(saved, Assert.Single(projected));
+    }
+
+    [Fact]
+    public void Expired_cases_are_compacted_while_journal_projection_remains_unavailable()
+    {
+        using var root = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var journal = Path.Combine(root.Path, "operator-log.jsonl");
+        var cases = Path.Combine(root.Path, "cases");
+        Directory.CreateDirectory(journal);
+        var authority = new OperatorCaseStore(cases, clock, Project);
+        var requests = new[] { "loop-1", "loop-2" }.Select(occurrence => JsonSerializer.SerializeToElement(
+            Case(occurrence, "Expired evidence excerpt."))).ToArray();
+        foreach (var request in requests)
+            Assert.Throws<IOException>(() => authority.Create("workspace", "alpha", "operator", request));
+        var receipts = authority.Export("alpha", null, null).Cases.Select(view => view.Revisions[0].Receipt).ToArray();
+        Assert.Equal(2, receipts.Length);
+
+        clock.Advance(TimeSpan.FromDays(91));
+        var failure = Record.Exception(() => authority.Sweep(default));
+        var files = Directory.GetFiles(cases, "*.json", SearchOption.AllDirectories);
+        Assert.Equal(receipts.Length, files.Length);
+        foreach (var path in files)
+        {
+            using var stored = JsonDocument.Parse(File.ReadAllText(path));
+            Assert.True(stored.RootElement.GetProperty("summary").GetProperty("detailExpired").GetBoolean());
+            Assert.False(stored.RootElement.GetProperty("journalProjected").GetBoolean());
+            Assert.DoesNotContain("Expired evidence excerpt.", stored.RootElement.GetRawText());
+        }
+        Assert.Equal(2, Assert.IsType<AggregateException>(failure).InnerExceptions.Count);
+
+        Directory.Delete(journal);
+        var restarted = new OperatorCaseStore(cases, clock, Project);
+        restarted.Sweep(default);
+        restarted.Sweep(default);
+        var auditReferences = File.ReadLines(journal).Select(line => JsonSerializer.Deserialize<TaskServerOperatorLogEntry>(line)!)
+            .Select(entry => Assert.Single(entry.AuditIds)).Order();
+        Assert.Equal(receipts.Select(receipt => receipt.AuditReference).Order(), auditReferences);
+        Assert.All(requests, request => Assert.Contains(restarted.Create("workspace", "alpha", "operator", request), receipts));
+
+        void Project(OperatorCaseSummary summary, OperatorCaseReceipt receipt)
+            => OperatorCaseJournal.Project(journal, receipt.AuditReference, cursor => new TaskServerOperatorLogEntry(
+                cursor, OperatorCaseJournal.ProjectionActor, receipt.RecordedAtUtc.UtcDateTime, summary.Project,
+                "observed", $"Operator case {receipt.AuditReference}.", [], [receipt.AuditReference]));
     }
 
     [Theory]

@@ -124,22 +124,34 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
             foreach (var temporary in Directory.EnumerateFiles(directory, "*.json.tmp", SearchOption.AllDirectories))
                 File.Delete(temporary);
         }
+        var failures = new List<Exception>();
         foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
-            lock (_gate)
+            try
             {
-                var item = LoadRequired(path);
-                CompleteProjection(path, item);
-                if (item.Summary.DetailExpired || !IsExpired(item, clock.GetUtcNow())) continue;
-                Save(path, item with
+                lock (_gate)
                 {
-                    JournalProjected = true,
-                    Summary = item.Summary with { DetailExpired = true },
-                    Revisions = item.Revisions.Select(entry => entry with { Revision = WithoutDetail(entry.Revision) }).ToArray(),
-                });
+                    var item = LoadRequired(path);
+                    if (!item.Summary.DetailExpired && IsExpired(item, clock.GetUtcNow()))
+                    {
+                        item = item with
+                        {
+                            Summary = item.Summary with { DetailExpired = true },
+                            Revisions = item.Revisions.Select(entry => entry with { Revision = WithoutDetail(entry.Revision) }).ToArray(),
+                        };
+                        Save(path, item);
+                    }
+                    CompleteProjection(path, item);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                failures.Add(exception);
             }
         }
+        if (failures.Count > 0)
+            throw new AggregateException("Operator case retention or journal projection remains pending.", failures);
     }
 
     private static bool AcceptsKind(string route, string? kind) => route switch

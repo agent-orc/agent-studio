@@ -78,18 +78,26 @@ internal static class OperatorCaseRules
         if (prospective && occurred is not null
             && occurred <= (advice?.Receipt.RecordedAtUtc ?? active[0].Receipt.RecordedAtUtc))
             throw Conflict("action-must-follow-durable-advice");
-        if (previous is not null)
-        {
-            var original = ReadDetail<ActualAction>(previous);
-            if (original.Disposition != "missing" && occurred != original.OccurredAtUtc)
-                throw Conflict("action-time-is-immutable");
-        }
+        if (FirstKnownAction(previous, history) is { } original && occurred != original.OccurredAtUtc)
+            throw Conflict("action-time-is-immutable");
         return entry with
         {
             ArgumentDigest = OperationDigest(action.Disposition == "acted", action.Operation, action.Arguments),
             AdviceRevision = advice?.Receipt.Revision,
             EvidenceReferences = refs,
         };
+    }
+
+    private static ActualAction? FirstKnownAction(OperatorCaseRevision? previous, IReadOnlyList<OperatorCaseRevision> history)
+    {
+        ActualAction? firstKnown = null;
+        for (var ancestor = previous; ancestor is not null;
+            ancestor = ancestor.SupersedesRevision is int number ? history[number - 1] : null)
+        {
+            var action = ReadDetail<ActualAction>(ancestor);
+            if (action.Disposition != "missing") firstKnown = action;
+        }
+        return firstKnown;
     }
 
     private static OperatorCaseRevision ValidateOutcome(OperatorCaseRevision entry, JsonElement detail,
