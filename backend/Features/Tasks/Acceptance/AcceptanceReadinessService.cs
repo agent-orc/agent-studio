@@ -1,4 +1,8 @@
 using AgentStudio.Runner;
+using AgentStudio.Pipeline;
+using AgentStudio.Registry;
+using AgentStudio.Shared;
+using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.Tasks;
 
@@ -43,7 +47,9 @@ public sealed class AcceptanceReadinessService(
     TaskTransitionService transitions,
     ILogger<AcceptanceReadinessService> logger,
     AttemptAuthorityService? authority = null,
-    TimeProvider? time = null)
+    TimeProvider? time = null,
+    IConfiguration? configuration = null,
+    OrchestratorDefaultsProvider? defaults = null)
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
@@ -87,6 +93,128 @@ public sealed class AcceptanceReadinessService(
             admission.OverrideAllowed, admission.Content?.RunAttemptId,
             admission.Content?.ReviewAttemptId, admission.Content?.ReviewedAtUtc, admission.Content?.ReportRef);
     }
+
+    internal static bool SelectCandidate(TaskInfo card)
+        => card.State == TaskStates.HumanReview || card.State == TaskStates.Ready && card.PendingIntent is not null;
+
+    internal static string CandidateTaskKey(TaskInfo card) => card.Key ?? card.Id;
+
+    internal AcceptanceCandidate EvaluateCandidate(TaskScannerService scanner, TaskInfo card, CancellationToken ct)
+    {
+        var observedAt = _time.GetUtcNow().UtcDateTime;
+        try
+        {
+            card = RefreshCard() ?? card with { State = "unavailable", PendingIntent = null };
+            var subject = ReadSubject(card);
+            if (subject.Claimed || !SelectCandidate(card))
+                return ClosedCandidate(card, subject, observedAt);
+
+            var preview = transitions.PreviewCandidateCompletion(card, ct);
+            var current = RefreshCard();
+            if (current is null)
+                return ClosedCandidate(card with { State = "unavailable" }, subject, observedAt);
+            var latest = ReadSubject(current);
+            if (subject != latest)
+                return ClosedCandidate(current, latest, observedAt);
+
+            var verdict = AcceptanceReadinessPolicy.Classify(new(preview, card.Mode, card.ParkedBlocker));
+            var verification = preview.Integration?.Verification ?? preview.Verification;
+            var publication = verification?.UncoveredPublication ?? preview.Integration?.ContainingPublishedTip;
+            var verified = IntegrationVerificationStates.PermitsCompletion(verification) && publication is not null;
+            var ready = verdict.Readiness == AcceptanceReadinessClasses.Ready
+                && (preview.Integration is null ? !AcceptanceIntegrationPolicy.IsIntegrationRequired(card) : verified);
+            var owner = ResolveOwner(card, ready && verified);
+            var evidenceRequest = verdict.Readiness switch
+            {
+                AcceptanceReadinessClasses.IntegratedUnverified when publication is not null => new AcceptanceEvidenceRequest(
+                    "candidate-verification", "human-operator",
+                    $"Attest a full suite on published tree {publication}, or wait for covering post-merge green.",
+                    "covering-post-merge-green"),
+                AcceptanceReadinessClasses.NoContentVerdict or AcceptanceReadinessClasses.VerdictStale
+                    => new("current-content-verdict", "human-operator",
+                        $"Obtain a current {preview.Content?.RequiredAspect ?? "content"} verdict for brief {subject.BriefVersion}."),
+                AcceptanceReadinessClasses.Ready when ready => null,
+                AcceptanceReadinessClasses.WaitingDeploy => new("deployment-evidence", "human-operator", verdict.Reason),
+                AcceptanceReadinessClasses.OwnerDecision => new("owner-decision", "human-operator", verdict.Reason),
+                _ => new("completion-evidence", "human-operator", verdict.Reason),
+            };
+            var status = ready ? "available" : "waiting";
+            var reason = verdict.Readiness == AcceptanceReadinessClasses.Ready && !ready
+                ? "Acceptance needs a verified publication containing the current delivery." : verdict.Reason;
+            var id = CanonicalFields.Sha256Hex(card.WatchPath, card.TaskKey, subject.Fence,
+                preview.Content?.ReviewAttemptId, publication, verification?.Sha, verification?.Evidence,
+                owner, status, verdict.Readiness, preview.Stage, evidenceRequest?.Kind);
+            return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, id, status, verdict.Readiness, reason,
+                owner, subject.RunAttemptId, preview.Content?.ReviewAttemptId, subject.BriefVersion,
+                subject.ResultSha, subject.ResultRef ?? preview.Integration?.DeliveryRef, publication,
+                verification, subject.PendingClaim, observedAt, null, evidenceRequest);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "acceptance-candidate-failed task={TaskKey}", card.TaskKey);
+            return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, null, "unavailable",
+                AcceptanceReadinessClasses.Blocked, "Current acceptance evidence could not be read.", "human-operator",
+                null, null, null, null, null, null, null, null, observedAt, null, null);
+        }
+
+        TaskInfo? RefreshCard()
+        {
+            var latest = scanner.FindJob(card.Id, card.WatchPath);
+            return latest is null ? null : scanner.ScanJobFolder(latest.FolderPath,
+                new WatchPathEntry { Name = latest.ProjectName, Path = latest.WatchPath }, latest.State);
+        }
+    }
+
+    private string ResolveOwner(TaskInfo card, bool verified)
+    {
+        var autonomy = defaults?.ResolveAutonomyLevel(card.ProjectName, AutomaticAcceptancePolicy.DefaultAutonomyLevel)
+            ?? AutomaticAcceptancePolicy.DefaultAutonomyLevel;
+        var options = configuration is null ? null : AcceptanceRailOptions.FromConfiguration(configuration);
+        return card.State == TaskStates.HumanReview && verified && options?.Enabled != false
+            && (options is null || !AcceptanceRailFacts.IsExplicitlyHeld(card, options.HoldList))
+            && MonolithTransitionAdapter.AutomaticAcceptancePermits(autonomy)
+            ? TaskIntegrationRecoveryService.AcceptanceRailSource : "human-operator";
+    }
+
+    private CandidateSubject ReadSubject(TaskInfo card)
+    {
+        var attempts = authority?.GetTaskProjection(TaskIdentity.AuthorityKey(card));
+        var run = attempts?.CurrentRunAttempt;
+        var subject = ReviewSubjectStore.Read(card.FolderPath);
+        var brief = BriefVersionStore.ReadCurrent(card.FolderPath);
+        var pending = card.PendingIntent;
+        // A current run with no result must not inherit an earlier run's SHA.
+        var matchingSubject = run is null || subject?.RunAttemptId == run.AttemptId ? subject : null;
+        var resultSha = run?.ResultSha ?? matchingSubject?.ResultSha;
+        var resultRef = run?.ResultEnvelope?.ImmutableRemoteRef ?? matchingSubject?.ImmutableResultRef ?? matchingSubject?.ResultRef;
+        var claimed = card.State == TaskStates.Progress || run?.State == AttemptLifecycleState.Leased;
+        var entered = card.EnteredLaneAt;
+        var fence = CanonicalFields.Sha256Hex(card.State, entered.ToString("O"), brief,
+            run?.AttemptId ?? matchingSubject?.RunAttemptId, run?.State.ToString(), run?.LastFence.ToString(),
+            attempts?.CurrentReviewAttempt?.AttemptId, attempts?.CurrentReviewAttempt?.State.ToString(),
+            resultSha, resultRef, pending?.SavedAt.ToString("O"), pending?.Mode, pending?.Prompt);
+        return new(fence, brief, run?.AttemptId ?? matchingSubject?.RunAttemptId, resultSha, resultRef,
+            pending is null ? null : new AcceptancePendingClaim(pending.SavedAt, pending.Mode),
+            claimed, claimed ? run?.Lease?.AcquiredAt ?? (card.State == TaskStates.Progress ? entered : null) : null);
+    }
+
+    private static AcceptanceCandidate ClosedCandidate(TaskInfo card, CandidateSubject subject, DateTime observedAt)
+    {
+        var (status, reason) = (subject.Claimed, card.State) switch
+        {
+            (true, _) => ("missed", "The next round has been claimed."),
+            (_, TaskStates.Completed or TaskStates.Archive) => ("completed", "The task has left the acceptance window."),
+            (_, "unavailable") => ("unavailable", "The current task could not be read."),
+            _ => ("superseded", "The observed acceptance candidate is no longer current."),
+        };
+        return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, null, status,
+            AcceptanceReadinessClasses.Blocked, reason,
+            "human-operator", subject.RunAttemptId, null, subject.BriefVersion, subject.ResultSha, subject.ResultRef,
+            null, null, subject.PendingClaim, observedAt, subject.ClaimedAtUtc, null);
+    }
+
+    private sealed record CandidateSubject(string Fence, string BriefVersion, string? RunAttemptId,
+        string? ResultSha, string? ResultRef, AcceptancePendingClaim? PendingClaim, bool Claimed, DateTime? ClaimedAtUtc);
 
     /// <summary>The ref a continue round without a named base starts from (AGT-3483).</summary>
     private string? LatestResultRef(TaskInfo card)

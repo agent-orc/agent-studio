@@ -1657,8 +1657,15 @@ public sealed class TaskTransitionService
     /// move never reads as admitted.
     /// </summary>
     public CompletionAdmissionPreview PreviewCompletion(TaskInfo info, CancellationToken ct = default)
+        => PreviewCompletion(info, includeQueuedRound: false, ct);
+
+    internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, CancellationToken ct)
+        => PreviewCompletion(info, includeQueuedRound: true, ct);
+
+    private CompletionAdmissionPreview PreviewCompletion(TaskInfo info, bool includeQueuedRound, CancellationToken ct)
     {
-        if (info.State != TaskStates.HumanReview)
+        var queuedRound = includeQueuedRound && info.State == TaskStates.Ready && info.PendingIntent is not null;
+        if (info.State != TaskStates.HumanReview && !queuedRound)
             return CompletionAdmissionPreview.Refused(CompletionAdmissionStages.Lane,
                 $"The card is in {info.State}, not in Human Review.");
         if (TaskKinds.IsDecision(info.Kind)
@@ -1668,19 +1675,25 @@ public sealed class TaskTransitionService
         var integrationRequired = IsCompletionIntegrationRequired(info, TaskStates.Completed);
         var admission = AdmitTransition(info, info.Id, info.WatchPath, TaskStates.Completed,
             _settings.Get(info.ProjectName), integrationRequired, acceptsIntegratedDelivery: integrationRequired,
-            operatorOverride: false, reason: null, cause: null, preview: true, ct);
+            operatorOverride: false, reason: null, cause: null, preview: true, ct, queuedRound);
         // The verification names the merged tree an admitted card or an
         // integration refusal is about; an integrated delivery that the check
         // still refuses lacks a gate on that tree.
         TaskIntegrationVerification? verification = null;
+        var integration = includeQueuedRound && integrationRequired
+            ? admission.IntegrationStatus ?? _integrationStatus?.BuildForAcceptance(info)
+            : null;
         var integrated = integrationRequired
             && admission.RefusalStage is null or CompletionAdmissionStages.IntegrationMissing
-            && IsAlreadyIntegrated(info, out verification);
-        if (admission.Refusal is { } refused)
-            return CompletionAdmissionPreview.Refused(
+            && (includeQueuedRound
+                ? IsAlreadyIntegrated(integration, out verification)
+                : IsAlreadyIntegrated(info, out verification));
+        var preview = admission.Refusal is { } refused
+            ? CompletionAdmissionPreview.Refused(
                 integrated ? CompletionAdmissionStages.IntegrationUnverified : admission.RefusalStage!,
-                refused.Message ?? "Acceptance refused by the integration check.", admission.ContentEvidence, verification);
-        return CompletionAdmissionPreview.Admitted(admission.ContentDecision!.Message, admission.ContentEvidence, verification);
+                refused.Message ?? "Acceptance refused by the integration check.", admission.ContentEvidence, verification)
+            : CompletionAdmissionPreview.Admitted(admission.ContentDecision!.Message, admission.ContentEvidence, verification);
+        return preview with { Integration = integration };
     }
 
     /// <summary>
@@ -1728,7 +1741,8 @@ public sealed class TaskTransitionService
         string? reason,
         string? cause,
         bool preview,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool previewQueuedRound = false)
     {
         var fromState = info.State;
         var acceptanceLineage = acceptsIntegratedDelivery
@@ -1776,7 +1790,7 @@ public sealed class TaskTransitionService
         }
         var recordedContainment = false;
         if ((targetState == TaskStates.HumanReview && fromState == TaskStates.AutoReview
-             || targetState == TaskStates.Completed && fromState == TaskStates.HumanReview)
+             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || previewQueuedRound))
             && BatchGateReleaseFailure(info, ct, out recordedContainment,
                 repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview) is { } batchFailure)
             return Refuse(CompletionAdmissionStages.BatchGate,
@@ -2326,19 +2340,19 @@ public sealed class TaskTransitionService
     }
 
     private bool IsAlreadyIntegrated(TaskInfo job, out TaskIntegrationVerification? verification)
+        => IsAlreadyIntegrated(_integrationStatus?.BuildForAcceptance(job), out verification);
+
+    private bool IsAlreadyIntegrated(TaskIntegrationStatus? status, out TaskIntegrationVerification? verification)
     {
-        verification = null;
-        if (_integrationStatus == null) return false;
-        var status = _integrationStatus.BuildForAcceptance(job);
-        verification = status.Verification;
+        verification = status?.Verification;
         // AGT-2849: the merge is the acceptance boundary; publishing it is the
         // push step's job and is recovered by the integration push backstop. A
         // delivery that is merged but not pushed yet must therefore not be sent
         // back to Human Review - its badge says merged-locally until the push
         // lands, which is exactly the honesty this distinction is for.
         return (_guardedDelivery
-                   ? status.Status == IntegrationStatuses.Integrated
-                   : IntegrationStatuses.IsMerged(status.Status));
+                   ? status?.Status == IntegrationStatuses.Integrated
+                   : IntegrationStatuses.IsMerged(status?.Status));
     }
 
     private string ResolveIntegrationBranch(TaskInfo job, ProjectSettings settings)

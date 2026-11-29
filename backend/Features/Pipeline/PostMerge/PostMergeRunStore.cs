@@ -22,6 +22,8 @@ public sealed class PostMergeRunStore
 
     internal string Root => _root;
 
+    internal event Action<string>? GreenRecorded;
+
     public PostMergeProjectState SetDevelopDisposition(string projectId, string developState, string? lineStop,
         string? inconclusiveRunId = null)
     {
@@ -122,12 +124,13 @@ public sealed class PostMergeRunStore
     public PostMergeProjectState? Record(string projectId, PostMergeRunRecord run,
         string? owner = null, long fence = 0, DateTimeOffset? observedAt = null)
     {
+        PostMergeProjectState state;
         lock (_gate)
         {
             if (run.Commands is null || run.Verdicts is null
                 || run.Commands.Any(string.IsNullOrWhiteSpace))
                 return null;
-            var state = ReadLocked(projectId);
+            state = ReadLocked(projectId);
             if (state.Runs.FirstOrDefault(item => item.Id == run.Id) is { } recorded)
                 return JsonSerializer.Serialize(recorded, Json) == JsonSerializer.Serialize(run, Json) ? state : null;
             // Preserve exact replay of receipts accepted before distinct-plan validation.
@@ -195,8 +198,9 @@ public sealed class PostMergeRunStore
             }
             else return null;
             WriteLocked(projectId, state, custody, replaceCustody: true);
-            return state;
         }
+        if (run.Status == "green") GreenRecorded?.Invoke(projectId);
+        return state;
     }
 
     // Receipt integrity belongs at the persistence boundary. Custody and state

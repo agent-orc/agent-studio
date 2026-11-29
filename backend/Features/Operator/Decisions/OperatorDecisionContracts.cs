@@ -1,3 +1,5 @@
+using AgentStudio.Tasks;
+
 namespace AgentStudio.Operator;
 
 /// <summary>
@@ -9,6 +11,7 @@ public static class OperatorDecisionTypes
 {
     public const string EscalationOpened = "escalation.opened";
     public const string HumanReviewReady = "human-review.ready";
+    public const string AcceptanceCandidateChanged = "acceptance-rail.candidate-changed";
     public const string DecisionCardOpened = "decision-card.opened";
     public const string BackendStalled = "backend.stalled";
     public const string BatchGateStuck = "batch-gate.stuck";
@@ -41,7 +44,7 @@ public static class OperatorDecisionTypes
 
     public static readonly IReadOnlyList<string> All =
     [
-        EscalationOpened, HumanReviewReady, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
+        EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident,
@@ -81,6 +84,7 @@ public static class OperatorOperations
     {
         OperatorDecisionTypes.EscalationOpened => [CardInspect, CardContinue, CardMove],
         OperatorDecisionTypes.HumanReviewReady => [CardInspect, CardContinue],
+        OperatorDecisionTypes.AcceptanceCandidateChanged => [CardInspect],
         // Decision cards stay with the owner (OA-D5).
         OperatorDecisionTypes.DecisionCardOpened => [CardInspect, OwnerDecide],
         OperatorDecisionTypes.BackendStalled => [StallsInspect, CapacityRead],
@@ -140,6 +144,7 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    public AcceptanceCandidate? AcceptanceCandidate { get; init; }
 }
 
 /// <summary>
@@ -162,6 +167,8 @@ public sealed record OperatorDecisionEvent(
     string Fact,
     DateTime ObservedAt)
 {
+    public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public long Sequence => long.TryParse(Cursor, System.Globalization.NumberStyles.None,
         System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0;

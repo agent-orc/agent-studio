@@ -71,7 +71,8 @@ public sealed class OperatorDecisionLog
                     "opd_" + Guid.NewGuid().ToString("N")[..16],
                     sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     fact.Type, now, fact.Project, fact.CardKey, fact.Cards ?? [], fact.Reason,
-                    OperatorOperations.For(fact.Type), fact.Evidence, fact.Key, fact.ObservedAtUtc));
+                    OperatorOperations.For(fact.Type), fact.Evidence, fact.Key, fact.ObservedAtUtc)
+                { AcceptanceCandidate = fact.AcceptanceCandidate });
                 _head = sequence;
             }
             WriteLinesLocked(appended);
@@ -141,7 +142,8 @@ public sealed class OperatorDecisionLog
             var saved = ReadFactsLocked();
             var keys = new HashSet<string>(saved?.Keys ?? [], StringComparer.Ordinal);
             foreach (var item in _events)
-                if (item.Sequence > (saved?.ThroughCursor ?? 0) && item.Type != OperatorDecisionTypes.WatcherHeartbeat)
+                if (item.Sequence > (saved?.ThroughCursor ?? 0)
+                    && item.Type is not (OperatorDecisionTypes.WatcherHeartbeat or OperatorDecisionTypes.AcceptanceCandidateChanged))
                     keys.Add(item.Fact);
             return keys;
         }
