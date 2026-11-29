@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Pipeline;
 
@@ -9,6 +10,7 @@ public sealed record ExternalPublishedVerification(
 
 public static class ExternalPublishedVerificationStore
 {
+    private static readonly FileVersionedReadCache<IReadOnlyList<ExternalPublishedVerification>> ReadCache = new(256);
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     internal const string FileName = "external-published-verifications.json";
@@ -16,16 +18,21 @@ public static class ExternalPublishedVerificationStore
     public static IReadOnlyList<ExternalPublishedVerification> Read(string? projectFolder)
     {
         if (string.IsNullOrWhiteSpace(projectFolder)) return [];
-        var path = Path.Combine(projectFolder, FileName);
-        if (!File.Exists(path)) return [];
+        return ReadCache.Read(Path.Combine(projectFolder, FileName), ReadFile) ?? [];
+    }
+
+    private static IReadOnlyList<ExternalPublishedVerification>? ReadFile(string path)
+    {
+        if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<List<ExternalPublishedVerification>>(File.ReadAllText(path), Json) ?? [];
+            AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
+            return JsonSerializer.Deserialize<List<ExternalPublishedVerification>>(File.ReadAllText(path), Json)?.AsReadOnly();
         }
         catch (Exception ex)
         {
             SilentCatch.Note(ex, "ExternalPublishedVerificationStore: unreadable record");
-            return [];
+            return null;
         }
     }
 
@@ -44,6 +51,7 @@ public static class ExternalPublishedVerificationStore
                 Directory.CreateDirectory(projectFolder);
                 File.WriteAllText(temporary, JsonSerializer.Serialize(records.Append(record).ToList(), Json));
                 File.Move(temporary, path, overwrite: true);
+                ReadCache.Invalidate(path);
                 return true;
             }
             finally
