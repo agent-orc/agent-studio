@@ -38,6 +38,7 @@ public static class OperatorEndpoints
         });
 
         group.MapDecisionDeskReadEndpoints();
+        group.MapDecisionDeskActionEndpoints();
 
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
