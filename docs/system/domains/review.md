@@ -752,9 +752,12 @@ retry counts as an owner. Once the budget is spent, escalation names the review
 classification and summary.
 
 The monolith exhaustion reason carries the final infrastructure
-classification, failed phase and attempt-chain evidence. Exact checkout proof
-requires the result HEAD and its measured tree. A report with only the expected
-SHA can still be a pre-checkout failure. Source and baseline failures give
+classification, the failed phase when supported, and attempt-chain evidence.
+For a classification without a known phase, a command can supply the phase
+when its diagnosis matches the terminal classification and all matching
+commands agree. Other command failures remain in the attempt evidence.
+Exact checkout proof requires the result HEAD and its measured tree. A report
+with only the expected SHA can still be a pre-checkout failure. Source and baseline failures give
 their own recovery conditions. Ancestry is only used by a park with an
 ancestry condition, including existing historical markers. Preparation,
 verification and unclassified failures identify review infrastructure recovery.

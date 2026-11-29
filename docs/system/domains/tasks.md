@@ -1583,7 +1583,11 @@ enough evidence reads `undeterminable`.
 The timer can restore the first unchanged Auto Review watchdog park for an
 immutable delivery. It requires a `review-retry-available` verdict, the
 exact intervention receipt, and a remaining infrastructure retry budget when
-applicable. A pending intent, pickup hold, or explicit question keeps the park
+applicable. The timer submits these facts through the AI Operator gateway.
+With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
+stays parked until the engine returns a recall decision. The authority
+rechecks the blocker, receipt and delivery before applying it through Retry review.
+A pending intent, pickup hold, or explicit question keeps the park
 under its existing owner. Legacy ancestry and human-owned parks remain
 report-only, as does the GET route. The normal lane change and review attempt
 records audit a successful restore. Retry review and Undo remain available

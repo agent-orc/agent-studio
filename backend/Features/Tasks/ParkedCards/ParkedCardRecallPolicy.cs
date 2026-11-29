@@ -86,15 +86,17 @@ public static class ParkedCardRecallPolicy
                 Documents.Count: 0, DecisionCardKey: null })
             && record.Condition.Kind == ParkedBlockerConditionKinds.ReviewRetryAvailable;
 
-    internal static bool HasUnusedRetryReceipt(
+    internal static string? UnusedRetryReceiptId(
         IEnumerable<StallInterventionRecord> receipts, string runAttemptId, string resultSha,
-        DateTime parkedAt, long taskWriteTicks)
+        string? reviewAttemptId, DateTime parkedAt, long taskWriteTicks)
     {
-        var park = receipts.FirstOrDefault(record => record.ParkedAtUtc == parkedAt
-            && record.ParkedTaskWriteTicks == taskWriteTicks);
-        return park is { Undoable: true } && park.RunAttemptId == runAttemptId && park.DeliveryResultSha == resultSha
+        var park = receipts.OrderByDescending(record => record.DecidedAtUtc).FirstOrDefault();
+        return park is { Undoable: true, UndoneAtUtc: null } && park.ParkedAtUtc == parkedAt
+            && park.ParkedTaskWriteTicks == taskWriteTicks && park.ReviewAttemptId == reviewAttemptId
+            && park.RunAttemptId == runAttemptId && park.DeliveryResultSha == resultSha
             && !receipts.Any(record => record.Id != park.Id && record.ParkedAtUtc is not null
-                && record.RunAttemptId == runAttemptId && record.DeliveryResultSha == resultSha);
+                && record.RunAttemptId == runAttemptId && record.DeliveryResultSha == resultSha)
+            ? park.Id : null;
     }
 
     /// <summary>

@@ -49,6 +49,36 @@ public sealed class ReviewPlaneGateLogicTests
             park.Reason.Contains("cannot be materialized", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false, "after workspace materialization")]
+    [InlineData(true, "during clean-repeat")]
+    public void Exhaustion_uses_only_command_phase_evidence_tied_to_the_terminal_cause(
+        bool hasMatchingDiagnosis, string location)
+    {
+        const string cause = "TransientInfrastructureFailure";
+        var unrelated = new Contract.ReviewCommandEvidenceDto(
+            "base-check", "build-tests", "dotnet", ["test"], ResultSha, ResultSha, new string('c', 40),
+            DeliveredAt.UtcDateTime, DeliveredAt.UtcDateTime, 1, null, new string('d', 64), new string('e', 64),
+            Phase: "baseline");
+        var matching = unrelated with
+        {
+            StepId = "repeat-check",
+            Phase = "clean-repeat",
+            Diagnosis = new(cause, 1, []),
+        };
+        var report = Report("ReviewInfra", CitedPath, new("build-tests", "concerns", cause, "detail")) with
+        {
+            FailureClassification = cause,
+            Commands = hasMatchingDiagnosis ? [matching, unrelated] : [unrelated],
+        };
+
+        var park = V1ReviewPlaneEndpoints.DescribeInfrastructureExhaustion(report);
+
+        Assert.Equal(ParkedBlockerCatalog.ReviewInfrastructureExhausted, park.Category);
+        Assert.Contains(location, park.Reason);
+        Assert.DoesNotContain("during baseline", park.Reason);
+    }
+
     private const string ResultSha = "589c462f589c462f589c462f589c462f589c462f";
     private const string CitedPath = "backend/Features/Runner/ProjectRunner.cs";
     private static readonly DateTimeOffset DeliveredAt = new(2026, 10, 13, 8, 0, 0, TimeSpan.Zero);

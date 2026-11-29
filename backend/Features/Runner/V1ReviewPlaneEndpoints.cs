@@ -3615,8 +3615,8 @@ public static class V1ReviewPlaneEndpoints
             .ReviewAttempts
             .Select(ReviewAttemptChainEntry.From));
 
-    // Phase follows the failed operation. The placeholder report uses the
-    // expected SHA as HEAD even when checkout never succeeded, so require a tree.
+    // The placeholder report uses the expected SHA as HEAD even when checkout
+    // never succeeded, so workspace proof also requires a measured tree.
     internal static (string Category, string Reason) DescribeInfrastructureExhaustion(
         Contract.ReviewReportRequest report)
     {
@@ -3636,19 +3636,29 @@ public static class V1ReviewPlaneEndpoints
                 (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "preparation"),
             "ToolUnavailable" or "CommandStalled" or "CleanRepeatUnavailable" or "TestEnvelopeInconclusive" =>
                 (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "verification"),
-            _ when report.Commands.LastOrDefault(command => !string.IsNullOrWhiteSpace(command.Phase)
-                && (command.ExitCode != 0 || command.Diagnosis?.Classification == cause)) is { } failed =>
-                (ParkedBlockerCatalog.ReviewInfrastructureExhausted, failed.Phase),
-            _ when workspaceProven => (ParkedBlockerCatalog.ReviewInfrastructureExhausted,
-                "after workspace materialization"),
-            _ => (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "an unrecorded phase"),
+            _ => (ParkedBlockerCatalog.ReviewInfrastructureExhausted, ReportedFailurePhase(report)),
         };
         var detail = string.IsNullOrWhiteSpace(report.Summary) ? "" : $" {report.Summary.Trim()}";
         var budget = $"Remote Review exhausted its budget of {AttemptAuthorityService.ReviewInfrastructureRetryBudget} infrastructure retries.";
         var source = category == ParkedBlockerCatalog.ReviewSourceUnavailable
             ? " The immutable review source cannot be materialized." : "";
-        var location = phase == "after workspace materialization" ? phase : $"during {phase}";
+        var location = phase is not null ? $"during {phase}"
+            : workspaceProven ? "after workspace materialization" : "during an unrecorded phase";
         return (category, $"{budget} The last attempt failed {location} ({cause}).{source}{detail}");
+    }
+
+    private static string? ReportedFailurePhase(Contract.ReviewReportRequest report)
+    {
+        if (string.IsNullOrWhiteSpace(report.FailureClassification)) return null;
+        // Candidate, baseline and repeat commands can fail in a single
+        // report. A nonzero exit alone does not identify the terminal cause.
+        return report.Commands
+            .Where(command => command.Diagnosis?.Classification == report.FailureClassification
+                && !string.IsNullOrWhiteSpace(command.Phase))
+            .Select(command => command.Phase)
+            .Distinct(StringComparer.Ordinal)
+            .Take(2)
+            .ToArray() is [var phase] ? phase : null;
     }
 
     private static string BuildRemoteConcernFollowUp(
