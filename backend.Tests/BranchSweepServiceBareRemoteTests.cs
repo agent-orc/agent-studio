@@ -344,6 +344,75 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.Contains(result, RemoteBranches(fixture.Bare));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostedRetentionKeepsMainContainedResultWhenCardReopensDuringFinalAuthorityRead(bool flatLayout)
+    {
+        Action? reopen = null;
+        var fixture = Seed(() =>
+        {
+            reopen?.Invoke();
+            return Now.UtcDateTime;
+        });
+        const string terminal = "agent-studio/quarantine/runner-1/DEM-0/attempt-0/fence-1/aaa";
+        const string result = "agent-studio/results/attempt-1/fence-1/aaa";
+        Branch(fixture.Repo, terminal, "first-quarantine.txt", Now.AddDays(-31));
+        var sha = TipSha(fixture.Repo, "origin/" + result);
+        var projectPath = Path.Combine(_tempDir, "workspace", "projects", Project);
+        var archived = Path.Combine(projectPath, TaskStates.Archive, "three");
+        var reopened = Path.Combine(projectPath, TaskStates.AutoReview, "three");
+        if (flatLayout)
+        {
+            reopened = TaskStorageLayout.JobDir(projectPath, 3, "DEM-3");
+            Directory.CreateDirectory(Path.GetDirectoryName(reopened)!);
+            Directory.Move(archived, reopened);
+            archived = reopened;
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(reopened)!);
+        }
+        File.SetLastWriteTimeUtc(Path.Combine(archived, "task.json"), Now.AddDays(-1).UtcDateTime);
+
+        ReviewSubjectStore.Write(archived, new ReviewSubjectRecord
+        {
+            TaskKey = "DEM-3",
+            RunAttemptId = "attempt-1",
+            AttemptChainId = "attempt-1",
+            ResultSha = sha,
+            ImmutableResultRef = "refs/heads/" + result,
+        });
+
+        // Arm the move after the first deletion. The already-warm archive
+        // index reads its clock after the final collector has visited the cards.
+        var armed = Path.Combine(_tempDir, "reopen-on-authority-read");
+        InstallPushHook(fixture.Bare,
+            $"while read old new ref; do\n" +
+            $"  if [ \"$ref\" = 'refs/heads/{terminal}' ]; then touch '{armed}'; fi\n" +
+            "done\n");
+        var moved = false;
+        reopen = () =>
+        {
+            if (!File.Exists(armed)) return;
+            reopen = null;
+            if (!flatLayout) Directory.Move(archived, reopened);
+            moved = TaskJsonFile.UpdateField(reopened, "state", TaskStates.AutoReview,
+                NullLogger<TaskScannerService>.Instance);
+        };
+
+        var report = Assert.Single(fixture.Retention.RunOnce().Projects);
+
+        Assert.Null(report.Error);
+        Assert.Contains(report.Actions, action => action.Branch == terminal && action.Deleted);
+        Assert.True(moved);
+        var kept = Assert.Single(report.Actions, action => action.Branch == result);
+        Assert.Equal(sha, kept.TipSha);
+        Assert.False(kept.Deleted);
+        Assert.Equal(BranchRetentionDecision.AuthorityUnavailable, kept.Decision);
+        RunGit(fixture.Repo, "fetch", "--no-tags", "origin", "refs/heads/" + result);
+    }
+
     [Fact]
     public void CurrentCodingAndReviewAttemptsProtectRefsWithoutAnOpenCard()
     {
@@ -399,7 +468,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
     /// class, and a task workspace whose cards make three of the task refs
     /// live, archived, and orphaned respectively.
     /// </summary>
-    private Fixture Seed()
+    private Fixture Seed(Func<DateTime>? authorityUtcNow = null)
     {
         var bare = Path.Combine(_tempDir, "remote.git");
         var repo = Path.Combine(_tempDir, "repo");
@@ -465,7 +534,8 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration, registry: registry);
         var settings = new ProjectSettingsService(
             NullLogger<ProjectSettingsService>.Instance, configuration);
-        var attempts = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
+        var attempts = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance,
+            authorityUtcNow);
         var sweep = new BranchSweepService(
             git,
             registry,

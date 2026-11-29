@@ -870,7 +870,6 @@ internal sealed class BranchRetentionBoundary(
             var cards = tasks.ScanAllJobsWithArchiveForBackgroundIndex()
                 .Where(card => projects.Contains(card.ProjectName))
                 .ToList();
-            if (!CardIndexComplete(watchPaths, cards)) return Snapshot.Unavailable;
             var board = attempts.ReadBoardAuthoritySnapshot();
             var snapshot = new Snapshot(
                 new(StringComparer.OrdinalIgnoreCase),
@@ -933,7 +932,10 @@ internal sealed class BranchRetentionBoundary(
             foreach (var reference in attempts.GetIndexedDeliveryRefs(openKeys, includeArchived: true))
                 AddRef(snapshot.OpenRefs, reference.Ref);
 
+            // A move can hide a sidecar at its former path or make an archived
+            // card live again while the attempt snapshot stays unchanged.
             var available = ArchiveIndexComplete(workspace, attempts)
+                && CardIndexMatches(watchPaths, cards)
                 && ReferenceEquals(board, attempts.ReadBoardAuthoritySnapshot());
             return snapshot with { Available = available };
         }
@@ -944,12 +946,12 @@ internal sealed class BranchRetentionBoundary(
         }
     }
 
-    private static bool CardIndexComplete(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
+    private static bool CardIndexMatches(IReadOnlyList<WatchPathEntry> paths, IReadOnlyList<TaskInfo> cards)
     {
-        var folders = cards.Select(card => card.FolderPath)
-            .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var folders = new HashSet<string>(FileSystemPathComparer.Instance);
         foreach (var path in paths)
         {
+            if (!Directory.Exists(path.Path)) return false;
             var flat = TaskStorageLayout.EnumerateJobDirs(path.Path).ToList();
             var expected = flat.Count > 0
                 ? flat
@@ -957,9 +959,16 @@ internal sealed class BranchRetentionBoundary(
                     .Where(lane => TaskStates.All.Contains(Path.GetFileName(lane)))
                     .SelectMany(Directory.EnumerateDirectories)
                     .Where(folder => !Path.GetFileName(folder).StartsWith('_'));
-            if (expected.Any(folder => !folders.Contains(folder))) return false;
+            folders.UnionWith(expected);
         }
-        return true;
+
+        if (!folders.SetEquals(cards.Select(card => card.FolderPath))) return false;
+        return cards.All(card =>
+        {
+            var taskJson = new FileInfo(Path.Combine(card.FolderPath, "task.json"));
+            return taskJson.Exists && taskJson.Length == card.TaskJsonLength
+                && taskJson.LastWriteTimeUtc.Ticks == card.TaskJsonWriteTicks;
+        });
     }
 
     private static T? ReadCardRecord<T>(string path, Func<T?> read) where T : class
