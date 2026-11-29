@@ -241,7 +241,10 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         if (legacyPilotCacheRoot is not null && OperatingSystem.IsLinux())
         {
             var runs = Path.GetFullPath(Path.Combine(legacyPilotCacheRoot, ProjectPreparationCacheSweep.RunsDirectoryName));
-            if (TaskCleanContextStore.IsPhysicalDirectory(runs)) stores.TryAdd(runs, StoreKind.LegacyPilot);
+            // A project alias does not change the retention of the physical pilot store.
+            if (TaskCleanContextStore.IsPhysicalDirectory(runs)
+                && (!stores.TryGetValue(runs, out var kind) || kind == StoreKind.LinkedProject))
+                stores[runs] = StoreKind.LegacyPilot;
         }
 
         var copies = stores.SelectMany(store => new DirectoryInfo(store.Key).EnumerateDirectories()
