@@ -2183,15 +2183,16 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
 
     /// <summary>
     /// A legacy product failure without a diagnosis or clean repeat retains
-    /// DiagnosisContractUnsupported. For a stalled review, the candidate-only
+    /// DiagnosisContractUnsupported. For a stalled review, a candidate-only
     /// assertion gets an incomplete diagnosis and admission reports the missing
-    /// clean repeat.
+    /// clean repeat. A shared failure still requires a worker diagnosis.
     /// </summary>
     [Theory]
-    [InlineData("ProductFailure", null, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
-    [InlineData("ReviewInfra", "CommandStalled", "CleanRepeatMissing")]
+    [InlineData("ProductFailure", null, true, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
+    [InlineData("ReviewInfra", "CommandStalled", true, "CleanRepeatMissing")]
+    [InlineData("ReviewInfra", "CommandStalled", false, "DiagnosisMissing")]
     public async Task Undiagnosed_failure_without_clean_repeat_is_classified_by_the_worker_outcome(
-        string workerOutcome, string? workerClassification, string expected)
+        string workerOutcome, string? workerClassification, bool hasNewFailure, string expected)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 12, 17, 31, 0, TimeSpan.Zero));
@@ -2220,8 +2221,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 ExitCode = 1,
                 BaselineSha = new string('c', 40),
                 BaselineExitCode = 1,
-                NewFailures = ["Tests.TestClockGuardTests.Test_files_do_not_read_the_wall_clock"],
-                PreExistingFailures = [],
+                NewFailures = hasNewFailure ? ["Product.NewFailure"] : [],
+                PreExistingFailures = hasNewFailure ? [] : ["Product.ExistingFailure"],
                 RetryPerformed = true,
             }).ToArray(),
             Verdicts =
@@ -2229,8 +2230,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 new ReviewVerdictDto(
                     "build-tests",
                     "block",
-                    "NewTestFailures",
-                    "1 new failure; Step verify-3 is already exiting 1 on the merge base.")
+                    hasNewFailure ? "NewTestFailures" : "BaselineCompared",
+                    hasNewFailure
+                        ? "1 new failure. Step verify-3 also exits 1 on the merge base."
+                        : "Step verify-3 exits 1 on both the delivery and the merge base.")
             ],
         };
 
@@ -3163,7 +3166,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             Options.Create(new TaskServerOptions { DataDirectory = dataDirectory }),
             timeProvider ?? TimeProvider.System);
 
-    private static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
+    internal static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
         TaskServerStore store,
         string title = "Task",
         bool policyDifferentHost = false,
@@ -3171,7 +3174,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         ReviewPlanDto? plan = null,
         string? codingPrincipal = null,
         string? fullPrompt = null,
-        string? authoredVersion = null)
+        string? authoredVersion = null,
+        (string Id, string Url)? registeredRepository = null)
     {
         var workspaces = await store.ListWorkspacesAsync(default);
         var workspace = workspaces.FirstOrDefault()
@@ -3198,6 +3202,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 [ReviewCapabilities.CodingExecutor]),
             "test",
             default);
+        if (registeredRepository is { } registered)
+            await store.RecordProjectRepositoryProbeAsync(project.ProjectId, codingId,
+                new(registered.Url, registered.Url, true, true, false), default);
         var coding = await store.ClaimAsync(
             new ClaimRequest(codingId, codingInstance), codingId, default, codingPrincipal);
         var resultRef = FencedGitRefs.ImmutableResult(
@@ -3205,14 +3212,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             coding.Lease!.Fence,
             ResultSha);
         var envelope = new ImmutableResultEnvelope(
-            RepositoryId,
+            registeredRepository?.Id ?? RepositoryId,
             coding.Run.RunId,
             new string('1', 40),
             ResultSha,
             resultRef,
             null,
             new string('2', 64),
-            RepositoryUrl: RepositoryUrl);
+            RepositoryUrl: registeredRepository?.Url ?? RepositoryUrl);
         var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
         await store.AcknowledgeResultHandoffAsync(
             coding.Run.RunId,
@@ -3243,7 +3250,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             default);
         return await store.CreateReviewSubjectAsync(
             new CreateReviewSubjectRequest(
-                task.TaskId, coding.Run.RunId, RepositoryId, RepositoryUrl, ResultSha,
+                task.TaskId, coding.Run.RunId, registeredRepository?.Id ?? RepositoryId,
+                registeredRepository?.Url ?? RepositoryUrl, ResultSha,
                 resultRef, null, null, codingHost,
                 "policy-v1", plan ?? Plan(policyDifferentHost), $"subject-{task.TaskId}"),
             "orchestrator",
@@ -3271,7 +3279,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             RequireDifferentHostFailureDomain: differentHost);
     }
 
-    private static async Task RegisterReviewerAsync(
+    internal static async Task RegisterReviewerAsync(
         TaskServerStore store,
         string id,
         string instance,

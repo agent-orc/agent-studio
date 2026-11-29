@@ -57,6 +57,8 @@ public sealed record RemoteReviewSettlementRead(
 public static class RemoteReviewSettlementJournal
 {
     private const string Prefix = "remote-review-settlement-";
+    internal static bool IsJournalFileName(string name)
+        => name.StartsWith(Prefix, StringComparison.Ordinal) && name.EndsWith(".json", StringComparison.Ordinal);
     private const string IdempotencyConflictMessage = "idempotency-conflict";
 
     /// <summary>

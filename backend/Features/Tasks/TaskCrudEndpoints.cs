@@ -718,13 +718,9 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
-            // ES-2 (ES-D8 A): both overrides need project.cards.override in the
-            // card's project, held by Owner and Admin, and by an operator
-            // session only for the one request an Owner approval admitted.
-            if (req.OperatorOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(OperatorAuthorityRequired);
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+                    req.Reason) is { } refusal)
+                return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
             if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
@@ -762,13 +758,9 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
-            // ES-2 (ES-D8 A): both overrides need project.cards.override in the
-            // card's project, held by Owner and Admin, and by an operator
-            // session only for the one request an Owner approval admitted.
-            if (req.OperatorOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(OperatorAuthorityRequired);
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+                    req.Reason) is { } refusal)
+                return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
             if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
@@ -1766,6 +1758,14 @@ public static class TaskCrudEndpoints
         => Results.Json(new { error = "operator-authority-required", message, permission = IamPermissions.ProjectCardsOverride },
             statusCode: StatusCodes.Status403Forbidden);
 
+    internal static IResult? CheckAcceptanceOverride(HttpContext context, string? project, string? reason)
+    {
+        if (!CompletionContractPolicy.IsUsableReason(reason?.Trim()))
+            return Results.BadRequest(new { error = OverrideReasonRequired });
+        return ProjectAccessAuthorization.HoldsCardOverride(context, project)
+            ? null : OverridePermissionRefusal(OperatorAuthorityRequired);
+    }
+
     /// <summary>The project of the card an override addresses; blank when the card is unknown, which fails closed.</summary>
     private static string? OverrideProject(TaskScannerService scanner, string jobId, string? watchPath)
         => scanner.FindJob(jobId, watchPath)?.ProjectName;
@@ -1787,7 +1787,9 @@ public static class TaskCrudEndpoints
         string jobId, string? watchPath, MoveJobRequest request, HttpContext context,
         TaskTransitionService transitions, TaskScannerService scanner, RunLeaseService leases,
         AttemptAuthorityService authority, TimelineLog timeline,
-        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null)
+        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
+        Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
+        bool requireCoveringPublicationProof = false)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1797,6 +1799,7 @@ public static class TaskCrudEndpoints
             var card = scanner.FindJob(jobId, watchPath);
             if (card is null) return Results.NotFound();
             if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
+            if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
             expectedState ??= request.ExpectedSourceState;
             if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
                 || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
@@ -1817,17 +1820,8 @@ public static class TaskCrudEndpoints
             var actor = AgentStudio.Operator.OperatorEndpoints.Actor(context);
             var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
                 && human.User.Role == StudioRoles.Owner;
-            if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
-                is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken })
-            {
-                if (attention.Current(card.TaskKey)?.Holder != actor)
-                    return Results.Conflict(new { error = "attention-lease-required" });
-                if (context.Request.Headers.IfMatch.Count == 0)
-                    return Results.Json(new { error = "card-revision-required" }, statusCode: StatusCodes.Status428PreconditionRequired);
-                if (!string.Equals(context.Request.Headers.IfMatch.ToString(),
-                        AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath), StringComparison.Ordinal))
-                    return Results.Json(new { error = "stale-card-revision" }, statusCode: StatusCodes.Status412PreconditionFailed);
-            }
+            if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
+                return coordinationRefusal;
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
             if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
@@ -1882,7 +1876,8 @@ public static class TaskCrudEndpoints
                 operatorOverride: request.OperatorOverride,
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
-                batchWithdrawalId: activeBatch?.BatchId);
+                batchWithdrawalId: activeBatch?.BatchId,
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success
@@ -1937,6 +1932,20 @@ public static class TaskCrudEndpoints
         {
             LeaseEndpoints.ClaimGate.Release();
         }
+    }
+
+    internal static IResult? CheckCardWriteCoordination(HttpContext context, TaskInfo card,
+        AgentStudio.Operator.OperatorCoordinationStore attention, bool requireRevision)
+    {
+        var apiToken = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
+            is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken };
+        if (apiToken && attention.Current(card.TaskKey)?.Holder != AgentStudio.Operator.OperatorEndpoints.Actor(context))
+            return Results.Conflict(new { error = "attention-lease-required" });
+        if (!apiToken && !requireRevision) return null;
+        if (context.Request.Headers.IfMatch.Count == 0)
+            return Results.Json(new { error = "card-revision-required" }, statusCode: StatusCodes.Status428PreconditionRequired);
+        return context.Request.Headers.IfMatch.ToString() == AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath)
+            ? null : Results.Json(new { error = "stale-card-revision" }, statusCode: StatusCodes.Status412PreconditionFailed);
     }
 
     internal static string OperatorActor(HttpContext context)

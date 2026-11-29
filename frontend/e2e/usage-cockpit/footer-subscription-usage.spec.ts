@@ -331,32 +331,60 @@ test('legacy shell keeps usage in the footer and account actions in the header',
 });
 
 
-test('Fable weekly allowance appears independently in the footer in both themes', async ({ page }) => {
+test('all-model and model weekly allowances keep distinct names and resets at narrow widths', async ({ page }) => {
   mkdirSync(shots, { recursive: true });
   await page.clock.setFixedTime(FIXTURE_NOW);
   await page.route('**/api/usage/cockpit**', route => {
     const snapshot = cockpit();
     const claude = snapshot.clis.find(cli => cli.cliId === 'claude')!;
-    claude.windows.push({ ...claude.windows[0], id: 'claude/weekly-fable', label: 'Weekly (Fable)', usedPct: 84 });
+    const [weekly] = claude.windows;
+    claude.windows.push(
+      { ...weekly, id: 'claude/weekly-fable', label: 'Weekly (Fable)', usedPct: 84 },
+      { ...weekly, id: 'claude/weekly-sonnet', label: 'Weekly (Sonnet)', usedPct: 60,
+        resetAtUtc: new Date(FIXTURE_NOW + 2 * 3_600_000).toISOString() },
+    );
     return route.fulfill({ json: snapshot });
   });
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  const footer = page.getByTestId('footer-usage-claude');
-  await expect(footer).toContainText('Fable 84%');
-  await expect(footer).toContainText('WK 7%');
-  await expect(footer).toHaveAttribute('aria-label', /Fable weekly 84 percent used/);
-  for (const width of [1280, 390]) {
+  const footer = page.getByTestId('status-bar');
+  const claude = footer.getByTestId('footer-usage-claude');
+  const codex = footer.getByTestId('footer-usage-codex');
+  const cost = footer.getByTestId('footer-usage-cost');
+  const weeklyReset = 'resets Wed 30 Sept, 04:00 America/New_York (in 113 h)';
+  const sonnetReset = 'resets Fri 25 Sept, 12:58 America/New_York (in 2 h)';
+  const buckets = [`WK 7% ${weeklyReset}`, `Fable 84% ${weeklyReset}`, `Weekly (Sonnet) 60% ${sonnetReset}`];
+  for (const width of [1920, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ['dark', 'light'] as const) {
       await setTheme(page, theme);
-      await expect(footer).toContainText('Fable 84%');
-      const bounds = await footer.boundingBox();
-      expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width).toBe(true);
+      for (const bucket of buckets) {
+        await expect(claude.getByText(bucket, { exact: true })).toBeInViewport({ ratio: 1 });
+      }
+      await expect(claude).toHaveAccessibleName(
+        /^Claude WK 7% .* Fable 84% .* Weekly \(Sonnet\) 60% .* 1 h old, Claude, weekly 7 percent used.*Fable weekly 84 percent used/,
+      );
+      if (width <= 390) {
+        for (const entry of [claude, codex, cost]) {
+          await expect(entry).toBeInViewport({ ratio: 1 });
+        }
+        const bounds = await claude.boundingBox();
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
-      await page.screenshot({ path: join(shots, `fable-weekly-${width}-${theme}--mocked.png`), animations: 'disabled' });
+      await footer.screenshot({ path: join(shots, `weekly-models-${width}-${theme}--mocked.png`), animations: 'disabled' });
     }
   }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await claude.focus();
+  for (const entry of [codex, cost]) {
+    await page.keyboard.press('Tab');
+    await expect(entry).toBeFocused();
+    await expect(entry).toBeInViewport();
+  }
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('usage-detail-surface')).toBeVisible();
 });
 
 test('failed subscriptions retain their values and shared detail navigates each account with unallocated runs', async ({ page }) => {

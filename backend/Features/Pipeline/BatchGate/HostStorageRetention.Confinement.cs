@@ -8,8 +8,8 @@ namespace AgentStudio.Pipeline;
 public static partial class HostStorageRetention
 {
     /// <summary>
-    /// Linux open handles follow renamed directories. Landlock checks the live
-    /// hierarchy at each mutation, including unlinkat through an existing handle.
+    /// Linux open handles follow renamed directories. Landlock checks both
+    /// parents during a cross-directory claim while reparenting is serialized.
     /// Restrict a dedicated thread, never a host or thread-pool thread. If the
     /// kernel cannot enforce this boundary, retain state without deleting it.
     /// </summary>
@@ -88,16 +88,15 @@ public static partial class HostStorageRetention
         private static bool Confine(int descriptor)
         {
             // Layer each pinned ancestor so moving the anchor outside one of
-            // its authorized parents also loses removal rights. Exceeding the
+            // its authorized parents also loses mutation rights. Exceeding the
             // kernel's layer limit fails closed, just like missing Landlock.
-            // Landlock ABI 1: REMOVE_DIR | REMOVE_FILE. This ABI also denies
-            // reparenting; claims only rename within the same parent directory.
-            const ulong removal = (1UL << 4) | (1UL << 5);
-            var handled = removal;
+            // Landlock ABI 2: REMOVE_DIR | REMOVE_FILE | MAKE_DIR | MAKE_REG | REFER.
+            const ulong claimAccess = (1UL << 4) | (1UL << 5) | (1UL << 7) | (1UL << 8) | (1UL << 13);
+            var handled = claimAccess;
             var ruleset = CreateRuleset(444, ref handled, (nuint)sizeof(ulong), 0);
             if (ruleset < 0) return false;
             using var handle = new SafeFileHandle((nint)ruleset, ownsHandle: true);
-            var rule = new PathBeneath { AllowedAccess = removal, Parent = descriptor };
+            var rule = new PathBeneath { AllowedAccess = claimAccess, Parent = descriptor };
             return AddRule(445, (int)ruleset, 1, ref rule, 0) == 0
                 && Prctl(38, 1, 0, 0, 0) == 0 // PR_SET_NO_NEW_PRIVS
                 && RestrictSelf(446, (int)ruleset, 0) == 0;

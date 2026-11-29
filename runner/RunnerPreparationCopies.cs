@@ -220,10 +220,9 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    internal static long Sweep(string workDir, Func<IReadOnlyList<PersistedRunnerSlot>> slots,
-        long limit, bool startup, Action<string> log, string? legacyPilotCacheRoot = null, DateTime? nowUtc = null)
+    private static List<(DirectoryInfo Directory, StoreKind Kind)> ListCopies(
+        string? physicalWork, string? legacyPilotCacheRoot, Action<string> log)
     {
-        var physicalWork = PhysicalPath.ResolveDirectory(workDir);
         var stores = new Dictionary<string, StoreKind>(Paths);
         if (physicalWork is not null)
         {
@@ -231,23 +230,51 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
             foreach (var project in work.EnumerateDirectories().Prepend(work))
             {
                 var runs = new DirectoryInfo(Runs(project.FullName));
-                if (!runs.Exists || new[] { project, runs.Parent!.Parent!, runs.Parent }.Any(IsLink)) continue;
-                if (PhysicalPath.ResolveDirectory(runs.FullName) is not { } physicalRuns) continue;
-                // Prefer a direct store if another project also links to it.
-                if (!IsLink(runs)) stores[physicalRuns] = StoreKind.Project;
-                else stores.TryAdd(physicalRuns, StoreKind.LinkedProject);
+                try
+                {
+                    if (!runs.Exists || new[] { project, runs.Parent!.Parent!, runs.Parent }.Any(IsLink)) continue;
+                    if (PhysicalPath.ResolveDirectory(runs.FullName) is not { } physicalRuns) continue;
+                    // Prefer a direct store if another project also links to it.
+                    if (!IsLink(runs)) stores[physicalRuns] = StoreKind.Project;
+                    else stores.TryAdd(physicalRuns, StoreKind.LinkedProject);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    log($"preparation-copy-store-unavailable path={runs.FullName} error={ex.Message}");
+                }
             }
         }
         if (legacyPilotCacheRoot is not null && OperatingSystem.IsLinux())
         {
             var runs = Path.GetFullPath(Path.Combine(legacyPilotCacheRoot, ProjectPreparationCacheSweep.RunsDirectoryName));
-            if (TaskCleanContextStore.IsPhysicalDirectory(runs)) stores.TryAdd(runs, StoreKind.LegacyPilot);
+            // A project alias does not change the retention of the physical pilot store.
+            if (TaskCleanContextStore.IsPhysicalDirectory(runs)
+                && (!stores.TryGetValue(runs, out var kind) || kind == StoreKind.LinkedProject))
+                stores[runs] = StoreKind.LegacyPilot;
         }
 
-        var copies = stores.SelectMany(store => new DirectoryInfo(store.Key).EnumerateDirectories()
-            .Where(dir => Guid.TryParseExact(dir.Name, "N", out _) && !IsLink(dir))
-            .Select(dir => (Directory: dir, Kind: store.Value))).ToArray();
-        if (copies.Length == 0) return 0;
+        var copies = new List<(DirectoryInfo Directory, StoreKind Kind)>();
+        foreach (var (path, kind) in stores)
+        {
+            try
+            {
+                foreach (var dir in new DirectoryInfo(path).EnumerateDirectories())
+                    if (Guid.TryParseExact(dir.Name, "N", out _) && !IsLink(dir)) copies.Add((dir, kind));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log($"preparation-copy-store-unavailable path={path} error={ex.Message}");
+            }
+        }
+        return copies;
+    }
+
+    internal static long Sweep(string workDir, Func<IReadOnlyList<PersistedRunnerSlot>> slots,
+        long limit, bool startup, Action<string> log, string? legacyPilotCacheRoot = null, DateTime? nowUtc = null)
+    {
+        var physicalWork = PhysicalPath.ResolveDirectory(workDir);
+        var copies = ListCopies(physicalWork, legacyPilotCacheRoot, log);
+        if (copies.Count == 0) return 0;
         // A slot reserves its unique id before creating any files. Reading the slots
         // after listing candidates closes the race with a concurrently starting attempt.
         var referenced = slots().Select(slot => RootFor(workDir, slot)).OfType<string>()
@@ -259,15 +286,22 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
         var roots = new List<(DirectoryInfo Directory, long Bytes, bool Pending, StoreKind Kind)>();
         foreach (var (dir, kind) in copies)
         {
-            // Old builds wrote an unscoped marker only after selecting a copy for release.
-            var pending = (owner is not null && HasMarker(dir.FullName, ownedPending)) || HasMarker(dir.FullName, ReleasePending);
-            var reserved = referenced.Contains(dir.FullName);
-            if (!reserved && (owner is null || !HasMarker(dir.FullName, ownerMarker)))
+            try
             {
-                if (kind == StoreKind.LinkedProject && !pending) continue;
-                if (HasOwnerMarker(dir)) continue;
+                // Old builds wrote an unscoped marker only after selecting a copy for release.
+                var pending = (owner is not null && HasMarker(dir.FullName, ownedPending)) || HasMarker(dir.FullName, ReleasePending);
+                var reserved = referenced.Contains(dir.FullName);
+                if (!reserved && (owner is null || !HasMarker(dir.FullName, ownerMarker)))
+                {
+                    if (kind == StoreKind.LinkedProject && !pending) continue;
+                    if (HasOwnerMarker(dir)) continue;
+                }
+                roots.Add((dir, Measure(dir), pending, kind));
             }
-            roots.Add((dir, Measure(dir), pending, kind));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log($"preparation-copy-unavailable path={dir.FullName} error={ex.Message}");
+            }
         }
 
         var total = roots.Sum(root => root.Bytes);

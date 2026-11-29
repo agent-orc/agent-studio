@@ -67,6 +67,7 @@ public sealed record ReviewAttemptChainEntry(
             ReviewTerminalOutcome.Superseded => "Superseded",
             ReviewTerminalOutcome.IntegrationBranchDefect => "IntegrationBranchDefect",
             ReviewTerminalOutcome.DeliveryPredatesReviewPlan => "DeliveryPredatesReviewPlan",
+            ReviewTerminalOutcome.DeliveryMergeConflict => "DeliveryMergeConflict",
             _ => "Ungraded",
         };
         var classification = (failureClassification ?? string.Empty).Trim();
@@ -398,6 +399,10 @@ public sealed record ReviewAttemptChainSummary(
                 ReviewTerminalOutcome.DeliveryPredatesReviewPlan =>
                 [
                     "Merge the target branch into the delivery from its full result ref and submit the merged result for review.",
+                ],
+                ReviewTerminalOutcome.DeliveryMergeConflict =>
+                [
+                    "Resolve the listed conflict files against the integration branch and submit the merged delivery for review.",
                 ],
                 ReviewTerminalOutcome.Inconclusive =>
                 [

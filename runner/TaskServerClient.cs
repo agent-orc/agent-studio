@@ -171,6 +171,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             _useV1 = false;
+            UsesStandaloneTaskServer = false;
             _supportsCapabilityAdvertisement = false;
             _supportsCredentialObservationV2 = false;
             _supportsCredentialHealthV2 = false;
@@ -185,6 +186,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
+        UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
             && serverCapabilities.Contains("credential-health-v2", StringComparer.Ordinal);
@@ -399,6 +401,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public string ClientId { get; private set; } = string.Empty;
 
     public bool UsesDurableTaskServer => _useV1;
+    internal bool UsesStandaloneTaskServer { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
         ? 0 : _centralRuntimeCapacityVersion ?? 0;
@@ -413,6 +416,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             throw new InvalidOperationException("The Git checkout requires a live, service-authenticated coding claim.");
         return new TaskServerWorkCredentialSource(_http, authority.Lease.RunnerId, authority.InstanceId, subject);
     }
+
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
@@ -542,8 +546,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             RunSpec: acceptance.MechanicalFreshRoute is { } hostRoute
                 ? new RunSpecDto(hostRoute.CliType, hostRoute.Model, hostRoute.ThinkingLevel,
                     ContextMode: CodingAgentRunner.Model.CliContextModes.Clean,
-                    FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title)
-                : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title),
+                    FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
+                : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
@@ -865,7 +871,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // A required mechanical route wins. Otherwise operator fields
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
-                ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title)
+                ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -873,7 +880,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: claim.FollowUp,
                     BriefVersion: claim.Run.BriefVersion,
-                    TaskTitle: claim.Task.Title),
+                    TaskTitle: claim.Task.Title,
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,
@@ -1190,6 +1198,15 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (hostKey is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", hostKey);
         using var response = await _http.SendAsync(request, ct);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound) return null;
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            var error = TryReadError<RepositoryCredentialError>(body);
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
+            {
+                RepositoryAppConnected = error?.AppConnected,
+            };
+        }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.GitHubApp.RepositoryCredentialsResponse>(
             TaskServerContractJson, ct);
@@ -1993,6 +2010,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     {
         if (string.Equals(line.Stream, "system", StringComparison.OrdinalIgnoreCase))
         {
+            if (line.Text.StartsWith(Contract.StatusCommandRunSummary.LogPrefix, StringComparison.Ordinal))
+                return Contract.StatusCommandRunSummary.EventKind;
             if (Contract.ProtocolNoveltyTelemetry.TryParseMarker(line.Text, out _))
                 return Contract.LifecycleEventKinds.ProtocolUnknownFrame;
             if (line.Text.Contains("runner transport disconnected", StringComparison.Ordinal))
@@ -2581,15 +2600,19 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal static TimeSpan EffectiveRequestTimeout(int configuredSeconds)
         => TimeSpan.FromSeconds(Math.Clamp(configuredSeconds, 1, 90));
 
-    private static string? TryReadApiErrorCode(string response)
+    private sealed record RepositoryCredentialError(string? Error, bool? AppConnected);
+
+    private static string? TryReadApiErrorCode(string response) => TryReadError<Contract.ApiError>(response)?.Code;
+
+    private static T? TryReadError<T>(string response)
     {
         try
         {
-            return JsonSerializer.Deserialize<Contract.ApiError>(response, TaskServerContractJson)?.Code;
+            return JsonSerializer.Deserialize<T>(response, TaskServerContractJson);
         }
         catch (JsonException)
         {
-            return null;
+            return default;
         }
     }
 
@@ -2606,6 +2629,7 @@ public sealed class TaskServerException(int statusCode, string message, string? 
     })
 {
     public int StatusCode { get; } = statusCode;
+    internal bool? RepositoryAppConnected { get; init; }
     public string? ErrorCode { get; } = statusCode switch
     {
         413 => "ProxyBodyLimitExceeded",

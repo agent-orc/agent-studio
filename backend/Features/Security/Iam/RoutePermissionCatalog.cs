@@ -391,6 +391,9 @@ public static class RoutePermissionCatalog
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/operator-cases", "", "export", "{}");
+        Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-cases", "", "{}/revisions", "{}/hold");
+        Add("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-cases/{}/reviews");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/tasks/{}/attention");
 
         // --- Workspace administration, settings, and operation -------------
