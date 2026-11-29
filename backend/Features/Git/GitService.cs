@@ -5869,20 +5869,23 @@ public partial class GitService
 
     /// <summary>Checks ancestry or full-tree containment at a known published tip.</summary>
     public bool IsDeliveryPublished(string repoRoot, string deliverySha, string publishedTip)
+        => TryIsDeliveryPublished(repoRoot, deliverySha, publishedTip) == true;
+
+    private bool? TryIsDeliveryPublished(string repoRoot, string deliverySha, string publishedTip)
     {
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)
-            || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return false;
-        if (IsAncestor(repoRoot, deliverySha, publishedTip)) return true;
+            || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return null;
+        if (TryIsAncestor(repoRoot, deliverySha, publishedTip) == true) return true;
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
         // It is published only when that merge adds nothing to the published tree.
         var (mergedTree, _, mergeCode) = RunGitArgs(
             repoRoot, "merge-tree", "--write-tree", publishedTip, deliverySha);
-        if (mergeCode != 0) return false;
+        if (mergeCode != 0) return mergeCode == 1 ? false : null;
         var (publishedTree, _, treeCode) = RunGitArgs(
             repoRoot, "rev-parse", $"{publishedTip}^{{tree}}");
-        return treeCode == 0 &&
-               string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal);
+        return treeCode == 0
+            ? string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal) : null;
     }
 
     internal IntegrationBranchSyncResult FetchIntegrationBranch(
@@ -5925,10 +5928,7 @@ public partial class GitService
         bool exactCommit = false)
     {
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)) return PublishedDeliveryContainment.Unavailable;
-        var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
-        if (!fetched.Success || fetched.Outcome == IntegrationBranchSyncOutcome.NoRemote)
-            return PublishedDeliveryContainment.Unavailable;
-        var published = GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}");
+        var published = FetchPublishedIntegrationTip(repoRoot, branch, cancellationToken);
         if (published is null) return PublishedDeliveryContainment.Unavailable;
         return (exactCommit
             ? IsAncestor(repoRoot, deliverySha, published)
