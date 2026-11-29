@@ -270,19 +270,35 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         using var conflict = await client.PostAsJsonAsync(route, terminal with { Reason = "changed receipt" });
         Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
-        // A receipt accepted before distinct-plan validation remains replayable.
-        var legacy = terminal with { Commands = ["build", "build"],
-            Verdicts = [new("build", 0, false), new("build", 0, false)] };
-        var persisted = store.Read(project.Id) with { Runs = [legacy] };
-        File.WriteAllText(Path.Combine(_root, "post-merge", project.Id + ".json"),
-            System.Text.Json.JsonSerializer.Serialize(persisted, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
-        using (var changed = await client.PostAsJsonAsync(route, legacy with { Reason = "changed legacy receipt" }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, changed.StatusCode);
-        using (var fresh = await client.PostAsJsonAsync(route, legacy with { Id = "new-receipt" }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, fresh.StatusCode);
-        Assert.Equal(terminal.TipSha, store.Read(project.Id).LastGreenSha);
-        Assert.Single(store.Read(project.Id).Runs);
+        // Receipts written before command evidence validation remain replayable.
+        const string testCommand = "dotnet test tests.csproj --no-build";
+        var legacyReceipts = new[]
+        {
+            (terminal with { Commands = ["build", "build"],
+                Verdicts = [new("build", 0, false), new("build", 0, false)] }, System.Net.HttpStatusCode.Conflict),
+            (terminal with { Commands = ["build", " "] }, System.Net.HttpStatusCode.BadRequest),
+            (terminal with { Verdicts = [terminal.Verdicts[0], new(" ", 0, false)] }, System.Net.HttpStatusCode.BadRequest),
+            (terminal with { Commands = [testCommand], Verdicts =
+                [new(testCommand + " --settings '/tmp/post-merge-coverage/shard-00.runsettings'", 0, false)] },
+                System.Net.HttpStatusCode.Conflict),
+        };
+        foreach (var (legacy, rejection) in legacyReceipts)
+        {
+            var persisted = store.Read(project.Id) with { Runs = [legacy] };
+            var statePath = Path.Combine(_root, "post-merge", project.Id + ".json");
+            File.WriteAllText(statePath,
+                System.Text.Json.JsonSerializer.Serialize(persisted, System.Text.Json.JsonSerializerOptions.Web));
+            using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
+            using (var changed = await client.PostAsJsonAsync(route, legacy with { Reason = "changed legacy receipt" }))
+                Assert.Equal(rejection, changed.StatusCode);
+            using (var fresh = await client.PostAsJsonAsync(route, legacy with { Id = "new-receipt" }))
+                Assert.Equal(rejection, fresh.StatusCode);
+            var stored = store.Read(project.Id);
+            Assert.Null(stored.ActiveRun);
+            Assert.Equal(terminal.TipSha, stored.LastGreenSha);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(legacy),
+                System.Text.Json.JsonSerializer.Serialize(Assert.Single(stored.Runs)));
+        }
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }

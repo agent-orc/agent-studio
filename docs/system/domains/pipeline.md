@@ -671,15 +671,18 @@ All shards for that command share a directory and have distinct indices in
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
 apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
-two leading separators followed by a name. Windows drive and UNC paths accept
-either separator, including mixed separators in the UNC prefix. Backslashes
-remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
+two leading backslashes. Windows drive and UNC paths accept either separator
+after the root prefix. Paths beginning with a slash preserve literal backslashes.
+The absolute path must name a shard file directly inside `post-merge-<run-id>`,
+with a decimal index and no leading zeros. Dot segments and extra arguments
+invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.
 
-Exact terminal replay remains idempotent; changed replay conflicts. Legacy
-receipts without optional suite or envelope fields remain supported for exact
+Exact terminal replay remains idempotent even if the stored command evidence
+predates current validation. Legacy receipts without optional suite or envelope
+fields remain supported for exact
 command coverage, within the existing 64-command and 64-verdict bounds.
 Green advances last green; red keeps
 the previous green; an unchanged tip records a skip. The gate-economics row
