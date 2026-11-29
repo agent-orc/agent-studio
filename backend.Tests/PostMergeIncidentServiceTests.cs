@@ -247,7 +247,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).Audit).Actor);
         var comparison = Assert.Single(guardian.Read(project.Id).Decisions);
         Assert.Equal(!live, comparison.Shadow);
-        Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).IncidentLog).Principal);
+        Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).IncidentLog,
+            log => log.Test == entry.Test).Principal);
         var request = service.RequestGuardianOperation(project, "red", "Demo.Tests.Fails", "quarantine.lift");
         Assert.NotNull(request);
         Assert.Null(entry.LiftedAtUtc);
@@ -301,8 +302,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(TaskStates.Ready, repair.State);
         Assert.Equal(repair.Id, scanner.ScanAllJobs().Where(card => card.State == TaskStates.Ready).MinBy(card => card.Order)!.Id);
         var quarantine = Quarantines(store).Read(project.Id);
-        Assert.Single(quarantine.IncidentLog);
-        Assert.True(quarantine.IncidentLog[0].Reason.Length <= 280);
+        var decision = Assert.Single(quarantine.IncidentLog, log => log.Test == entry.Test);
+        Assert.True(decision.Reason.Length <= 280);
         Assert.Single(quarantine.Audit);
     }
 
@@ -354,6 +355,100 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.NotEqual(entry.Card, relapse.Card);
         var incident = store.Read(project.Id).Incidents!.Single(item => item.ResolvedAtUtc is null);
         Assert.Equal("ReholdNewCardHigherRung", Assert.Single(incident.OwnerQuestions).Recommended);
+    }
+
+    [Fact]
+    public void Owner_lift_before_first_poll_requires_a_new_failure_for_relapse()
+    {
+        var (project, clock, scanner, _, _, store, service) = Setup();
+        var red = TypedRed();
+        Record(store, service, project, red);
+        var quarantines = Quarantines(store);
+        var entry = Assert.Single(service.ActiveQuarantines(project));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var lifted = quarantines.Lift(project.Id, entry.Id, "owner", true, [], [], clock.GetUtcNow());
+        service.CloseLifted(project, lifted);
+
+        service.AskOwnerWhenOverdue(project);
+        clock.Advance(TimeSpan.FromHours(2));
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, red);
+
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.Single(quarantines.Read(project.Id).Entries);
+        Assert.Single(scanner.ScanAllJobsWithArchive());
+        var closed = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(lifted.LiftedAtUtc, closed.ResolvedAtUtc);
+        Assert.Equal(red.Id, closed.LatestEvidenceRunId);
+
+        var relapse = red with { Id = "post-lift", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow() };
+        Record(store, service, project, relapse);
+        service.CloseLifted(project, lifted);
+        service.Apply(project, red);
+        var active = Assert.Single(store.Read(project.Id).Incidents!, item => item.ResolvedAtUtc is null);
+        Assert.Equal(relapse.Id, active.LatestEvidenceRunId);
+        Assert.NotEqual(entry.Card, Assert.Single(service.ActiveQuarantines(project)).Card);
+    }
+
+    [Fact]
+    public void Poll_after_restart_recovers_a_terminal_receipt_even_with_an_open_incident()
+    {
+        var (project, clock, scanner, mutations, states, store, service) = Setup();
+        Record(store, service, project, TypedRed());
+        var first = Assert.Single(service.ActiveQuarantines(project));
+        states.MoveJob(first.Card, TaskStates.Progress, project.StorageLocation);
+        store.UpdateIncidents(project.Id, items => [Assert.Single(items) with { LatestEvidenceRunId = null }]);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var red = TypedRed(test: "Demo.Tests.Second") with
+        {
+            Id = "unapplied", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow(),
+            Failure = Red().Failure! with { FailingTests = ["Demo.Tests.Second"] },
+        };
+        Assert.NotNull(store.Record(project.Id, red with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, red));
+
+        store = new PostMergeRunStore(store.Root);
+        service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        service.AskOwnerWhenOverdue(project);
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, red);
+
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        Assert.Equal(2, scanner.ScanAllJobsWithArchive().Count());
+        Assert.Equal(2, store.Read(project.Id).Incidents!.Count);
+        Assert.Single(Quarantines(store).Read(project.Id).Audit, row => row.After.Test == "Demo.Tests.Second");
+        clock.Advance(TimeSpan.FromHours(24));
+        service.AskOwnerWhenOverdue(project);
+        Assert.Equal(1, Quarantines(store).Read(project.Id).Entries.Single(entry => entry.Id == first.Id).Renewals);
+    }
+
+    [Fact]
+    public void Poll_finishes_a_persisted_lift_and_does_not_apply_a_pre_lift_failure()
+    {
+        var (project, clock, scanner, mutations, states, store, service) = Setup();
+        var initial = TypedRed();
+        Record(store, service, project, initial);
+        var entry = Assert.Single(service.ActiveQuarantines(project));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var unapplied = initial with { Id = "pre-lift", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow() };
+        Assert.NotNull(store.Record(project.Id, unapplied with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, unapplied));
+        var lifted = Quarantines(store).Lift(project.Id, entry.Id, "owner", true, [], [], clock.GetUtcNow());
+
+        service = new PostMergeIncidentService(new PostMergeRunStore(store.Root), mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        service.AskOwnerWhenOverdue(project);
+        service.AskOwnerWhenOverdue(project);
+
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.Single(scanner.ScanAllJobsWithArchive());
+        var incident = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(lifted.LiftedAtUtc, incident.ResolvedAtUtc);
+        Assert.Equal(initial.Id, incident.LatestEvidenceRunId);
     }
 
     [Fact]

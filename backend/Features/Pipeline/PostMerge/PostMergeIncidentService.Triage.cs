@@ -23,19 +23,30 @@ public sealed partial class PostMergeIncidentService
 
     public void Apply(ProjectRecord project, PostMergeRunRecord run)
     {
-        if (run.Status is not ("red" or "green" or "inconclusive"))
+        if (!IsTriageReceipt(run))
         {
             RecordGuardianReceipt(project, run);
             return;
         }
         lock (_gate)
         {
-            if (_quarantines.Read(project.Id).IncidentLog.Any(log => log.RunId == run.Id)
-                && (run.TestVerdicts?.Count ?? 0) <= _quarantines.Read(project.Id).IncidentLog.Count(log => log.RunId == run.Id)) return;
+            var state = _store.Read(project.Id);
+            if (state.ActiveRun is not null || state.Runs.LastOrDefault(IsTriageReceipt) is { } latest && latest.Id != run.Id) return;
+            var quarantine = _quarantines.Read(project.Id);
+            ReconcileLifted(project, state);
+            if (quarantine.IncidentLog.Any(log => log.RunId == run.Id && (log.DecisionId == run.Id + ":legacy"
+                || log.DecisionId == run.Id + ":applied"))) return;
+            state = _store.Read(project.Id);
             if (run.TestVerdicts is not null || run.Status == "green"
-                && (_store.Read(project.Id).Incidents ?? []).Any(item => item.TestId is not null && item.ResolvedAtUtc is null))
+                && ((state.Incidents ?? []).Any(item => item.TestId is not null
+                        && (item.ResolvedAtUtc is null || ResolvedOnReceipt(item, quarantine, run)))
+                    || quarantine.IncidentLog.Any(log => IsReceiptDecision(run.Id, log))))
             {
                 ApplyTests(project, run);
+                // Per-test rows commit actions. The receipt commits after disposition and closure cleanup.
+                _quarantines.Log(project.Id, new(run.Id + ":applied", nameof(PostMergeIncidentService), "receipt.v1",
+                    Digest(JsonSerializer.Serialize(run)), "Applied", null, [], [], LiftCondition,
+                    "The terminal receipt was applied.", run.Id, run.TipSha, "", "", SystemPrincipal, _clock.GetUtcNow()));
                 return;
             }
             RecordGuardianReceipt(project, run);
@@ -50,6 +61,28 @@ public sealed partial class PostMergeIncidentService
                 run.Failure?.Fingerprint ?? FallbackFingerprint(run), SystemPrincipal, _clock.GetUtcNow()));
         }
     }
+
+    private static bool IsTriageReceipt(PostMergeRunRecord run) => run.Status is "red" or "green" or "inconclusive";
+
+    private static bool IsReceiptDecision(string runId, PostMergeIncidentLogEntry log)
+        => log.RunId == runId && log.DecisionId == runId + ":" + log.Test + ":" + log.IncidentFingerprint;
+
+    private PostMergeRunRecord? ClockEvidence(ProjectRecord project, PostMergeProjectState state, PostMergeIncident incident)
+    {
+        if (incident.LatestEvidenceRunId is { } runId) return state.Runs.LastOrDefault(run => run.Id == runId);
+
+        // Early typed incidents have no evidence pointer. Use their applied test journal.
+        var observed = _quarantines.Read(project.Id).IncidentLog.Where(log => log.Test == incident.TestId
+            && log.IncidentFingerprint == incident.Fingerprint && IsReceiptDecision(log.RunId, log))
+            .Select(log => log.RunId).ToHashSet(StringComparer.Ordinal);
+        return state.Runs.LastOrDefault(run => run.FinishedAtUtc >= incident.FirstRedAtUtc && observed.Contains(run.Id)
+            && run.TestVerdicts?.Any(test => test.Test == incident.TestId && test.Attempts.Count > 0) == true);
+    }
+
+    private static bool ResolvedOnReceipt(PostMergeIncident incident, TestQuarantineProjectStore quarantine, PostMergeRunRecord run)
+        => incident.ResolvedAtUtc is { } resolved && (incident.LineStopReason is not null && resolved >= run.FinishedAtUtc
+            || quarantine.Entries.Any(entry => entry.Card == incident.RepairCardId && entry.Test == incident.TestId
+                && entry.LiftedAtUtc == resolved && entry.LiftEvidence?.Contains(run.Id) == true));
 
     public AgentStudio.Personas.GuardianOwnerItem? RequestGuardianOperation(ProjectRecord project,
         string runId, string testId, string operation)
@@ -96,13 +129,29 @@ public sealed partial class PostMergeIncidentService
 
     public void CloseLifted(ProjectRecord project, ProjectTestQuarantine entry)
     {
-        if (entry.LiftedAtUtc is null) return;
-        var incident = _store.Read(project.Id).Incidents?.LastOrDefault(i => i.TestId == entry.Test
-            && i.Fingerprint == entry.IncidentFingerprint && i.ResolvedAtUtc is null);
-        GuardianClosed(project, GuardianIncidentKey(entry.Test, entry.IncidentFingerprint, incident?.FirstRedAtUtc ?? entry.StartedAtUtc));
-        _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == entry.IncidentFingerprint
-            && item.TestId == entry.Test && item.ResolvedAtUtc is null
-                ? item with { ResolvedAtUtc = entry.LiftedAtUtc } : item).ToArray());
+        if (entry.LiftedAtUtc is not { } liftedAt) return;
+        lock (_gate)
+        {
+            var incident = _store.Read(project.Id).Incidents?.LastOrDefault(item => MatchesLift(item, entry));
+            GuardianClosed(project, GuardianIncidentKey(entry.Test, entry.IncidentFingerprint,
+                incident?.FirstRedAtUtc ?? entry.StartedAtUtc));
+            if (incident is null) return;
+            _store.UpdateIncidents(project.Id, items => items.Select(item => MatchesLift(item, entry)
+                ? item with { ResolvedAtUtc = liftedAt } : item).ToArray());
+        }
+    }
+
+    private static bool MatchesLift(PostMergeIncident incident, ProjectTestQuarantine entry)
+        => entry.LiftedAtUtc is { } liftedAt && incident.ResolvedAtUtc is null && incident.TestId == entry.Test
+            && incident.Fingerprint == entry.IncidentFingerprint && incident.RepairCardId == entry.Card
+            && (incident.FirstRedAtUtc <= liftedAt || incident.LatestEvidenceRunId is { } evidence && entry.EvidenceRunIds.Contains(evidence));
+
+    private void ReconcileLifted(ProjectRecord project, PostMergeProjectState state)
+    {
+        var open = (state.Incidents ?? []).Where(incident => incident.TestId is not null && incident.ResolvedAtUtc is null).ToArray();
+        if (open.Length == 0) return;
+        foreach (var entry in _quarantines.Read(project.Id).Entries)
+            if (open.Any(incident => MatchesLift(incident, entry))) CloseLifted(project, entry);
     }
 
     public IReadOnlyList<ProjectTestQuarantine> ActiveQuarantines(ProjectRecord project)
@@ -147,38 +196,48 @@ public sealed partial class PostMergeIncidentService
             _scanner.GetWatchPaths().FirstOrDefault(entry => string.Equals(entry.Path, project.StorageLocation,
                 StringComparison.OrdinalIgnoreCase)));
 
-    private void ApplyTests(ProjectRecord project, PostMergeRunRecord run, bool overdue = false)
+    private static bool IsNewObservation(PostMergeProjectState state, TestQuarantineProjectStore quarantine,
+        PostMergeRunRecord run, string test)
     {
+        var observedAt = run.FinishedAtUtc ?? run.StartedAtUtc;
+        return !(state.Incidents ?? []).Any(incident => incident.TestId == test && incident.ResolvedAtUtc is { } resolved
+                && (resolved >= observedAt || incident.LatestEvidenceRunId == run.Id))
+            && !quarantine.Entries.Any(entry => entry.Test == test && entry.LiftedAtUtc is { } lifted
+                && (lifted >= observedAt || entry.EvidenceRunIds.Contains(run.Id)));
+    }
+
+    private void ApplyTests(ProjectRecord project, PostMergeRunRecord run, string? clockTest = null)
+    {
+        var overdue = clockTest is not null;
         var state = _store.Read(project.Id);
         if (run.Status == "green" && !overdue) CloseOnGreen(project, state, run);
-        var tests = (run.TestVerdicts ?? []).ToList();
+        var tests = (run.TestVerdicts ?? []).Where(test => !overdue || test.Test == clockTest).ToList();
         // Green receipts carry only previously failed tests. Include unresolved entries
         // so selected-suite passes can prove a lift without inventing coverage.
-        foreach (var incident in (state.Incidents ?? []).Where(item => item.TestId is not null && item.ResolvedAtUtc is null))
-            if (tests.All(test => test.Test != incident.TestId))
-                tests.Add(new(incident.TestId!, incident.SuiteId ?? "", incident.SuiteCategory ?? "routine", [], "inconclusive"));
-        if (tests.Count == 0) RecordGuardianReceipt(project, run);
-        var logs = _quarantines.Read(project.Id).IncidentLog;
-        var decisions = new List<RedTestTriageDecision>();
-        foreach (var test in tests)
+        if (!overdue)
         {
-            var fingerprint = Fingerprint(run, test);
+            foreach (var incident in (state.Incidents ?? []).Where(item => item.TestId is not null && item.ResolvedAtUtc is null))
+                if (tests.All(test => test.Test != incident.TestId))
+                    tests.Add(new(incident.TestId!, incident.SuiteId ?? "", incident.SuiteCategory ?? "routine", [], "inconclusive"));
+            if (tests.Count == 0) RecordGuardianReceipt(project, run);
+        }
+        var quarantine = _quarantines.Read(project.Id);
+        var priorInconclusive = !overdue && quarantine.IncidentLog.Any(log => IsReceiptDecision(run.Id, log)
+            && log.Actions.Contains(nameof(RedTestAction.MarkInconclusive)));
+        var decisions = new List<RedTestTriageDecision>();
+        foreach (var test in tests.DistinctBy(test => test.Test))
+        {
             var incident = (state.Incidents ?? []).LastOrDefault(item => item.TestId == test.Test
                 && item.ResolvedAtUtc is null);
-            // RT incidents are per test, not per changing log hash. Keep quarantine identity and clock.
-            if (incident is not null) fingerprint = incident.Fingerprint;
-            if (test.Attempts.Count == 0)
-            {
-                incident = (state.Incidents ?? []).LastOrDefault(item => item.TestId == test.Test && item.ResolvedAtUtc is null);
-                if (incident is null) continue;
-                fingerprint = incident.Fingerprint;
-            }
-            // Queue recovery must also run when this receipt was already journaled.
+            if (overdue && (incident is null || incident.LatestEvidenceRunId is { } appliedRunId && appliedRunId != run.Id)) continue;
+            if (!overdue && quarantine.IncidentLog.Any(log => log.Test == test.Test && IsReceiptDecision(run.Id, log))) continue;
+            if (incident is null && (test.Attempts.Count == 0 || !IsNewObservation(state, quarantine, run, test.Test))) continue;
+            // Preserve incident identity when diagnostics change between receipts.
+            var fingerprint = incident?.Fingerprint ?? Fingerprint(run, test);
             if (incident is not null) ReadyQueuedRepair(project, incident.RepairCardId);
             var key = run.Id + ":" + test.Test + ":" + fingerprint
                 + (overdue ? ":ladder:" + (int)(_clock.GetUtcNow() - (incident?.FirstRedAtUtc ?? _clock.GetUtcNow())).TotalHours : "");
-            var prior = logs.FirstOrDefault(log => log.DecisionId == key);
-            if (prior is not null) continue;
+            if (overdue && quarantine.IncidentLog.Any(log => log.DecisionId == key)) continue;
             var facts = Facts(project, run, test, fingerprint, incident);
             var decision = MonolithTransitionAdapter.RedTestTriage(facts);
             var comparison = _guardian.Evaluate(project.Id, run, facts, decision, _clock.GetUtcNow(), key,
@@ -200,7 +259,7 @@ public sealed partial class PostMergeIncidentService
                 { TestId = test.Test, SuiteId = test.SuiteId, SuiteCategory = test.SuiteCategory, ModelRung = nameof(RedTestModelRung.Medium), LatestEvidenceRunId = run.Id };
                 _store.UpdateIncidents(project.Id, items => [.. items, incident]);
             }
-            if (incident is not null && incident.LatestEvidenceRunId != run.Id && test.Attempts.Count > 0)
+            if (!overdue && incident is not null && incident.LatestEvidenceRunId != run.Id && test.Attempts.Count > 0)
             {
                 if (!_mutations.AppendContinuationNote(incident.RepairCardId,
                         Prompt(project, run, state.LastGreenSha, run.Failure,
@@ -224,11 +283,12 @@ public sealed partial class PostMergeIncidentService
                 [], LiftCondition, reason.Length <= 280 ? reason : reason[..280], run.Id, run.TipSha, test.Test,
                 fingerprint, principal, _clock.GetUtcNow()));
             state = _store.Read(project.Id);
-            foreach (var closed in (state.Incidents ?? []).Where(i => i.TestId == test.Test && i.ResolvedAtUtc is not null))
-            {
-                CloseUnusedRepair(project, closed.RepairCardId);
-                GuardianClosed(project, GuardianIncidentKey(closed.TestId!, closed.Fingerprint, closed.FirstRedAtUtc));
-            }
+        }
+        foreach (var closed in (state.Incidents ?? []).Where(item => item.TestId is not null && item.ResolvedAtUtc is not null
+            && (tests.Any(test => test.Test == item.TestId) || ResolvedOnReceipt(item, quarantine, run))))
+        {
+            CloseUnusedRepair(project, closed.RepairCardId);
+            GuardianClosed(project, GuardianIncidentKey(closed.TestId!, closed.Fingerprint, closed.FirstRedAtUtc));
         }
         if (overdue) return;
         // A failed prepare/build has no per-test ledger. Keep the compatibility
@@ -239,6 +299,7 @@ public sealed partial class PostMergeIncidentService
         var stoppedTests = openStops.Select(item => item.TestId).Where(test => test is not null).Distinct().ToArray();
         if (stoppedTests.Length > 0) lineStop += " " + string.Join(", ", stoppedTests);
         var inconclusive = decisions.Any(decision => decision.Decisions.Any(action => action.Action == RedTestAction.MarkInconclusive));
+        inconclusive |= priorInconclusive;
         _store.SetDevelopDisposition(project.Id, MonolithTransitionAdapter.QuarantineDevelopState(lineStop), lineStop,
             inconclusive ? run.Id : null);
     }
@@ -334,10 +395,9 @@ public sealed partial class PostMergeIncidentService
                 break;
             case RedTestAction.Lift when entry is not null:
                 var covering = CoveringRuns(project, entry, run).TakeLast(2).ToArray();
-                _quarantines.Lift(project.Id, entry.Id, principal, false,
+                var lifted = _quarantines.Lift(project.Id, entry.Id, principal, false,
                     covering.Select(item => item.Fact).ToArray(), covering.Select(item => item.RunId).ToArray(), now);
-                _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == fingerprint
-                    && item.TestId == test.Test && item.ResolvedAtUtc is null ? item with { ResolvedAtUtc = now } : item).ToArray());
+                CloseLifted(project, lifted);
                 break;
             case RedTestAction.WithdrawAttribution when incident is not null:
                 _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == fingerprint
@@ -367,6 +427,15 @@ public sealed partial class PostMergeIncidentService
     private string RepairCard(ProjectRecord project, PostMergeRunRecord run, PostMergeTestVerdict test,
         string fingerprint, bool relapse, bool proposeRevert, string principal)
     {
+        // A relapse needs its own card. Recover that exact card if creation
+        // succeeded before the new incident could record its card ID.
+        var repairId = relapse ? "post-merge-repair-" + Digest(JsonSerializer.Serialize(new { project.Id, Run = run.Id, test.Test }))[..24] : "";
+        if (relapse && _scanner.FindJob(repairId, project.StorageLocation) is { } created
+            && created.CreationSource == HumanReviewEscalationCategories.PostMergeRepairCreationSource)
+        {
+            ReadyQueuedRepair(project, created.Id);
+            return created.Id;
+        }
         // Quarantines and incident clocks remain per test; overlapping red sets share the coding repair.
         var related = relapse ? null : (_store.Read(project.Id).Incidents ?? [])
             .Where(item => item.ResolvedAtUtc is null && (item.LatestEvidenceRunId == run.Id
@@ -392,7 +461,7 @@ public sealed partial class PostMergeIncidentService
         var route = RepairRoute(project, RedTestModelRung.Medium);
         var cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
         {
-            Project = project.Id, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
+            Id = repairId, Project = project.Id, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
             Order = 0, CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,

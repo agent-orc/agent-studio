@@ -54,12 +54,6 @@ public sealed partial class PostMergeIncidentService
         if (run.Status is not ("red" or "green")) return;
         lock (_gate)
         {
-            if (run.TestVerdicts is not null || run.Status == "green"
-                && (_store.Read(project.Id).Incidents ?? []).Any(item => item.TestId is not null && item.ResolvedAtUtc is null))
-            {
-                ApplyTests(project, run);
-                return;
-            }
             var state = _store.Read(project.Id);
             if (run.Status == "green")
             {
@@ -162,33 +156,21 @@ public sealed partial class PostMergeIncidentService
         lock (_gate)
         {
             var state = _store.Read(project.Id);
+            // A terminal receipt can be durable before its triage is complete.
+            // Finish the latest receipt through the same path as delivery.
+            if (state.ActiveRun is null && state.Runs.LastOrDefault(IsTriageReceipt) is { } pendingReceipt)
+                Apply(project, pendingReceipt);
+            else
+                ReconcileLifted(project, state);
+            state = _store.Read(project.Id);
             var typedIncidents = (state.Incidents ?? []).Where(item => item.TestId is not null && item.ResolvedAtUtc is null).ToArray();
-            if (typedIncidents.Length > 0)
-            {
-                var evidence = typedIncidents.Select(incident => state.Runs.LastOrDefault(run => run.TestVerdicts?.Any(test =>
-                    test.Test == incident.TestId) == true))
-                    .OfType<PostMergeRunRecord>().DistinctBy(run => run.Id).ToArray();
-                foreach (var receipt in evidence) ApplyTests(project, receipt, overdue: true);
-                return;
-            }
-            if (state.Runs.LastOrDefault(run => run.Status is "red" or "green") is { TestVerdicts: not null } typed)
-            {
-                ApplyTests(project, typed, overdue: true);
-                return;
-            }
-            if (state.DevelopState == "red"
-                && state.Runs.LastOrDefault(run => run.Status is "red" or "green") is
-                    { Status: "red" } red)
-            {
-                // A receipt can be durable before card creation succeeds. The
-                // next scheduled check completes the idempotent card step.
-                Apply(project, red);
-                state = _store.Read(project.Id);
-            }
-            if (state.DevelopState != "red") return;
+            foreach (var incident in typedIncidents)
+                if (ClockEvidence(project, state, incident) is { } evidence)
+                    ApplyTests(project, evidence, clockTest: incident.TestId);
+            if (typedIncidents.Length > 0 || state.DevelopState != "red") return;
             foreach (var incident in state.Incidents ?? [])
             {
-                if (incident.ResolvedAtUtc is not null || incident.OwnerAskedAtUtc is not null) continue;
+                if (incident.TestId is not null || incident.ResolvedAtUtc is not null || incident.OwnerAskedAtUtc is not null) continue;
                 var latest = state.Runs.LastOrDefault(run => run.Id == incident.LatestEvidenceRunId)
                     ?? LatestRed(state, incident.Fingerprint);
                 var failure = latest?.Failure;
