@@ -164,6 +164,7 @@ public sealed partial class AttemptAuthorityService
     private long _committedAuthorityEpoch;
     private DateTime? _committedLastCompactedAt;
     private AuthorityState _state;
+    private bool _journalRecoveryIncomplete;
     private string? _recoverySource;
     private BoardAuthoritySnapshot _boardSnapshot = BoardAuthoritySnapshot.Empty;
 
@@ -285,7 +286,9 @@ public sealed partial class AttemptAuthorityService
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
         LoadReviewRestartFences();
         CleanupStaleTemporaryFiles();
-        _state = Load(out var journalRecovered);
+        _state = Load(out var recovery, out var pending);
+        if (recovery is not null)
+            CompleteJournalRecovery(_state, recovery, pending);
         var requiresCompactionMigration = _state.SchemaVersion < CurrentSchemaVersion;
         if (requiresCompactionMigration && !suppressStartupWrites && _path is not null
             && (_recoverySource is not null || File.Exists(_path)))
@@ -296,7 +299,7 @@ public sealed partial class AttemptAuthorityService
             ?? DefaultTerminalRetentionCount;
         if (_terminalRetentionCount <= 0)
             throw new InvalidDataException("AttemptAuthority:TerminalRetentionCount must be greater than zero.");
-        var refreshBackup = requiresCompactionMigration || (_recoverySource is not null && !journalRecovered);
+        var refreshBackup = requiresCompactionMigration || (_recoverySource is not null && recovery is null);
         if (!suppressStartupWrites && (refreshBackup || NeedsStartupCompaction()) && _path is not null)
             PersistLocked(forceCompaction: true);
         if (!suppressStartupWrites && refreshBackup && _path is not null)
@@ -470,6 +473,7 @@ public sealed partial class AttemptAuthorityService
         if (_path is null) return;
         lock (_gate)
         {
+            if (_journalRecoveryIncomplete) RestoreAfterFailedWrite();
             _writer.WriteJson(_path, _state, JsonOptions);
             if (_useJournal) CheckpointJournalFile();
             // The checkpoint has the same records as the last durable delta.
@@ -2999,13 +3003,16 @@ public sealed partial class AttemptAuthorityService
     private ReviewAttemptRecord? FindIdempotentReview(string taskKey, string key) => _state.ReviewAttempts.FirstOrDefault(
         x => Same(x.TaskKey, taskKey) && x.IdempotencyKeys.Contains(key));
 
-    private AuthorityState Load(out bool journalRecovered)
+    private AuthorityState Load(out JournalRecoveryIntent? recovery, out JournalRecoveryIntent? pending)
     {
-        var pending = _useJournal && _path is not null ? ReadJournalRecoveryIntent() : null;
-        var state = LoadSnapshot(pending, out var recovery);
-        journalRecovered = recovery is not null;
+        pending = _useJournal && _path is not null ? ReadJournalRecoveryIntent() : null;
+        var state = LoadSnapshot(pending, out recovery);
         if (recovery is not null)
-            CompleteJournalRecovery(state, recovery, pending);
+        {
+            // Fence after replay. A later delta can carry the old epoch and live leases.
+            state.AuthorityEpoch = Math.Max(state.AuthorityEpoch, recovery.TargetEpoch);
+            FenceRecoveredAttempts(state);
+        }
         return state;
     }
 
@@ -3210,6 +3217,9 @@ public sealed partial class AttemptAuthorityService
         }
         try
         {
+            // The catch below discards this mutation and retries the repair.
+            if (_journalRecoveryIncomplete)
+                throw new IOException("Attempt authority journal recovery is incomplete. Retry the write.");
             ExternalizeSubjects();
             CompactTerminalAttemptsLocked(forceCompaction);
             var boardSnapshot = BuildBoardSnapshotLocked();
@@ -3231,15 +3241,28 @@ public sealed partial class AttemptAuthorityService
         }
         catch
         {
-            // No failed disk write may leave this process with authority that a
-            // restarted Task Server would not recognize. Restore the last
-            // durable snapshot before surfacing the persistence failure.
-            _state = Load(out _);
-            NormalizeLoadedState();
-            if (_state.AuthorityEpoch <= 0) _state.AuthorityEpoch = 1;
-            RebuildRecordHashes();
+            RestoreAfterFailedWrite();
             throw;
         }
+    }
+
+    private void RestoreAfterFailedWrite()
+    {
+        _state = Load(out var recovery, out var pending);
+        NormalizeLoadedState();
+        if (_state.AuthorityEpoch <= 0) _state.AuthorityEpoch = 1;
+        RebuildRecordHashes();
+        if (recovery is null && !_journalRecoveryIncomplete) return;
+
+        // Revoke leases in both read paths before any repair write can fail.
+        _journalRecoveryIncomplete = true;
+        Volatile.Write(ref _boardSnapshot, BuildBoardSnapshotLocked());
+        if (recovery is not null)
+            CompleteJournalRecovery(_state, recovery, pending);
+        else
+            // Both snapshots are already repaired if only the intent deletion was visible.
+            AtomicJsonFileWriter.FlushDirectory(JournalRecoveryPath);
+        _journalRecoveryIncomplete = false;
     }
 
     private string JournalPath => _path + ".journal";
@@ -3611,10 +3634,6 @@ public sealed partial class AttemptAuthorityService
 
     private void CompleteJournalRecovery(AuthorityState state, JournalRecoveryIntent recovery, JournalRecoveryIntent? pending)
     {
-        // Fence only after both segments have replayed. A later delta can carry
-        // the old epoch, fence map, and live lease state.
-        state.AuthorityEpoch = Math.Max(state.AuthorityEpoch, recovery.TargetEpoch);
-        FenceRecoveredAttempts(state);
         var writer = new AtomicJsonFileWriter();
         if (pending?.TargetEpoch != state.AuthorityEpoch)
         {

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -595,6 +596,80 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
             Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence("AGT-RUN"));
             Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence("AGT-REVIEW"));
             Assert.Equal(8_000_000_000L, authority.CurrentFence("AGT-HISTORY"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_recovery_intent_after_torn_append_discards_the_uncommitted_lease(bool retainIntent)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var now = new DateTime(2026, 10, 12, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var run = service.AcquireRun("AGT-LIVE", "PROJ-1", null, "runner", "host", 120, "live").RunAttempt!;
+        var (_, pendingReview) = CompletedRunWithReview(service, "result");
+        var review = service.ClaimReview(pendingReview.AttemptId, "reviewer", "host", 120, "claim").ReviewAttempt!;
+        service.CheckpointForMigration();
+        var path = Path.Combine(_root, AttemptAuthorityService.RelativePath);
+        var journal = path + ".journal";
+        var intent = path + ".journal-recovery.json";
+        Assert.False(File.Exists(journal));
+
+        var flushes = 0;
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 42, _ =>
+        {
+            if (flushes++ == 0)
+            {
+                // Leave a short frame at the active path when append rollback
+                // truncates the original file through its still-open handle.
+                File.Move(journal, journal + ".interrupted");
+                File.WriteAllBytes(journal, [0x01]);
+            }
+            else if (!retainIntent)
+            {
+                File.Delete(intent);
+            }
+            Marshal.SetLastPInvokeError(5);
+            return -1;
+        }, _ => { }))
+        {
+            var failure = Assert.Throws<DirectoryDurabilityException>(() => Acquire());
+            Assert.Equal(intent, failure.FilePath);
+            Assert.Equal(2, flushes);
+        }
+
+        Assert.Equal(1, new FileInfo(journal).Length);
+        Assert.Equal(retainIntent, File.Exists(intent));
+        Assert.Null(service.GetTaskProjection("AGT-NEW").CurrentRunAttempt);
+        Assert.Equal(0, service.CurrentFence("AGT-NEW"));
+        AssertFenced(service);
+        Assert.Throws<IOException>(() => Acquire());
+        Assert.False(File.Exists(intent));
+        Assert.Null(service.GetTaskProjection("AGT-NEW").CurrentRunAttempt);
+        AssertFenced(NewService(() => now));
+        var acquired = Acquire();
+        Assert.Equal(AttemptWriteStatus.Accepted, acquired.Status);
+        Assert.Equal(acquired.AttemptId, NewService(() => now).GetTaskProjection("AGT-NEW").CurrentRunAttempt!.AttemptId);
+
+        AttemptWriteResult Acquire() =>
+            service.AcquireRun("AGT-NEW", "PROJ-1", null, "runner", "host", 120, "new");
+
+        void AssertFenced(AttemptAuthorityService authority)
+        {
+            var epoch = run.AuthorityEpoch + 1;
+            Assert.Equal(epoch, authority.AuthorityEpoch);
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence(run.TaskKey));
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence(review.TaskKey));
+            var recoveredRun = authority.GetRun(run.AttemptId)!;
+            var recoveredReview = authority.GetReview(review.AttemptId)!;
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredRun.State);
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredReview.State);
+            Assert.Null(recoveredRun.Lease);
+            Assert.Null(recoveredReview.Lease);
+            Assert.False(authority.ReadBoardAuthoritySnapshot().Runs!.ContainsKey(run.TaskKey));
+            Assert.Null(authority.ReadBoardReviewActivity()[review.TaskKey].LeaseExpiresAt);
         }
     }
 
