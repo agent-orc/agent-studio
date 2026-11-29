@@ -824,6 +824,41 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
     }
 
     [Fact]
+    public void OrchestratorJournal_MigrationRetainsLegacyUntilProjectDirectoryIsDurable()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const int limit = 128;
+        var project = Path.Combine(_root, "projects", "unconfirmed-migration");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, [new string('x', limit * 3)]);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track journal before migration");
+        var service = JournalCommitService(limit);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        var expected = journal.Read(project).Single().Summary;
+
+        // Fail only the flush that publishes the new directory in its parent.
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(
+            directory => directory == project ? -1 : 1, _ => 0, _ => { }))
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.False(service.TryCommitTrackedSweep(_root).Success);
+                Assert.True(File.Exists(legacy));
+                Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+            }
+        }
+
+        var recovered = service.TryCommitTrackedSweep(_root);
+        Assert.True(recovered.DidCommit, recovered.Error);
+        Assert.False(File.Exists(legacy));
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        Assert.Equal(expected, Assert.Single(journal.Read(Path.Combine(snapshot, "projects", "unconfirmed-migration"))).Summary);
+    }
+
+    [Fact]
     public void OrchestratorJournal_ReceiptReplayRetriesAnUnconfirmedDirectoryFlush()
     {
         if (OperatingSystem.IsWindows()) return;

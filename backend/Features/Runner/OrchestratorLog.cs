@@ -92,7 +92,6 @@ public class OrchestratorLog
                 pending.Write(line);
                 pending.Position = 0;
                 PublishSegments(watchPath, directory, last, pending, _maximumFileBytes);
-                if (durable) AtomicJsonFileWriter.FlushDirectory(directory);
                 return true;
             }
         }
@@ -161,7 +160,7 @@ public class OrchestratorLog
             RemoveUnpublishedSegments(directory, last);
             if (File.Exists(legacy))
             {
-                AtomicJsonFileWriter.FlushDirectory(Path.Combine(directory, IndexName));
+                FlushPublishedIndex(directory);
                 File.Delete(legacy);
             }
             return last;
@@ -189,8 +188,16 @@ public class OrchestratorLog
         }
         var index = Path.Combine(directory, IndexName);
         File.Move(temporary, index, overwrite: true);
-        AtomicJsonFileWriter.FlushDirectory(index);
+        FlushPublishedIndex(directory);
         return next;
+    }
+
+    private static void FlushPublishedIndex(string directory)
+    {
+        // Persist both the index rename and the journal directory entry before
+        // removing the legacy file. Recovery repeats both flushes after a failure.
+        AtomicJsonFileWriter.FlushDirectory(Path.Combine(directory, IndexName));
+        AtomicJsonFileWriter.FlushDirectory(directory);
     }
 
     private bool IsWorkspaceProject(string watchPath)
