@@ -38,8 +38,9 @@
     }
     @for (item of value(delivery().commits) ?? []; track item.commit.sha) {
       <li>
-        <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: item.files, label: item.commit.shortSha || item.commit.sha }" />
         <span>{{ item.commit.message }}</span>
+        <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: item.files,
+          label: item.files.label + ' (' + (item.commit.shortSha || item.commit.sha) + ')' }" />
       </li>
     }
   </ul>

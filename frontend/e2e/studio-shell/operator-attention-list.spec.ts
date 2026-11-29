@@ -748,8 +748,12 @@ test.describe('Decision Desk', () => {
       },
     }] } }));
     const prompt = link('Authored prompt', '/api/tasks/REL-12/files/prompt.md?project=release-control');
+    const commitSha = '8f3c22a1348a275c7740dbeb37657b05c033a238';
+    const commitFiles = link('Commit files', `/api/tasks/REL-12/commits/${commitSha}/files?project=release-control`);
     await page.context().route('**/api/tasks/REL-12/files/prompt.md?*', route =>
       route.fulfill({ contentType: 'text/plain', body: 'Validate the release manifest against the rollback plan.' }));
+    await page.context().route(url => url.pathname === `/api/tasks/REL-12/commits/${commitSha}/files`, route =>
+      route.fulfill({ json: { sha: commitSha, files: [{ path: 'release/manifest.json', status: 'M', additions: 5, deletions: 1 }] } }));
     await page.route('**/api/operator/attention/detail', route => {
       const query = route.request().postDataJSON();
       questions.push(query.occurrenceId);
@@ -794,7 +798,12 @@ test.describe('Decision Desk', () => {
             acceptance: { sentence: 'Show that the release and rollback plans use the same manifest.', source: prompt } } },
           reviewSubject: known({ resultSha: '8f3c22a', runAttemptId: 'release-run-42' }),
           results: known([{ path: 'rollback-report.md', sizeBytes: 3812, link: link('rollback-report.md', '/api/tasks/REL-12/results/rollback-report.md') }]),
-          commits: known([]), integration: unavailable, publication: unavailable,
+          commits: known([{
+            commit: { sha: commitSha, shortSha: '8f3c22a', message: 'Validate the release manifest',
+              filesChanged: 1, files: ['release/manifest.json'], at: observedAt },
+            files: commitFiles,
+          }]),
+          integration: unavailable, publication: unavailable,
           coveringProof: { ...unavailable, explanation: 'No covering gate receipt was recorded.' },
           currentReview: known(current),
           review: { attempts: [current, { ...current, plane: 'local', attemptId: 'local-21', outcome: 'pass', aspects: [] }] },
@@ -830,7 +839,14 @@ test.describe('Decision Desk', () => {
       expect(await page.getByTestId('studio-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await screenshot(page, `decision-desk-${state}-${width}-${theme}`);
     };
-    for (const theme of ['light', 'dark'] as const) await capture(1440, theme, 'open');
+    const captureDelivery = async (width: number) => {
+      for (const theme of ['light', 'dark'] as const) {
+        await capture(width, theme, 'open');
+        await page.getByRole('heading', { name: 'Delivered work' }).scrollIntoViewIfNeeded();
+        await screenshot(page, `decision-desk-delivery-${width}-${theme}`);
+      }
+    };
+    await captureDelivery(1440);
     await page.getByRole('button', { name: 'View evidence' }).press('Enter');
     const sources = page.getByRole('heading', { name: 'Source documents' });
     await expect(sources).toBeFocused();
@@ -862,9 +878,18 @@ test.describe('Decision Desk', () => {
     await screenshot(page, 'decision-desk-evidence-390-dark');
     await picker.selectOption(larger.id);
     await expect(question).toHaveText(larger.title + '?');
-    for (const theme of ['light', 'dark'] as const) await capture(390, theme, 'open');
+    await captureDelivery(390);
     expect(await question.evaluate(element => Boolean(element.compareDocumentPosition(
       document.getElementById('desk-recommendation')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+    const delivered = page.getByRole('region', { name: 'Delivered work' });
+    const files = delivered.getByRole('link', { name: 'Commit files (8f3c22a)', exact: true });
+    await expect(files).toHaveAttribute('href', commitFiles.href);
+    const fileListOpened = page.waitForEvent('popup');
+    await files.press('Enter');
+    const fileList = await fileListOpened;
+    await expect(fileList.getByText('release/manifest.json', { exact: false })).toBeVisible();
+    await fileList.close();
 
     items = [older, notice];
     await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
@@ -894,6 +919,88 @@ test.describe('Decision Desk', () => {
     await expect(page.getByRole('heading', { name: 'What proof should the release checklist require?' })).toBeVisible();
     await expect(page.getByText('Keep the proof tied to the release.')).toBeVisible();
     expect(errors).toEqual([]);
+  });
+
+  test('reconciles the selected question when an open Dossier is refreshed', async ({ page }) => {
+    const project = 'Release control';
+    const dossierId = 'release-guide';
+    const title = 'Release checklist Dossier';
+    const observedAt = '2026-11-28T11:00:00Z';
+    const occurrence = `dossier|${dossierId}|`;
+    const makePoint = (id: string, question: string) => ({ id, occurrenceId: occurrence + id, question });
+    const proof = makePoint('proof', 'What publication proof is required?');
+    const reviewer = makePoint('reviewer', 'Who checks the release report?');
+    const rollback = makePoint('rollback', 'What triggers a rollback?');
+    const deadline = makePoint('deadline', 'When does the release window close?');
+    let open = [proof, reviewer];
+    let revision = 1;
+    const owner = { label: 'Dossier', href: '/api/projects/release-control/workbenches/release-guide' };
+    const unavailable = { state: 'unavailable' };
+    await page.route('**/api/operator/attention', route => route.fulfill({ json: { items: [], count: 0 } }));
+    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [{
+      projectName: project, workbench: { id: dossierId, title, status: 'decision-pending',
+        openDecisionCount: open.length, updatedAtUtc: observedAt },
+    }] } }));
+    await page.route('**/api/operator/attention/detail', route => {
+      const query = route.request().postDataJSON();
+      expect(query.occurrenceId).toBe(occurrence + (query.decisionId ?? ''));
+      expect(query.subjectKey).toBe(dossierId);
+      expect(query.subjectKind).toBe('dossier');
+      expect(query.project).toBe(project);
+      if (query.revision && query.revision !== String(revision)) return route.fulfill({ status: 412 });
+      const point = query.decisionId
+        ? [proof, reviewer, rollback, deadline].find(entry => entry.id === query.decisionId)
+        : open.length === 1 ? open[0] : undefined;
+      const answered = point && !open.some(entry => entry.id === point.id);
+      return route.fulfill({ json: {
+        ...query, revision: String(revision), title, owner, question: point?.question,
+        requester: unavailable, observedAt, whyNow: answered ? 'The Dossier records this decision.' : 'The Dossier is waiting.',
+        whatWaits: { state: 'known', value: [] }, noAnswerOutcome: unavailable, noAnswerAt: unavailable,
+        options: point ? [{ id: 'choice', label: `Choice for ${point.id} at revision ${revision}` }] : [],
+        safeChoice: unavailable, permittedActions: [], recommendation: unavailable, evidence: [],
+        decisionId: point?.id, decisionPoints: point ? null : open,
+        dueState: answered ? 'decided' : 'pending', recordedChoice: unavailable,
+      } });
+    });
+
+    await gotoStudio(page);
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('1');
+    await page.getByTestId('studio-attention-trigger').press('Enter');
+    const question = page.getByTestId('decision-question');
+    const picker = page.getByRole('combobox', { name: 'Dossier question' });
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+    await expect(question).toHaveText(proof.question);
+    await picker.selectOption(reviewer.id);
+    await expect(question).toHaveText(reviewer.question);
+
+    open = [rollback, reviewer];
+    revision++;
+    await refresh.press('Enter');
+    await expect(picker.getByRole('option')).toHaveText([rollback.question, reviewer.question]);
+    await expect(picker).toHaveValue(reviewer.id);
+    await expect(page.getByText('Choice for reviewer at revision 2')).toBeVisible();
+
+    open = [rollback, deadline];
+    revision++;
+    await refresh.press('Enter');
+    await expect(picker.getByRole('option')).toHaveText([rollback.question, deadline.question]);
+    await expect(picker).toHaveValue(rollback.id);
+    await expect(question).toHaveText(rollback.question);
+    await expect(question).toBeFocused();
+
+    open = [deadline];
+    revision++;
+    await refresh.press('Enter');
+    await expect(question).toHaveText(deadline.question);
+    await expect(picker).toBeHidden();
+    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 1');
+
+    open = [rollback, deadline];
+    revision++;
+    await refresh.press('Enter');
+    await expect(picker.getByRole('option')).toHaveText([rollback.question, deadline.question]);
+    await expect(picker).toHaveValue(deadline.id);
+    await expect(page.getByText('Choice for deadline at revision 5')).toBeVisible();
   });
 
   test('keeps focus on an empty or loading desk and opens the real Standing grants section', async ({ page }) => {

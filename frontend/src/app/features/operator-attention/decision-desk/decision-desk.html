@@ -93,7 +93,7 @@
           </div>
           @if (points().length) {
             <label class="point-picker">Dossier question
-              <select (change)="point.set($any($event.target).value || null)">
+              <select #pointPicker (change)="point.set($any($event.target).value || null)">
                 @for (entry of points(); track entry.id) {
                   <option [value]="entry.id" [selected]="point() === entry.id">{{ entry.question || entry.id }}</option>
                 }

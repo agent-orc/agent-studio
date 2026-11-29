@@ -15,7 +15,7 @@ import { DecisionDetailComponent } from '../decision-detail/decision-detail';
 import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionDetailQuery, decisionOptions, decisionTaskLink, evidenceHref, evidenceValue,
-  type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink, type DossierPoint,
+  type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
 } from './decision-detail';
 
 const DETAIL_PATH = '/api/operator/attention/detail';
@@ -28,8 +28,8 @@ class DecisionDeskReads {
   private readonly http = inject(HttpClient);
   private readonly inspected = new Map<string, DecisionDetailQuery>();
 
-  read(query: DecisionDetailQuery) {
-    return this.http.post<DecisionDetail>(DETAIL_PATH, query).pipe(
+  read(query: DecisionDetailQuery, revision?: string) {
+    return this.http.post<DecisionDetail>(DETAIL_PATH, revision ? { ...query, revision } : query).pipe(
       map((detail): DetailRead => {
         if (!detail || detail.occurrenceId !== query.occurrenceId || detail.subjectKind !== query.subjectKind
           || typeof detail.revision !== 'string') return { state: 'unavailable' };
@@ -81,6 +81,7 @@ export class DecisionDeskComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly pageHeading = viewChild<ElementRef<HTMLElement>>('pageHeading');
   private readonly questionHeading = viewChild<ElementRef<HTMLElement>>('questionHeading');
+  private readonly pointPicker = viewChild<ElementRef<HTMLSelectElement>>('pointPicker');
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
   readonly view = signal<'open' | 'answered'>('open');
@@ -99,9 +100,13 @@ export class DecisionDeskComponent {
     this.selectedId();
     return null;
   });
-  readonly points = linkedSignal<readonly DossierPoint[]>(() => {
+  private readonly dossier = linkedSignal<{ row: DecisionQueueRow; retry: number; read: DetailRead } | null>(() => {
     this.selectedId();
-    return [];
+    return null;
+  });
+  readonly points = computed(() => {
+    const dossier = this.dossier()?.read;
+    return dossier?.state === 'ready' ? dossier.detail.decisionPoints ?? [] : [];
   });
   private readonly retry = signal(0);
   private readonly selection = computed(() => {
@@ -147,19 +152,41 @@ export class DecisionDeskComponent {
   constructor() {
     effect(onCleanup => {
       const row = this.selected();
+      if (!row?.item.dossierId || this.view() !== 'open') return;
+      const retry = this.retry();
+      // The unpointed DD-01 read resolves a single question or lists the open points.
+      const subscription = this.reads.read(decisionDetailQuery(row.item)).subscribe(value => {
+        if (value.state === 'ready') {
+          const points = value.detail.decisionPoints ?? [];
+          const previous = this.point();
+          const next = points.find(point => point.id === previous)?.id ?? points[0]?.id ?? value.detail.decisionId ?? null;
+          const active = document.activeElement;
+          if ((previous && previous !== next && this.host.nativeElement.contains(active))
+            || (!points.length && active === this.pointPicker()?.nativeElement)) {
+            this.focusAfterRender();
+          }
+          this.point.set(next);
+        }
+        this.dossier.set({ row, retry, read: value });
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
+
+    effect(onCleanup => {
+      const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
       if (!row || !key || this.view() !== 'open') return;
-      const point = untracked(() => this.points().find(point => point.id === this.point()));
-      if (retry && untracked(() => this.current()?.state !== 'ready')) this.result.set(null);
+      const index = row.item.dossierId ? this.dossier() : null;
+      if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
+      const dossier = index?.read;
+      const point = this.points().find(point => point.id === this.point());
+      if (!dossier && retry && untracked(() => this.current()?.state !== 'ready')) this.result.set(null);
       const query = decisionDetailQuery(row.item, point);
-      const subscription = this.reads.read(query).subscribe(value => {
+      const read = dossier && !point ? of(dossier)
+        : this.reads.read(query, dossier?.state === 'ready' ? dossier.detail.revision : undefined);
+      const subscription = read.subscribe(value => {
         if (value.state === 'ready') {
-          if (!point) {
-            const points = value.detail.decisionPoints ?? [];
-            this.points.set(points);
-            if (points[0]) this.point.set(points[0].id);
-          }
           this.reads.remember(query, value.detail, row.item.type);
         }
         const lostEvidenceFocus = value.state !== 'ready'
