@@ -108,6 +108,13 @@
       "bytes": 76114
     },
     {
+      "path": "backend/Features/Runner/ReviewDecisionOrchestrator.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract partial files for review candidate admission, post-processing execution, and verdict settlement and recovery. Preserve the hosted loop, decision adapter calls, and gate ownership in the coordinator.",
+      "lines": 9453,
+      "bytes": 475617
+    },
+    {
       "path": "backend/Features/Runner/V1ReviewPlaneEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Move V1ReviewExecutorRegistry into its own file. Split endpoint mapping by runner registration and quota, review claims and leases, and report intake, cleanup and handoff. Preserve the v1 routes.",
