@@ -13,6 +13,26 @@ namespace AgentRunner.Tests;
 public sealed class AuthorCheckWorkerTests
 {
     [Fact]
+    public void Truncated_output_masks_an_unterminated_key_and_counts_dropped_source_bytes()
+    {
+        var output = new AuthorCheckOutput();
+        var label = "PRIVATE" + " KEY";
+        var prefix = Encoding.UTF8.GetBytes($"build started\n-----BEGIN {label}-----\n{Guid.NewGuid():N}\n");
+        output.Add(prefix);
+        // The byte limit cuts through the final UTF-8 character on the unfinished line.
+        var tail = new byte[AuthorCheckProtocol.LogLimit - prefix.Length + 1];
+        Array.Fill(tail, (byte)'a');
+        "é"u8.CopyTo(tail.AsSpan(tail.Length - 2));
+        output.Add(tail);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[REDACTED_CREDENTIAL]", Encoding.UTF8.GetString(log));
+        Assert.Equal(tail.Length, omitted);
+        Assert.True(redacted);
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
     public async Task Command_host_returns_input_errors_and_accepts_the_next_connection()
@@ -97,12 +117,17 @@ public sealed class AuthorCheckWorkerTests
         await File.WriteAllTextAsync(solution, "dirty\n");
         var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
 
+        var token = $"sat.{Guid.NewGuid():N}.{Guid.NewGuid():N}";
+        var keyLabel = "PRIVATE" + " KEY";
+        var key = $"-----BEGIN {keyLabel}-----\n{Guid.NewGuid():N}\n{Guid.NewGuid():N}\n-----END {keyLabel}-----";
+        await File.WriteAllTextAsync(Path.Combine(root.Path, "output"), $"fixture build failed\n{token}\n{key}\n");
+        const string safeLog = "fixture build failed\n[REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\n";
         var runtime = Path.Combine(root.Path, "runtime");
         await File.WriteAllTextAsync(runtime, """
             #!/bin/sh
             cd "$(dirname "$0")"
             case "$1" in
-                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; printf 'fixture build failed\n'; exit 1 ;;
+                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; cat output; exit 1 ;;
                 ps) if [ ! -e cleanup-retried ]; then touch cleanup-retried; exit 1; fi ;;
             esac
             """);
@@ -132,6 +157,15 @@ public sealed class AuthorCheckWorkerTests
                 case "settle":
                     Assert.False(Directory.Exists(workDirectory));
                     reports.Add((await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>())!);
+                    var savedPath = checkpointFailure switch
+                    {
+                        "write" => checkpoint + ".reserve",
+                        "rename" => checkpoint + ".tmp",
+                        _ => checkpoint,
+                    };
+                    var saved = JsonSerializer.Deserialize<AuthorCheckSettlement>(await File.ReadAllTextAsync(savedPath))!;
+                    Assert.Equal(safeLog, Encoding.UTF8.GetString(saved.Log));
+                    Assert.True(saved.LogRedacted);
                     if (reports.Count == 1)
                     {
                         if (restart) shutdown.Cancel();
@@ -192,7 +226,9 @@ public sealed class AuthorCheckWorkerTests
         {
             Assert.Equal("failed", report.Status);
             Assert.Equal(1, report.ExitCode);
-            Assert.Equal("fixture build failed\n", Encoding.UTF8.GetString(report.Log));
+            Assert.Equal(safeLog, Encoding.UTF8.GetString(report.Log));
+            Assert.True(report.LogRedacted);
+            Assert.Equal(0, report.OmittedLogBytes);
         });
         Assert.Equal(settlementAlreadyCommitted ? 1 : 0, contained);
         Assert.False(Directory.Exists(workDirectory));
