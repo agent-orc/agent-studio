@@ -194,21 +194,26 @@ public sealed class ReviewWorkerReleaseProvenanceTests : IDisposable
         var state = new ReviewStateStore(options.StateDir);
         await CreateAdoptableSlotAsync(state, SupersededRelease);
         var logs = new ConcurrentQueue<string>();
+        var drainObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Log(string line)
+        {
+            logs.Enqueue(line);
+            if (line.Contains("review slot admission closed", StringComparison.Ordinal)
+                && line.Contains("release drain", StringComparison.Ordinal)
+                && line.Contains(SupersededRelease, StringComparison.Ordinal))
+                drainObserved.TrySetResult();
+        }
 
         using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var client = new TaskServerClient(
             http, options.RunnerId, usesDurableTaskServer: true, options: options);
-        var run = new RemoteReviewDaemon(options, client, logs.Enqueue, Admitting, AdmittingBudget())
+        var run = new RemoteReviewDaemon(options, client, Log, Admitting, AdmittingBudget())
             .RunAsync(shutdown.Token);
 
         // The adopted attempt is mid-report, so the drain must hold admission.
         await server.WaitForReportAsync().WaitAsync(TimeSpan.FromSeconds(20));
-        await Task.Delay(TimeSpan.FromSeconds(5), shutdown.Token);
+        await drainObserved.Task.WaitAsync(shutdown.Token);
         Assert.Equal(0, server.ClaimAttempts);
-        Assert.Contains(logs, line =>
-            line.Contains("review slot admission closed", StringComparison.Ordinal)
-            && line.Contains("release drain", StringComparison.Ordinal)
-            && line.Contains(SupersededRelease, StringComparison.Ordinal));
 
         // Finishing the adopted attempt - never killing it - reopens claims.
         server.ReleaseReport();

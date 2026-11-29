@@ -1499,6 +1499,7 @@ public sealed partial class MergeIntoDevelopRunner
         var changedPaths = string.IsNullOrWhiteSpace(preMergeTip)
             ? null
             : _git.ChangedPathsAgainstMergeBase(repoRoot, preMergeTip, gatedSha);
+        RepositoryFileCompatibility.InspectCandidate(_git, repoRoot, gatedSha, changedPaths, _logger);
         var gateApplies = PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
         var replayGate = _rejectedPushReplayGate.Value?.Approval;
         if (gateApplies && replayGate is not null

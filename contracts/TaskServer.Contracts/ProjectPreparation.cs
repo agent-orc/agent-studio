@@ -315,6 +315,7 @@ public sealed record ProjectDefinitionReadResult(
     IReadOnlyList<ProjectDefinitionIssue> Issues,
     string? DefinitionSha256)
 {
+    public IReadOnlyList<string> Warnings { get; init; } = [];
     public bool IsValid => Definition is not null && Issues.Count == 0;
     /// <summary>The parsed definition even when it has issues; display only, never executed.</summary>
     public ProjectExecutionDefinition? Parsed { get; init; }
@@ -337,7 +338,18 @@ public static partial class ProjectDefinitionReader
                 null);
         try
         {
-            return Parse(File.ReadAllText(path), workspace);
+            var read = Parse(File.ReadAllText(path), workspace);
+            // Authoring and candidate validation keep their strict diagnostics.
+            var unknown = read.Issues.Where(issue => issue.Code == "unknown-field").ToArray();
+            if (unknown.Length == 0) return read;
+            var errors = read.Issues.Except(unknown).ToArray();
+            return read with
+            {
+                Definition = errors.Length == 0 ? read.Parsed : null,
+                Issues = errors,
+                Warnings = unknown.Select(issue => RepositoryReaderWarning.Describe(
+                    ProjectPreparationPaths.Definition, $"{issue.Path}: {issue.Message}")).ToArray(),
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -389,7 +401,7 @@ public static partial class ProjectDefinitionReader
             issues.Add(new("commands", "unknown-field", "Commands contain an unsupported field."));
         var schemaVersion = Scalar(lines, "schemaVersion");
         var stack = StringList(lines, "stack");
-        var tools = StringMap(lines, "toolVersions");
+        var tools = StringMap(lines, "toolVersions", issues);
         var commandPrepare = NestedScalar(lines, "commands", "prepare") ?? string.Empty;
         var commands = new ProjectCommandSet(
             commandPrepare,
@@ -399,7 +411,7 @@ public static partial class ProjectDefinitionReader
         var suites = TestSuites(lines, issues);
         var caches = StringList(lines, "cachePaths");
         var capabilities = StringList(lines, "capabilities");
-        var environment = StringMap(lines, "environment");
+        var environment = StringMap(lines, "environment", issues);
         var image = Scalar(lines, "image");
         var devServer = DevServer(lines, issues);
         var release = Release(lines, issues);
@@ -523,12 +535,20 @@ public static partial class ProjectDefinitionReader
             .ToArray();
     }
 
-    private static IReadOnlyDictionary<string, string> StringMap(IReadOnlyList<YamlLine> lines, string section)
-        => Section(lines, section)
-            .Where(line => line.Indent == 2 && !line.Text.StartsWith("- ", StringComparison.Ordinal))
-            .Select(line => KeyValue(line.Text))
-            .Where(item => !string.IsNullOrWhiteSpace(item.Key) && !string.IsNullOrWhiteSpace(item.Value))
-            .ToDictionary(item => item.Key, item => Value(item.Value), StringComparer.Ordinal);
+    private static IReadOnlyDictionary<string, string> StringMap(IReadOnlyList<YamlLine> lines, string section,
+        List<ProjectDefinitionIssue> issues)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in Section(lines, section).Where(line => line.Indent == 2
+                     && !line.Text.StartsWith("- ", StringComparison.Ordinal)))
+        {
+            var (key, value) = KeyValue(line.Text);
+            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)
+                && !result.TryAdd(key, Value(value)))
+                issues.Add(new($"{section}.{key}", "duplicate-field", $"Duplicate field '{key}' in {section}.", line.Number));
+        }
+        return result;
+    }
 
     private static IReadOnlyList<ProjectTestSuite> TestSuites(
         IReadOnlyList<YamlLine> lines,
@@ -629,7 +649,7 @@ public static partial class ProjectDefinitionReader
         IReadOnlyList<YamlLine> lines,
         List<ProjectDefinitionIssue> issues)
     {
-        var values = StringMap(lines, "devServer");
+        var values = StringMap(lines, "devServer", issues);
         if (values.Count == 0) return null;
         values.TryGetValue("command", out var command);
         values.TryGetValue("workingDirectory", out var workingDirectory);

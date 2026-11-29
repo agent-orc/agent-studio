@@ -11,22 +11,85 @@ internal static class ReviewBaseChecks
     internal const string InventoryPath = ".agent-studio/review-base.json";
     internal const string Scope = "review-base";
 
+    internal sealed record Warning(string Message, bool Unreadable);
+
     private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes,
-        string[]? RequiredClasses);
+        string[]? RequiredClasses)
+    {
+        [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
+    }
+
+    private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
+
+    private static Check[] Parse(string json, Action<string> warn)
+    {
+        var checks = JsonSerializer.Deserialize<Check[]>(json, Options);
+        if (checks is null || checks.Any(check => check is null))
+            throw new InvalidDataException("Expected an array of check objects.");
+        foreach (var check in checks)
+        {
+            if (check.Other is { Count: > 0 })
+                warn($"Suite '{check.Suite}' ignores unknown fields {string.Join(", ", check.Other.Keys)}.");
+            if (check.Paths is not { Length: > 0 } || check.Paths.Any(prefix => !SafePath(prefix))
+                || (check.Category is null && check.Classes is not { Length: > 0 }
+                    && check.RequiredClasses is not { Length: > 0 })
+                || (check.Category is not null && !SafeName(check.Category))
+                || check.Classes?.Any(name => !SafeName(name)) == true
+                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
+                throw new InvalidDataException($"Invalid paths or selectors for suite '{check.Suite}'.");
+        }
+        return checks;
+    }
+
+    private static ProjectTestSuite RoutineSuite(ProjectExecutionDefinition definition, Check check)
+    {
+        var suite = definition.TestSuites.FirstOrDefault(suite => suite.Id == check.Suite
+            && suite.Category == ProjectTestSuiteCategories.Routine && definition.Commands.Test.Contains(suite.Command));
+        if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
+            || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1)
+            throw new InvalidDataException($"Invalid routine suite '{check.Suite}'.");
+        return suite;
+    }
+
+    internal static void Inspect(string json, ProjectExecutionDefinition? definition, Action<string> warn)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > 64_000)
+            throw new InvalidDataException("Inventory exceeds 64000 bytes.");
+        var checks = Parse(json, warn);
+        if (definition is null) throw new InvalidDataException("A valid project definition is required.");
+        foreach (var check in checks) RoutineSuite(definition, check);
+    }
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, List<Warning>? diagnostics = null)
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
         var path = Path.Combine(repositoryPath, InventoryPath);
         if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition) return selection;
-        if (new FileInfo(path).Length > 64_000)
-            throw new InvalidDataException($"{InventoryPath} exceeds 64000 bytes.");
-        var checks = JsonSerializer.Deserialize<Check[]>(File.ReadAllText(path), new JsonSerializerOptions
+        var warnings = new List<Warning>();
+        void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
+        try
         {
-            PropertyNameCaseInsensitive = true,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        }) ?? throw new InvalidDataException($"{InventoryPath} must contain an array.");
+            using var stream = File.OpenRead(path);
+            if (stream.Length > 64_000) throw new InvalidDataException("Inventory exceeds 64000 bytes.");
+            using var reader = new StreamReader(stream);
+            var checks = Parse(reader.ReadToEnd(), Warn);
+            selection = Select(repositoryPath, declared, selection, changedFiles, checks);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
+        }
+        diagnostics?.AddRange(warnings);
+        return warnings.Count == 0 ? selection : DeterministicTestScope.WithDigest(selection with
+        {
+            Audit = selection.Audit with { Reasons = [.. selection.Audit.Reasons, .. warnings.Select(warning => warning.Message)] },
+        });
+    }
+
+    private static StagedVerifyPlan Select(string repositoryPath, VerifyPlan declared,
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, Check[] checks)
+    {
         if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { } definition)
@@ -36,18 +99,7 @@ internal static class ReviewBaseChecks
         var fixedClasses = new List<string>();
         foreach (var check in checks)
         {
-            var suite = definition.TestSuites.SingleOrDefault(suite => suite.Id == check.Suite
-                && suite.Category == ProjectTestSuiteCategories.Routine
-                && definition.Commands.Test.Contains(suite.Command));
-            if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
-                || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1
-                || check.Paths is not { Length: > 0 } || check.Paths.Any(prefix => !SafePath(prefix))
-                || (check.Category is null && check.Classes is not { Length: > 0 }
-                    && check.RequiredClasses is not { Length: > 0 })
-                || (check.Category is not null && !SafeName(check.Category))
-                || check.Classes?.Any(name => !SafeName(name)) == true
-                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
-                throw new InvalidDataException($"{InventoryPath}: invalid routine suite, paths or selectors for {check.Suite}.");
+            var suite = RoutineSuite(definition, check);
             if (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
                     && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix))))
                 continue;
@@ -161,7 +213,7 @@ internal static class ReviewBaseChecks
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
         => (command.WorkingSubdir, ExistingFilter.Replace(command.Command, string.Empty).Trim(), command.Shell);
 
-    private static bool SafeName(string name) => Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
+    private static bool SafeName(string? name) => name is not null && Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
 
     private static bool SafePath(string path) => path == "*" || (!string.IsNullOrWhiteSpace(path)
         && !path.StartsWith('/') && !path.Contains('\\') && !path.Split('/').Contains("..")

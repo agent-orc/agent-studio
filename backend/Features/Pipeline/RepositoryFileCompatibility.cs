@@ -1,0 +1,56 @@
+using System.Text.Json;
+using AgentStudio.Git;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Pipeline;
+
+/// <summary>Compares the merge candidate's Studio declarations with the integrating server's readers.</summary>
+internal static class RepositoryFileCompatibility
+{
+    internal static void InspectCandidate(GitService git, string repository, string candidate,
+        IReadOnlyList<string>? changedPaths, ILogger logger)
+    {
+        foreach (var warning in CandidateWarnings(git, repository, candidate, changedPaths))
+            logger.LogWarning("integration-repository-file-warning candidate={Candidate} detail={Warning}", candidate, warning);
+    }
+
+    internal static IReadOnlyList<string> CandidateWarnings(GitService git, string repository, string candidate,
+        IReadOnlyList<string>? changedPaths)
+    {
+        string[] declarations = [ReviewBaseChecks.InventoryPath, ProjectPreparationPaths.Definition, TestQuarantineFile.RelativePath];
+        var paths = declarations.Where(path => changedPaths is null || changedPaths.Contains(path, StringComparer.Ordinal)).ToArray();
+        if (paths.Length == 0) return [];
+        var read = git.ReadFilesAtRevision(repository, candidate, paths.Contains(ReviewBaseChecks.InventoryPath)
+            ? paths.Append(ProjectPreparationPaths.Definition).Distinct().ToArray() : paths);
+        if (read.Failure is { } failure)
+            return [RepositoryReaderWarning.Describe(string.Join(", ", paths), failure)];
+        var definition = read.Files.GetValueOrDefault(ProjectPreparationPaths.Definition) is { } yaml
+            ? ProjectDefinitionReader.Parse(yaml) : null;
+        var warnings = new List<string>();
+        foreach (var path in paths)
+        {
+            if (read.Files.GetValueOrDefault(path) is not { } content) continue;
+            void Warn(string detail) => warnings.Add(RepositoryReaderWarning.Describe(path, detail));
+            switch (path)
+            {
+                case ReviewBaseChecks.InventoryPath:
+                    try
+                    {
+                        ReviewBaseChecks.Inspect(content, definition?.Parsed, Warn);
+                    }
+                    catch (Exception ex) when (ex is JsonException or InvalidDataException)
+                    {
+                        Warn(ex.Message);
+                    }
+                    break;
+                case ProjectPreparationPaths.Definition:
+                    foreach (var issue in definition!.Issues) Warn(issue.Message);
+                    break;
+                case TestQuarantineFile.RelativePath:
+                    warnings.AddRange(TestQuarantineFile.Parse(content).Issues);
+                    break;
+            }
+        }
+        return warnings;
+    }
+}

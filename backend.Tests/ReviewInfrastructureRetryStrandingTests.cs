@@ -416,6 +416,117 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             dropped.GetProperty("summary").GetString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Future_repository_fields_survive_settings_replan_and_legacy_handout(bool settingsWrite)
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        ReviewRepositoryCompatibilityFixture.Write(_watchPath, "nextField");
+        Directory.CreateDirectory(Path.Combine(_watchPath, ".git"));
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var projects = factory.Services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>();
+        projects.SetRepositoryPath(projects.FindByIdOrDisplayName(ProjectName)!.Id, _watchPath);
+        var attempt = SeedReviewAttempt(factory.Services);
+        if (settingsWrite)
+        {
+            var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = "codex", Model = ModelIds.Gpt6Sol });
+            saved.EnsureSuccessStatusCode();
+            var plan = factory.Services.GetRequiredService<AttemptAuthorityService>().GetReview(attempt)!.Subject.Plan;
+            ReviewRepositoryCompatibilityFixture.AssertRead(plan!, "nextField");
+        }
+        else
+        {
+            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+            var claimed = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
+                new Contract.ReviewClaimRequest(RunnerId, Instance));
+            claimed.EnsureSuccessStatusCode();
+            var result = (await claimed.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+            Assert.Equal(attempt, result.Attempt?.AttemptId);
+            ReviewRepositoryCompatibilityFixture.AssertRead(result.Subject!.Plan, "nextField");
+        }
+    }
+
+    [Fact]
+    public async Task Handout_plan_failure_releases_the_claim_immediately()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var attempt = SeedReviewAttempt(factory.Services);
+        OversizeBrief();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+        var response = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
+            new Contract.ReviewClaimRequest(RunnerId, Instance));
+        response.EnsureSuccessStatusCode();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var review = authority.GetReview(attempt)!;
+        Assert.Equal(AttemptLifecycleState.Pending, review.State);
+        Assert.Null(review.Lease);
+        Assert.Contains("prompt.md", authority.DeferredPlanFailure(attempt)!.Reason);
+        Assert.Contains("review-plan-unavailable", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Deterministic_successor_plan_failure_backs_off_then_parks_once()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var attempt = await ReportExecutorRestartedAsync(factory);
+        OversizeBrief();
+        var scheduler = factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        _time.Advance(TimeSpan.FromMinutes(1));
+        foreach (var delay in new[] { 1, 3 })
+        {
+            Assert.Equal(0, scheduler.RunOnce());
+            var scheduled = Assert.Single(authority.ScheduledReviewInfrastructureRetries());
+            Assert.Equal(_time.GetUtcNow().AddMinutes(delay).UtcDateTime, scheduled.DueAtUtc);
+            Assert.Contains("prompt.md", scheduled.Reason);
+            Assert.Equal(0, scheduler.RunOnce());
+            _time.Advance(TimeSpan.FromMinutes(delay));
+        }
+        Assert.Equal(0, scheduler.RunOnce());
+        Assert.Equal(0, scheduler.RunOnce());
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, card.State);
+        Assert.Contains("prompt.md", card.ParkedBlocker!.Reason);
+        Assert.False(authority.HasScheduledReviewInfrastructureRetry(attempt));
+    }
+
+    [Fact]
+    public void Missing_review_plan_retries_survive_server_restart()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime.AddHours(-2));
+        string run;
+        using (var first = BuildFactory())
+        {
+            run = SeedReviewAttempt(first.Services, runOnly: true);
+            OversizeBrief();
+            Assert.Equal(0, first.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().RunOnce());
+        }
+        using var restart = BuildFactory();
+        var authority = restart.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(_time.GetUtcNow().AddMinutes(1).UtcDateTime, authority.PlanFailure(run)?.RetryAtUtc);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "prompt.md"), "Corrected brief.");
+        var scheduler = restart.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>();
+        Assert.Equal(0, scheduler.RunOnce());
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, scheduler.RunOnce());
+        Assert.Equal(0, scheduler.RunOnce());
+        Assert.Equal(run, authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!.SourceRunAttemptId);
+    }
+
+    private void OversizeBrief()
+    {
+        using var stream = File.OpenWrite(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "prompt.md"));
+        stream.SetLength(RemoteReviewPlanBuilder.ReviewBrief.SourceBytes + 1);
+    }
+
     /// <summary>Claims the seeded review and reports the review host's restart loss.</summary>
     private async Task<string> ReportExecutorRestartedAsync(WebApplicationFactory<Program> factory,
         string classification = "ExecutorRestarted")
@@ -501,7 +612,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             claim.Lease.AuthorityEpoch);
 
     private string SeedReviewAttempt(IServiceProvider services, string taskKey = TaskKey,
-        Contract.ReviewPlanDto? plan = null)
+        Contract.ReviewPlanDto? plan = null, bool runOnly = false)
     {
         var repositoryId = Contract.RepositoryIdentityContract.FromUrl(RepositoryUrl)!;
         var authority = services.GetRequiredService<AttemptAuthorityService>();
@@ -518,6 +629,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
                 "refs/heads/agent-studio/results/stranded-retry", null, new string('a', 64),
                 RepositoryUrl: RepositoryUrl),
         }).Accepted);
+        if (runOnly) return run.AttemptId;
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             taskKey, repositoryId, ResultSha, run.AttemptId, "requirements", "policy", [],
             "seed-review-attempt", RepositoryUrl: RepositoryUrl, Plan: plan));
