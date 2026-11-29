@@ -23,6 +23,8 @@ export interface MagazineLocation {
   scope: string;
   slug?: string;
   revision?: number;
+  /** Return to the Project Hub's Magazine list for an article opened there. */
+  fromProjectHub?: true;
 }
 
 /** One editor tab per scope, showing its list or an article. */

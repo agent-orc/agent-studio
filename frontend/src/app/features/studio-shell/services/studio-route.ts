@@ -42,8 +42,8 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (!raw) return null;
   const queryIndex = raw.indexOf('?');
   const path = queryIndex >= 0 ? raw.slice(0, queryIndex) : raw;
-  if (path === '/magazine' || path.startsWith('/magazine/')) return parseMagazineRoute(path);
   const query = new URLSearchParams(queryIndex >= 0 ? raw.slice(queryIndex + 1) : '');
+  if (path === '/magazine' || path.startsWith('/magazine/')) return parseMagazineRoute(path, query);
   const segments = path.split('/').filter(Boolean).map(safeDecode);
 
   if (segments.length === 1 && segments[0] === 'board') {
@@ -161,23 +161,28 @@ export function magazineHref(location: MagazineLocation, currentHash = ''): stri
   return withRouteSegment(currentHash, magazinePath(location));
 }
 
-function magazinePath({ scope, slug, revision }: MagazineLocation): string {
+function magazinePath({ scope, slug, revision, fromProjectHub }: MagazineLocation): string {
   const base = `/magazine/${encodeURIComponent(scope)}`;
   if (slug === undefined) return base;
   const articlePath = `${base}/${encodeURIComponent(slug)}`;
-  return revision === undefined ? articlePath : `${articlePath}/${revision}`;
+  const revisionPath = revision === undefined ? articlePath : `${articlePath}/${revision}`;
+  return fromProjectHub && scope.startsWith('project:') ? `${revisionPath}?from=project-hub` : revisionPath;
 }
 
-function parseMagazineRoute(path: string): StudioRoute | null {
+function parseMagazineRoute(path: string, query: URLSearchParams): StudioRoute | null {
   try {
     const [, , scope, slug, revision, ...rest] = path.split('/').map(decodeURIComponent);
     if (!scope?.trim() || scope === '.' || scope === '..' || rest.length) return null;
     if (slug === undefined) return { kind: 'magazine', scope };
     if (!slug.trim() || slug === '.' || slug === '..') return null;
-    if (revision === undefined) return { kind: 'magazine', scope, slug };
+    const article = {
+      kind: 'magazine' as const, scope, slug,
+      ...(scope.startsWith('project:') && query.get('from') === 'project-hub' ? { fromProjectHub: true as const } : {}),
+    };
+    if (revision === undefined) return article;
     const value = Number(revision);
     if (!/^[1-9][0-9]*$/.test(revision) || value > 2_147_483_647) return null;
-    return { kind: 'magazine', scope, slug, revision: value };
+    return { ...article, revision: value };
   } catch {
     return null;
   }

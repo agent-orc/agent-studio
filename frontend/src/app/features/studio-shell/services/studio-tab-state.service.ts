@@ -457,6 +457,7 @@ export class StudioTabStateService {
           ...(tab.label ? { label: tab.label } : {}),
           ...(tab.slug ? { slug: tab.slug } : {}),
           ...(tab.slug && tab.revision !== undefined ? { revision: tab.revision } : {}),
+          ...(tab.slug && tab.scope.startsWith('project:') && tab.fromProjectHub === true ? { fromProjectHub: true } : {}),
         };
       case 'task': {
         const scope = normalizeTaskTabScope(tab.scope);

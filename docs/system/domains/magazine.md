@@ -155,6 +155,9 @@ Studio opens a scope list at `#/magazine/{scope}`, the current article at
 path segment, for example `#/magazine/workspace%3Aws-demo/security-report/1`.
 The reader's **Copy revision link** action pins the revision currently on
 screen. Missing and denied articles show the same scoped unavailable state.
+Articles opened from the Project Hub carry `?from=project-hub` so the reader's
+Back link returns to the project's Magazine rail through reloads and revision
+changes. Copied revision links contain only the article address.
 
 Issue stories, Feed notices and decision receipts can pass their
 `{ scope, slug, revision }` reference to `magazineHref`. Omit the revision

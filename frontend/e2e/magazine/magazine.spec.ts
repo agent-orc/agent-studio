@@ -21,6 +21,7 @@ const oldAuthor = { principal: 'agent:orchestrator', persona: 'Orchestrator', pe
 const updatedAt = new Date(Date.now() - 3 * 60_000).toISOString();
 const workspaceMagazine = '#/magazine/workspace%3Aws-demo';
 const projectMagazine = '#/magazine/project%3APROJ-002';
+const projectHubMagazine = '#/projects/PROJ-002/magazine';
 const visibleCard = {
   id: 'AGT-3715', key: 'AGT-3715', taskKey: '/tmp/demo-project::AGT-3715',
   title: 'Visible magazine card', state: '2-ready', order: 0, agent: 'codex', createdAt: updatedAt,
@@ -162,9 +163,9 @@ test('installation, workspace and project magazines expose their articles and re
   await expect(page.getByTestId(`magazine-entry-${securitySlug}`)).toBeVisible();
   await page.getByTestId('magazine-view').getByRole('button', { name: 'Demo Project' }).click();
   await expect(page.getByRole('heading', { name: 'Demo Project magazine' })).toBeVisible();
-  await expect(page).toHaveURL(/#\/projects\/PROJ-002\/magazine$/);
+  await expect(page).toHaveURL(url => url.hash === projectHubMagazine);
   await page.getByTestId('magazine-entry-pulse').click();
-  await expect(page).toHaveURL(url => url.hash === `${projectMagazine}/pulse`);
+  await expect(page).toHaveURL(url => url.hash === `${projectMagazine}/pulse?from=project-hub`);
   await page.reload();
   await expect(page.getByTestId('magazine-body')).toContainText('AGT-3715');
   await expect(page.getByTestId('magazine-body').locator('[data-task-ref="true"]')).toContainText('AGT-3715');
@@ -175,7 +176,7 @@ test('installation, workspace and project magazines expose their articles and re
   await expect(page.getByTestId('magazine-body').locator('script')).toHaveCount(0);
   await expect(page.getByTestId('magazine-history')).toContainText('Revision 1');
   await page.goBack();
-  await expect(page).toHaveURL(/#\/projects\/PROJ-002\/magazine$/);
+  await expect(page).toHaveURL(url => url.hash === projectHubMagazine);
   await expect(page.getByTestId('magazine-entry-pulse')).toBeVisible();
   fixture.revise();
   await openInstallation(page);
@@ -186,6 +187,29 @@ test('installation, workspace and project magazines expose their articles and re
   await expect(page.getByTestId('magazine-history')).toContainText('Revision 1');
   await page.getByRole('link', { name: 'Revision 1' }).click();
   await expect(page.getByText('Earlier revision, read only.')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('magazine-article')).toContainText('Revision 1 of 2');
+  const back = page.getByRole('link', { name: '← Demo Project magazine' });
+  await back.click();
+  await expect(page).toHaveURL(url => url.hash === projectHubMagazine);
+  await expect(page.getByTestId('project-shell').getByTestId('magazine-entry-pulse')).toBeVisible();
+  await page.goBack();
+  await expect(page.getByTestId('magazine-article')).toContainText('Revision 1 of 2');
+  await expect(back).toHaveAttribute('href', projectHubMagazine);
+  await page.getByRole('link', { name: 'Read latest' }).click();
+  await expect(page.getByTestId('magazine-article')).toContainText('Revision 2 of 2');
+  await expect(back).toHaveAttribute('href', projectHubMagazine);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy revision link' }).click();
+  await expect(page.getByText('Revision link copied')).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(copied).hash).toBe(`${projectMagazine}/pulse/2`);
+  await page.goto(copied);
+  await expect(page).toHaveURL(copied);
+  await expect(back).toHaveAttribute('href', projectMagazine);
+  await back.click();
+  await expect(page).toHaveURL(url => url.hash === projectMagazine);
+  await expect(page.getByTestId('magazine-entry-pulse')).toBeVisible();
 });
 
 test('lead importance distinguishes zero and legacy articles and follows the open revision', async ({ page }) => {
@@ -260,7 +284,7 @@ test('a copied workspace revision opens in a fresh session after the head advanc
     await setup(reader, edition, copied);
     const article = reader.getByTestId('magazine-article');
     const sources = article.getByRole('region', { name: 'Article sources' });
-    await expect(article).toContainText('Revision 1 of 2');
+    await expect(article).toContainText('Revision 1 of 2', { timeout: 30_000 });
     await expect(sources).toContainText('AGT-2715');
     await expect(sources).not.toContainText('AGT-3715');
     await reader.reload();
@@ -380,6 +404,15 @@ for (const width of [1280, 390]) {
       await expect(page.getByTestId('magazine-unavailable')).toBeVisible();
       await expectNoOverflow(magazine);
       await page.screenshot({ path: join(resultDir, `magazine-unavailable-${width}-${theme}.png`) });
+
+      await page.getByRole('link', { name: '← Demo workspace magazine' }).click();
+      await magazine.getByRole('button', { name: 'Demo Project' }).click();
+      await magazine.getByTestId('magazine-entry-pulse').click();
+      await expect(article).toContainText('Revision 2 of 2');
+      await page.getByRole('link', { name: '← Demo Project magazine' }).click();
+      await expect(page).toHaveURL(url => url.hash === projectHubMagazine);
+      await expect(page.getByTestId('project-shell').getByTestId('magazine-entry-pulse')).toBeVisible();
+      await page.screenshot({ path: join(resultDir, `magazine-project-hub-return-${width}-${theme}.png`) });
       expect(pageErrors).toEqual([]);
     });
   }

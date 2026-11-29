@@ -111,6 +111,8 @@ describe('Studio route contract', () => {
       [{ scope: 'installation' }, '#/magazine/installation'],
       [{ scope: 'workspace:demo', slug: 'release-notes' }, '#/magazine/workspace%3Ademo/release-notes'],
       [{ scope: 'project:PROJ-002', slug: 'release-notes', revision: 1 }, '#/magazine/project%3APROJ-002/release-notes/1'],
+      [{ scope: 'project:PROJ-002', slug: 'release-notes', fromProjectHub: true }, '#/magazine/project%3APROJ-002/release-notes?from=project-hub'],
+      [{ scope: 'project:PROJ-002', slug: 'release-notes', revision: 1, fromProjectHub: true }, '#/magazine/project%3APROJ-002/release-notes/1?from=project-hub'],
       [{ scope: 'workspace:café & QA', slug: 'release/?#%', revision: 17 }, '#/magazine/workspace%3Acaf%C3%A9%20%26%20QA/release%2F%3F%23%25/17'],
     ] as const;
     for (const [location, href] of cases) {
@@ -120,6 +122,13 @@ describe('Studio route contract', () => {
       expect(studioRouteForTab(tab)).toBe(href.slice(1));
       expect(parseStudioRoute(href + '&filters=x')).toEqual({ kind: 'magazine', ...location });
     }
+  });
+
+  it('ignores the Project Hub return option outside project articles', () => {
+    expect(parseStudioRoute('#/magazine/project%3APROJ-002?from=project-hub'))
+      .toEqual({ kind: 'magazine', scope: 'project:PROJ-002' });
+    expect(parseStudioRoute('#/magazine/workspace%3Ademo/brief/1?from=project-hub'))
+      .toEqual({ kind: 'magazine', scope: 'workspace:demo', slug: 'brief', revision: 1 });
   });
 
   it('rejects malformed Magazine addresses without treating them as head links', () => {

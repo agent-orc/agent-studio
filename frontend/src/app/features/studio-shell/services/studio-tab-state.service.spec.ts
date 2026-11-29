@@ -512,9 +512,9 @@ describe('StudioTabStateService', () => {
       expect(restored.activeKey()).toBe('task:b');
     });
 
-    it('restores a pinned Magazine revision alongside a scope-only tab', () => {
+    it('restores a pinned Magazine revision and its Project Hub origin alongside a scope-only tab', () => {
       const list = { kind: 'magazine', scope: 'installation', label: 'Installation' } as const;
-      const revision = { kind: 'magazine', scope: 'workspace:demo', slug: 'release-notes', revision: 1 } as const;
+      const revision = { kind: 'magazine', scope: 'project:PROJ-002', slug: 'release-notes', revision: 1, fromProjectHub: true } as const;
       svc.open(list);
       svc.open(revision);
       TestBed.resetTestingModule();
