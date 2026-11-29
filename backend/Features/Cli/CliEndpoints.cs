@@ -1,5 +1,6 @@
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Cli;
 
@@ -33,6 +34,9 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
+        app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
+            context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
+                ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden));
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
             IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
@@ -81,6 +85,16 @@ public static class CliEndpoints
                 taskKey: taskKey, eventId: eventId, since: since, until: until)));
         app.MapGet("/api/model-selection/active", (ModelSelectionLedger ledger) => Results.Ok(ledger.Active()));
         app.MapPost(RoutePermissionCatalog.ModelSelectionEventsPath, IngestModelSelectionEvent);
+        app.MapPost(RoutePermissionCatalog.ModelSelectionExecutionsPath, (HttpContext context,
+            ModelRouteExecutionReport report, ModelSelectionLedger ledger, ModelSelectionService selection) =>
+        {
+            if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var result = selection.RecordTaskServerExecution(ledger, report);
+            return result == ModelSelectionExecutionStatus.Rejected
+                ? Results.UnprocessableEntity(new { error = "Execution assignment does not match the routing decision." })
+                : Results.Ok(new { added = result == ModelSelectionExecutionStatus.Recorded });
+        });
 
         cliGroup.MapGet("/types", () => Results.Ok(CliTypes.All));
 
@@ -550,7 +564,7 @@ public static class CliEndpoints
     }
 
     private static IResult IngestModelSelectionEvent(HttpContext context, ModelSelectionEvent entry,
-        ModelSelectionLedger ledger, ModelSelectionService selection, TaskScannerService scanner, ProjectRegistry projects)
+        ModelSelectionLedger ledger, TaskScannerService scanner, ProjectRegistry projects)
     {
         if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Kind)
             || string.IsNullOrWhiteSpace(entry.Consumer))
@@ -558,19 +572,11 @@ public static class CliEndpoints
 
         var taskServer = context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem);
         if (string.Equals(entry.Kind.Trim(), "executed", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!taskServer) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (string.IsNullOrWhiteSpace(entry.ExecutionId))
-                return Results.BadRequest(new { error = "Missing execution selection ID." });
-            var result = selection.RecordTaskServerExecution(ledger, entry);
-            return result == ModelSelectionExecutionStatus.Rejected
-                ? Results.StatusCode(StatusCodes.Status403Forbidden)
-                : Results.Ok(new { added = result == ModelSelectionExecutionStatus.Recorded, id = entry.Id });
-        }
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
-            || entry.ExecutionProvider is not null || entry.ProviderFailure)
-            return Results.BadRequest(new { error = "Execution fields require an execution event." });
+            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.ExecutorId is not null)
+            return Results.BadRequest(new { error = "Execution fields are reserved for the Task Server completion route." });
 
         if (!taskServer)
         {

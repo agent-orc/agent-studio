@@ -1,4 +1,5 @@
 using AgentStudio.Operator;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Primitives;
 using System.Security.Cryptography;
@@ -349,40 +350,42 @@ public sealed class AccessSecurityMiddleware
     private async Task<bool> HandleTaskServerModelRoutingAsync(HttpContext context, string path)
     {
         var method = context.Request.Method;
-        var isPlan = HttpMethods.IsPost(method)
+        var isPlan = (HttpMethods.IsGet(method) || HttpMethods.IsPost(method))
             && path.Equals(RoutePermissionCatalog.ModelSelectionPlanPath, StringComparison.OrdinalIgnoreCase);
+        var isExecution = HttpMethods.IsPost(method)
+            && path.Equals(RoutePermissionCatalog.ModelSelectionExecutionsPath, StringComparison.OrdinalIgnoreCase);
         var isEvent = HttpMethods.IsPost(method)
             && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase);
-        var isProbe = HttpMethods.IsGet(method) && path.Equals("/api/auth/runner", StringComparison.OrdinalIgnoreCase);
-        if (!isPlan && !isEvent && !isProbe) return false;
+        if (!isPlan && !isExecution && !isEvent) return false;
 
-        // The Task Server and Studio share a separate secret. An enrolled Runner
-        // bearer must never gain this authority through a legacy configuration.
-        var secret = _configuration["TaskServer:ModelSelectionBearerToken"];
         var bearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
         if (IsWellFormedBearer(context.Request.Headers.Authorization)
-            && bearer is not null && !string.IsNullOrWhiteSpace(secret)
-            && !secret.StartsWith("rnr.", StringComparison.Ordinal)
-            && !AccessSecurityStore.IsServiceAccountBearer(secret)
-            && FixedTimeBearerEquals(secret, bearer))
+            && bearer is { Length: 64 } && bearer.All(Uri.IsHexDigit)
+            && IsTaskServerModelRoutingCredential(context, bearer))
         {
-            if (isProbe)
-            {
-                // The Task Server startup probe reads the legacy scopes field.
-                context.Response.Headers.CacheControl = "no-store";
-                await context.Response.WriteAsJsonAsync(new { scopes = new[] { RunnerScopes.Events } });
-                return true;
-            }
-
             context.Items[TaskServerModelRoutingItem] = true;
             await _next(context);
             return true;
         }
 
-        if (!isPlan) return false;
+        if (!isPlan && !isExecution) return false;
         await Reject(context, 403, "model-routing-authority-required",
-            "A Task Server model routing credential is required. Configure TaskServer:ModelSelectionBearerToken on Studio and Task Server.");
+            "The Task Server service identity is required for model routing.");
         return true;
+    }
+
+    private bool IsTaskServerModelRoutingCredential(HttpContext context, string bearer)
+    {
+        if (Matches(_configuration["TaskServer:QuotaAdmissionBearerToken"])
+            || Matches(AgentStudio.Host.TaskServerPlaneProxy.ReadServiceToken(_configuration)))
+            return true;
+
+        return Uri.TryCreate(context.Request.Scheme + "://" + context.Request.Host, UriKind.Absolute, out var origin)
+            && ModelRouteAuthorityCredential.Local(origin, provision: false) is { } local
+            && FixedTimeBearerEquals(local, bearer);
+
+        bool Matches(string? source) => source is not null && !AccessSecurityStore.IsServiceAccountBearer(source)
+            && ModelRouteAuthorityCredential.Derive(source) is { } expected && FixedTimeBearerEquals(expected, bearer);
     }
 
     private static bool FixedTimeBearerEquals(string expected, string presented)

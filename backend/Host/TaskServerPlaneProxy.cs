@@ -271,7 +271,7 @@ public static class TaskServerPlaneProxy
             : null;
     }
 
-    private static string? ReadServiceToken(IConfiguration configuration)
+    internal static string? ReadServiceToken(IConfiguration configuration)
     {
         var direct = configuration["TaskServer:AuthToken"]?.Trim();
         var file = configuration["TaskServer:AuthTokenFile"]?.Trim();

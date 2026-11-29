@@ -13,7 +13,6 @@ public sealed class TaskServerOptions
     public string? QuotaAdmissionBearerToken { get; set; }
     /// <summary>Require the installation routing authority for coding and agent review claims.</summary>
     public bool ModelRouteAdmissionEnabled { get; set; }
-    public string? ModelSelectionBearerToken { get; set; }
     public int MinimumLeaseSeconds { get; set; } = 30;
     public int MaximumLeaseSeconds { get; set; } = 900;
     /// <summary>Shadow is the default. Canary admission requires an explicit operator switch.</summary>
@@ -105,10 +104,6 @@ public sealed class TaskServerOptions
             throw new InvalidOperationException(
                 "TaskServer:ModelRouteAdmissionEnabled requires TaskServer:QuotaAdmissionBaseUrl to be an absolute HTTP(S) URL for the Studio backend without credentials, a query, or a fragment.");
 
-        if (string.IsNullOrWhiteSpace(ModelSelectionBearerToken)
-            || ModelSelectionBearerToken.Any(character => character is <= ' ' or >= '\u007f'))
-            throw new InvalidOperationException(
-                "TaskServer:ModelRouteAdmissionEnabled requires TaskServer:ModelSelectionBearerToken. Provision a Studio runner credential scoped to 'runner.events'.");
     }
 
     public string ResolveRetentionArchivePath()

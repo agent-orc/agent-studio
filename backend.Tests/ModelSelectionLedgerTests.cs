@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Cli;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -58,25 +59,28 @@ public sealed class ModelSelectionLedgerTests : IDisposable
     public void Task_server_reports_use_stored_routing_and_replay_once_after_restart()
     {
         var ledger = Create(_now);
-        var selected = Sample(_now) with { Host = "assigned-host", AttemptId = "decision" };
-        var unscoped = selected with { Id = "unscoped", AttemptId = null };
+        var selected = Sample(_now) with { Host = "assigned-host", ExecutorId = "assigned-executor", AttemptId = "decision" };
+        var unscoped = selected with { Id = "unscoped", ExecutorId = null };
         Assert.True(ledger.Append(selected));
         Assert.True(ledger.Append(unscoped));
-        var report = new ModelSelectionEvent
-        {
-            Kind = "executed", Consumer = selected.Consumer, ExecutionId = selected.Id, ProviderFailure = true,
-        };
+        var assignment = new ModelRouteAssignment(selected.Id, "decision", "issued-run", "assigned-executor",
+            "assigned-host", "demo", "DEMO-1", null, new("codex", "gpt-6-sol", "high"));
+        var report = new ModelRouteExecutionReport(assignment, true);
+        Assert.False(ledger.RecordExecution(selected.Id));
 
         foreach (var unbound in new[]
         {
-            report with { Host = "other-host" },
-            report with { Project = "other-project" },
-            report with { TaskKey = "other-task" },
-            report with { AttemptId = "other-decision" },
-            report with { ExecutionId = unscoped.Id },
+            assignment with { Host = "other-host" },
+            assignment with { ExecutorId = "other-executor" },
+            assignment with { Project = "other-project" },
+            assignment with { TaskKey = "other-task" },
+            assignment with { DecisionId = "other-decision" },
+            assignment with { AttemptId = assignment.DecisionId },
+            assignment with { SelectionId = unscoped.Id },
         })
         {
-            Assert.Equal(ModelSelectionExecutionStatus.Rejected, ledger.RecordTaskServerExecution(unbound, out var rejectedProvider));
+            Assert.Equal(ModelSelectionExecutionStatus.Rejected,
+                ledger.RecordTaskServerExecution(report with { Assignment = unbound }, out var rejectedProvider));
             Assert.Null(rejectedProvider);
         }
         Assert.Equal(ModelSelectionExecutionStatus.Recorded, ledger.RecordTaskServerExecution(report, out var provider));
@@ -86,10 +90,13 @@ public sealed class ModelSelectionLedgerTests : IDisposable
         var executed = Assert.Single(restored.Query().Events, entry => entry.Kind == "executed");
         Assert.Equal(selected.Host, executed.Host);
         Assert.Equal(selected.Project, executed.Project);
-        Assert.Equal(selected.AttemptId, executed.AttemptId);
+        Assert.Equal(assignment.AttemptId, executed.AttemptId);
+        Assert.Equal(assignment.ExecutorId, executed.ExecutorId);
         Assert.Equal(selected.To.CliType, executed.ExecutionProvider);
         Assert.Equal(ModelSelectionExecutionStatus.Duplicate, restored.RecordTaskServerExecution(report, out var replayedProvider));
         Assert.Null(replayedProvider);
+        Assert.Equal(ModelSelectionExecutionStatus.Rejected, restored.RecordTaskServerExecution(
+            report with { Assignment = assignment with { AttemptId = "another-run" } }, out _));
     }
 
     [Fact]

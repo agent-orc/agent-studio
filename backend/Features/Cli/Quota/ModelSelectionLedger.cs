@@ -24,6 +24,7 @@ public sealed record ModelSelectionEvent
     public string Kind { get; init; } = "switched";
     public string Consumer { get; init; } = "";
     public string? Host { get; init; }
+    public string? ExecutorId { get; init; }
     public string? Project { get; init; }
     public string? PipelineType { get; init; }
     public string? StepId { get; init; }
@@ -145,28 +146,38 @@ public sealed class ModelSelectionLedger
     public bool RecordExecution(string selectionId, bool providerFailure = false)
     {
         lock (_sync)
-            return FindLaunchSelection(selectionId) is { } selected && AppendExecution(selected, providerFailure);
+            return FindLaunchSelection(selectionId) is { ExecutorId: null } selected
+                && AppendExecution(selected, providerFailure);
     }
 
-    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionEvent report, out string? provider)
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelRouteExecutionReport report, out string? provider)
     {
         lock (_sync)
         {
-            // The Task Server confirms completion. The stored attempt value correlates the planning decision.
             provider = null;
-            var selected = report.ExecutionId is null ? null : FindLaunchSelection(report.ExecutionId);
-            if (selected is null || string.IsNullOrWhiteSpace(selected.To?.CliType)
-                || string.IsNullOrWhiteSpace(selected.Host) || string.IsNullOrWhiteSpace(selected.Project)
-                || string.IsNullOrWhiteSpace(selected.TaskKey) || string.IsNullOrWhiteSpace(selected.AttemptId)
-                || (report.Host is not null && report.Host != selected.Host)
-                || (report.Project is not null && !string.Equals(report.Project, selected.Project, StringComparison.OrdinalIgnoreCase))
-                || (report.TaskKey is not null && report.TaskKey != selected.TaskKey)
-                || (report.AttemptId is not null && report.AttemptId != selected.AttemptId)
-                || (report.ExecutionProvider is not null
-                    && !string.Equals(report.ExecutionProvider, selected.To.CliType, StringComparison.OrdinalIgnoreCase)))
+            var assignment = report.Assignment;
+            if (assignment is null || string.IsNullOrWhiteSpace(assignment.SelectionId)
+                || string.IsNullOrWhiteSpace(assignment.DecisionId) || string.IsNullOrWhiteSpace(assignment.AttemptId)
+                || assignment.AttemptId == assignment.DecisionId || string.IsNullOrWhiteSpace(assignment.ExecutorId)
+                || string.IsNullOrWhiteSpace(assignment.Host) || string.IsNullOrWhiteSpace(assignment.Project)
+                || string.IsNullOrWhiteSpace(assignment.TaskKey) || assignment.Route is null)
                 return ModelSelectionExecutionStatus.Rejected;
 
-            if (!AppendExecution(selected, report.ProviderFailure)) return ModelSelectionExecutionStatus.Duplicate;
+            var selected = FindLaunchSelection(assignment.SelectionId);
+            if (selected?.To?.CliType is null || selected.AttemptId != assignment.DecisionId
+                || selected.ExecutorId != assignment.ExecutorId || selected.Host != assignment.Host
+                || !string.Equals(selected.Project, assignment.Project, StringComparison.OrdinalIgnoreCase)
+                || selected.TaskKey != assignment.TaskKey || selected.StepId != assignment.StepId
+                || selected.To != new ModelSelectionRoute(assignment.Route.CliType, assignment.Route.Model, assignment.Route.ThinkingLevel))
+                return ModelSelectionExecutionStatus.Rejected;
+
+            var existing = _events.FirstOrDefault(entry => entry.Id == ExecutionIdPrefix + selected.Id);
+            if (existing is not null)
+                return existing.AttemptId == assignment.AttemptId && existing.ProviderFailure == report.ProviderFailure
+                    ? ModelSelectionExecutionStatus.Duplicate : ModelSelectionExecutionStatus.Rejected;
+
+            if (!AppendExecution(selected with { AttemptId = assignment.AttemptId }, report.ProviderFailure))
+                return ModelSelectionExecutionStatus.Rejected;
             provider = selected.To.CliType;
             return ModelSelectionExecutionStatus.Recorded;
         }

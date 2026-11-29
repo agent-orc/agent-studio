@@ -1,3 +1,5 @@
+extern alias TaskServerAssembly;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -13,6 +15,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using StandaloneTaskServer = TaskServerAssembly::AgentStudio.TaskServer;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -41,7 +45,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
     [Fact]
     public async Task Networked_routing_accepts_failure_samples_only_from_the_task_server()
     {
-        const string planPath = "/api/model-selection/plan";
+        const string planPath = ModelRouteAuthorityPaths.Plan;
         const string eventsPath = "/api/model-selection/events";
         const string project = "routing-demo";
         var clock = new Clock(new DateTimeOffset(2030, 11, 4, 12, 0, 0, TimeSpan.Zero));
@@ -53,13 +57,13 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             ["AllowedHosts"] = "studio.test",
             ["PublicDemo:Enabled"] = "false",
             ["Watcher:Enabled"] = "false",
-            ["TaskServer:ModelSelectionBearerToken"] = secret,
+            ["TaskServer:QuotaAdmissionBearerToken"] = secret,
         };
         Directory.CreateDirectory(_root);
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var now = clock.GetUtcNow().UtcDateTime;
         new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
-            new QuotaSnapshot { CliType = "codex", SubscriptionKey = "account", FetchedAt = now,
+            new QuotaSnapshot { CliType = "claude", SubscriptionKey = "account", FetchedAt = now,
                 Windows = [new() { Label = "Weekly", UsedPct = 10, ResetAt = now.AddDays(3) }] },
         ]);
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -72,20 +76,18 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         var enrollment = security.EnrollRunner(security.CreateEnrollment(
             new RunnerEnrollmentRequest("reporter", [RunnerScopes.Events], null, null, ["other-project"])).Code);
         runner.DefaultRequestHeaders.Authorization = new("Bearer", enrollment.Secret);
-        authority.DefaultRequestHeaders.Authorization = new("Bearer", secret);
+        authority.DefaultRequestHeaders.Authorization = new("Bearer", ModelRouteAuthorityCredential.Derive(secret));
         var ledger = factory.Services.GetRequiredService<ModelSelectionLedger>();
         var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
-        using var probe = await authority.GetAsync("/api/auth/runner");
-        probe.EnsureSuccessStatusCode();
-        var identity = await probe.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Contains(RunnerScopes.Events, identity.GetProperty("scopes").Deserialize<string[]>()!);
+        using var probe = await authority.GetAsync(planPath);
+        Assert.Equal(HttpStatusCode.NoContent, probe.StatusCode);
 
-        var route = new SelectionRoute("codex", "gpt-6.2-sol", "high");
+        var route = new SelectionRoute("claude", null, null);
         var request = new SelectionRequest
         {
-            Host = new("assigned-host"), Project = project, TaskKey = "ROUTE-1",
+            Host = new("assigned-host"), ExecutorId = "assigned-executor", Project = project, TaskKey = "ROUTE-1",
             Pins = new(route.CliType, route.Model, route.ThinkingLevel), IsExplicitPin = true,
         };
         ModelRouteAdmissionRequest PlanRequest(string key) => new(request with { AttemptId = key }, [route], []);
@@ -104,11 +106,10 @@ public sealed class ProviderRoutingHealthTests : IDisposable
 
         for (var index = 0; index < 5; index++)
         {
-            using var denied = await runner.PostAsJsonAsync(eventsPath, new ModelSelectionEvent
-            {
-                Kind = "executed", Consumer = "coding", ExecutionId = "unknown-selection-" + index,
-                ProviderFailure = true,
-            });
+            var unissued = new ModelRouteAssignment("unknown-selection-" + index, "unknown-decision", "unissued-run",
+                request.ExecutorId!, request.Host!.HostId!, project, request.TaskKey!, null, route);
+            using var denied = await runner.PostAsJsonAsync(ModelRouteAuthorityPaths.Executions,
+                new ModelRouteExecutionReport(unissued, true));
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         }
         Assert.Empty(ledger.Query().Events);
@@ -122,43 +123,90 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             return (await response.Content.ReadFromJsonAsync<SelectionResult>(json))!;
         }
 
-        var reports = new List<ModelSelectionEvent>();
+        var planned = await PlanAsync("plan-only");
+        Assert.True(planned.ShouldLaunch, planned.Reason);
+        Assert.NotNull(planned.LedgerId);
+        using var planOnly = await authority.PostAsJsonAsync(eventsPath, new ModelSelectionEvent
+        {
+            Kind = "executed", Consumer = "coding", ExecutionId = planned.LedgerId, ProviderFailure = true,
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, planOnly.StatusCode);
+        var wrongRoute = new ModelRouteAssignment(planned.LedgerId, "plan-only", "unissued-run",
+            request.ExecutorId!, request.Host!.HostId!, project, request.TaskKey!, null, route with { CliType = "codex" });
+        using var mismatch = await authority.PostAsJsonAsync(ModelRouteAuthorityPaths.Executions,
+            new ModelRouteExecutionReport(wrongRoute, true));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
+        Assert.Empty(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
+
+        var serverOptions = Options.Create(new StandaloneTaskServer.TaskServerOptions
+        {
+            DataDirectory = Path.Combine(_root, "task-server"),
+            QuotaAdmissionBaseUrl = options.BaseAddress.ToString(),
+            QuotaAdmissionBearerToken = secret,
+            ModelRouteAdmissionEnabled = true,
+        });
+        var routingClient = new StandaloneTaskServer.TaskServerModelRoutingClient(new StudioClients(factory, options), serverOptions);
+        var admission = new StandaloneTaskServer.HttpModelRouteAdmission(routingClient, clock);
+        var publisher = new StandaloneTaskServer.TaskServerModelSelectionPoster(routingClient, serverOptions,
+            NullLogger<StandaloneTaskServer.TaskServerModelSelectionPoster>.Instance);
+        var store = new StandaloneTaskServer.TaskServerStore(serverOptions, clock,
+            new StandaloneTaskServer.ApplicationResultFinalizationSummaryGenerator(), null, null,
+            selectionPoster: publisher, modelRouteAdmission: admission);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new AgentStudio.TaskServer.Contracts.CreateWorkspaceRequest("Routing"), "test", default);
+        var cardProject = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, project, "ROUTE"),
+            "test", default);
+        const string executor = "coding";
+        const string host = "coding-host";
+        await store.RegisterRunnerAsync(executor,
+            new RegisterRunnerRequest(executor, host, executor, "1.0.0", TaskServerProtocol.Current,
+                [ReviewCapabilities.CodingExecutor]), "test", default);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(executor, executor,
+            CapabilityProtocol.CurrentSchemaVersion, now, 300, 1,
+            [new(CapabilityProtocol.CodingExecutor, "executor"),
+             new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth"),
+             new(CapabilityProtocol.CliExecution("claude"), "cli-execution"),
+             new(CapabilityProtocol.ModelAcceptance("claude", "claude-sonnet-5"), "model-acceptance")]), executor, default);
+
         for (var index = 0; index < 5; index++)
         {
-            var planned = await PlanAsync("decision-" + index);
-            Assert.True(planned.ShouldLaunch, planned.Reason);
-            Assert.NotNull(planned.LedgerId);
-            reports.Add(new ModelSelectionEvent
-            {
-                Kind = "executed", Consumer = "coding", ExecutionId = planned.LedgerId, ProviderFailure = true,
-            });
+            Assert.Null(health.UnavailableReason("claude"));
+            await store.CreateTaskAsync(cardProject.ProjectId, new AgentStudio.TaskServer.Contracts.CreateTaskRequest($"Card {index}", "Fixture", "2-ready"),
+                "test", default);
+            Assert.Equal("empty", (await store.ClaimAsync(new ClaimRequest(executor, executor), executor, default)).Status);
+            await admission.RefreshesIdle();
+            var claim = await store.ClaimAsync(new ClaimRequest(executor, executor), executor, default);
+            Assert.True(claim.Status == "claimed", claim.Message);
+            Assert.NotNull(claim.ModelSelection?.LedgerId);
+            var runId = claim.Run!.RunId;
+            var lease = claim.Lease!;
+            var facts = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(runId, ExecutionAttemptKind.Coding,
+                ExitCode: 1, EffectiveCliType: "claude"));
+            Assert.Equal(ExecutionOutcomeKind.CliCrash, facts.Outcome);
+            var completion = new CompleteRunRequest(executor, executor, lease.LeaseId, lease.Fence, facts.Outcome.ToString(),
+                "Fixture failure", IdempotencyKey: runId, Sequence: 1, OutcomeDecision: facts);
+            await store.CompleteRunAsync(runId, completion, executor, default);
+            await store.CompleteRunAsync(runId, completion, executor, default);
+
+            var receipt = Assert.Single(ledger.Query(eventId: "executed:" + claim.ModelSelection.LedgerId).Events);
+            Assert.Equal(runId, receipt.AttemptId);
+            Assert.Equal(host, receipt.Host);
+            Assert.Equal(executor, receipt.ExecutorId);
+            Assert.Equal(claim.Task!.TaskKey, receipt.TaskKey);
         }
-        Assert.Empty(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
+
+        Assert.Contains("error rate", health.UnavailableReason("claude"));
         Assert.Null(health.UnavailableReason("codex"));
-
-        using var mismatch = await authority.PostAsJsonAsync(eventsPath, reports[0] with { ExecutionProvider = "claude" });
-        Assert.Equal(HttpStatusCode.Forbidden, mismatch.StatusCode);
-        using var missingSelection = await authority.PostAsJsonAsync(eventsPath, reports[0] with { ExecutionId = null });
-        Assert.Equal(HttpStatusCode.BadRequest, missingSelection.StatusCode);
-
-        foreach (var report in reports)
-        {
-            Assert.Null(health.UnavailableReason("codex"));
-            using var accepted = await authority.PostAsJsonAsync(eventsPath, report);
-            accepted.EnsureSuccessStatusCode();
-            Assert.True((await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("added").GetBoolean());
-
-            using var replay = await authority.PostAsJsonAsync(eventsPath, report);
-            replay.EnsureSuccessStatusCode();
-            Assert.False((await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("added").GetBoolean());
-        }
-
-        Assert.Contains("error rate", health.UnavailableReason("codex"));
-        Assert.Null(health.UnavailableReason("claude"));
         Assert.False((await PlanAsync("next-decision")).ShouldLaunch);
         var usage = Assert.Single(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
-        Assert.Equal("codex", usage.Provider);
+        Assert.Equal("claude", usage.Provider);
         Assert.Equal(5, usage.Executions);
+    }
+
+    private sealed class StudioClients(WebApplicationFactory<Program> factory, WebApplicationFactoryClientOptions options)
+        : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => factory.CreateClient(options);
     }
 
     public void Dispose()

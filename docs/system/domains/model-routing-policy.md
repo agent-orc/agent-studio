@@ -953,27 +953,17 @@ Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
 Server to require an installation routing decision for coding and agent review
 claims. The setting defaults to `false`. A quota-only installation can keep
 `TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
-and continue to claim through standalone routing. Selection receipt publishing
-still uses the optional `TaskServer:ModelSelectionBearerToken` independently of
-the routing switch.
+and continue to claim through standalone routing. The Task Server derives its
+routing credential from the installation's existing quota service or Studio
+proxy credential. A loopback installation that shares a service-user state
+directory can also use its automatically provisioned routing key. An upgrade
+requires no new model-routing secret. Keep the existing Studio origin in
+`TaskServer:QuotaAdmissionBaseUrl` and use HTTPS between hosts.
 
-To enable routing, provision a dedicated runner identity on the Studio backend
-with only the `runner.events` scope. An owner creates an enrollment through
-`POST /api/auth/runner-enrollments` with a name and `scopes: ["runner.events"]`,
-then exchanges its `enrollmentCode` as `code` through `POST /api/auth/runner-enroll`.
-Put the returned credential in the Task Server's protected configuration as
-`TaskServer__ModelSelectionBearerToken`. Set
-`TaskServer__QuotaAdmissionBaseUrl` to the issuing Studio backend's HTTP(S)
-base URL and `TaskServer__ModelRouteAdmissionEnabled=true`, then restart the Task
-Server. Use HTTPS for a networked authority. Keep the quota bearer configured
-separately. Rotate the routing credential before expiry, update the protected
-configuration and restart the Task Server.
-
-Startup checks the URL and credential settings and verifies runner identity
-and scope through `GET /api/auth/runner`. A missing setting, rejected credential,
-or missing scope fails startup with the setting to correct. A temporary outage
-during verification logs a startup warning. Claims still require an authority
-decision, and any later credential rejection names the setting and required scope.
+The startup check validates the configured URL and verifies the service identity
+through `GET /api/model-selection/plan`. A Studio backend that is still
+restarting or has yet to be upgraded produces a startup warning. Enabled
+claims wait for a fresh, authorized planning decision.
 
 The Task Server sends fresh accepted models and host health to
 `POST /api/model-selection/plan`. A bounded background cache refreshes decisions
@@ -986,7 +976,10 @@ fallback profile. A pending read or three-second authority timeout returns a
 visible wait without claiming work. Review-library digests bind the authored
 command. A separate claim-scoped `modelSelection` receipt names the execution
 route, original route and reason. Review evidence retains that receipt and
-actual provider/model.
+actual provider/model. The Task Server also saves the selected route against the issued
+run or review attempt in the claim transaction. After fenced completion, it
+publishes that assignment to Studio. Pending execution receipts survive a Task
+Server restart and the ledger deduplicates delivery by selection ID.
 
 Completed model calls emit idempotent `executed` receipts tied to their selection
 id. The usage view counts completed calls and switched calls per provider for
