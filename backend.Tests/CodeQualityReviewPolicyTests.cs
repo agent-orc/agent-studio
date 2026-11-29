@@ -128,8 +128,10 @@ public class CodeQualityReviewPolicyTests
         Assert.Equal(expectedAction, Decide(settled).Action);
     }
 
-    [Fact]
-    public void Relabeling_the_previous_claim_as_independent_keeps_it_advisory()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Relabeling_the_previous_claim_as_independent_keeps_it_advisory(bool includePriorRecheck)
     {
         var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "agt-4326-round-3", SiblingClaim);
         var candidate = SiblingClaim with
@@ -137,6 +139,10 @@ public class CodeQualityReviewPolicyTests
             Classification = CodeQualityReviewPolicy.Independent,
             EvidenceChecked = Parser + " AssertionFingerprint passing sibling branch",
             Summary = "A passing sibling can contaminate the selected fingerprint.",
+            PreviousEvidenceChecked = includePriorRecheck ? SiblingClaim.EvidenceChecked : null,
+            PreviousRecheck = includePriorRecheck
+                ? "The recorded assertion fingerprint excludes the passing sibling output."
+                : null,
         };
 
         var settled = Settle(candidate, prompt, [Parser]);

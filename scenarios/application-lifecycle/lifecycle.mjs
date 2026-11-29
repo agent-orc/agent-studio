@@ -157,7 +157,7 @@ try {
     const bad = await stage('fault', fault.key, note);
     await promote(bad, 404, note);
     await visit(site.targets.production.healthUrl);
-    const rollback = await site.deploy('production', baseline);
+    const rollback = await site.deploy('production', baseline, { isRollback: true });
     assert.equal(rollback.healthStatus, 200);
     const prod = (await env()).environments.find(e => e.declaration.kind === 'production');
     assert.equal(prod.deployedArtifact, baseline);
@@ -197,7 +197,7 @@ try {
     for (const e of (await env()).environments.filter(item => item.deployedArtifact)) {
       const kind = e.declaration.id;
       await site.session.post('/api/projects/Click%20Counter/environments/' + kind + '/stop');
-      const result = await site.deploy(kind, e.deployedArtifact);
+      const result = await site.deploy(kind, e.deployedArtifact, { isStop: true });
       note(kind + ' stop job ' + result.job + '. Website HTTP ' + result.healthStatus);
     }
     const stopped = (await env()).environments;

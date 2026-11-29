@@ -701,10 +701,12 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     [Trait("Category", "MachineBound")]
-    public async Task ConcernPassConflictResumedFallbackFreshClaimRetainsBothDeliveryCommitsAndPreparation(bool resolved)
+    public async Task ConcernPassConflictResumedFallbackFreshClaimRetainsBothDeliveryCommitsAndPreparation(
+        bool resolved, bool corruptPreparationRecord)
     {
         using var fixture = new IntegrationPreparationFixtureTests();
         var (workspace, delivery, target) = await fixture.Fixture(true, concernRound: true);
@@ -735,24 +737,46 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         Assert.Equal("resume-duration-ceiling", reason);
         await workspace.PrepareAsync(default);
         Assert.Equal(Runner::AgentRunner.ContinuationMergePreparationOutcome.Conflicted, workspace.ContinuationPreparation!.Outcome);
-        var salvageRef = "refs/heads/results/resumed-salvage";
+        var salvageRef = "refs/heads/results/unrelated";
         var salvage = target;
+        var resolutionReported = false;
         if (resolved)
         {
             File.WriteAllText(Path.Combine(workspace.RepoPath, "shared.txt"), "delivery\ntarget\n");
-            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "add", "shared.txt");
-            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true,
-                "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Resolve the conflict");
-            salvage = (await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "rev-parse", "HEAD")).Output;
+            if (corruptPreparationRecord)
+            {
+                var path = (await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true,
+                    "rev-parse", "--git-path", "agent-studio-integration-preparation.json")).Output;
+                File.WriteAllText(Path.GetFullPath(path, workspace.RepoPath), "{");
+            }
+            // The reattach path restores the workspace without the original claim's pin.
+            var reattached = fixture.CreateWorkspace(null);
+            var teardown = await reattached.TeardownAsync("MechanicalFallback", "fixture-run", default);
+            resolutionReported = teardown.IntegrationConflictResolved;
+            Assert.Equal(!corruptPreparationRecord, resolutionReported);
+            salvage = teardown.ResultSha!;
+            salvageRef = teardown.ImmutableResultRef!;
         }
-        await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "push", "origin", $"{salvage}:{salvageRef}");
+        else
+        {
+            await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true, "push", "origin", $"{salvage}:{salvageRef}");
+        }
         var config = new ConfigurationBuilder().Build();
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         ContinuationBaseStore.ClearAfterCompletion(folder);
+        var salvagedResult = new ContinuationBaseRecord(salvageRef, salvage, reason!, "resumed", DateTime.UnixEpoch);
+        if (resolved)
+        {
+            Assert.False(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, null, folder,
+                salvagedResult, resolutionReported));
+            Assert.Equal(resumed, ContinuationBaseStore.Read(folder));
+        }
         Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
-            new ContinuationBaseRecord(salvageRef, salvage, reason!, "resumed", DateTime.UnixEpoch), delivery));
+            salvagedResult, resolutionReported));
+        Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
+            salvagedResult, resolutionReported));
         var fresh = ContinuationBaseStore.ConsumeForClaim(folder)!;
         Assert.True(fresh.RetainUntilIntegrated);
         Assert.Equal(resolved ? salvage : delivery, fresh.CommitSha);

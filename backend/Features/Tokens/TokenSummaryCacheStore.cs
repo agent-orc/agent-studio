@@ -7,10 +7,10 @@ namespace AgentStudio.Tokens;
 /// Persists the workspace <see cref="TokenSummaryAggregate"/> so the
 /// status-bar usage modal renders last-known totals on app start, before
 /// any per-project poll has completed. Stored at
-/// <c>&lt;TaskRepository&gt;/.runtime/token-aggregate-cache.json</c> (or
+/// <c>&lt;TaskRepository&gt;/.runtime/workspace-token-aggregate-cache.json</c> (or
 /// <c>AppContext.BaseDirectory/runtime/</c> without a TaskRepository),
-/// written atomically via .tmp + rename, and tolerant to corruption (logs
-/// and returns null on parse failure).
+/// written atomically via .tmp + rename. The snapshot is valid for the
+/// watched project names and paths captured by its refresh.
 /// </summary>
 public sealed class TokenSummaryCacheStore
 {
@@ -38,16 +38,20 @@ public sealed class TokenSummaryCacheStore
             ? Path.Combine(taskRepo, ".runtime")
             : Path.Combine(AppContext.BaseDirectory, "runtime");
         try { Directory.CreateDirectory(baseDir); } catch (Exception __ex) { SilentCatch.Note(__ex, "TokenSummaryCacheStore: best-effort"); /* best-effort */ }
-        _path = Path.Combine(baseDir, "token-aggregate-cache.json");
+        // The old cache file could contain a scoped aggregate with no scope metadata.
+        _path = Path.Combine(baseDir, "workspace-token-aggregate-cache.json");
     }
 
-    public TokenSummaryAggregate? Read()
+    public TokenSummaryAggregate? Read(IReadOnlyList<WatchPathEntry> projects)
     {
         if (!File.Exists(_path)) return null;
         try
         {
             var raw = File.ReadAllText(_path);
-            return JsonSerializer.Deserialize<TokenSummaryAggregate>(raw, ReadOpts);
+            var cached = JsonSerializer.Deserialize<CacheEntry>(raw, ReadOpts);
+            return cached?.Projects is { } cachedProjects && cachedProjects.SequenceEqual(ProjectScope(projects))
+                ? cached.Aggregate
+                : null;
         }
         catch (Exception ex)
         {
@@ -56,11 +60,11 @@ public sealed class TokenSummaryCacheStore
         }
     }
 
-    public void Write(TokenSummaryAggregate aggregate)
+    public void Write(IReadOnlyList<WatchPathEntry> projects, TokenSummaryAggregate aggregate)
     {
         try
         {
-            var json = JsonSerializer.Serialize(aggregate, WriteOpts);
+            var json = JsonSerializer.Serialize(new CacheEntry(ProjectScope(projects), aggregate), WriteOpts);
             lock (_writeLock)
             {
                 var tmp = _path + ".tmp";
@@ -88,4 +92,14 @@ public sealed class TokenSummaryCacheStore
             _logger.LogWarning(ex, "Failed to invalidate token-aggregate cache at {Path}", _path);
         }
     }
+
+    private static CachedProject[] ProjectScope(IReadOnlyList<WatchPathEntry> projects)
+        => projects.Select(project => new CachedProject(project.Name, project.Path))
+            .OrderBy(project => project.Name, StringComparer.Ordinal)
+            .ThenBy(project => project.Path, StringComparer.Ordinal)
+            .ToArray();
+
+    private sealed record CachedProject(string Name, string Path);
+
+    private sealed record CacheEntry(CachedProject[] Projects, TokenSummaryAggregate Aggregate);
 }
