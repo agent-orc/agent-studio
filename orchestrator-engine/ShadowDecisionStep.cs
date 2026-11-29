@@ -48,8 +48,7 @@ public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOption
             var prompt = DecisionReceiptPolicy.RenderPrompt(grounds);
             attempts = 1;
             job = await RunAsync(grounds, prompt, 1, route.Cli, route.Model, route.ThinkingLevel, ct);
-            if (job.Status == DecisionJobStatuses.Failed && job.Result?.TransportFailure == true
-                && route.AlternateModel is { } alternate)
+            if (job.MayUseConfiguredAlternate && route.AlternateModel is { } alternate)
             {
                 attempts = 2;
                 alternateUsed = true;
@@ -58,6 +57,8 @@ public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOption
             }
             if (!DecisionJobStatuses.IsTerminal(job.Status))
                 unavailable = $"decision job {job.JobId} was not completed within {options.ShadowDecisionTimeoutSeconds} s";
+            if (job.Admission?.Route is { Model: { } admittedModel } admitted)
+                job = job with { Cli = admitted.CliType, Model = admittedModel, ThinkingLevel = admitted.ThinkingLevel };
         }
         var receipt = DecisionReceiptPolicy.Build(new DecisionReceiptFacts(grounds,
             new DecisionChoiceV1(input.DeterministicAction, input.DeterministicTarget, "applied:deterministic"),

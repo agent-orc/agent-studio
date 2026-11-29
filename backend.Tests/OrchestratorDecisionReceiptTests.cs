@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Bus;
+using AgentStudio.Cli;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
@@ -46,6 +47,168 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
     private static readonly DateTime At = new(2026, 10, 15, 8, 0, 0, DateTimeKind.Utc);
     private readonly string _workspace = Path.Combine(Path.GetTempPath(),
         "orchestrator-decision-receipts-" + Guid.NewGuid().ToString("N"));
+
+    [Theory]
+    [InlineData("capped", 99, "ready", 0)]
+    [InlineData("unaccepted", 25, "unavailable", 0)]
+    [InlineData("missing-account", 25, "ready", 0)]
+    [InlineData("other-account", 25, "ready", 0)]
+    [InlineData("stale-instance", 25, "ready", 0)]
+    [InlineData("stale-model", 25, "ready", 181)]
+    [InlineData("stale-subscription", 25, "ready", 601)]
+    [InlineData("changed-credential", 25, "ready", 0)]
+    public async Task Decision_claim_endpoint_leaves_a_job_pending_without_current_host_admission(
+        string scenario, double used, string acceptance, int elapsedSeconds)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        store.FreezeInputs(Shadow("orch_wait"));
+        var job = store.CreateJob(Request("orch_wait", 1, "gpt-6-sol"));
+        ReportDecisionQuota(factory.Services, "codex", At, used);
+        if (scenario == "capped")
+            ReportDecisionQuota(factory.Services, "codex", At, 15,
+                account: ProviderAccountDigest.Create("codex", "other"));
+        clock.Advance(TimeSpan.FromSeconds(scenario == "stale-subscription" ? elapsedSeconds : 0));
+        AdvertiseDecisionModels(factory.Services, clock.GetUtcNow().UtcDateTime, runner, "instance-a",
+            ("codex", "gpt-6-sol", acceptance));
+        if (scenario == "stale-model") clock.Advance(TimeSpan.FromSeconds(elapsedSeconds));
+
+        var claim = await ClaimDecisionAsync(http, runner, scenario == "stale-instance" ? "replaced" : "instance-a",
+            codex: scenario == "missing-account" ? null : new ProviderAccountObservation(
+                scenario == "other-account" ? ProviderAccountDigest.Create("codex", "other") : DecisionAccount("codex"),
+                scenario == "changed-credential" ? "changed-login" : "codex-login"));
+
+        Assert.Null(claim.Work);
+        Assert.Equal(DecisionJobStatuses.Pending, store.GetJob(job.JobId)!.Status);
+    }
+
+    [Theory]
+    [InlineData(SelectionRules.QuotaCap, 99, "ready")]
+    [InlineData(SelectionRules.Capacity, 25, "unavailable")]
+    [InlineData(SelectionRules.Capacity, 25, "ready")]
+    [InlineData(SelectionRules.OperatorSwitch, 25, "ready")]
+    public async Task Decision_claim_persists_the_equivalent_and_uses_no_transport_alternate_after_it(
+        string rule, double used, string acceptance)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        var input = ShadowWithAlternate("orch_equivalent");
+        store.FreezeInputs(input);
+        var request = Request("orch_equivalent", 1, "gpt-6-sol") with
+        {
+            GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
+        };
+        var job = store.CreateJob(request);
+        ReportDecisionQuota(factory.Services, "codex", At, used);
+        ReportDecisionQuota(factory.Services, "claude", At, 25);
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a",
+            ("codex", job.Model, acceptance), ("claude", "claude-sonnet-5", "ready"));
+        if (rule == SelectionRules.Capacity && acceptance == "ready")
+        {
+            var health = factory.Services.GetRequiredService<ProviderRoutingHealth>();
+            for (var failure = 0; failure < 5; failure++) health.Observe("codex", providerFailure: true);
+        }
+        if (rule == SelectionRules.OperatorSwitch)
+            factory.Services.GetRequiredService<CliFallbackPreferenceService>().Set("codex", true, At.AddDays(1));
+
+        var claim = await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"), DecisionLogin("claude"));
+        var work = Assert.IsType<OrchestratorDecisionJobWork>(claim.Work);
+        var expected = new SelectionRoute("claude", "claude-sonnet-5", "high");
+        Assert.Equal(expected, new(work.Cli, work.Model, work.ThinkingLevel));
+        var reloaded = new OrchestratorDecisionStore(Path.Combine(_workspace, ".orchestrator-decisions"),
+            clock, new RatePricing()).GetJob(work.JobId)!;
+        Assert.Equal(expected, reloaded.Admission!.Route);
+        Assert.Equal(SelectionOutcome.Fallback, reloaded.Admission.Outcome);
+        Assert.Equal(rule, reloaded.Admission.Rule);
+        Assert.NotNull(reloaded.Admission.LedgerId);
+        Assert.Equal(("codex", "gpt-6-sol", "medium"), (reloaded.Cli, reloaded.Model, reloaded.ThinkingLevel));
+        Assert.Equal(reloaded.Admission, store.CreateJob(request).Admission);
+
+        using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
+            new OrchestratorDecisionJobCompletion(work.JobId, work.ClaimToken, runner, false, null, null,
+                [], At, At.AddSeconds(1), "transport failed", true), DecisionGroundsPolicy.Json);
+        response.EnsureSuccessStatusCode();
+        Assert.Throws<InvalidOperationException>(() => store.CreateJob(AlternateRequest(input)));
+        using var engine = DecisionClient(factory, "engine-one", [RunnerScopes.Orchestration], out _);
+        var receipt = await DecisionStep(engine, clock).RecordAsync(input, CancellationToken.None);
+        Assert.Equal(1, receipt.Call.Attempts);
+        Assert.False(receipt.Call.AlternateUsed);
+        Assert.Equal(expected, new(receipt.Call.Provider!, receipt.Call.Model, receipt.Call.ThinkingLevel));
+        Assert.Equal(input.Grounds.ModelRoute, receipt.Grounds.ModelRoute);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Decision_claim_does_not_switch_a_hard_pin_or_exceed_the_cost_cap(bool hardPin)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock, hardPin, hardPin ? null : new RatePricing(expensiveClaude: true));
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        var input = ShadowWithAlternate("orch_budget");
+        store.FreezeInputs(input);
+        var job = store.CreateJob(Request("orch_budget", 1, "gpt-6-sol"));
+        Assert.Equal(DecisionJobStatuses.Pending, job.Status);
+        ReportDecisionQuota(factory.Services, "codex", At, 99);
+        ReportDecisionQuota(factory.Services, "claude", At, 25);
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a",
+            ("codex", job.Model, "ready"), ("claude", "claude-sonnet-5", "ready"));
+
+        var claim = await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"), DecisionLogin("claude"));
+        Assert.Null(claim.Work);
+        Assert.Equal(DecisionJobStatuses.Pending, store.GetJob(job.JobId)!.Status);
+    }
+
+    [Fact]
+    public async Task Decision_primary_uses_short_step_reserve_and_admits_the_configured_alternate_separately()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        var input = ShadowWithAlternate("orch_transport");
+        store.FreezeInputs(input);
+        var job = store.CreateJob(Request("orch_transport", 1, "gpt-6-sol"));
+        ReportDecisionQuota(factory.Services, "codex", At, 90);
+        ReportDecisionQuota(factory.Services, "claude", At, 99, resetAt: At.AddMinutes(5));
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a",
+            ("codex", job.Model, "ready"), ("claude", "claude-opus-5-5", "ready"));
+
+        var primary = await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"), DecisionLogin("claude"));
+        var work = Assert.IsType<OrchestratorDecisionJobWork>(primary.Work);
+        Assert.Equal(("codex", job.Model, "medium"), (work.Cli, work.Model, work.ThinkingLevel));
+        Assert.True(store.Complete(new(work.JobId, work.ClaimToken, runner, false, null, null,
+            [], At, At.AddSeconds(1), "transport failed", true)));
+        var alternate = store.CreateJob(AlternateRequest(input));
+        var denied = await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"), DecisionLogin("claude"));
+        Assert.Null(denied.Work);
+        Assert.Equal(DecisionJobStatuses.Pending, store.GetJob(alternate.JobId)!.Status);
+
+        // A new subscription observation can unblock the existing job.
+        clock.Advance(TimeSpan.FromMinutes(11));
+        var now = clock.GetUtcNow().UtcDateTime;
+        ReportDecisionQuota(factory.Services, "claude", now, 20);
+        AdvertiseDecisionModels(factory.Services, now, runner, "instance-b",
+            ("claude", "claude-opus-5-5", "ready"));
+        var admitted = await ClaimDecisionAsync(http, runner, "instance-b", claude: DecisionLogin("claude"));
+        var alternateWork = Assert.IsType<OrchestratorDecisionJobWork>(admitted.Work);
+        Assert.Equal(alternate.JobId, alternateWork.JobId);
+        Assert.Equal(("claude", "claude-opus-5-5", "low"),
+            (alternateWork.Cli, alternateWork.Model, alternateWork.ThinkingLevel));
+    }
 
     [Fact]
     public void Ask_history_failure_after_turn_starts_keeps_turn_identity_through_recovery()
@@ -329,7 +492,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             engineClock);
         var deciding = new ReviewDecisionOrchestratorLoop(step, plane)
             .ExecuteAsync(claim.Run!, CancellationToken.None);
-        var modelJob = await ClaimAsync(coding, runnerId, plane, deciding);
+        var modelJob = await ClaimAsync(coding, runnerId, plane, deciding, factory.Services, frozen.Grounds.ModelRoute);
         var response = scenario switch
         {
             "invalid" => "{}",
@@ -617,7 +780,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             engineClock);
         var recording = step.RecordAsync(occurrence.RunId, CancellationToken.None);
 
-        var claim = await ClaimAsync(coding, runnerId, plane, recording);
+        var claim = await ClaimAsync(coding, runnerId, plane, recording, factory.Services, frozen.Grounds.ModelRoute);
         Assert.Equal(DecisionDefaultsCli, claim.Cli);
         Assert.Contains(frozen.Grounds.Facts[0].Id, claim.Prompt);
         Assert.DoesNotContain("CreateReview", claim.Prompt);
@@ -706,6 +869,10 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         var directory = Path.Combine(_workspace, "store");
         var store = new OrchestratorDecisionStore(directory, clock, new RatePricing());
         var input = Shadow("orch_cap");
+        input = input with { Grounds = input.Grounds with { ModelRoute = input.Grounds.ModelRoute with
+        {
+            Model = "mystery-model", AlternateModel = "gpt-6-sol", AlternateThinkingLevel = "medium",
+        } } };
         store.FreezeInputs(input);
         Assert.Same(store.GetInputs("orch_cap"), store.FreezeInputs(input with { DeterministicReason = "changed" }));
 
@@ -715,8 +882,9 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         var claim = store.Claim(new("runner-one", "runner")).Work!;
         Assert.Equal(DecisionJobClaimStatuses.Empty, store.Claim(new("runner-two", "runner")).Status);
         Assert.False(store.Complete(Completion(claim, "runner-two")));
-        Assert.True(store.Complete(Completion(claim, "runner-one")));
-        Assert.True(store.Complete(Completion(claim, "runner-one")));
+        var transportFailure = Completion(claim, "runner-one") with { Success = false, TransportFailure = true };
+        Assert.True(store.Complete(transportFailure));
+        Assert.True(store.Complete(transportFailure));
         var priced = store.GetJob(job.JobId)!.Result!;
         Assert.Equal(new DecisionPriceV1(DecisionPriceStatuses.UnknownModel, null), priced.Price);
         Assert.Equal(new DecisionTokenUsageV1(500, 1_500, 0, 100), priced.Tokens);
@@ -994,18 +1162,18 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
     {
         var store = new OrchestratorDecisionStore((string?)null,
             new FakeTimeProvider(new DateTimeOffset(At)), new RatePricing());
-        var input = Shadow("orch_alternate");
+        var input = ShadowWithAlternate("orch_alternate");
         store.FreezeInputs(input);
         var first = store.CreateJob(Request("orch_alternate", 1, "gpt-6-sol"));
         var firstClaim = store.Claim(new("runner-one", "runner")).Work!;
         Assert.True(store.Complete(new(firstClaim.JobId, firstClaim.ClaimToken, "runner-one", false,
             "", "gpt-6-sol", [new("call-first", "gpt-6-sol", 1_000, 0, 0, 50, false)],
             At, At.AddSeconds(2), "transport failed", true)));
-        var second = store.CreateJob(Request("orch_alternate", 2, "gpt-6-sol"));
+        var second = store.CreateJob(AlternateRequest(input));
         var secondClaim = store.Claim(new("runner-one", "runner")).Work!;
         Assert.Equal(second.JobId, secondClaim.JobId);
         Assert.True(store.Complete(new(secondClaim.JobId, secondClaim.ClaimToken, "runner-one", true,
-            "{}", "gpt-6-sol", [new("call-second", "gpt-6-sol", 2_000, 0, 0, 100, false)],
+            "{}", second.Model, [new("call-second", second.Model, 2_000, 0, 0, 100, false)],
             At, At.AddSeconds(4), null, false)));
         var receipt = DecisionReceiptPolicy.Build(new(DecisionGroundsPolicy.Freeze(input.Grounds),
             DecisionGroundsPolicyTests.Deterministic, "settled", store.GetJob(second.JobId), 2, true, null));
@@ -1207,22 +1375,142 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
 
     private const string DecisionDefaultsCli = "codex";
 
+    private WebApplicationFactory<Program> RoutingFactory(FakeTimeProvider clock, bool hardPin = false,
+        ITokenPricing? pricing = null)
+        => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = _workspace,
+                    ["ReviewDecisionOrchestrator:Enabled"] = "false",
+                    ["Runner:RunLiveness:Enabled"] = "false",
+                    ["Runner:ReviewInfrastructureRetry:Enabled"] = "false",
+                    ["Orchestration:DecisionModel:PinMode"] = hardPin ? "hard" : "preference",
+                    ["Security:Profile"] = "networked",
+                    ["AllowedHosts"] = "studio.test",
+                }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(clock);
+                if (pricing is not null)
+                {
+                    services.RemoveAll<ITokenPricing>();
+                    services.AddSingleton<ITokenPricing>(pricing);
+                }
+            });
+        });
+
+    private static string DecisionAccount(string cli) => ProviderAccountDigest.Create(cli, "decision-test-account");
+
+    private static ProviderAccountObservation DecisionLogin(string cli) => new(DecisionAccount(cli), cli + "-login");
+
+    private static void AdvertiseDecisionModels(IServiceProvider services, DateTime now, string runnerId,
+        string instance, params (string Cli, string Model, string Status)[] models)
+    {
+        var registry = services.GetRequiredService<V1ReviewExecutorRegistry>();
+        registry.Register(runnerId, new RegisterRunnerRequest(runnerId, "decision-host", instance, "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var providers = models.Select(model => model.Cli).Distinct();
+        registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, instance,
+            CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
+            [
+                .. providers.SelectMany(cli => new AdvertisedCapabilityDto[]
+                {
+                    new(CapabilityProtocol.CliExecution(cli), "cli"),
+                    new(CapabilityProtocol.ProviderAuthentication(cli), "provider-auth", CredentialGeneration: cli + "-login"),
+                }),
+                .. models.Select(model => new AdvertisedCapabilityDto(
+                    CapabilityProtocol.ModelAcceptance(model.Cli, model.Model), "model-acceptance", model.Status,
+                    CredentialGeneration: model.Cli + "-login", CredentialObservedAt: now, ProbeSequence: 1)),
+            ]));
+    }
+
+    private static void ReportDecisionQuota(IServiceProvider services, string cli, DateTime now, double used,
+        string? account = null, DateTime? resetAt = null)
+    {
+        var quota = services.GetRequiredService<HostQuotaCoordinator>();
+        var key = account ?? DecisionAccount(cli);
+        const string runner = "quota-probe-host";
+        const string instance = "quota-probe-instance";
+        var claim = quota.Claim(runner, new(instance, cli, key), now, true, new HashSet<string> { runner });
+        Assert.True(claim.Granted);
+        Assert.True(quota.Report(runner, new(instance, cli, key, claim.ProbeId!, now, null, null,
+            [new("Weekly", used, resetAt ?? now.AddDays(1), null)], null), now, true));
+        services.GetRequiredService<QuotaService>().IngestHostReading(
+            Assert.Single(quota.Readings(), reading => reading.Provider == cli && reading.SubscriptionKey == key));
+    }
+
+    private static async Task<OrchestratorDecisionJobClaimResponse> ClaimDecisionAsync(HttpClient http, string runner,
+        string instance, ProviderAccountObservation? codex = null, ProviderAccountObservation? claude = null)
+    {
+        using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/claim",
+            new OrchestratorDecisionJobClaimRequest(runner, runner, instance, codex, claude), DecisionGroundsPolicy.Json);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<OrchestratorDecisionJobClaimResponse>(DecisionGroundsPolicy.Json))!;
+    }
+
+    private static HttpClient DecisionClient(WebApplicationFactory<Program> factory, string name,
+        IReadOnlyList<string> scopes, out string runnerId)
+    {
+        var http = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(new RunnerEnrollmentRequest(
+            name, scopes, null, null)).Code);
+        runnerId = runner.Runner.Id;
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
+        http.DefaultRequestHeaders.Add("X-Client-Id", runnerId);
+        return http;
+    }
+
+    private static ShadowDecisionStep DecisionStep(HttpClient engine, TimeProvider clock)
+        => new(new HttpDecisionPlane(engine), new EngineOptions
+        {
+            ServerUrl = "http://127.0.0.1", ClientId = "engine-one", PollSeconds = 1,
+        }, clock);
+
     private static async Task<OrchestratorDecisionJobWork> ClaimAsync(
-        RClient client, string runnerId, HttpDecisionPlane plane, Task deciding)
+        RClient client, string runnerId, HttpDecisionPlane plane, Task deciding, IServiceProvider services,
+        DecisionModelRouteV1 route)
     {
         if (await Task.WhenAny(plane.JobCreated, deciding).WaitAsync(TimeSpan.FromMinutes(2)) == deciding)
         {
             await deciding;
             throw new InvalidOperationException("Decision completed without creating a claimable job.");
         }
-        var claim = await client.ClaimOrchestratorDecisionJobAsync(
-            new OrchestratorDecisionJobClaimRequest(runnerId, "service"), CancellationToken.None);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        const string instance = "decision-instance";
+        AdvertiseDecisionModels(services, now, runnerId, instance, (route.Cli, route.Model, "ready"));
+        ReportDecisionQuota(services, route.Cli, now, 10);
+        var claim = await client.ClaimOrchestratorDecisionJobAsync(new(runnerId, "service", instance,
+            CodexAccount: DecisionLogin("codex"), ClaudeAccount: DecisionLogin("claude")), CancellationToken.None);
         return Assert.IsType<OrchestratorDecisionJobWork>(claim.Work);
     }
 
     private static DecisionShadowInputV1 Shadow(string occurrence)
         => new(DecisionGroundsPolicyTests.Input() with { OccurrenceId = occurrence },
             DecisionActionKinds.Prepare, "review-subject", "settled");
+
+    private static DecisionShadowInputV1 ShadowWithAlternate(string occurrence)
+    {
+        var input = Shadow(occurrence);
+        return input with { Grounds = input.Grounds with { ModelRoute = input.Grounds.ModelRoute with
+        {
+            AlternateCli = "claude", AlternateModel = "claude-opus-5-5", AlternateThinkingLevel = "low",
+        } } };
+    }
+
+    private static OrchestratorDecisionJobRequest AlternateRequest(DecisionShadowInputV1 input)
+    {
+        var route = input.Grounds.ModelRoute;
+        return Request(input.Grounds.OccurrenceId, 2, route.AlternateModel!) with
+        {
+            Cli = route.AlternateCli ?? route.Cli, ThinkingLevel = route.AlternateThinkingLevel,
+            GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
+        };
+    }
 
     private static DecisionShadowInputV1 HostShadow(string occurrence, string trigger)
     {
@@ -1338,7 +1626,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         }
     }
 
-    private sealed class RatePricing(decimal multiplier = 1m) : ITokenPricing
+    private sealed class RatePricing(decimal multiplier = 1m, bool expensiveClaude = false) : ITokenPricing
     {
         public TokenCostEstimate Estimate(string? modelId, long inputTokens, long outputTokens,
             long cacheReadTokens, long cacheCreationTokens, DateTime? recordedAt = null)
@@ -1349,12 +1637,29 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             var output = outputTokens * 50m / 1_000_000m;
             var read = cacheReadTokens * 1m / 1_000_000m;
             var write = cacheCreationTokens * 2m / 1_000_000m;
-            return new(input * multiplier, output * multiplier, read * multiplier, write * multiplier,
-                (input + output + read + write) * multiplier, modelId ?? "unknown", true,
+            var rate = expensiveClaude && modelId?.StartsWith("claude", StringComparison.Ordinal) == true
+                ? 50m : multiplier;
+            return new(input * rate, output * rate, read * rate, write * rate,
+                (input + output + read + write) * rate, modelId ?? "unknown", true,
                 TokenEconomy.PriceStatus.Resolved, null);
         }
 
         public IReadOnlyList<PricedTokenEntry> Price(IReadOnlyList<OrchestratorLogEntry> ledger)
             => throw new NotSupportedException();
     }
+}
+
+// Store-only receipt tests supply a deterministic admission. The HTTP fixtures
+// exercise the production model selection path with host and quota evidence.
+internal static class DecisionReceiptStoreTestExtensions
+{
+    internal static OrchestratorDecisionJobClaimResponse Claim(this OrchestratorDecisionStore store,
+        OrchestratorDecisionJobClaimRequest request)
+        => store.Claim(request with
+        {
+            CapabilityInstanceId = "instance",
+            CodexAccount = new(null, "codex-fixture-login"),
+            ClaudeAccount = new(null, "claude-fixture-login"),
+        }, job => new(new(job.Cli, job.Model, job.ThinkingLevel), SelectionOutcome.Primary,
+            SelectionPinMode.Preference, SelectionRules.Pin, "Fixture primary route.", null));
 }

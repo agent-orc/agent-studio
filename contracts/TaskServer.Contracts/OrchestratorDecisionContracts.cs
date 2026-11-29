@@ -359,12 +359,38 @@ public sealed record OrchestratorDecisionJobDto(
     DateTime? ClaimedAt,
     string? RunnerId,
     OrchestratorDecisionJobResult? Result,
-    string? Error);
+    string? Error)
+{
+    /// <summary>The authority's claim route, separate from the configured job tuple.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DecisionJobAdmission? Admission { get; init; }
+
+    // A published equivalent consumes the fallback opportunity. Only a failed
+    // configured primary can open the one configured transport alternate.
+    [JsonIgnore]
+    public bool MayUseConfiguredAlternate => Attempt == 1 && Status == DecisionJobStatuses.Failed
+        && Result?.TransportFailure == true
+        && Admission?.Outcome != SelectionOutcome.Fallback
+        && Admission?.PinMode != SelectionPinMode.Hard;
+}
+
+public sealed record DecisionJobAdmission(SelectionRoute Route, SelectionOutcome Outcome,
+    SelectionPinMode PinMode, string Rule, string Reason, string? LedgerId);
 
 public sealed record OrchestratorDecisionJobClaimRequest(
     string RunnerId,
     string RunnerName,
-    string? CapabilityInstanceId = null);
+    string? CapabilityInstanceId = null,
+    ProviderAccountObservation? CodexAccount = null,
+    ProviderAccountObservation? ClaudeAccount = null)
+{
+    public ProviderAccountObservation? AccountFor(string cli) => cli switch
+    {
+        "codex" => CodexAccount,
+        "claude" => ClaudeAccount,
+        _ => null,
+    };
+}
 
 public sealed record OrchestratorDecisionJobWork(
     string JobId,
@@ -376,11 +402,13 @@ public sealed record OrchestratorDecisionJobWork(
     int TimeoutSeconds,
     DateTime ClaimExpiresAt,
     int MaxInputTokens = 0,
-    int MaxOutputTokens = 0);
+    int MaxOutputTokens = 0,
+    string? CredentialGeneration = null);
 
 public sealed record OrchestratorDecisionJobClaimResponse(
     string Status,
-    OrchestratorDecisionJobWork? Work = null);
+    OrchestratorDecisionJobWork? Work = null,
+    IReadOnlyList<ConfiguredModelRouteDto>? ModelDemands = null);
 
 public sealed record OrchestratorDecisionJobCompletion(
     string JobId,

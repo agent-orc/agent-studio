@@ -117,19 +117,22 @@ public sealed class OrchestratorDecisionStore
             if (existing is not null)
             {
                 if (existing.GroundsDigest != request.GroundsDigest || existing.Dto.Model != request.Model
-                    || existing.Dto.Cli != request.Cli)
+                    || existing.Dto.Cli != request.Cli || existing.Dto.ThinkingLevel != request.ThinkingLevel)
                     throw new InvalidOperationException("decision-job-idempotency-conflict");
                 return existing.Dto;
             }
+            var route = input.ModelRoute;
+            var configured = request.Attempt == 1
+                ? (route.Cli, route.Model, route.ThinkingLevel)
+                : (route.AlternateCli ?? route.Cli, route.AlternateModel, route.AlternateThinkingLevel);
+            if (configured != (request.Cli, request.Model, request.ThinkingLevel))
+                throw new InvalidOperationException("decision-job-route-mismatch");
+            if (request.Attempt == 2 && !_jobs.Values.Any(job => job.Dto.OccurrenceId == request.OccurrenceId
+                    && job.Dto.MayUseConfiguredAlternate))
+                throw new InvalidOperationException("decision-job-alternate-not-allowed");
             var now = _time.GetUtcNow().UtcDateTime;
             var (maxInput, maxOutput) = MonolithTransitionAdapter.DecisionCostCapPolicyEnvelope(request.MaxInputTokens, request.MaxOutputTokens);
-            var estimatedUsd = EstimatedEnvelopePrice(request.Model, maxInput, maxOutput, now);
-            var capReason = MonolithTransitionAdapter.DecisionCostCapPolicyCallEnvelopeReason(maxInput, maxOutput);
-            if (capReason is null && MonolithTransitionAdapter.DecisionCostCapPolicyChargesCard(input.Scope))
-                capReason = MonolithTransitionAdapter.DecisionCostCapPolicyCardReason(
-                    Spend(_jobs.Values.Where(job => job.Dto.TaskId == request.TaskId)), estimatedUsd);
-            else if (capReason is null)
-                capReason = HostDayReasonLocked(input, now, maxInput, maxOutput, estimatedUsd, reserveWaiting: false);
+            var capReason = JobBudgetReasonLocked(input, request.Model, maxInput, maxOutput, now, now);
             var record = new JobRecord
             {
                 Dto = new($"odj_{Guid.NewGuid():N}", request.OccurrenceId, request.ProjectId, request.TaskId,
@@ -152,28 +155,54 @@ public sealed class OrchestratorDecisionStore
         lock (_gate) return _jobs.GetValueOrDefault(jobId)?.Dto;
     }
 
-    public OrchestratorDecisionJobClaimResponse Claim(OrchestratorDecisionJobClaimRequest request)
+    public OrchestratorDecisionJobClaimResponse Claim(OrchestratorDecisionJobClaimRequest request,
+        Func<OrchestratorDecisionJobDto, DecisionJobAdmission?> admit)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.RunnerId);
         lock (_gate)
         {
             var now = _time.GetUtcNow().UtcDateTime;
-            var next = _jobs.Values
+            var eligible = _jobs.Values
                 .Where(job => job.Dto.Status == DecisionJobStatuses.Pending
                     || job.Dto.Status == DecisionJobStatuses.Claimed && job.ClaimExpiresAt <= now)
-                .OrderBy(job => job.Dto.CreatedAt).ThenBy(job => job.Dto.JobId, StringComparer.Ordinal)
-                .FirstOrDefault();
-            if (next is null) return new(DecisionJobClaimStatuses.Empty);
-            if (next.ClaimToken is not null && next.Dto.RunnerId is not null)
-                next.ReplacedClaims.Add(new() { ClaimToken = next.ClaimToken, RunnerId = next.Dto.RunnerId });
-            next.ClaimToken = Guid.NewGuid().ToString("N");
-            next.ClaimExpiresAt = now + ClaimTtl;
-            next.Dto = next.Dto with { Status = DecisionJobStatuses.Claimed, ClaimedAt = now,
-                RunnerId = request.RunnerId };
-            Save("jobs", next.Dto.JobId, next);
-            return new(DecisionJobClaimStatuses.Claimed, new(next.Dto.JobId, next.ClaimToken, next.Prompt,
-                next.Dto.Cli, next.Dto.Model, next.Dto.ThinkingLevel, (int)ClaimTtl.TotalSeconds - 60,
-                next.ClaimExpiresAt.Value, Envelope(next).Input, Envelope(next).Output));
+                .Where(job => !_receipts.ContainsKey(job.Dto.OccurrenceId))
+                .OrderBy(job => job.Dto.CreatedAt).ThenBy(job => job.Dto.JobId, StringComparer.Ordinal);
+            var demands = new HashSet<ConfiguredModelRouteDto>();
+            foreach (var job in eligible)
+            {
+                if (!_inputs.TryGetValue(job.Dto.OccurrenceId, out var input)) continue;
+                if (demands.Count < 16) demands.Add(new(job.Dto.Cli, job.Dto.Model));
+                var admission = admit(job.Dto);
+                if (admission is not { Outcome: SelectionOutcome.Primary or SelectionOutcome.Fallback,
+                        Route.Model: { Length: > 0 } model }
+                    || request.AccountFor(admission.Route.CliType)?.Generation is not { Length: > 0 } generation)
+                    continue;
+                var (maxInput, maxOutput) = Envelope(job);
+                // Replace the open reservation for a pending job. An expired
+                // claim may still have billed a call, so a reclaim adds one.
+                var exclude = job.Dto.Status == DecisionJobStatuses.Pending ? job.Dto.JobId : null;
+                if (JobBudgetReasonLocked(input.Grounds, model, maxInput, maxOutput, now, job.Dto.CreatedAt, exclude)
+                    is not null)
+                    continue;
+                var token = Guid.NewGuid().ToString("N");
+                var expiresAt = now + ClaimTtl;
+                var claimed = job with
+                {
+                    ClaimToken = token,
+                    ClaimExpiresAt = expiresAt,
+                    Dto = job.Dto with { Status = DecisionJobStatuses.Claimed, ClaimedAt = now,
+                        RunnerId = request.RunnerId, Admission = admission },
+                    ReplacedClaims = job.ClaimToken is not null && job.Dto.RunnerId is not null
+                        ? [.. job.ReplacedClaims, new() { ClaimToken = job.ClaimToken, RunnerId = job.Dto.RunnerId,
+                            ClaimedAt = job.Dto.ClaimedAt, Admission = job.Dto.Admission }]
+                        : job.ReplacedClaims,
+                };
+                SaveJob(claimed);
+                return new(DecisionJobClaimStatuses.Claimed, new(job.Dto.JobId, token, job.Prompt,
+                    admission.Route.CliType, model, admission.Route.ThinkingLevel, (int)ClaimTtl.TotalSeconds - 60,
+                    expiresAt, maxInput, maxOutput, generation));
+            }
+            return new(DecisionJobClaimStatuses.Empty, ModelDemands: demands.Count > 0 ? demands.ToArray() : null);
         }
     }
 
@@ -197,40 +226,43 @@ public sealed class OrchestratorDecisionStore
                 if (replaced.Result is not null) return true;
                 var oldUsage = MonolithTransitionAdapter.CardRunLedgerPolicyDeduplicate(completion.Usage);
                 if (oldUsage.Tokens.Total == 0) return false;
-                var oldModel = string.IsNullOrWhiteSpace(completion.Model) ? job.Dto.Model : completion.Model.Trim();
-                replaced.Result = new(false, completion.ResponseText, job.Dto.Cli, oldModel,
-                    job.Dto.ThinkingLevel, oldUsage.Tokens, Price(oldModel, oldUsage.Tokens, completion.EndedAt),
+                var oldRoute = replaced.Admission?.Route ?? ConfiguredRoute(job.Dto);
+                var oldModel = string.IsNullOrWhiteSpace(completion.Model) ? oldRoute.Model! : completion.Model.Trim();
+                var oldResult = new OrchestratorDecisionJobResult(false, completion.ResponseText, oldRoute.CliType, oldModel,
+                    oldRoute.ThinkingLevel, oldUsage.Tokens, Price(oldModel, oldUsage.Tokens, completion.EndedAt),
                     oldUsage.ProviderCallIds, oldUsage.ExcludedDuplicateFrames, completion.StartedAt,
                     completion.EndedAt, completion.RunnerId, "replaced-claim", completion.TransportFailure);
-                Save("jobs", job.Dto.JobId, job);
+                SaveJob(job with { ReplacedClaims = job.ReplacedClaims.Select(claim => claim == replaced
+                    ? claim with { Result = oldResult } : claim).ToList() });
                 return true;
             }
-            var late = job.Dto.Status == DecisionJobStatuses.Failed && job.Dto.Error == SupersededByReceipt
-                && job.Dto.Result is null;
+            var late = job.Dto.Result is null && (job.Dto.Error == SupersededByReceipt
+                || job.Dto.Status == DecisionJobStatuses.Claimed && _receipts.ContainsKey(job.Dto.OccurrenceId));
             if (DecisionJobStatuses.IsTerminal(job.Dto.Status) && !late) return true;
             if (job.Dto.Status != DecisionJobStatuses.Claimed && !late) return false;
             var usage = MonolithTransitionAdapter.CardRunLedgerPolicyDeduplicate(completion.Usage);
-            var model = string.IsNullOrWhiteSpace(completion.Model) ? job.Dto.Model : completion.Model.Trim();
+            var route = job.Dto.Admission?.Route ?? ConfiguredRoute(job.Dto);
+            var model = string.IsNullOrWhiteSpace(completion.Model) ? route.Model! : completion.Model.Trim();
             var (maxInput, maxOutput) = Envelope(job);
             var overrun = MonolithTransitionAdapter.DecisionCostCapPolicyMeasuredOverrunReason(usage.Tokens, maxInput, maxOutput);
             var success = completion.Success && !string.IsNullOrWhiteSpace(completion.ResponseText) && overrun is null;
             var error = success ? null : overrun ?? completion.Error ?? "empty-response";
-            job.Dto = job.Dto with
+            var settled = job.Dto with
             {
                 Status = success && !late ? DecisionJobStatuses.Completed : DecisionJobStatuses.Failed,
                 Error = late ? SupersededByReceipt : error,
-                Result = new(success && !late, completion.ResponseText, job.Dto.Cli, model, job.Dto.ThinkingLevel,
+                Result = new(success && !late, completion.ResponseText, route.CliType, model, route.ThinkingLevel,
                     usage.Tokens, Price(model, usage.Tokens, completion.EndedAt), usage.ProviderCallIds,
                     usage.ExcludedDuplicateFrames, completion.StartedAt, completion.EndedAt,
                     completion.RunnerId, error, completion.TransportFailure),
             };
-            job.LateAfterReceipt = late;
-            Save("jobs", job.Dto.JobId, job);
+            SaveJob(job with { Dto = settled, LateAfterReceipt = late });
             return true;
         }
     }
 
-    public (bool Accepted, IReadOnlyList<DecisionLateCallV1> NewLateCalls) CompleteWithProjection(
+    public (bool Accepted, IReadOnlyList<DecisionLateCallV1> NewLateCalls,
+        DecisionJobAdmission? Admission, OrchestratorDecisionJobResult? Result) CompleteWithProjection(
         OrchestratorDecisionJobCompletion completion)
     {
         lock (_gate)
@@ -239,12 +271,16 @@ public sealed class OrchestratorDecisionStore
             var hasReceipt = occurrenceId is not null && _receipts.ContainsKey(occurrenceId);
             var before = hasReceipt ? LateCallsLocked(occurrenceId!) : [];
             var accepted = Complete(completion);
-            if (!accepted || !hasReceipt) return (accepted, []);
-            var added = LateCallsLocked(occurrenceId!).Where(call => !before.Any(prior =>
+            if (!accepted) return (false, [], null, null);
+            var job = _jobs[completion.JobId];
+            var replaced = job.ReplacedClaims.FirstOrDefault(claim => claim.ClaimToken == completion.ClaimToken
+                && claim.RunnerId == completion.RunnerId);
+            DecisionLateCallV1[] added = !hasReceipt ? [] : LateCallsLocked(occurrenceId!).Where(call => !before.Any(prior =>
                 prior.JobId == call.JobId && prior.HostId == call.HostId
                 && prior.EndedAt == call.EndedAt
                 && prior.ProviderCallIds.SequenceEqual(call.ProviderCallIds))).ToArray();
-            return (true, added);
+            return replaced is null ? (true, added, job.Dto.Admission, job.Dto.Result)
+                : (true, added, replaced.Admission, replaced.Result);
         }
     }
 
@@ -565,16 +601,27 @@ public sealed class OrchestratorDecisionStore
             .OrderByDescending(item => item.EndedAt).Take(Math.Clamp(limit, 1, 100)).ToArray();
     }
 
-    /// <summary>
-    /// Host-day admission. With <paramref name="reserveWaiting"/>, every frozen
-    /// host occurrence that still waits for its job reserves one call and the
-    /// full per-call envelope, so admission at submission cannot outrun the cap.
-    /// </summary>
+    private string? JobBudgetReasonLocked(DecisionGroundsInputV1 input, string model, int maxInput, int maxOutput,
+        DateTime pricedAt, DateTime bucketAt, string? excludedJobId = null)
+    {
+        var reason = MonolithTransitionAdapter.DecisionCostCapPolicyCallEnvelopeReason(maxInput, maxOutput);
+        if (reason is not null) return reason;
+        var estimatedUsd = EstimatedEnvelopePrice(model, maxInput, maxOutput, pricedAt);
+        return MonolithTransitionAdapter.DecisionCostCapPolicyChargesCard(input.Scope)
+            ? MonolithTransitionAdapter.DecisionCostCapPolicyCardReason(
+                Spend(_jobs.Values.Where(job => job.Dto.TaskId == input.Scope.TaskId
+                    && job.Dto.JobId != excludedJobId)), estimatedUsd)
+            : HostDayReasonLocked(input, bucketAt, maxInput, maxOutput, estimatedUsd,
+                reserveWaiting: false, excludedJobId);
+    }
+
+    /// <summary>With <paramref name="reserveWaiting"/>, a frozen host occurrence awaiting a job reserves the full envelope.</summary>
     private string? HostDayReasonLocked(DecisionGroundsInputV1 input, DateTime now, int maxInput, int maxOutput,
-        decimal estimatedUsd, bool reserveWaiting)
+        decimal estimatedUsd, bool reserveWaiting, string? excludedJobId = null)
     {
         var day = MonolithTransitionAdapter.DecisionCostCapPolicyHostDayKey(input.Scope, now);
-        var hostDay = _jobs.Values.Where(job => _inputs.GetValueOrDefault(job.Dto.OccurrenceId)?.Grounds is { } grounds
+        var hostDay = _jobs.Values.Where(job => job.Dto.JobId != excludedJobId
+            && _inputs.GetValueOrDefault(job.Dto.OccurrenceId)?.Grounds is { } grounds
             && !MonolithTransitionAdapter.DecisionCostCapPolicyChargesCard(grounds.Scope)
             && MonolithTransitionAdapter.DecisionCostCapPolicyHostDayKey(grounds.Scope, job.Dto.CreatedAt) == day).ToArray();
         bool Scheduled(GroundsTriggerV1 trigger) => MonolithTransitionAdapter.DecisionCostCapPolicyIsScheduled(trigger);
@@ -619,14 +666,14 @@ public sealed class OrchestratorDecisionStore
         var usd = counted.Sum(job => job.Dto.Result is { } result
                 ? result.Price.Status == DecisionPriceStatuses.Priced ? result.Price.EstimatedUsd ?? 0 : 0
                 : DecisionJobStatuses.IsTerminal(job.Dto.Status) ? 0
-                : EstimatedEnvelopePrice(job.Dto.Model, Envelope(job).Input, Envelope(job).Output,
-                    job.Dto.CreatedAt))
+                : EstimatedEnvelopePrice(job.Dto.Admission?.Route.Model ?? job.Dto.Model,
+                    Envelope(job).Input, Envelope(job).Output, job.Dto.ClaimedAt ?? job.Dto.CreatedAt))
             + counted.Sum(job => job.ReplacedClaims.Sum(claim =>
                 claim.Result is { } result
                     ? result.Price.Status == DecisionPriceStatuses.Priced ? result.Price.EstimatedUsd ?? 0 : 0
                     : DecisionJobStatuses.IsTerminal(job.Dto.Status) ? 0
-                    : EstimatedEnvelopePrice(job.Dto.Model, Envelope(job).Input, Envelope(job).Output,
-                        job.Dto.CreatedAt)));
+                    : EstimatedEnvelopePrice(claim.Admission?.Route.Model ?? job.Dto.Model,
+                        Envelope(job).Input, Envelope(job).Output, claim.ClaimedAt ?? job.Dto.CreatedAt)));
         return new(counted.Length + counted.Sum(job => job.ReplacedClaims.Count), tokens, usd);
     }
 
@@ -634,6 +681,15 @@ public sealed class OrchestratorDecisionStore
     {
         var estimate = _pricing.Estimate(model, input, output, 0, 0, at);
         return estimate.ModelKnown ? estimate.Total : 0;
+    }
+
+    private static SelectionRoute ConfiguredRoute(OrchestratorDecisionJobDto job)
+        => new(job.Cli, job.Model, job.ThinkingLevel);
+
+    private void SaveJob(JobRecord job)
+    {
+        Save("jobs", job.Dto.JobId, job);
+        _jobs[job.Dto.JobId] = job;
     }
 
     /// <summary>Records written before the envelope was stored use the per-call cap.</summary>
@@ -683,7 +739,7 @@ public sealed class OrchestratorDecisionStore
 
     public sealed record HostDecisionFreezeResult(DecisionShadowInputV1? Input, string? CapReason);
 
-    public sealed class JobRecord
+    public sealed record JobRecord
     {
         public OrchestratorDecisionJobDto Dto { get; set; } = null!;
         public string GroundsDigest { get; set; } = string.Empty;
@@ -696,10 +752,12 @@ public sealed class OrchestratorDecisionStore
         public List<ReplacedClaim> ReplacedClaims { get; set; } = [];
     }
 
-    public sealed class ReplacedClaim
+    public sealed record ReplacedClaim
     {
         public string ClaimToken { get; set; } = string.Empty;
         public string RunnerId { get; set; } = string.Empty;
+        public DateTime? ClaimedAt { get; init; }
+        public DecisionJobAdmission? Admission { get; init; }
         public OrchestratorDecisionJobResult? Result { get; set; }
     }
 }
