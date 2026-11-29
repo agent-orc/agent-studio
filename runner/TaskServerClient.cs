@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using AgentStudio.TaskServer.Contracts;
+using AgentRunner.WorkContainers;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -103,9 +104,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         StringComparison.OrdinalIgnoreCase),
             };
         }
+        var origin = new Uri(options.ServerUrl);
+        var renews = !string.IsNullOrWhiteSpace(options.AuthTokenFile) && origin.Scheme == Uri.UriSchemeHttps;
+        if (renews)
+            handler = new RunnerCredentialRenewalHandler(options.AuthTokenFile!, origin, handler, TimeProvider.System);
         if (!string.IsNullOrWhiteSpace(options.AuthTokenFile))
             handler = new ReloadingPrincipalCredentialHandler(options.AuthTokenFile, handler);
-        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), TimeProvider.System);
+        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), TimeProvider.System, renews);
     }
 
     /// <summary>
@@ -214,13 +219,16 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             string[] capabilities = options.Role == "integration"
                 ? [Contract.IntegrationCapabilities.Executor]
                 : options.Role == "post"
-                ? [Contract.PostWorkCapabilities.Executor]
+                ? AuthorCheckWorker.Configured
+                    ? [Contract.PostWorkCapabilities.Executor, Contract.AuthorCheckProtocol.Kind]
+                    : [Contract.PostWorkCapabilities.Executor]
                 : options.Role is "review" or "gate"
                 ? [.. options.Role == "gate"
                     ? RunnerCapabilityProbe.GateRegistrationCapabilities(options)
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
+                    .. (options.PostMergeEnabled ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
                     "artifacts",
@@ -391,6 +399,20 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public string ClientId { get; private set; } = string.Empty;
 
     public bool UsesDurableTaskServer => _useV1;
+
+    internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
+        ? 0 : _centralRuntimeCapacityVersion ?? 0;
+
+    internal IWorkContainerCredentialSource CreateClaimGitCredentialSource(PersistedRunnerSlot slot)
+    {
+        if (!UsesDurableTaskServer || !_usesServiceCredential || slot.ClaimSubjectId is not { Length: > 0 } subject
+            || !_v1Leases.TryGetValue(slot.TaskKey, out var authority)
+            || authority.RunId != slot.AttemptId || authority.InstanceId != slot.LeaseInstanceId
+            || authority.Lease.RunnerId != slot.Lease.RunnerId || authority.Lease.LeaseId != slot.Lease.LeaseId
+            || authority.Lease.FencingToken != slot.Lease.FencingToken)
+            throw new InvalidOperationException("The Git checkout requires a live, service-authenticated coding claim.");
+        return new TaskServerWorkCredentialSource(_http, authority.Lease.RunnerId, authority.InstanceId, subject);
+    }
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
@@ -1190,6 +1212,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         response.EnsureSuccessStatusCode();
     }
 
+    internal async Task<string[]> GetTerminalCleanContextHashesAsync(string[] hashes, CancellationToken ct)
+        => await PostJsonAsync<string[], string[]>(
+            $"/api/v1/runners/{Uri.EscapeDataString(_deviceLoginRunnerId)}/clean-context/terminal", hashes, ct) ?? [];
+
     /// <summary>One card's lifecycle state by project and key. Returns null on 404.</summary>
     public async Task<Contract.TaskDto?> GetTaskAsync(string projectId, string taskKey, CancellationToken ct)
     {
@@ -1513,6 +1539,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     private double? _advertisementRoundTripMs;
+    private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
     public async Task AdvertiseCapabilitiesAsync(
         IReadOnlyList<Contract.AdvertisedCapabilityDto> capabilities,
@@ -1525,7 +1552,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (telemetry is not null)
             telemetry = telemetry with
             {
-                Containers = await RunnerCapabilityProbe.ContainersAsync(ct),
+                Structure = _structureCollector?.Sample(options, telemetry, HostMaxParallelism),
+                Containers = Directory.Exists("/sys/fs/cgroup/studio.slice") ? null : await RunnerCapabilityProbe.ContainersAsync(ct),
                 // AGT-3954: the previous advertisement's round trip is the probed latency of this link.
                 TaskServerRoundTripMs = _advertisementRoundTripMs,
             };
@@ -1566,6 +1594,15 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
+        if (snapshot is not null)
+        {
+            foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))
+            {
+                var received = snapshot.Capabilities.FirstOrDefault(item => item.Key == sent.Key);
+                if (received is not null)
+                    RunnerModelAcceptanceProbe.Shared.AcknowledgeAdvertisement(sent, received.AdvertisedStatus);
+            }
+        }
         if (snapshot?.ConfiguredModelRoutes is { } configuredRoutes)
             RunnerModelAcceptanceProbe.Shared.UseConfiguredModels(configuredRoutes);
     }

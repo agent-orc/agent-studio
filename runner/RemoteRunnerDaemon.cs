@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net.Http;
 using System.Collections.Concurrent;
 
@@ -88,6 +89,11 @@ public sealed class RemoteRunnerDaemon
         shutdown = daemonStop.Token;
         var connectivity = new TaskServerConnectivityMonitor(_log);
         var state = new RunnerStateStore(_options.StateDir);
+        var preparationCopies = new RunnerPreparationCopies(_options, state, _log,
+            RunnerPreparationCopies.ResolveLegacyPilotCacheRoot());
+        var cleanContexts = new RunnerCleanContexts(TaskCleanContextStore.ResolveRoot(), state.LoadAll,
+            _client.GetTerminalCleanContextHashesAsync, _log);
+        preparationCopies.Sweep(startup: true);
         Task<string> RegisterAsync(CancellationToken ct) => _client.RegisterAsync(
             _options.RunnerName,
             "service",
@@ -382,7 +388,9 @@ public sealed class RemoteRunnerDaemon
             }, shutdown);
         }
         var capabilityGeneration = DateTime.UtcNow.Ticks;
-        var telemetry = new HostTelemetrySampler(_options);
+        await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
+        var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
+            cleanContextUsage: () => cleanContexts.Usage);
         // Claim admission and salvage deletion share this gate. A claim is
         // protected from the server mutation until its card is visible here.
         var salvageAdmissionGate = new SemaphoreSlim(1, 1);
@@ -411,10 +419,8 @@ public sealed class RemoteRunnerDaemon
                 worktreeSweep: worktreeRetention.SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
-        var postMergePoll = _options.Role == "coding"
-            ? PostMergeHostScheduler.RunForHostAsync(_options, _client.ClientId, _log, auxiliaryStop.Token)
-            : Task.CompletedTask;
         HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
             active.Count,
             connectivity.Snapshot);
@@ -503,6 +509,11 @@ public sealed class RemoteRunnerDaemon
         var cliUpdateAttempted = false;
         var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
+        using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled
+            ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
+                () => active.Count + interactiveChat.HeavyCount, _log, postMergeStop.Token)
+            : Task.CompletedTask;
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var personaPoll = new PersonaLeaseRunner(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
@@ -561,7 +572,7 @@ public sealed class RemoteRunnerDaemon
                     auxiliaryStop.Cancel();
                     var persisted = state.LoadAll();
                     var occupied = Math.Max(active.Count, persisted.Count)
-                                   + hostJournal.RecoverAcceptedWork().Count;
+                                   + hostJournal.RecoverAcceptedWork().Count + (postMergePoll.IsCompleted ? 0 : 1);
                     if (drain is not null)
                         CodingDrainGuard.Acknowledge(_options.StateDir, drain, occupied);
                     if (hostDrain is not null)
@@ -893,7 +904,8 @@ public sealed class RemoteRunnerDaemon
                                     permitClaim.PreviousSession,
                                     permitClaim.MechanicalDelta,
                                     permitClaim.FreshRunReason,
-                                    continuationBaseReason: permitClaim.ContinuationBaseReason))));
+                                    continuationBaseReason: permitClaim.ContinuationBaseReason,
+                                    claimSubjectId: permitClaim.JobId))));
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
@@ -989,7 +1001,8 @@ public sealed class RemoteRunnerDaemon
                                 claim.MechanicalDelta,
                                 claim.FreshRunReason,
                                 claim.RequiredCapabilities,
-                                claim.ContinuationBaseReason)));
+                                claim.ContinuationBaseReason,
+                                claimSubjectId: claim.JobId)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
                         idleWatchdog.RecordActiveSlots(active.Count);
                     }
@@ -1041,6 +1054,7 @@ public sealed class RemoteRunnerDaemon
         // workers are intentionally left alive for the replacement daemon.
         state.Flush();
         auxiliaryStop.Cancel();
+        postMergeStop.Cancel();
         var codingHandoffs = active
             .Where(slot => slot.TaskKey is not null)
             .Select(slot => slot.Execution)
@@ -1055,6 +1069,7 @@ public sealed class RemoteRunnerDaemon
         await gitSetupPoll;
         await sourceFactsPoll;
         await quotaPoll;
+        await preparationSweep;
         await salvageSweep;
         await postMergePoll;
         try { await interactiveChat.DrainAsync(); }

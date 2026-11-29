@@ -59,8 +59,7 @@ public static class OperatorDecisionFacts
                 && DecisionStatuses.IsOpen(decision.Status)
                 && task.State is not (TaskStates.Completed or TaskStates.Archive))
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.DecisionCardOpened,
-                    Key(OperatorDecisionTypes.DecisionCardOpened, task.ProjectName, card,
-                        decision.History.Count.ToString(CultureInfo.InvariantCulture)),
+                    DecisionCardOccurrence(task, decision.History.Count),
                     task.ProjectName, card,
                     FirstText(decision.Question) ?? $"Decision card {card} is open.",
                     Utc(task.CreatedAt), evidence, Title: task.Title));
@@ -139,7 +138,7 @@ public static class OperatorDecisionFacts
                 Key(OperatorDecisionTypes.BatchRed, manifest.BatchId, Stamp(state.RecordedAtUtc.UtcDateTime)),
                 project, cards.Length == 1 ? cards[0] : null,
                 $"Batch {manifest.BatchId} is red: {FirstText(state.Reason) ?? "gate verdict red"}.",
-                state.RecordedAtUtc.UtcDateTime, evidence, cards));
+                state.RecordedAtUtc.UtcDateTime, evidence, cards) { BatchId = manifest.BatchId });
             var running = children[manifest.BatchId]
                 .Where(child => child.State is null || RunningPhases.Contains(child.State.Phase)).ToArray();
             if (running.Length == 0) continue;
@@ -225,6 +224,10 @@ public static class OperatorDecisionFacts
 
     public static string CardKey(TaskInfo task)
         => FirstText(task.Key, task.TaskKey) ?? task.Id;
+
+    internal static string DecisionCardOccurrence(TaskInfo task, int historyCount)
+        => Key(OperatorDecisionTypes.DecisionCardOpened, task.ProjectName, CardKey(task),
+            historyCount.ToString(CultureInfo.InvariantCulture));
 
     private static string ReviewReason(TaskInfo task)
     {

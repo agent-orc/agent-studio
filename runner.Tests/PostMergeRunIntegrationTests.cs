@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentRunner;
 using AgentStudio.Pipeline;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Time.Testing;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -33,7 +34,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             commands:
               prepare: .agent-studio/prepare
               build:
-                - "true"
+                - 'test -f "$TMPDIR/prepared"'
               test:
                 - "git rev-parse HEAD > tested.sha"
               lint:
@@ -46,7 +47,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             capabilities: [git]
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
-        File.WriteAllText(prepare, "#!/bin/sh\ntrue\n");
+        File.WriteAllText(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
+            + "touch \"$TMPDIR/prepared\"\n");
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite
                 | UnixFileMode.UserExecute);
@@ -92,6 +94,10 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(["running", "green"], received.Select(run => run.Status));
         Assert.All(received, run => Assert.Equal(first, run.TipSha));
         Assert.Equal(first, File.ReadAllText(Path.Combine(checkout, "tested.sha")).Trim());
+        var temp = File.ReadAllText(Path.Combine(checkout, "prepared-temp")).Trim();
+        Assert.True(Path.IsPathFullyQualified(temp), temp);
+        Assert.InRange(TempRootLengthPolicy.PredictedSuiteRootLength(temp), 1, TempRootLengthPolicy.MaxSuiteRootLength());
+        Assert.False(Directory.Exists(temp), $"Delivered run retained {temp}");
         var second = (await Git(seed, "rev-parse", "HEAD")).Trim();
         Assert.NotEqual(first, second);
 
@@ -264,6 +270,322 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.DoesNotContain(run.Verdicts, verdict => verdict.Retried);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LintReceiptRecordsTapDiagnosticsAndOnlyConfirmsObservedRepeats(bool reproduced)
+    {
+        const string lint = "bash scripts/npm-frontend.sh run lint";
+        const string tap = """
+            TAP version 13
+            # Subtest: rotates (false)
+            not ok 1 - rotates (false)
+              ---
+              duration_ms: 1.2
+              error: 'listen EADDRINUSE: address already in use'
+              ...
+            not ok 2 - pending # TODO later
+            not ok 3 - renewal
+              ---
+              error: |-
+                test timed out after 60000ms
+                not ok 99 - quoted test output
+              ...
+            """;
+        var initial = tap + "\n#" + new string('x', 3000);
+        var receipt = await LintReceiptAsync(lint, initial, 1, reproduced ? initial : "lint setup failed");
+        Assert.Equal("red", receipt.Status);
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.True(verdict.Retried);
+        Assert.Contains(verdict.SuiteId!, receipt.SuiteSelection!.SelectedSuites);
+        Assert.Equal(lint, receipt.SuiteSelection.SuiteCommands[verdict.SuiteId!]);
+        Assert.DoesNotContain("EADDRINUSE", verdict.OutputTail);
+        if (!reproduced) Assert.Equal("lint setup failed", receipt.Failure!.LogExcerpt);
+        Assert.Equal("listen EADDRINUSE: address already in use", verdict.FailureMessages!["rotates (false)"]);
+        Assert.Equal("test timed out after 60000ms", verdict.FailureMessages["renewal"]);
+        Assert.Equal(["rotates (false)", "renewal"], receipt.Failure!.FailingTests);
+        Assert.Equal(receipt.Failure.FailingTests, receipt.TestVerdicts!.Select(test => test.Test));
+        Assert.All(receipt.TestVerdicts!, test =>
+        {
+            Assert.Equal(["initial", "repeat"], test.Attempts.Select(attempt => attempt.Phase));
+            Assert.Equal(["fail", reproduced ? "fail" : "unknown"], test.Attempts.Select(attempt => attempt.Result));
+            Assert.All(test.Attempts, attempt => Assert.Equal(receipt.TipSha, attempt.Sha));
+        });
+    }
+
+    [Fact]
+    public async Task LintReceiptNamesTheRetryFailureAndKeepsEachMeasuredAttempt()
+    {
+        const string initial = """
+            not ok 1 - recovered
+              ---
+              error: 'first attempt error'
+              ...
+            ok 2 - switched
+            """;
+        const string repeat = """
+            ok 1 - recovered
+            not ok 2 - switched
+              ---
+              error: 'second attempt error'
+              ...
+            not ok 3 - new failure
+              ---
+              error: 'only seen on repeat'
+              ...
+            """;
+        var receipt = await LintReceiptAsync("lint", initial, 1, repeat);
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.Equal(["switched", "new failure"], verdict.FailedTests);
+        Assert.Equal(verdict.FailedTests, receipt.Failure!.FailingTests);
+        Assert.Equal(["recovered"], verdict.FlakyTests);
+        Assert.Equal("first attempt error", verdict.FailureMessages!["recovered"]);
+        Assert.Equal("second attempt error", verdict.FailureMessages["switched"]);
+        Assert.Equal("only seen on repeat", verdict.FailureMessages["new failure"]);
+        Assert.Contains("only seen on repeat", receipt.Failure.LogExcerpt);
+        var attempts = receipt.TestVerdicts!.ToDictionary(test => test.Test,
+            test => test.Attempts.Select(attempt => attempt.Result).ToArray());
+        Assert.Equal(["fail", "pass"], attempts["recovered"]);
+        Assert.Equal(["pass", "fail"], attempts["switched"]);
+        Assert.Equal(["unknown", "fail"], attempts["new failure"]);
+    }
+
+    [Fact]
+    public async Task LintReceiptKeepsNewRetryFailuresWithinTheFocusedRunLimit()
+    {
+        var initial = string.Join("\n", Enumerable.Range(1, 64).Select(n => $"not ok {n} - initial {n}"));
+        var repeat = string.Join("\n", Enumerable.Range(1, 64).Select(n => $"not ok {n} - retry {n}"));
+        var receipt = await LintReceiptAsync("lint", initial, 1, repeat);
+        Assert.Equal(64, Assert.Single(receipt.FocusedRuns!).Tests);
+        Assert.Equal(Enumerable.Range(1, 64).Select(n => $"retry {n}"), receipt.Failure!.FailingTests);
+        Assert.All(receipt.TestVerdicts!, test =>
+            Assert.Equal(["unknown", "fail"], test.Attempts.Select(attempt => attempt.Result)));
+    }
+
+    [Theory]
+    [InlineData("ok 1 - original # SKIP disabled")]
+    [InlineData("not ok 1 - original # TODO later")]
+    [InlineData("ok 1 - unrelated")]
+    [InlineData("ok 1 - original")]
+    public async Task SuccessfulLintRetryRequiresAnObservedPassToClearTheFailure(string repeat)
+    {
+        var receipt = await LintReceiptAsync("lint", "not ok 1 - original", 0, repeat);
+        var passed = repeat == "ok 1 - original";
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.Equal(passed ? "green" : "red", receipt.Status);
+        Assert.Equal(passed ? [] : new[] { "original" }, verdict.FailedTests);
+        Assert.Equal(passed ? new[] { "original" } : [], verdict.FlakyTests);
+        var test = Assert.Single(receipt.TestVerdicts!);
+        Assert.Equal(["fail", passed ? "pass" : "unknown"], test.Attempts.Select(attempt => attempt.Result));
+    }
+
+    [Theory]
+    [InlineData("ok 1 - renewal # SKIP disabled", 0)]
+    [InlineData("ok 1 - renewal # TODO later", 0)]
+    [InlineData("not ok 1 - renewal", 1)]
+    public async Task SameNamedSiblingCannotConfirmOrClearAnUnidentifiedFailure(string firstRetryPoint, int exit)
+    {
+        var receipt = await LintReceiptAsync("lint", "ok 1 - renewal\nnot ok 2 - renewal", exit,
+            firstRetryPoint + "\nok 2 - renewal");
+        Assert.Equal("red", receipt.Status);
+        Assert.Empty(Assert.Single(receipt.Verdicts).FlakyTests!);
+        var tests = receipt.TestVerdicts!;
+        Assert.Equal(exit == 0 ? 1 : 2, tests.Count);
+        Assert.All(tests, test =>
+        {
+            Assert.Contains("renewal", test.Test);
+            Assert.Contains(test.Attempts, attempt => attempt.Result == "unknown");
+            Assert.Contains(test.Attempts, attempt => attempt.Result == "fail");
+        });
+    }
+
+    [Fact]
+    public async Task GeneratedNamesakesCanFailAtTheSameSourceLocationOnDifferentAttempts()
+    {
+        const string diagnostic = "\n  ---\n  location: 'test/renew.mjs:4:1'\n  ...";
+        var receipt = await LintReceiptAsync("lint", "not ok 1 - renewal" + diagnostic + "\nok 2 - renewal",
+            1, "ok 1 - renewal\nnot ok 2 - renewal" + diagnostic);
+        Assert.Equal(2, receipt.Failure!.FailingTests.Count);
+        Assert.All(receipt.TestVerdicts!, test => Assert.Contains(test.Attempts, attempt => attempt.Result == "unknown"));
+    }
+
+    [Fact]
+    public async Task SameNamedFailuresKeepTheirLocationAndErrorAcrossReorderedRetries()
+    {
+        static string Failure(int number, string file) => $"""
+            not ok {number} - renewal
+              ---
+              location: 'test/{file}.mjs:1:4'
+              error: '{file} error'
+              ...
+            """;
+        var initial = string.Join("\n", Failure(1, "a"), Failure(2, "b"));
+        var repeat = string.Join("\n", Failure(1, "c"), Failure(2, "a"));
+        var receipt = await LintReceiptAsync("lint", initial, 1, repeat);
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.Equal(3, receipt.Failure!.FailingTests.Count);
+        foreach (var (file, first, retry) in new[] { ("a", "fail", "fail"), ("b", "fail", "unknown"), ("c", "unknown", "fail") })
+        {
+            var test = Assert.Single(receipt.TestVerdicts!, test => test.Test.Contains($"test/{file}.mjs:1:4"));
+            Assert.Equal([first, retry], test.Attempts.Select(attempt => attempt.Result));
+            Assert.Equal($"{file} error", verdict.FailureMessages![test.Test]);
+        }
+    }
+
+    [Theory]
+    [InlineData("ok 2 - renewal")]
+    [InlineData("TAP version 13\n1..0\nTAP version 13\nok 1 - renewal")]
+    public async Task APassInAnotherPositionCannotClearAPartialTapFailure(string repeat)
+    {
+        var receipt = await LintReceiptAsync("lint", "TAP version 13\nnot ok 1 - renewal", 0,
+            repeat.StartsWith("TAP", StringComparison.Ordinal) ? repeat : "TAP version 13\n" + repeat);
+        Assert.Equal("red", receipt.Status);
+        var test = Assert.Single(receipt.TestVerdicts!);
+        Assert.Equal(["fail", "unknown"], test.Attempts.Select(attempt => attempt.Result));
+    }
+
+    [Fact]
+    public async Task PassingChildInAnotherSuiteCannotClearAMissingChild()
+    {
+        var receipt = await LintReceiptAsync("lint", "# Subtest: suite A\n    not ok 1 - renewal", 0,
+            "# Subtest: suite B\n    ok 1 - renewal");
+        Assert.Equal("red", receipt.Status);
+        var test = Assert.Single(receipt.TestVerdicts!);
+        Assert.Contains("suite A", test.Test);
+        Assert.Equal(["fail", "unknown"], test.Attempts.Select(attempt => attempt.Result));
+    }
+
+    [Fact]
+    public async Task NestedSummaryDoesNotConfirmDifferentFailingChildren()
+    {
+        static string Tap(string first, string second) => $"""
+            TAP version 13
+            # Subtest: outer
+                # Subtest: inner
+                    {first} 1 - first
+                    {second} 2 - second
+                    1..2
+                not ok 1 - inner
+                  ---
+                  error: '1 subtest failed'
+                  ...
+                1..1
+            not ok 1 - outer
+            """;
+
+        var receipt = await LintReceiptAsync("lint", Tap("not ok", "ok"), 1, Tap("ok", "not ok"));
+        Assert.Equal("red", receipt.Status);
+        Assert.Equal(["outer > inner > second"], receipt.Failure!.FailingTests);
+        Assert.Equal(["outer > inner > first"], Assert.Single(receipt.Verdicts).FlakyTests);
+        var attempts = receipt.TestVerdicts!.ToDictionary(test => test.Test,
+            test => test.Attempts.Select(attempt => attempt.Result).ToArray());
+        Assert.Equal(2, attempts.Count);
+        Assert.Equal(["fail", "pass"], attempts["outer > inner > first"]);
+        Assert.Equal(["pass", "fail"], attempts["outer > inner > second"]);
+    }
+
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("not ok", "ok", false, 1, "red", "fail")]
+    [InlineData("ok", "not ok", true, 1, "red", "pass")]
+    [InlineData("ok", "ok", true, 0, "green", "pass")]
+    [InlineData("skip", "ok", true, 0, "red", "unknown")]
+    public async Task Tap_retry_receipt_tracks_same_named_children_through_aggregate_summaries(
+        string firstRetry, string secondRetry, bool summaries, int exitCode, string status, string firstResult)
+    {
+        const string first = "outer > suite A > renewal";
+        const string second = "outer > suite B > renewal";
+        string Tap(string a, string b)
+        {
+            string Suite(string label, int index, string result)
+            {
+                var failed = result == "not ok";
+                var point = result == "skip" ? "ok 1 - renewal # SKIP disabled" : $"{result} 1 - renewal";
+                return $"    # Subtest: suite {label}\n        {point}\n"
+                    + (failed ? $"          ---\n          error: '{label} error'\n          ...\n" : "")
+                    + "        1..1\n"
+                    + (failed && !summaries ? "" : $"    {(failed ? "not ok" : "ok")} {index} - suite {label}\n");
+            }
+
+            var failed = a == "not ok" || b == "not ok";
+            return "TAP version 13\n# Subtest: outer\n" + Suite("A", 1, a) + Suite("B", 2, b)
+                + "    1..2\n"
+                + (failed && !summaries ? "" : failed
+                    ? "not ok 1 - outer\n  ---\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  ...\n"
+                    : "ok 1 - outer\n");
+        }
+
+        var receipt = await LintReceiptAsync("lint", Tap("not ok", "ok"), exitCode, Tap(firstRetry, secondRetry));
+        Assert.Equal(status, receipt.Status);
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.Equal(firstResult != "pass" ? [first] : secondRetry == "not ok" ? [second] : [], verdict.FailedTests);
+        Assert.Equal(firstResult == "pass" ? [first] : [], verdict.FlakyTests);
+        var tests = receipt.TestVerdicts!.ToDictionary(test => test.Test,
+            test => test.Attempts.Select(attempt => attempt.Result).ToArray());
+        Assert.Equal(secondRetry == "not ok" ? 2 : 1, tests.Count);
+        Assert.Equal(["fail", firstResult], tests[first]);
+        if (secondRetry == "not ok")
+        {
+            Assert.Equal(["pass", "fail"], tests[second]);
+            Assert.Equal("B error", verdict.FailureMessages![second]);
+        }
+        Assert.Equal("A error", verdict.FailureMessages![first]);
+    }
+
+    [Fact]
+    public async Task SummaryOnlyRepeatLeavesMissingChildUnresolved()
+    {
+        const string summary = """
+            not ok 1 - suite
+              ---
+              failureType: 'subtestsFailed'
+              error: '1 subtest failed'
+              ...
+            """;
+        var initial = "# Subtest: suite\n    not ok 1 - child\n    1..1\n" + summary;
+        var receipt = await LintReceiptAsync("lint", initial, 1, summary);
+        Assert.Equal(["suite > child"], receipt.Failure!.FailingTests);
+        var test = Assert.Single(receipt.TestVerdicts!);
+        Assert.Equal(["fail", "unknown"], test.Attempts.Select(attempt => attempt.Result));
+    }
+
+    [Theory]
+    [InlineData("failureType: 'hookFailed'")]
+    [InlineData("duration_ms: 1.2")]
+    public async Task SuiteHookFailureKeepsItsOwnEvidenceAlongsideAFailingChild(string metadata)
+    {
+        var tap = $"""
+            # Subtest: suite
+                not ok 1 - child
+                1..1
+            not ok 1 - suite
+              ---
+              {metadata}
+              error: 'after hook failed'
+              ...
+            """;
+        var receipt = await LintReceiptAsync("lint", tap, 1, tap);
+        Assert.Equal(["suite > child", "suite"], receipt.Failure!.FailingTests);
+        Assert.Equal("after hook failed", Assert.Single(receipt.Verdicts).FailureMessages!["suite"]);
+        Assert.All(receipt.TestVerdicts!, test =>
+            Assert.Equal(["fail", "fail"], test.Attempts.Select(attempt => attempt.Result)));
+    }
+
+    private async Task<PostMergeRunRecord> LintReceiptAsync(string lint, string initial, int retryExit, string repeat)
+    {
+        var fixture = DurableFixture(lint);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string command, CancellationToken _)
+        {
+            calls.Add(command);
+            return Task.FromResult(calls.Count == 1 ? (1, false, initial) : (retryExit, false, repeat));
+        }
+        await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(fixture.Journal, default);
+        Assert.Equal([lint, lint], calls);
+        return Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+    }
+
     [Fact]
     public async Task RestartAfterCommandReconstructsLedgerWithoutRepeatingFinishedWork()
     {
@@ -359,24 +681,33 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InvalidOrInFlightCheckpointSettlesInfrastructureAndRetainsFinishedEvidence(bool inFlight)
+    [InlineData("in-flight")]
+    [InlineData("checkout")]
+    [InlineData("temp")]
+    public async Task InvalidOrInFlightCheckpointSettlesInfrastructureAndRetainsFinishedEvidence(string change)
     {
         var fixture = DurableFixture();
         using var http = fixture.Http;
         var executed = new List<string>();
         var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart());
         await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, CancellationToken.None));
-        if (inFlight)
+        var checkout = Path.Combine(_root, "durable");
+        var tempRoot = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(),
+            Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner), "pm-");
+        if (change == "in-flight")
         {
-            var path = Path.Combine(_root, "durable", ".post-merge-journal.json");
+            var path = Path.Combine(checkout, ".post-merge-journal.json");
             var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
             document["inFlight"] = true;
             File.WriteAllText(path, document.ToJsonString());
         }
-        else File.WriteAllText(Path.Combine(_root, "durable", "build-output"), "changed after checkpoint");
+        else
+        {
+            var directory = change == "temp" ? Path.Combine(tempRoot, "t") : checkout;
+            File.WriteAllText(Path.Combine(directory, "build-output"), "changed after checkpoint");
+        }
         Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, CancellationToken.None));
+        Assert.False(Directory.Exists(tempRoot));
         Assert.Equal(["build"], executed);
         var state = new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002");
         Assert.Null(state.ActiveRun);
@@ -386,6 +717,117 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(0, terminal.Verdicts[0].ExitCode);
         Assert.Null(state.LastGreenSha);
         Assert.Null(state.LastWindowTipSha);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartChecksGitMetadataInTheCommandTempDirectory(bool changeMetadata)
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var executed = new List<string>();
+        var workspace = Path.Combine(_root, "durable", ".post-merge-work", fixture.Journal.Owner);
+        var tempRoot = ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-");
+        var gitDir = Path.Combine(tempRoot, "t", "repo", ".git");
+        var head = Path.Combine(gitDir, "HEAD");
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                Directory.CreateDirectory(gitDir);
+                File.WriteAllText(head, "ref: refs/heads/initial\n");
+                return Task.FromResult((0, false, ""));
+            });
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        var savedDigest = worker.ReadJournal().WorkspaceDigest;
+        if (changeMetadata)
+            File.WriteAllText(head, "ref: refs/heads/changed\n");
+        var currentDigest = worker.WorkspaceDigest();
+        var exit = await DurableWorker(http, executed).ExecuteJournalAsync(null, default);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.NotNull(savedDigest);
+        Assert.Equal(changeMetadata, savedDigest != currentDigest);
+        Assert.Equal(changeMetadata ? 1 : 0, exit);
+        Assert.Equal(changeMetadata ? "inconclusive" : "green", receipt.Status);
+        Assert.Equal(changeMetadata ? new[] { "build" } : new[] { "build", "suite" }, executed);
+    }
+
+    [SkippableTheory]
+    [InlineData("owned", false)]
+    [InlineData("owned", true)]
+    [InlineData("external-gitdir", true)]
+    [InlineData("external-commondir", true)]
+    [InlineData("checkout-gitdir", true)]
+    [InlineData("covered-config-link", false)]
+    [InlineData("covered-config-link", true)]
+    [InlineData("checkout-git-config-link", true)]
+    [InlineData("checkout-bookkeeping-config-link", true)]
+    [InlineData("checkout-bookkeeping-link-chain", true)]
+    public async Task RestartChecksLinkedWorktreeMetadata(string location, bool changeMetadata)
+    {
+        var linkedConfig = location.Contains("link", StringComparison.Ordinal);
+        Skip.If(linkedConfig && OperatingSystem.IsWindows(), "The fixture creates Unix symlinks.");
+
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        var workspace = Path.Combine(checkout, ".post-merge-work", fixture.Journal.Owner);
+        var temp = Path.Combine(ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), workspace, "pm-"), "t");
+        var worktree = Path.Combine(temp, "linked");
+        var common = location switch
+        {
+            "external-gitdir" or "external-commondir" => Path.Combine(_root, "outside.git"),
+            "checkout-gitdir" => Path.Combine(checkout, ".git"),
+            _ => Path.Combine(temp, "main", ".git"),
+        };
+        var gitDir = Path.Combine(location == "external-commondir" ? temp : common, "worktrees", "linked");
+        var metadata = location switch
+        {
+            "covered-config-link" or "checkout-bookkeeping-link-chain" => Path.Combine(temp, "config"),
+            "checkout-git-config-link" => Path.Combine(checkout, ".git", "config"),
+            "checkout-bookkeeping-config-link" => Path.Combine(checkout, ".post-merge-evidence", "config"),
+            _ => Path.Combine(common, "refs", "heads", "linked"),
+        };
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
+            executor: (command, _) =>
+            {
+                executed.Add(command);
+                Directory.CreateDirectory(worktree);
+                Directory.CreateDirectory(gitDir);
+                Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
+                var pointer = location == "external-gitdir" ? gitDir : Path.GetRelativePath(worktree, gitDir);
+                File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {pointer}\n");
+                File.WriteAllText(Path.Combine(gitDir, "commondir"), Path.GetRelativePath(gitDir, common) + "\n");
+                File.WriteAllText(Path.Combine(gitDir, "HEAD"), "ref: refs/heads/linked\n");
+                File.WriteAllText(metadata, linkedConfig ? "[core]\n\tbare = false\n" : new string('a', 40) + "\n");
+                if (linkedConfig)
+                {
+                    var target = metadata;
+                    if (location == "checkout-bookkeeping-link-chain")
+                    {
+                        var evidence = Directory.CreateDirectory(Path.Combine(checkout, ".post-merge-evidence"));
+                        target = Path.Combine(evidence.FullName, "config");
+                        File.CreateSymbolicLink(target, metadata);
+                    }
+                    File.CreateSymbolicLink(Path.Combine(common, "config"), target);
+                }
+                return Task.FromResult((0, false, ""));
+            });
+
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        var covered = location is "owned" or "covered-config-link";
+        Assert.Equal(covered, worker.ReadJournal().WorkspaceDigest is not null);
+        if (changeMetadata)
+            File.WriteAllText(metadata, linkedConfig ? "[core]\n\tbare = true\n" : new string('b', 40) + "\n");
+
+        var exit = await DurableWorker(http, executed).ExecuteJournalAsync(null, default);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(changeMetadata ? 1 : 0, exit);
+        Assert.Equal(changeMetadata ? "inconclusive" : "green", receipt.Status);
+        Assert.Equal(0, receipt.Verdicts[0].ExitCode);
+        Assert.Equal(changeMetadata ? new[] { "build" } : new[] { "build", "suite" }, executed);
     }
 
     [Fact]
@@ -401,6 +843,9 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(["build", "suite"], executed);
         Assert.NotNull(first.ReadJournal().Terminal);
         Assert.NotNull(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").ActiveRun);
+        fixture.Transport.RejectTerminal = false;
+        Assert.Equal(0, await DurableWorker(http, executed).ExecuteAsync(CancellationToken.None));
+        Assert.Equal(["build", "suite"], executed);
     }
 
     [Fact]
@@ -469,15 +914,15 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             ReceiptDelay = (_, _) => Task.CompletedTask,
         };
 
-    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture()
+    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null)
     {
         var checkout = Path.Combine(_root, "durable");
         Directory.CreateDirectory(checkout);
         var definition = new ProjectExecutionDefinition(1, [], new Dictionary<string, string>(),
-            new("", ["build"], ["suite"], []), [new("routine", "routine", 1, "suite")], [], [],
+            new("", ["build"], ["suite"], lint is null ? [] : [lint]), [new("routine", "routine", 1, "suite")], [], [],
             new Dictionary<string, string>(), null, null, null, null, null);
         var run = new PostMergeRunRecord("durable-run", "demo", "window", new string('a', 40), null,
-            Now, Now, 1, ["build", "suite"], [], "running", Now, null)
+            Now, Now, 1, lint is null ? ["build", "suite"] : [lint], [], "running", Now, null)
             { SuiteSelection = new(["routine"], [], []) };
         var owner = Guid.NewGuid().ToString("N");
         var storeRoot = Path.Combine(_root, "store");

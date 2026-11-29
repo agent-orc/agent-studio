@@ -1,5 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { observationWord, type StructureData, type StructureDataLocation, type StructureDiskFact, type StructureLink,
+import { observationWord, type StructureData, type StructureDataLocation, type StructureDiskFact, type StructureHistory, type StructureLink,
   type StructureNode, type StructureReleaseFacts } from '../structure.model';
 import type { LiveBackupOverview, LiveGateWorker, LiveRunnerSnapshot, LiveSources } from './live-structure.sources';
 
@@ -45,7 +45,10 @@ export interface LiveNode {
   perf: LivePerf | null; slots: LiveSlots | null;
   disks: StructureDiskFact[]; locations: StructureDataLocation[];
   release: StructureReleaseFacts | null; version: string | null;
-  runner: LiveRunnerSnapshot | null; gate: LiveGateWorker | null;
+  /** Exact process identity, or the sole runner of a host aggregate. */
+  runner: LiveRunnerSnapshot | null;
+  /** All runner identities represented by this node, sorted by runnerId. */
+  runners: readonly LiveRunnerSnapshot[]; gate: LiveGateWorker | null;
   warnings: LiveWarning[]; links: LiveLink[];
   rect: LiveRect; headH: number;
 }
@@ -64,6 +67,7 @@ export interface LiveBackupSummary {
 export interface LiveScene {
   boundary: LiveNode; outside: LiveNode[]; order: LiveNode[]; byId: Map<string, LiveNode>;
   links: LiveLink[]; warnings: LiveWarning[]; backup: LiveBackupSummary;
+  history: StructureHistory | null; queued: number | null; partialCapacity: boolean;
   generatedAt: string | null; revision: number;
   totals: { machines: number; containers: number; services: number; busySlots: number; totalSlots: number; reporting: number };
 }
@@ -119,13 +123,15 @@ export function healthOf(source: Pick<StructureNode, 'observation'> | Pick<Struc
 function blank(id: string, kind: LiveKind, name: string, role: string, parent: LiveNode | null): LiveNode {
   return { id, kind, name, short: name, role, technical: null, parent, children: [], health: { tone: 'neutral', word: 'Not observed', detail: null },
     undeclared: false, source: null, perf: null, slots: null, disks: [], locations: [], release: null, version: null,
-    runner: null, gate: null, warnings: [], links: [], rect: { x: 0, y: 0, w: 0, h: 0 }, headH: 0 };
+    runner: null, runners: [], gate: null, warnings: [], links: [], rect: { x: 0, y: 0, w: 0, h: 0 }, headH: 0 };
 }
 
 /** Kind on the canvas: frames hold other nodes, units are the things that run. */
 function liveKind(node: StructureNode, parent: StructureNode | null, hasChildren: boolean, parentIsUnit: boolean): LiveKind {
   if (node.kind === 'boundary') return 'boundary';
   if (node.kind === 'external' || node.kind === 'managed' || node.kind === 'registry') return 'external';
+  if (node.kind === 'disk') return 'disk';
+  if (node.kind === 'container-stack') return 'group';
   if (parentIsUnit) return 'service';
   if (NESTED.has(node.kind)) return 'vm';
   const top = !parent || parent.kind === 'boundary' || parent.kind === 'location' || parent.kind === 'region' || parent.kind === 'environment' || parent.kind === 'system';
@@ -157,6 +163,7 @@ function roleLine(node: StructureNode, kind: LiveKind, roles: readonly string[])
   if (facts?.performance?.cpuCores) parts.push(`${facts.performance.cpuCores} cores`);
   if (facts?.capacity?.totalSlots != null) parts.push(`${facts.capacity.totalSlots} slots`);
   else if (roles.length && !facts?.performance?.cpuCores) parts.push(`${joinRoles(roles)} role`);
+  if ((kind === 'machine' || kind === 'vm') && facts?.performance?.memoryTotalBytes) parts.push(gib(facts.performance.memoryTotalBytes));
   return parts.join(' · ');
 }
 
@@ -217,23 +224,33 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
     ...(childrenOf.get(node.id) ?? []).flatMap(rolesBelow)])].sort();
   const byId = new Map<string, LiveNode>();
   const order: LiveNode[] = [];
-  const runners = new Map<string, LiveRunnerSnapshot>();
-  for (const runner of sources.runners ?? []) if (!runners.has(runner.hostId)) runners.set(runner.hostId, runner);
+  const runnerById = new Map<string, LiveRunnerSnapshot>();
+  const runnersByHost = new Map<string, LiveRunnerSnapshot[]>();
+  for (const runner of sources.runners ?? []) {
+    runnerById.set(runner.runnerId.toLowerCase(), runner);
+    const hostId = runner.hostId.toLowerCase();
+    runnersByHost.set(hostId, [...(runnersByHost.get(hostId) ?? []), runner]);
+  }
+  for (const runners of runnersByHost.values()) runners.sort((a, b) => a.runnerId.localeCompare(b.runnerId));
 
   const add = (source: StructureNode, parent: LiveNode | null): LiveNode => {
     const kids = childrenOf.get(source.id) ?? [];
     const parentSource = source.parentId ? sourceById.get(source.parentId) ?? null : null;
     const parentIsUnit = !!parent && (parent.kind === 'container' || parent.kind === 'service');
-    const kind = liveKind(source, parentSource, kids.length > 0, parentIsUnit);
+    const kind = (data.schemaVersion ?? 0) >= 3 && source.kind === 'host' && kids.length ? 'group' : liveKind(source, parentSource, kids.length > 0, parentIsUnit);
     const roles = source.facts?.roles ?? [];
-    const node = blank(source.id, kind, displayName(source, kind, roles, rolesBelow(source)), roleLine(source, kind, roles), parent);
+    const hasDisplayName = (data.schemaVersion ?? 0) >= 3 && kind !== 'boundary'
+      && source.label !== source.facts?.hostId && source.label !== source.facts?.containerName;
+    const name = hasDisplayName ? source.label : displayName(source, kind, roles, rolesBelow(source));
+    const node = blank(source.id, kind, name, roleLine(source, kind, roles), parent);
     node.source = source;
     node.technical = source.facts?.hostId ?? source.facts?.containerName ?? source.detail ?? (node.name !== sentence(source.label) && source.kind !== 'boundary' ? source.label : null);
     node.health = healthOf(source);
     node.undeclared = source.provenance === 'observed' || source.observation?.difference === 'undeclared';
     const performance = source.facts?.performance, observation = source.observation;
     const cpu = performance?.cpuPercent ?? observation?.cpuPercent ?? null;
-    const memUsed = performance?.memoryUsedBytes ?? observation?.memoryUsedBytes ?? null;
+    const resources = source.facts?.resources ?? source.facts?.container?.resources;
+    const memUsed = resources?.memoryBytes ?? performance?.memoryUsedBytes ?? observation?.memoryUsedBytes ?? null;
     if (performance || cpu != null || memUsed != null) node.perf = {
       cpu: cpu != null ? cpu / 100 : null, cores: performance?.cpuCores ?? null,
       load: performance?.load1 != null ? [performance.load1, performance.load5, performance.load15].filter((v): v is number => v != null) : null,
@@ -245,15 +262,23 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
       node.slots = { busy: capacity.busySlots, total: capacity.totalSlots ?? null, cards: capacity.runningCards ?? [] };
     node.release = source.facts?.release ?? null;
     node.version = node.release?.version ?? observation?.version ?? null;
-    node.runner = source.facts?.hostId ? runners.get(source.facts.hostId) ?? null : null;
+    // A declared unit is an identity, even if its snapshot is currently absent.
+    // Only host aggregates may use the hostId join; a process never borrows a peer.
+    const runner = source.unitId ? runnerById.get(source.unitId.toLowerCase()) : null;
+    node.runners = source.unitId ? (runner ? [runner] : [])
+      : source.kind !== 'process' && source.facts?.hostId ? runnersByHost.get(source.facts.hostId.toLowerCase()) ?? [] : [];
+    node.runner = node.runners.length === 1 ? node.runners[0] : null;
     node.gate = source.facts?.hostId ? (sources.environment?.gateWorkers ?? []).find(worker => worker.id === source.facts!.hostId || worker.name === source.facts!.hostId) ?? null : null;
     byId.set(node.id, node);
     order.push(node);
     const frame = kind === 'machine' || kind === 'vm' || kind === 'group' || kind === 'boundary';
     const disks = performance?.disks ?? [], locations = source.facts?.dataLocations ?? [];
-    if (!frame) { node.disks = disks; node.locations = locations; }
+    if (!frame) { node.disks = source.facts?.device?.filesystems.map(fs => ({
+      mount: fs.path, purpose: fs.purpose, usedBytes: fs.totalBytes - fs.freeBytes, freeBytes: fs.freeBytes, totalBytes: fs.totalBytes,
+    })) ?? disks; node.locations = locations; }
     for (const child of kids) if (child.kind !== 'external') node.children.push(add(child, node));
-    if (frame && kind !== 'boundary' && (disks.length || locations.length)) {
+    if (frame && !locations.length && (data.schemaVersion ?? 0) >= 3) node.disks = disks;
+    else if (frame && kind !== 'boundary' && (disks.length || locations.length)) {
       const disk = blank(`${source.id}#storage`, 'disk', 'Storage', `${disks.length} ${disks.length === 1 ? 'disk' : 'disks'}${locations.length ? ` · ${locations.length} data locations` : ''}`, node);
       disk.short = 'Storage';
       disk.disks = disks; disk.locations = locations;
@@ -311,7 +336,7 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
     if (!a || !b || a === b) continue;
     const style = linkStyle(source);
     links.push({ id: source.id ?? `link:${source.from}>${source.to}:${source.kind}`, a, b, kind: source.kind, style, name: source.label,
-      short: style === 'tunnel' ? 'tunnel' : source.kind, health: source.facts?.state ? linkHealth(source.facts.state) : healthOf(source),
+      short: source.kind === 'overlay' ? 'overlay' : source.facts?.transport?.toUpperCase() ?? (style === 'tunnel' ? 'tunnel' : source.label), health: source.facts?.state ? linkHealth(source.facts.state) : healthOf(source),
       latencyMs: source.facts?.latencyMs ?? null, transport: source.facts?.transport ?? null, probedAt: source.facts?.probedAt ?? null,
       arrow: source.kind === 'call' || source.kind === 'artifact' || source.kind === 'publish' || source.kind === 'control', broken: false, layer: 'network', source });
   }
@@ -320,13 +345,28 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
   const open = order.reduce((sum, node) => sum + node.warnings.length, 0);
   boundary.health = open ? { tone: 'warning', word: `${open} open ${open === 1 ? 'warning' : 'warnings'}`, detail: null }
     : { tone: 'success', word: 'No open warnings', detail: null };
-  const units = order.filter(node => node.slots);
+  const capacityNodes = order.filter(node => node.slots);
+  // The projection repeats each runner's capacity on its host aggregate and process.
+  // Keep both for drill-down, but count the host once, regardless of placement.
+  const hostAggregates = new Map<string, LiveNode>();
+  for (const node of capacityNodes) {
+    const hostId = node.source?.facts?.hostId;
+    if (hostId && node.id === `machine:${hostId}`) hostAggregates.set(hostId, node);
+  }
+  const units = capacityNodes.filter(node => {
+    const aggregate = hostAggregates.get(node.source?.facts?.hostId ?? '');
+    return !aggregate || aggregate === node;
+  });
+  const reportingHosts = new Set(order.filter(node => node.source?.facts?.hostId && node.health.word === 'Up')
+    .map(node => node.source!.facts!.hostId!));
   const scene: LiveScene = { boundary, outside, order, byId, links, warnings: order.flatMap(node => node.warnings), backup,
+    history: data.history ?? null, queued: data.nodes.find(node => node.facts?.api)?.facts?.api?.queues.queuedTasks ?? null,
+    partialCapacity: data.nodes.some(node => node.facts?.capacity && node.facts.capacity.totalSlots == null),
     generatedAt: now, revision: data.revision ?? 0,
     totals: { machines: order.filter(node => node.kind === 'machine' || node.kind === 'vm').length,
       containers: order.filter(node => node.kind === 'container').length, services: order.filter(node => node.kind === 'service').length,
       busySlots: units.reduce((sum, node) => sum + node.slots!.busy, 0), totalSlots: units.reduce((sum, node) => sum + (node.slots!.total ?? 0), 0),
-      reporting: order.filter(node => node.source?.facts?.hostId && node.health.word === 'Up').length } };
+      reporting: reportingHosts.size } };
   return scene;
 }
 

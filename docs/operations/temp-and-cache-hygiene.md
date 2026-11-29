@@ -375,7 +375,56 @@ set with `DiskPressure:WarningFreeBytes`, `WarningFreePercent`,
 old `gate-evidence.jsonl` from published or abandoned batches whose members
 are terminal, and rotated `cli-output.log.1` on completed or archived cards.
 Pending batches, nonterminal members, and isolation evidence references are
-kept. The runner's existing salvage sweep also removes clean worktrees and
+kept.
+
+The same `HostStorageRetention` pass owns abandoned instance directories under
+`<local-state-root>/agentstudio/instances`. Cleanup requires the store to be
+`batch-gates` directly below an identity in the exact instances directory
+resolved by `LocalStateRoot`; a directory named `instances` elsewhere does not
+authorize deletion. Links from the identity through the configured local state
+root disable instance cleanup. Rejected roots are logged before any sibling
+enumeration. Linux opens every ancestor with `openat(O_NOFOLLOW | O_DIRECTORY)`.
+Before unlinking a child or origin file, cleanup moves it to a staging directory
+beside the inspected instance. The kernel serializes this cross-directory claim
+with other moves between parents on the same filesystem. A dedicated Linux
+thread uses [Landlock](https://kernel.org/doc/html/v6.15/userspace-api/landlock.html)
+rules layered over the pinned ancestors. The kernel denies a claim if the source
+has moved outside the authorized hierarchy. Cleanup verifies original locations,
+checks the identity of claimed directories, and checks the claimed metadata's
+age before unlinking. An interrupted claim or failed restoration can leave a
+`.retention-<token>` directory. The same age and content checks apply to that
+directory on the next retention pass.
+Windows directory handles deny rename until their children have been inspected
+and removed. Platforms without the safe directory implementation skip instance
+cleanup and log `reason=unavailable-instance-anchor`. Linux kernels without
+enabled Landlock ABI 2 support (or with too few available policy layers for the root)
+retain instances and log `reason=unavailable-deletion-confinement`.
+`InstanceRetentionDays` is 14 days.
+It always keeps the current identity, every instance with a batch manifest,
+pending evidence, a persisted push reservation, or any unknown file. Only
+empty directories and the `batch-state-origin` metadata are eligible, and all
+inspected directories and metadata must be older than the retention age.
+Links, unreadable state, and instances exceeding 10,000 inspected entries are
+kept. Deletion is nonrecursive: evidence written during inspection prevents
+removal. Events report the first 100 paths and their reasons, with totals for
+every keep/delete reason in `instance-retention-summary`.
+
+Host startup prepares only its own identity and never enumerates siblings.
+For restore migration diagnostics, explicitly run:
+
+```sh
+dotnet backend/bin/Debug/net10.0/OrchestratorApi.dll --inspect-batch-state-instances /path/to/workspace /path/to/local-state-root
+```
+
+The state-root argument is optional and defaults to `LocalStateRoot.Resolve()`.
+This read-only command reports `batch-state-unmatched-instance` for other
+instances containing manifests. It inspects at most 10,000 entries across
+instances and their batch folders, or two seconds of elapsed time, and reports
+`limitReached` when truncated. It skips links and reports unreadable folders.
+The time budget is checked between filesystem operations; a blocked disk call
+can exceed it. A truncated report is not a complete inventory.
+
+The runner's existing salvage sweep also removes clean worktrees and
 runner result copies for
 completed or archived cards after its configured `SalvageRetentionDays`, while
 active attempts, lease markers, retained worktree markers, dirty worktrees, and

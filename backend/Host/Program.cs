@@ -54,6 +54,12 @@ if (args is [AgentStudio.Management.StudioBackupCommand.Flag, .. var backupArgs]
     return;
 }
 
+if (args is [AgentStudio.Pipeline.BatchGateInstanceInspection.Command, .. var inspectionArgs])
+{
+    Environment.ExitCode = AgentStudio.Pipeline.BatchGateInstanceInspection.RunCommand(inspectionArgs, Console.Out);
+    return;
+}
+
 if (args is ["--durable-local-cli-worker", var durableLocalCliSpec])
 {
     Environment.ExitCode = await DurableLocalCliProcess.RunWorkerAsync(durableLocalCliSpec);
@@ -155,6 +161,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
+builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentStudio-ModelWatch/1.0"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();
@@ -497,6 +509,15 @@ builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.GitHubAppHostKeys(
     sp.GetRequiredService<AccessSecurityStore>().SecurityFolder));
 // Registered before every Git-using hosted service. Its background loop writes
 // the first App tokens; integration waits on the readiness without holding startup.
+builder.Services.AddSingleton<AgentStudio.GitHubApp.ICredentialLifecycleNotifier, AgentStudio.GitHubApp.CredentialLifecycleNotifier>();
+builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.CredentialLifecycleMonitor(
+    Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "credential-lifecycle.json"),
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AgentStudio.GitHubApp.ICredentialLifecycleNotifier>()));
+builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.GitHubOperationReceiptStore(
+    Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "github-operation-receipts.json"),
+    sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<AgentStudio.GitHubApp.CredentialInventoryService>();
+builder.Services.AddHostedService<AgentStudio.GitHubApp.CredentialLifecycleHostedService>();
 builder.Services.AddSingleton<AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness>();
 builder.Services.AddHostedService<AgentStudio.GitHubApp.GitHubAppHostCredentialService>();
 builder.Services.AddSingleton<SecretProjectKeys>();
@@ -540,9 +561,12 @@ builder.Services.AddSingleton<CliOutputLogMaintenanceService>();
 // not yet load-bearing for the existing lane-folder code paths (F45c).
 builder.Services.AddSingleton<AgentStudio.Registry.WorkspaceRegistry>();
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectRegistry>();
-builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Registry.IProvisioningCredentialSource,
-    AgentStudio.Registry.HostProvisioningCredentialSource>();
+    AgentStudio.Registry.SecretProvisioningCredentialSource>();
+builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryAppCoverage,
+    AgentStudio.Registry.ProjectRepositoryAppCoverage>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryCheckout,
     AgentStudio.Registry.GitProjectRepositoryCheckout>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryProvisioner,
@@ -627,6 +651,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.PublishedGateEvidenceBackfill
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.PublishedGateEvidenceBackfill>());
 builder.Services.AddSingleton<ProjectThroughputService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.GateSlotUsageTracker>();
+builder.Services.AddHostedService<AgentStudio.Pipeline.AuthorCheckProtectedWorkPublisher>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateCapacitySettings(
     sp.GetRequiredService<IConfiguration>(),
     Path.Combine(AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
@@ -706,6 +731,7 @@ builder.Services.AddSingleton<OperatorReviewRequeueService>();
 // folds the per-task chip signal onto accepted cards (O(projects), no per-card git).
 builder.Services.AddSingleton<PublishTargetService>();
 builder.Services.AddSingleton<TaskPublishableService>();
+builder.Services.AddSingleton<GitHubPublishClient>();
 builder.Services.AddSingleton<PublishActionService>();
 builder.Services.AddHttpClient("structure-registry", client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddSingleton<AgentStudio.Management.StructureLibraryService>();
@@ -714,6 +740,9 @@ builder.Services.AddSingleton<AgentStudio.Management.StructureLibraryService>();
 builder.Services.AddSingleton<AgentStudio.Management.StructurePlacementSource>();
 builder.Services.AddSingleton<AgentStudio.Management.StudioSelfObserver>();
 builder.Services.AddSingleton<AgentStudio.Management.StructureDataLocationService>();
+builder.Services.AddSingleton<AgentStudio.Management.StructureHistoryBuffer>();
+builder.Services.AddSingleton<AgentStudio.Management.StructureRuntimeSampler>();
+builder.Services.AddSingleton<AgentStudio.Management.StructureReportCache>();
 builder.Services.AddSingleton<AgentStudio.Management.StructureSnapshotService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Management.StructureSnapshotService>());
 builder.Services.AddSingleton<AgentStudio.Host.StructureHubBroadcaster>();
@@ -740,8 +769,10 @@ if (!publicDemoExecutionProfile && !builder.Environment.IsEnvironment("Test") &&
 builder.Services.AddSingleton<AgentStudio.Deploy.ReleaseArtifactRegistry>();
 builder.Services.AddSingleton<AgentStudio.Deploy.DeployStore>();
 builder.Services.AddSingleton<AgentStudio.Deploy.StudioReleasesService>();
+builder.Services.AddSingleton<AgentStudio.Deploy.ObservedInstallation>();
 if (!publicDemoExecutionProfile && !builder.Environment.IsEnvironment("Test") && !builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddHostedService<AgentStudio.Deploy.StudioReleasesWorker>();
+builder.Services.AddSingleton<AgentStudio.Deploy.DeployRecordStore>();
 builder.Services.AddSingleton<AgentStudio.Deploy.InstanceDeployStore>();
 builder.Services.AddSingleton<AgentStudio.Deploy.InstanceDeployService>();
 if (!publicDemoExecutionProfile && !builder.Environment.IsEnvironment("Test") && !builder.Environment.IsEnvironment("Testing"))
@@ -1282,7 +1313,8 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.IRemoteGateTransport>(service
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateRunLedger(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "gate-run-ledger"),
-    logger: sp.GetRequiredService<ILogger<AgentStudio.Pipeline.GateRunLedger>>()));
+    logger: sp.GetRequiredService<ILogger<AgentStudio.Pipeline.GateRunLedger>>(),
+    structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>()));
 builder.Services.AddSingleton<AgentStudio.Pipeline.RemoteBuildTestGateRunner>();
 // AGT-3856: while a batch gate runs, at most one other full suite starts.
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchLaneAdmission>(sp =>
@@ -1543,6 +1575,9 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
+builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
+    () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
 builder.Services.AddSingleton(sp => new OperatorDecisionLog(
@@ -1554,8 +1589,10 @@ builder.Services.AddSingleton(sp => new WatcherLeaseService(
     sp.GetRequiredService<OperatorDecisionOptions>(), sp.GetRequiredService<OperatorDecisionLog>(),
     sp.GetRequiredService<ControlPlaneAuditLog>(), sp.GetRequiredService<TimeProvider>(),
     sp.GetService<ILogger<WatcherLeaseService>>()));
+builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostModelFactSource>();
 builder.Services.AddSingleton<CapacityIdleTracker>();
 builder.Services.AddSingleton<CodingCapacityService>();
+builder.Services.AddSingleton<CodingCapacityWaitReader>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => sp.GetRequiredService<CodingCapacityService>());
 builder.Services.AddSingleton<OverlapPredictionLedger>();
 builder.Services.AddSingleton<OverlapDispatchGuard>();
@@ -1587,12 +1624,14 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorBlo
     task => sp.GetRequiredService<AgentStudio.Pipeline.PipelineExecutionLog>().Read(task.FolderPath)?.Steps
         .LastOrDefault(step => step.StepId == AgentStudio.Pipeline.PipelineCatalogue.MergeIntoDevelopStepId)));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorProviderLimitFactSource(
-    sp.GetRequiredService<ProviderLimitRegistry>(), sp.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>()));
+    sp.GetRequiredService<ProviderLimitRegistry>(), sp.GetRequiredService<AgentStudio.Cli.ModelSelectionLedger>(),
+    sp.GetRequiredService<AgentStudio.Cli.QuotaService>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGateHostFactSource(
     sp.GetRequiredService<AgentStudio.Pipeline.GateHostOutageMonitor>(),
     sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>()));
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
+builder.Services.AddSingleton<OperatorPressureReader>();
 // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorDeployFactSource(
     sp.GetRequiredService<AgentStudio.Quota.WorkspaceQuotaService>(), sp.GetRequiredService<ProjectRegistry>(),
@@ -1616,6 +1655,9 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
     sp.GetRequiredService<HealthCheckStore>(),
     () => sp.GetRequiredService<TaskScannerService>().GetWatchPaths().Select(path => path.Name),
     (project, cardId) => sp.GetRequiredService<EnvironmentHealthService>().CardKey(project, cardId)));
+builder.Services.AddSingleton<OperatorAttentionDismissals>();
+builder.Services.AddSingleton<OperatorAttentionReadModel>();
+builder.Services.AddSingleton<DecisionDeskReadModel>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());
@@ -1953,10 +1995,11 @@ app.UseOperatorListener();
 // AGT-3954: note that a proxy forwarded the request before the headers are consumed;
 // the structure view reads it as the observation of the edge.
 var structureSelf = app.Services.GetRequiredService<AgentStudio.Management.StudioSelfObserver>();
-app.Use((context, next) =>
+app.Use(async (context, next) =>
 {
     structureSelf.ObserveRequest(context.Request.Headers);
-    return next(context);
+    try { await next(context); }
+    finally { structureSelf.FinishRequest(); }
 });
 app.UseForwardedHeaders();
 // Directly after forwarding, so every later short-circuit (Task Server proxy
@@ -1992,7 +2035,8 @@ app.Use(async (context, next) =>
 // An explicitly selected standalone Task Server owns task data. Legacy task
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
-// stay on the Studio receipt plane. The operator-intent POST moves cards
+// stay on the Studio receipt plane. Case routes proxy after project authorization.
+// The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
 {
@@ -2007,7 +2051,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             || segments is ["api", "workspaces", _, "decision-rules", ..];
         if (context.Request.Path.StartsWithSegments("/api")
             && !context.Request.Path.StartsWithSegments("/api/v1")
-            && !studioDecisionPath)
+            && !studioDecisionPath
+            && context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new { code = "route-not-on-task-server" });
@@ -2601,14 +2646,8 @@ workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache);
     }
 }
 
-// Best-effort Codex model-catalog warm-up (AGT-2025). Publishing the detected
-// default (gpt-5.6-* when the installed CLI advertises it) into
-// ModelMetadataRegistry makes new-task creation resolve the current default
-// before the first UI catalog fetch. Fire-and-forget so a slow or absent codex
-// CLI never delays boot; discovery's own disk-cache TTL means a warm cache
-// skips the PTY spawn, and any failure just leaves the gpt-5.5 baseline in
-// place. Skipped under the test host and when explicitly opted out so the
-// integration suite never spawns a real codex process.
+// Warm the local Codex catalogue for local execution diagnostics. The standard
+// route and the execution-host catalogue are independent of this probe.
 if (!app.Environment.IsEnvironment("Test")
     && !app.Environment.IsEnvironment("Testing")
     && !publicDemoExecutionProfile

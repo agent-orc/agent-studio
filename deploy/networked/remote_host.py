@@ -14,6 +14,10 @@ import tarfile
 import tempfile
 
 
+CODEX_CLI_VERSION = "0.172.0"
+CLAUDE_CLI_VERSION = "2.1.332"
+
+
 def fail(message):
     raise RuntimeError(message)
 
@@ -173,8 +177,10 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
             "USER root\n"
-            "RUN npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305 "
-            "&& codex --version | grep -F 0.166.0 && claude --version | grep -F 2.1.305\n"
+            f"RUN npm install --global @openai/codex@{CODEX_CLI_VERSION} "
+            f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
+            f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
+            f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
@@ -390,10 +396,9 @@ def main(request):
             fail("review base image must be pinned")
         built_at = review_built_at(rest[0] if rest else "")
         release_id = review_release_id(expected_commit, built_at)
-        recipe = ("review-copy-v3:FROM base;pin codex 0.166.0 claude 2.1.305;COPY publish /opt/agent-host;"
-                  "ENV release identity;labels revision and plan")
-        plan = hashlib.sha256(
-            f"{recipe}\n{base}\n{agent_sha}\n{expected_commit}\n{release_id}\n{built_at}\n".encode()).hexdigest()
+        # Hash the generated recipe before filling in its plan label.
+        recipe = review_dockerfile(base, expected_commit, "", release_id, built_at)
+        plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
         image = host["reviewImageRepository"]
         with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
             root = Path(scratch)

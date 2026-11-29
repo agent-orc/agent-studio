@@ -19,7 +19,8 @@ public sealed record RequiredPermissionMetadata(
     string? Environment = null,
     string? EnvironmentRouteValue = null,
     bool ProjectBindingsSuffice = false,
-    string? EnvironmentBodyField = null);
+    string? EnvironmentBodyField = null,
+    bool OperatorTokenReport = false);
 
 /// <summary>
 /// One route's permission split by method: <see cref="Read"/> for GET, HEAD,
@@ -199,6 +200,7 @@ public static class RoutePermissionCatalog
         Add("W", IamPermissions.SelfSession, "/api/auth/passkeys/register-options", "/api/auth/passkeys/register",
             "/api/auth/passkeys/step-up-options");
         Add("R", IamPermissions.RunnerService, "/api/auth/runner");
+        Add("POST", IamPermissions.RunnerService, AgentStudio.TaskServer.Contracts.RunnerCredentialRenewalProtocol.Path);
         Add("R", IamPermissions.AccessRead,
             "/api/auth/users/**", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/api-tokens/**",
             "/api/auth/iam/**", "/api/auth/audit/**");
@@ -246,8 +248,11 @@ public static class RoutePermissionCatalog
             "/api/runner/post-merge/projects/{}/escalation-check",
             "/api/runner/post-merge/projects/{}/window",
             "/api/runner/post-merge/projects/{}/placement",
+            "/api/runner/post-merge/projects/{}/claim",
+            "/api/runner/post-merge/projects/{}/grant",
             "/api/runner/post-merge/projects/{}/close-window");
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         Add("GET", IamPermissions.RunnerService, "/api/runner/release-candidates/{}/{}");
         Add("PUT", IamPermissions.RunnerService, "/api/runner/release-suite-verdicts");
         Add("GET", IamPermissions.RunnerService, "/api/deploy/jobs/{}/{}/artifact");
@@ -264,6 +269,7 @@ public static class RoutePermissionCatalog
         // Studio's browser reads installation-wide declared topology, even when
         // a project scope is requested. Runner credentials do not call it.
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure");
+        Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/work-placement");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library/refresh");
 
@@ -281,6 +287,11 @@ public static class RoutePermissionCatalog
         Environment("PUT", IamPermissions.EnvironmentProductionDeployApprove, "/api/tasks/{}/release",
             IamEnvironments.Production);
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
+        const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
+        Add("GET", IamPermissions.WorkspaceOperate, records);
+        foreach (var path in new[] { records, records + "/import" })
+            rules.Add(new Rule("POST", Split(path), new RequiredPermissionMetadata(
+                IamPermissions.WorkspaceSettingsWrite, OperatorTokenReport: true)));
         // Instance deploy records (AGT-3879): the report routes check their own
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
@@ -350,6 +361,7 @@ public static class RoutePermissionCatalog
         // Only a Runner credential bound to a live lease resolves a value.
         Add("POST", IamPermissions.RunnerService, "/api/runner/secrets/resolve");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/secrets/backends");
+        Add("POST", IamPermissions.SecretsWrite, "/api/secrets/migrate-project-keys");
         Environment("R", IamPermissions.SecretsRead,
             "/api/projects/{}/secret-bindings/{}", null, "environment");
         Environment("PUT", IamPermissions.SecretsWrite,
@@ -376,9 +388,12 @@ public static class RoutePermissionCatalog
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/backups");
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
-            "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
+            "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/operator-cases", "", "export", "{}");
+        Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-cases", "", "{}/revisions", "{}/hold");
+        Add("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-cases/{}/reviews");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/tasks/{}/attention");
 
         // --- Workspace administration, settings, and operation -------------
@@ -386,12 +401,13 @@ public static class RoutePermissionCatalog
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/workspaces/{}/systems/{}");
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/path-import");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/projects");
+        Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/model-selection/policy/pace");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
             "/api/cli/quota/caps", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
             "/api/cli/quota/wait-policy", "/api/cli/maintenance-model", "/api/cli/model-routing/**",
             "/api/model-selection/policy/consumers/{}",
-            "/api/model-selection/policy/reserve",
+            "/api/model-selection/policy/reserve", "/api/model-selection/policy/pace/{}/{}",
             "/api/clients/{}/defaults", "/api/clients/{}/runner-capacity", "/api/git/branch-sweep/settings",
             "/api/orchestration/rollout/**");
         Add("POST", IamPermissions.WorkspaceRead, "/api/token-pricing/calculate", "/api/token-pricing/what-if", "/api/component-routing/resolve");

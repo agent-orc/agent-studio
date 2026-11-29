@@ -213,6 +213,7 @@ public sealed class AutoReviewRestartDrillTests : IDisposable
         var report = entry.Report with
         {
             Outcome = Contract.ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
+            Workspace = entry.Report.Workspace with { IntegrationTipSha = Git(_repo, "rev-parse", "develop") },
             Summary = "Review plan needs scripts/check-release-build.sh, which this delivery predates; merge round sent.",
         };
         entry = entry with
@@ -1989,7 +1990,7 @@ public sealed class AutoReviewRestartDrillTests : IDisposable
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             attemptAuthority: authority,
             integrationStatus: integration);
-        orchestrator.CliRunner = (_, _, _, _, _) => Task.FromResult("");
+        orchestrator.CliRunner = (_, _) => Task.FromResult("");
         var worker = new AutoReviewPostProcessingWorker(
             new AutoReviewPostProcessingQueue(),
             orchestrator,

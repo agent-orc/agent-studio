@@ -83,6 +83,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | EngineApplierCanaryService | always | apply-recover | Authority. Probes the effects of the first engine decisions after a rollout switch (AGT-3218), passes the applier canary, or rolls the profile back to the monolith and raises an operator alert with the card and its manual redrive when an effect is missing after its deadline (apply deadline while the applier runs, effect window after completion). |
 | LinkSupervisor | always | infra | Authority host |
 | GitHubAppHostCredentialService | !PD | infra | Authority host |
+| CredentialLifecycleHostedService | always, idle in PD | report | Authority host. Reports metadata-only credential expiry and manual rotation deadlines to the Owner feed at 14 and 3 days (WI-1); no credential rotation or lane transition. |
 | QualityStudioRevokeOutbox | always | infra | Authority host. Delivers persisted Quality Studio session revocations with bounded retries; makes no task transition decision. |
 | QualityChangeReviewOutbox | always | infra | Authority host. Delivers persisted Review Plane verdicts to Quality Studio with a seven-day retry bound; makes no task transition decision. |
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
@@ -131,6 +132,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | IntegrationReleaseReconciler | !PD | infra | Authority host. Every 15 seconds creates the release of a gated integration branch tip and queues its automatic Staging run (AGT-3891); no lane transition. |
 | StructureRegistryRefreshService | always | infra | Authority host. Refreshes cached registry metadata every six hours; no lane transition. |
 | StructureSnapshotService | always | report | API host. Refreshes the cached structure projection every five seconds while a Structure view reads or subscribes, and publishes the changed nodes and links as `structureDelta`; reads host reports, never asks a host, and makes no lane transition (AGT-3954). |
+| AuthorCheckProtectedWorkPublisher | always, idle outside the pilot | report | Reports active and waiting SSH bridge demand to the Task Server for author-check admission. |
 | RemoteGateOrphanSweepService | always | infra | Authority host. Cancels unowned SSH gate runs from prior Studio process instances and clears their durable records once the remote run directory is gone. |
 | WorkspaceArtifactPushWorker | !PD | infra | Authority host. Pushes nothing into the TaskRepository while `TaskArtifacts:Source = task-server` (AGT-3320). |
 | WorkspaceRepositoryMaintenanceWorker | !PD | infra | Authority host |

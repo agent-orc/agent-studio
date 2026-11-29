@@ -1,3 +1,10 @@
 # Copilot Compatibility
 Read `AGENTS.md` first; it is the root navigation card for this repository.
 Frontend-specific rules live in `frontend/AGENTS.md`.
+
+## Verification
+
+- Run builds, focused tests, guards, and lint in the foreground with
+  `scripts/agent-check.sh`. See [Verification](../AGENTS.md#verification) for commands.
+- Use the finished summary. Read the full log only if a specific failure
+  is unresolved, and never poll build or test logs.

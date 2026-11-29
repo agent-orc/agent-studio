@@ -1,9 +1,8 @@
 namespace AgentStudio.Tasks;
 
 /// <summary>
-/// Version of the authored brief. A queued follow-up appends execution intent to
-/// prompt.md without replacing the authored brief, so it does not change this
-/// value. Direct prompt edits do.
+/// Version of the authored brief. A follow-up queued behind a live run travels
+/// through the pending intent. A direct edit to prompt.md changes the version.
 /// </summary>
 public static class BriefVersionStore
 {

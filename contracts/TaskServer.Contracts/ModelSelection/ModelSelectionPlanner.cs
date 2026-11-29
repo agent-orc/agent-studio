@@ -49,6 +49,13 @@ public static class ModelSelectionPlanner
             ? request.Pins with { CliType = sessionCli, Model = session.SessionModel ?? request.Pins.Model, ThinkingLevel = session.SessionThinkingLevel ?? request.Pins.ThinkingLevel }
             : null;
         var pins = continuation ?? request.Pins;
+        if (request.Consumer == SelectionConsumers.Coding && request.Continuation is null
+            && request.TaskKey is not null)
+            pins = CodexRoutingPolicy.UpgradePreference(pins);
+        if (continuation is null && pins.CliType == Codex && CodexRoutingPolicy.IsGpt62(pins.Model))
+            pins = pins with { ThinkingLevel = CodexRoutingPolicy.ResolveThinkingLevel(pins.ThinkingLevel) };
+        if (continuation is null)
+            request = request with { Pins = pins };
         if (continuation is not null)
             facts = facts with { ShortStepReservePoints = 0, OperatorSwitch = null, ActiveSwitch = null };
         var result = ApplyCostGuard(facts, ApplyFloor(request, facts, PlanQuota(request, pins, facts)));
@@ -79,8 +86,11 @@ public static class ModelSelectionPlanner
         var profile = routing.Profile(cli);
         var equivalence = routing.Equivalence;
 
-        var primaryModel = Clean(requestedModel) ?? profile?.PrimaryModel;
+        var primaryModel = Clean(requestedModel) ?? profile?.PrimaryModel
+            ?? (cli == Codex ? CodexRoutingPolicy.StandardModel : null);
         var primaryThinking = Clean(requestedThinkingLevel) ?? profile?.PrimaryThinkingLevel;
+        if (cli == Codex && CodexRoutingPolicy.IsGpt62(primaryModel))
+            primaryThinking = CodexRoutingPolicy.ResolveThinkingLevel(primaryThinking);
         var cap = evaluateModelQuota?.Invoke(cli, primaryModel) ?? evaluateQuota(cli);
         if (!cap.Blocked && !preferFallback)
             return new(cli, primaryModel, primaryThinking, false, null, cap);
@@ -100,6 +110,8 @@ public static class ModelSelectionPlanner
                 preferFallback ? "operator prefers fallback, but no comparable route is available" : cap.DescribeReason(), cap);
 
         var (fallbackCli, fallbackModel, fallbackThinking, capabilityClass) = effective.Value;
+        if (fallbackCli == Codex && CodexRoutingPolicy.IsGpt62(fallbackModel))
+            fallbackThinking = CodexRoutingPolicy.ResolveThinkingLevel(fallbackThinking);
         if (sameClassOnly && (equivalence is null
             || !equivalence.SameCapabilityClass(primaryModel, fallbackModel)))
             return new(cli, primaryModel, primaryThinking, false,
@@ -225,7 +237,7 @@ public static class ModelSelectionPlanner
 
     /// <summary>
     /// <paramref name="modelId"/> followed by its declared provider-rejection
-    /// siblings (gpt-6-sol, then gpt-5.6-sol), each once.
+    /// siblings, each once.
     /// </summary>
     public static IEnumerable<string> SiblingChain<T>(
         IEnumerable<T> rules,
@@ -329,7 +341,10 @@ public static class ModelSelectionPlanner
         var waitPolicy = facts.WaitPolicy;
         var preference = facts.OperatorSwitch;
         var primarySnapshot = snapshotFor(cli);
-        var projectionWarning = SelectionQuotaMath.FindWarning(primarySnapshot, nowUtc);
+        var projectionWarning = SelectionQuotaMath.FindWarning(primarySnapshot, nowUtc, facts.PaceFor);
+        var windowPaces = primarySnapshot?.Windows.Select(w => w.Label)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(label => label, label => facts.PaceFor(cli, label), StringComparer.OrdinalIgnoreCase);
         var pinRule = string.IsNullOrWhiteSpace(requestedModel) ? SelectionRules.ConsumerDefault : SelectionRules.Pin;
 
         // Strict = already over the configured cap. Admission = strict OR
@@ -344,14 +359,14 @@ public static class ModelSelectionPlanner
             if (request.Continuation is not null
                 || SelectionWorkClasses.UsesReserve(request.WorkClass ?? SelectionWorkClasses.ForConsumer(request.Consumer)))
                 return CapEvaluation.NotBlocked;
-            return SelectionQuotaMath.EvaluateProjectedBreach(snapshot, caps, nowUtc)
+            return SelectionQuotaMath.EvaluateProjectedBreach(snapshot, caps, nowUtc, facts.PaceFor)
                    ?? CapEvaluation.NotBlocked;
         }
         CapEvaluation Admission(string? c) => ModelAdmission(c,
             string.Equals(c, cli, StringComparison.OrdinalIgnoreCase)
                 ? requestedModel ?? facts.Routing?.Profile(cli)?.PrimaryModel
                 : facts.Routing?.Profile(c ?? "")?.PrimaryModel);
-        QuotaProjection? Worst(QuotaSnapshot? snapshot) => SelectionQuotaMath.WorstProjection(snapshot, caps, nowUtc);
+        QuotaProjection? Worst(QuotaSnapshot? snapshot) => SelectionQuotaMath.WorstProjection(snapshot, caps, nowUtc, facts.PaceFor);
         SelectionResult Decided(
             SelectionOutcome outcome, string? model, string? thinking, string rule, string reason,
             DateTime? retryAt, QuotaProjection? projection, bool nearby = false)
@@ -365,7 +380,7 @@ public static class ModelSelectionPlanner
                 Rule = rule,
                 Reason = reason,
                 RetryAt = retryAt,
-                Quota = new SelectionQuota(null, null, projection, projectionWarning),
+                Quota = new SelectionQuota(null, null, projection, projectionWarning, windowPaces),
                 NearbyResetWait = nearby,
             };
         }
@@ -536,7 +551,7 @@ public static class ModelSelectionPlanner
                     : AppendReset(BuildSwitchReason(cli, route), primaryReset)
                       + (fallbackReason == "short-step-reserve" ? $"; preserving {reserve} percentage points for short steps" : ""),
                 ReturnToPrimaryAt = facts.ActiveSwitch?.ReturnToPrimaryAt ?? primaryReset?.ResetAt,
-                Quota = new SelectionQuota(usedWindow, usedPct, Worst(snapshotFor(cli)), projectionWarning),
+                Quota = new SelectionQuota(usedWindow, usedPct, route.PrimaryCap.PaceProjection is { Pace.Mode: "useBy" } pacedPrimary ? pacedPrimary : Worst(snapshotFor(cli)), projectionWarning, windowPaces),
                 Equivalence = new SelectionEquivalence(
                     route.CapabilityClass,
                     route.CatalogueVersion,
@@ -582,6 +597,8 @@ public static class ModelSelectionPlanner
                 ?? SelectionQuotaMath.EarliestReset(snapshotFor(route?.CliType ?? cli), nowUtc, caps, blockedOnly: true)
                 ?? SelectionQuotaMath.EarliestReset(snapshotFor(cli), nowUtc, caps, blockedOnly: false);
             var detail = !string.IsNullOrWhiteSpace(route?.Reason) ? route!.Reason : strictPrimary.DescribeReason();
+            if (strictPrimary.WindowLabel is { } blockedWindow && facts.PaceFor(cli, blockedWindow) is { Mode: not "steady" } pace)
+                detail += $"; pace: {pace.Label}";
             detail += "; no usable equivalent for the requested model and reasoning level";
             return Decided(SelectionOutcome.Wait, model, thinking, SelectionRules.QuotaCap,
                 AppendReset($"waiting: all quotas exhausted ({detail})", blockedReset),
@@ -595,6 +612,9 @@ public static class ModelSelectionPlanner
         {
             var proj = Worst(snapshotFor(cli));
             var reset = SelectionQuotaMath.EarliestReset(snapshotFor(cli), nowUtc, caps, blockedOnly: false);
+            if (admissionPrimary.PaceProjection is { Pace.Mode: "useBy" } paced)
+                return Decided(SelectionOutcome.Wait, model, thinking, SelectionRules.QuotaCap,
+                    $"waiting: {admissionPrimary.DescribeReason()}", paced.FreeAt, paced);
             if (route?.TargetQuotaBlocked == true)
                 return Decided(SelectionOutcome.Wait, model, thinking, SelectionRules.QuotaCap,
                     AppendReset($"waiting: fallback target would cross its quota cap ({route.Reason})", reset),
@@ -665,7 +685,7 @@ public static class ModelSelectionPlanner
         if (active?.Rule != SelectionRules.QuotaCap || active.From.CliType != cli) return false;
         if (snapshot is null || snapshot.Suspicious || !string.IsNullOrWhiteSpace(snapshot.Error)) return true;
         if (SelectionQuotaMath.EvaluateCap(snapshot, facts.Caps).Blocked) return true;
-        if (SelectionQuotaMath.EvaluateProjectedBreach(snapshot, facts.Caps, facts.NowUtc)?.Blocked == true) return true;
+        if (SelectionQuotaMath.EvaluateProjectedBreach(snapshot, facts.Caps, facts.NowUtc, facts.PaceFor)?.Blocked == true) return true;
         if (active.ReturnToPrimaryAt is { } reset && facts.NowUtc >= reset)
             return snapshot.FetchedAt < reset;
         if (facts.NowUtc - active.At < TimeSpan.FromMinutes(facts.MinDwellMinutes)) return true;
@@ -685,7 +705,7 @@ public static class ModelSelectionPlanner
             Route = result.Primary,
             Rule = SelectionRules.Pin,
             Reason = $"waiting: {why} keeps {result.Primary.CliType}/{result.Primary.Model ?? "<default>"} ({result.Reason})",
-            RetryAt = result.ReturnToPrimaryAt,
+            RetryAt = result.Quota?.Projection?.FreeAt ?? result.ReturnToPrimaryAt,
             ReturnToPrimaryAt = null,
             Equivalence = null,
             Fallback = null,
@@ -694,7 +714,7 @@ public static class ModelSelectionPlanner
 
     private sealed class ReservedCaps(IQuotaCapTable caps, int reserve) : IQuotaCapTable
     {
-        public int GetCap(string cliType, string windowLabel) => Math.Max(1, caps.GetCap(cliType, windowLabel) - reserve);
+        public int GetCap(string cliType, string windowLabel) => SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel), reserve);
     }
 
     private static SelectionRoute PrimaryRoute(
@@ -725,7 +745,7 @@ public static class ModelSelectionPlanner
     {
         "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => "claude-opus-5",
         "claude-sonnet-4-6" or "claude-sonnet-4-5" => "claude-sonnet-5",
-        "gpt-5.6-sol" => "gpt-6-sol",
+        "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",
         _ => value ?? string.Empty,
     };

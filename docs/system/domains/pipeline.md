@@ -1,6 +1,6 @@
 # Pipeline Domain Map
 
-Version: 2026-11-27
+Version: 2026-11-28
 Status: System-of-record map for task-processing pipeline changes.
 
 Use this when a change touches pre/core/post steps, pipeline catalog entries,
@@ -69,6 +69,26 @@ unreconciled rejected tip. See the
 [interrupted integration gate contract](../../operations/git/interrupted-integration-gate.md).
 
 ## Gate economics and integration lane
+
+`GET /api/operator/coding-capacity` includes a `wait` projection on each
+authorized project row. It reports up to 50 live integration deliveries with
+their lane, queued review attempt and result SHA when available, queue phase
+and age. An admission observation within two integration recheck intervals,
+with overlapping paths and a matching current recovery receipt, yields
+`intentional-wait` with reason `wait-for-holder`. The next check uses the
+integration recheck interval.
+Each delivery shows up to eight reservations and 20 overlapping files per
+reservation. Dependent counts cover the returned deliveries. Legacy recovery
+receipts supply the holder's original delivery time as `sinceUtc` and have no
+recorded expiry.
+
+A known successor run or review can yield
+`confirmed-lost-ownership`. Missing or expired evidence yields `unknown`.
+The projection also includes the current fenced dispatch plan when available,
+observed gate and integration owners, and the latest observed progress time.
+Gate completions and integration ownership are observed by the serving
+process. The read performs no recovery or model calls, and never advises an API
+restart.
 
 The batch gate state read reports `phaseAtUtc` for each batch and
 `startedAtUtc` for each run. A `Running` phase also reports whether this
@@ -211,6 +231,47 @@ full-inventory behavior. The generated per-card project map remains available
 for those projects. `ProjectTestSelectionGuardTests` checks every tracked
 top-level source folder and every declared routine/build/lint assignment.
 
+Fast coding reviews can additionally opt into fixed .NET checks through
+`.agent-studio/review-base.json`. This repository-owned array names an existing
+routine `suite`, exact-file or directory-prefix `paths` (`*` means any .NET
+input), and a `category` trait value or `classes` list. Selector names accept
+only identifiers and dots, never filter operators or shell text. Each suite
+must also be present in `commands.test` as a single filterable `dotnet test`
+invocation. Invalid opt-in inventory refuses planning. No executable command
+is read from this file, and projects without it keep their existing behavior.
+
+The Studio inventory selects `Category=ReviewBase` on any .NET input: durable
+task mutations, every board mutation theory row, deferred actionable-concern
+settlement, and every monolith engine-settlement theory row. Task Server,
+contracts, runner, engine and decision changes also select the separate
+`StandaloneReviewLoopCutoverTests` class through `orchestrator-engine-routine`.
+The existing architecture/Guard selection includes both request-delegate
+generator profiles. Fixed checks and guards share one invocation per declared
+test command, retaining its original exclusions such as `MachineBound`.
+Other selected class invocations exclude only the checks covered by the same
+declared invocation, matched by command without its filter, working directory
+and shell. A selector in one project never excludes cases from another project.
+The retained filter must also match the replacement's base filter or use the
+selector's simple parenthesized conjunction to narrow that filter. Different
+declared filters retain separate replacement coverage, independent of command
+order. Broader filters, other filter shapes and commands without a matching
+replacement keep their selected cases, even when already marked as guard steps.
+
+This union runs after fast review fallback, including an unmapped path or an
+overly broad type-reference selection, on both the shared impact map and the
+legacy generated-map path. Whole .NET routine invocations remain post-merge
+obligations in these opted-in fast reviews. Only an unfiltered invocation or
+one filtered solely by `Category!=MachineBound` is recognized as whole-project.
+Explicit class or trait selections and unrecognized filters remain selected
+even when they exactly match a declared command. This also applies to .NET
+commands selected through a folder map without a fixed-check inventory. The
+selection audit records the commands and their reasons. Execution receipts
+identify attempted commands and tests. Selected commands without receipts
+remain missing evidence. A narrowed check never claims a
+complete routine suite. Docs-only and report-only reviews, balanced and strict
+strategies, batch gates, full and nightly verification keep their existing
+semantics. The opt-in file does not activate the shared `testSelection` map.
+
 Compile-only integration under fast, balanced or exact-review reuse still
 runs the selected builds; its receipt explicitly omits tests and lint. Docs-only
 integration runs its documentation check even at that level. Strict pre-merge
@@ -338,7 +399,11 @@ ignored. The runner state route
 (`affected` or `routine`), and the merge-window run selects from it.
 
 In a post-merge strategy develop is checked by T3. The coding daemon discovers
-fast and balanced projects through `GET /api/runner/post-merge/projects`.
+in-scope fast and balanced projects through `GET /api/runner/post-merge/projects`.
+It proves read access on the configured branch and claims project custody
+before fetching or writing window state. Studio fences window mutations with
+the renewable grant. Exact-tip run custody and terminal receipts use their
+existing fence. See [host placement and exclusion](../../operations/setup/linux-runner-host.md#post-merge-develop-checks).
 AGT-4075 places due merge windows and nightly runs on a connected gate executor
 advertising `gate:post-merge`, through the existing claimable gate transport.
 The gate subject freezes the tip, project, branch and run kind. The gate worker
@@ -348,14 +413,30 @@ envelope, attribution and post-merge receipts. The gate host needs the same
 URL differs from Studio. Older gate workers without that capability leave
 execution on the run host until they are upgraded.
 
-The run host is the fallback. Once the oldest pending integration reaches the
-project's `windowMinutes`, occupied coding slots and host load no longer veto
-that window. It runs sequentially inside the existing worker test envelope;
-its receipt retains starting occupancy, starting load and peak load. A nightly
-fallback still waits for free coding capacity. Gate queue ordering puts merge
-checks first. Fixed-slot gate admission preserves the separate integration
+The coding grant holder is the fallback. Studio issues execution grants to
+coding hosts with free capacity. It can issue placement-only grants when a
+connected gate can take work from a busy coding host. A coding host already
+handling a suite requests placement-only grants for other eligible projects
+so it can observe their windows even when the gate is offline.
+See the [after-merge API contract](../contracts/post-merge-api.md).
+The window still closes on its merge-count
+or age threshold. The fallback runs sequentially inside the existing worker
+test envelope. Its receipt retains the execution host, starting occupancy,
+starting load and peak load. Gate queue ordering uses attempt
+creation time first, with merge precedence only at the same instant. Both
+authorities scan bounded pages of 32 in that order until eligible work is found,
+so later arrivals cannot indefinitely overtake either queue. The daemon keeps
+two durable flights and continues claiming while ordinary execution is active.
+A claimed successor in the same lane waits for its predecessor to finish and
+for claim recovery before materializing, including when the predecessor faults
+or is independently cancelled. Shutdown cancellation still stops the wait.
+Fixed-slot gate admission preserves the separate integration
 compile lane for a merge alongside one post-merge run. Grant admission reserves
-the final host grant for integration when the host has multiple grants.
+the final host grant for integration when the host has multiple grants and no
+merge is active. If an active merge already holds an integration grant,
+post-merge may take the final free grant. A host with one grant may admit
+post-merge whenever that grant is free. These rules are owned by
+`PostMergeSchedulingPolicy.MayReservePostMergeGrant`.
 
 `PostMergeSchedulingPolicy` owns deadlines and supersession. A newer tip may
 cancel a queued or materializing gate subject. Conditional cancellation and
@@ -506,20 +587,19 @@ time and gate minutes per card for comparison after a project switches.
 
 ### Post-merge develop checks (T3, AGT-3311)
 
-`agent-host post-merge-run --mode window|nightly` is a scheduled, project-scoped
-runner unit. The window timer polls each minute; the pure close rule runs after
-six first-parent integration commits or 30 minutes from the oldest pending
-commit, whichever comes first. The worker fetches develop once and pins
+The coding role polls for project claims every minute while idle. The default
+window closes after six first-parent integration commits or 30 minutes from
+the oldest pending commit, whichever comes first. The worker fetches develop once and pins
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
-The nightly timer runs at 02:15 and 04:15 in
-the existing coverage slot window. It runs the routine full suite on the same
-exact-tip rule, using AGT-3232 class partitions across free local host slots.
+Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
+suite on the same exact-tip rule, using AGT-3232 class partitions across free
+local host slots.
 T3 treats a suite without `shards` as `auto`; a declared shard count still
 controls that suite. T1's opt-in sharding policy is unchanged.
-The timers use a dedicated checkout and a local exclusive claim file; the
-server fences the active run ID. A second claim waits. AGT-4117 adds durable
+The worker uses a dedicated checkout and a local exclusive claim file. The
+server grants access before checkout and fences the active run ID. AGT-4117 adds durable
 host custody in `.post-merge-journal.json` in that dedicated checkout. The host
 flushes the identity before admission, each completed command result before
 continuing, and the exact terminal receipt before delivery. The exclusive
@@ -537,20 +617,32 @@ the persisted owner, fence and recovery request ID, advances the fence, and
 retries the same recovery request idempotently if its acknowledgement was lost.
 If that replayed lease has expired, the host obtains fresh custody before
 executing a command. Older owners and unfenced receipts cannot settle a fenced active run. An exact
-terminal replay remains acceptable after lease expiry while its run is still
-current, and after successful settlement. It does not require waiting four or
-fourteen hours. A changed terminal receipt cannot replace recorded evidence.
+terminal replay remains acceptable after receipt custody expires while its run
+is current, and after successful settlement. A coding host first reacquires a
+project grant if that grant expired. It can use its persisted custody owner
+to recover its current run before the four-hour or fourteen-hour takeover
+bounds. A changed terminal receipt cannot replace recorded evidence.
 
 Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
 content digest (including ignored outputs and detached HEAD) and command inputs
 (command text, source SHA, declared environment and test-envelope fingerprint) still match.
+New command checkpoints use the envelope's configuration fields. The receipt also
+records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
 finished evidence, rather than attributing a product regression. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
-under `.post-merge-evidence/`; accepted delivery removes the isolated command
-home and temp files. Linux recovery reaps orphan command
-groups in the dedicated checkout before settling an incomplete command. Other
+under `.post-merge-evidence/`. The command home stays in the checkout. New runs
+share a short, owner-checked temp directory across commands and restarts
+(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
+Git metadata in nested repositories. For a linked worktree, both the per-worktree
+and common Git directories must be covered by the digest. Each symlink hop must
+target a covered path, including when the link is in Git metadata. Recovery
+settles as `inconclusive` when the covered inputs change or a link points into
+an excluded or external directory.
+Accepted delivery removes both writable roots. Older journals retain their
+checkout-local temp path when resuming completed commands. Linux recovery reaps
+orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
 hosts retain the journal and refuse automatic recovery of an incomplete command. No real restart drill is part of the routine
 tests; reconstructed-service fault injection covers this boundary.
 
@@ -572,7 +664,35 @@ The Runner service posts start, terminal, and skip receipts to
 `/api/runner/post-merge/projects/{project}/runs`. `PostMergeRunStore` persists
 the exact tip, window range, command verdicts, timestamps, last green SHA,
 last completed window tip, and `developState` per project outside card folders.
-Only a matching active run can complete. Green advances last green; red keeps
+Terminal receipts must retain the active run's project, ID, kind, exact tip,
+start timestamp, and ordered command list. Green requires one verdict for each
+planned command, with no omitted, substituted, extra, or duplicate coverage.
+Red and inconclusive receipts may contain partial evidence, but every supplied
+verdict must belong to the original plan.
+
+Sharded verdicts may replace a planned `dotnet test ... --no-build` command when
+the start envelope's `shardPlan` declares that suite as `auto` or a fixed count.
+The terminal envelope supplies a count from 1 to 16, preserving a fixed start
+count, and `suiteSelection.suiteCommands` maps the suite ID to its original
+command. A mapping present at start must agree. Each verdict names the suite
+and uses the original command without its `--filter`, followed by
+`--settings '<directory>/post-merge-<run-id>/shard-<index>.runsettings'`.
+All shards for that command share a directory and have distinct indices in
+`0..count-1`. Green requires every index; partial red or inconclusive evidence
+must still use indices within the declared count. Malformed settings arguments
+are refused as receipt conflicts. The settings path is one shell-quoted argument;
+apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
+two leading separators followed by a name. Windows drive and UNC paths accept
+either separator, including mixed separators in the UNC prefix. Backslashes
+remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
+The route returns HTTP 409 for plan or
+coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
+Neither refusal advances green state or consumes the active claim.
+
+Exact terminal replay remains idempotent; changed replay conflicts. Legacy
+receipts without optional suite or envelope fields remain supported for exact
+command coverage, within the existing 64-command and 64-verdict bounds.
+Green advances last green; red keeps
 the previous green; an unchanged tip records a skip. The gate-economics row
 projects the state, last green SHA, nightly verdict, and red duration. The board
 header reads the smaller `/api/develop-states` projection. The state is evidence for the separate red
@@ -857,7 +977,24 @@ first red time, repair key and current lane, and disappears when the repair
 starts or the incident resolves. The RT owner-decision ladder remains in place.
 Repair briefs list each failing test's first diagnostic; new runners preserve
 these before compacting console output. Older receipts explicitly say when a
-diagnostic was not recorded. Suspect lists use the RT static test-file and
+diagnostic was not recorded. When a declared lint command outside a test suite
+fails with Node TAP output, its receipt retains the failed test names and first
+error lines. The runner repeats that lint command once at the same tip. Only
+tests reported failing again receive a confirmed failure. A failure first seen
+on the repeat carries its own name and diagnostic. An explicit TAP pass clears
+an initial failure when the point can be matched across attempts. Nested tests
+include their parent names. When a suite summarizes failed children, the receipt
+records the children's results. A suite's own failure, such as a failing
+teardown hook, gets a separate verdict even when TAP omits `failureType`.
+In that case, a failed suite with failed children counts as a summary when its
+error is absent or reports only the number of failed subtests.
+For duplicate names, the receipt uses source
+locations where they identify individual tests. Where TAP leaves the match
+ambiguous, the receipt keeps the observed failures and diagnostics by attempt.
+A skipped, TODO or absent test stays unresolved even when the repeat exits
+successfully. A later passing
+execution of the same lint command supplies covering evidence for its base
+check. Suspect lists use the RT static test-file and
 covering-folder map, retaining build inputs and project-graph fallback when
 reach is unknown. Measured control and bisect attribution remains authoritative.
 
@@ -2752,10 +2889,9 @@ comparison before Quality Studio's verdict contract can decide a review.
   names the current Attempt and that Git already projects the delivery as
   `integrated`. A passed gate on the delivery's recorded verification tree
   remains valid after the branch advances when that tree is on the published
-  first-parent line and later publications have passed per-task or batch gates.
-  A later exact full-suite gate on a first-parent publication covers earlier
-  ungated publications that its tree contains. A partial or red later gate does
-  not. A rewritten tree or an uncovered later publication refuses acceptance.
+  first-parent line. A green post-merge run or another verified containing
+  publication on that line can supply the receipt for an earlier delivery.
+  Later unverified publications leave that proof valid.
   The completion claim names the gate that verified the
   delivery. Acceptance then performs only the lane move. It never fetches,
   merges, gates, resets the merge row, or enqueues `AcceptedIntegrationQueue`.
@@ -3034,20 +3170,53 @@ comparison before Quality Studio's verdict contract can decide a review.
   keeps its own test stage until the project switches to post-merge checks
   (Dossier P7). The Owner picks the strategy on the project settings page or
   with `PUT /api/projects/{name}/testing` (`{"strategy":"fast"}`).
+- Fast coding reviews select against the immutable result and its merge base
+  with the integration line, including on fix rounds. The .NET review scope
+  keeps changed runnable test classes and `TypeTest` or `TypeTests` companions
+  of changed types. The selector reads both sides of renames and the old side
+  of deletions, groups partial classes, and excludes `MachineBound` cases.
+  Process-reference checks and the fixed review base remain outside the trial
+  budget. The budget covers 32 distinct test-source files added by direct type
+  references across all affected .NET test projects. It counts matching test
+  sources for a partial class. A match in a helper part alone counts the test
+  sources it selects. If the set is larger, the pilot omits the whole optional
+  set. The selection audit and review-plan
+  log record the paths and the post-merge routine suite obligation.
+  The default adds the eligible pilot checks and preserves existing class
+  selections. The log compares the two scopes on each delivery.
+  `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior
+  reference filters for the pilot. Unavailable inputs prevent that
+  replacement. Strict and full review policies retain their existing fallback.
+  Verify evidence reuse still requires the same result SHA, command and
+  toolchain, and a passing receipt from an eligible attempt.
 - `backend/Features/Pipeline/PreMainTestGate.cs`: fail-closed release boundary
   that forces the full test level before a configured merge can advance
   `main`, irrespective of lane settings, diff input, or history.
 - `backend/Features/Pipeline/PreDevelopBuildGate.cs` and
   `FrontendWorkPackagePlanner.cs`: exact-merge develop boundary. Non-frontend
   deliveries retain the build-only level. A merge result that touches
-  `frontend/` runs a blocking Angular work package made from every spec in each
-  touched source folder plus the fixed app, studio-shell, and task-detail
-  barrel collision probes. Broad frontend suite commands stay outside the
+  frontend code runs a blocking Angular work package with explicit spec paths:
+  changed unit specs, companion specs of changed TypeScript and template/style
+  owners, direct named references, and companion specs of immediate production
+  consumers. Named imports resolve to their declaring modules through aliases
+  and barrel re-exports. The union of touched feature folders is included only
+  when it contains at most eight specs. The fixed app, studio-shell, and
+  task-detail collision probes remain in every frontend code slice. Playwright
+  specs are excluded from unit discovery. Broad frontend suite commands stay outside the
   candidate inventory and configured continuous set, so impact rules, history,
   cannot silently turn this boundary into the promotion full suite.
   Focused Angular slices prefer the declared `test:ci` script, including the
   report-validating `node scripts/run-unit-tests.mjs` wrapper. This preserves
   the completed-test report check instead of falling back to raw `ng test`.
+  Normal fast coding reviews reuse this slice, including mapped, deferred and
+  broad-fallback plans. Review selection reads the pinned result tree rather
+  than the integration checkout, so renamed components and result-only
+  consumers participate. Strict review and full integration verification keep
+  their existing full-suite behavior. Documentation-only deliveries add no
+  Angular invocation. Selection reasons record missing companion/collision
+  matches and oversized feature omissions; these are selected paths, not
+  attempted tests. The existing wrapper report supplies execution and
+  zero-test evidence. Full feature coverage remains a post-merge obligation.
 - `backend/Services/Pipeline/PipelineStepConditionEvaluator.cs`: per-step
   condition evaluation.
 - `backend/Services/Pipeline/ProjectPipelineOrder.cs`: project-level step order
@@ -3395,7 +3564,29 @@ move-error dialog.
   unchanged delivery SHA on a bounded ladder of 5, 15, and 45 minutes. It never
   creates a review attempt: it first checks that the latest review in
   attempt authority for exactly that delivery SHA ended in `Pass`, and reuses
-  it. See
+  it. Host faults also carry a durable host/fingerprint budget in the platform-owned
+  `gate-host-repairs.json` receipt at the project root (AGT-4100). Delivery SHA
+  changes and operator retries cannot replenish an exhausted host budget. On
+  exhaustion the service quarantines that host fault and creates one separate,
+  code-free host repair obligation through the task mutation boundary. It retains
+  the source result, review and run identity and never queues a product continuation,
+  including when an older engine receipt asks for one. Legacy lane-folder storage
+  or a host without task mutation support closes with a durable quarantine reason
+  instead of creating a hidden card or reopening product work. Completion of the
+  repair permits one replay per held exact delivery; new deliveries cannot claim
+  that historical wake. Manual holds remain held. Transport failures stay with
+  their outage probe, and service-shutdown resumptions spend no host rung.
+  After quarantine, each held delivery can also relocate once to a configured
+  `RemoteGate:ShardHosts` host outside the failed host and all quarantined hosts.
+  The AI Operator decides from placement and durable spending facts. The narrow
+  `RemoteBuildTestGateRunner` hook confines placement to that replay's project and
+  card, bypasses the primary transport and its sharding, disables verdict-cache
+  reuse, and retains exact-subject evidence validation and bounded transport retries.
+  Relocated runs do not update the primary host's outage or disk state. Other gates
+  keep their current transport. A single-host installation records that no healthy
+  alternative is configured and retains the quarantine and repair path; it cannot
+  relocate. A configured alternative is a candidate whose operation is verified by
+  the exact-subject gate, not a promise of host health. See
   [task integration and merge workflow](../../concepts/task-integration-and-merge-workflow.md#gate-environment-retry-agt-2824)
   for the ladder, the receipts, and the operator action.
 - A gate that never reached a verdict at all - the process that owned the merge
@@ -3945,8 +4136,30 @@ operator changes cause the step to fail before its writer runs.
 - Report cards get no Remote Review, so the `aspect-requirement-fit` step of
   the lightweight pipeline is their content verdict (AGT-3565).
   `ReportContentReviewService` runs it on this server after the summary step,
-  also when that step failed or degraded, with the `results/` inventory and the
-  visible text of `results/report.html` as evidence. The verdict is bound to
+  also when that step failed or degraded. The review receives the brief (up
+  to 8,000 characters), the recent log, and evidence from the current task
+  folder. It lists up to 40 files under `results/` with byte sizes, newest
+  first, and up to 20 subfolders with file counts. Links and rotated result
+  history are excluded. It includes up to 12 text excerpts and 64,000
+  characters of excerpts in total. Top-level `article.md`, `article.json`,
+  `cards.json`, and `deliverables.md` are read first, up to 12,000 characters
+  each. Other text excerpts are limited to 4,000 characters each.
+  The separate `results/status.md` summary is limited to 16,000 characters,
+  and the task-root runner record to 1,500. The primary HTML report supplies
+  up to 64,000 characters of visible text from its first 1,024,000 bytes.
+  For a clipped report, it also supplies headings and internal contents links
+  from that scan, each limited to 4,000 characters. Readable HTML with no
+  visible text, such as a chart-only report, supplies the file name, byte
+  size, and a note about the extract. Project prompt overrides receive the
+  delivery evidence too. Concept cards use their separate Dossier review.
+
+  An individual file read failure leaves the other evidence available.
+  When there are no readable result files, the requirement-fit step records
+  a failed `delivery-unreadable` execution with “Could not read the delivery.”
+  It makes no model call and writes no content verdict. A research delivery
+  without a readable `results/status.md` gets a warning in the delivery
+  transition. Its other readable artifacts remain available for review.
+  The verdict is bound to
   the run attempt and brief it reviewed (`content-review-context.json`), so a
   verdict for an older run never counts. Human review receives the report
   whatever the verdict; completion refuses anything but `pass` unless the
@@ -4346,18 +4559,13 @@ whose `task.integration` said `integrated`. Two defects met.
   one card and a lookup of the whole board agree by construction. This does not
   weaken AGT-2817: the proof is still Git ancestry of the delivery against the
   integration branch, never a lane state or a pipeline record.
-- **Verified ancestor acceptance.** Acceptance retains a delivery's passed
-  gate after later publications only when its recorded verification tree is on
-  the published branch's first-parent line. One bounded first-parent range from
-  that tree to the current tip identifies the later publication commits. Each
-  must be covered by its own passed per-task gate, by a passed batch gate
-  spanning those commits, by the publishing card's exact verified
-  `gate-not-applicable` merge record, or by a later exact full-suite gate on a containing
-  first-parent publication. The latter names its covering publication in the
-  acceptance reason. Batch evidence cannot substitute for the original
-  tree's first-parent ancestry. A branch rewrite or an uncovered later
-  publication is refused; acceptance evidence names the gate that verified
-  the delivery.
+- **Verified ancestor acceptance.** A receipt covers the delivery while the
+  published integration line contains the verified state and that state
+  contains the current delivery. Managed Dossier bookkeeping and other
+  explicitly declared non-input paths can inherit a parent receipt. A
+  refusal identifies the tip an owner can verify and any admission wait for
+  that tip. See the [review domain map](review.md) for the execution
+  definition and receipt rules.
 - **One refusal per state change.** A refused rail action is a decision, not a
   symptom to retry. `AcceptanceRailAttemptPolicy`
   (`backend/Features/Tasks/Acceptance/AcceptanceRailAttemptPolicy.cs`) is a
@@ -5055,6 +5263,36 @@ and preserves both sides. Staging, the merge commit, publication, refs and works
 lifecycle remain platform-owned. Teardown refuses untouched text conflict markers.
 An operational merge error is aborted and recorded; abort failure retains evidence
 and never becomes a runnable handoff on an older tree.
+
+The prepared conflict round checks the edited paths with `git diff --check`
+against the preparation record's target SHA and then terminates for platform
+staging, commit and publication. This applies to document-only conflicts as
+well. The normal review and integration pipeline owns builds, tests, lint and
+live probes on the delivered result.
+
+AGT-4353: the integration pin carries `retainUntilIntegrated: true`. Claims and
+NeedsInput or commitless settlements retain it. A mechanical fallback advances
+the pin only if the published ref resolves to the exact reported commit and
+that commit descends from the pinned delivery. A resolved merge then becomes
+the next checkout base. A successful integration releases the pin along with
+the conflict receipt. Ordinary salvage bases retain their single-use behavior.
+The completion endpoint persists the fallback base and fresh-session reason before
+handing the lane decision to either authority. A failed write returns 503 while
+the card remains in Progress; an Engine return cannot bypass this custody step.
+When a fallback reports a changed result and a retained pin exists, the
+server returns 503 if it cannot verify the published ref or determine ancestry.
+This also protects reattached runs whose preparation record is unavailable.
+While a retained integration pin exists, continue-base discovery excludes failed
+runs and envelopes whose result equals their base, so an empty NeedsInput attempt
+cannot displace that delivery. Historical review rows and review-subject sidecars
+outlive integration and do not establish this protection on their own. Without a
+retained pin, newer salvage remains eligible for an operator continuation.
+
+Operators can read daily UTC counts through
+`GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.
+Omit `day` for the current UTC date. Starts count the fenced worker receipt
+for the queued conflict prompt. Terminals count on their own UTC date. A
+timed-out run can also count as resolved when it published the merge.
 
 The existing decision library still bounds automatic rounds at two per card and
 target. `Used` includes charged rounds plus reserved capacity. New automatic

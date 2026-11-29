@@ -49,8 +49,8 @@ for version in CODEX_CLI_VERSION CLAUDE_CLI_VERSION; do
     done
 done
 
-grep -F 'ARG CODEX_CLI_VERSION=0.166.0' "$repo_root/runner/Dockerfile" > /dev/null
-grep -F 'ARG CLAUDE_CLI_VERSION=2.1.305' "$repo_root/runner/Dockerfile" > /dev/null
+grep -F 'ARG CODEX_CLI_VERSION=0.172.0' "$repo_root/runner/Dockerfile" > /dev/null
+grep -F 'ARG CLAUDE_CLI_VERSION=2.1.332' "$repo_root/runner/Dockerfile" > /dev/null
 grep -F '"@openai/codex@${CODEX_CLI_VERSION}"' "$repo_root/runner/Dockerfile" > /dev/null
 grep -F '"@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}"' "$repo_root/runner/Dockerfile" > /dev/null
 

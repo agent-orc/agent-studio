@@ -8,6 +8,7 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";
     public const string GitFetch = "git:fetch";
     public const string GitPush = "git:push";
@@ -182,7 +183,8 @@ public sealed record HostTelemetrySnapshotDto(
     HostPlacementDto? Placement = null,
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
-    double? TaskServerRoundTripMs = null);
+    double? TaskServerRoundTripMs = null, HostStructureReading? Structure = null, HeartbeatPeer? Peer = null,
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered

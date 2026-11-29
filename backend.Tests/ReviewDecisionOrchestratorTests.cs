@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CodexCliRelease = AgentStudio.TaskServer.Contracts.CodexCliRelease;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -814,6 +815,46 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         var records = ReviewDecisionLog.ReadAll(_workspace, Project);
         Assert.Equal(3, records.Count);
         Assert.Equal(ReviewDecisionKind.Escalate, records[^1].Kind);
+    }
+
+    [Theory]
+    [InlineData(false, null, false)]
+    [InlineData(true, null, true)]
+    [InlineData(false, "high", true)]
+    [InlineData(true, "high", false)]
+    public async Task ReviewDecisionDispatchCarriesResolvedEffort(bool noCompletionSignal, string? pin, bool oneShot)
+    {
+        const string jobId = "decision-route";
+        if (noCompletionSignal)
+        {
+            SeedReviewJobWithoutSentinel(jobId, "Add pagination",
+                "# Add pagination\n\nSupport cursor-based navigation across task list pages.");
+        }
+        else
+        {
+            SeedReviewJobWithNeedsInput(jobId, "Which pagination scheme should I use?");
+        }
+
+        const string reply = "[[ORCHESTRATOR_DECISION: action=escalate; reason=Owner decision required.]]";
+        var provider = new RecordingDecisionOneShot(reply);
+        var orchestrator = BuildOrchestrator(reply,
+            oneShots: oneShot ? new CliOneShotRegistry([provider]) : null, decisionEffort: pin);
+        CliOneShotRequest? directRequest = null;
+        orchestrator.CliRunner = (request, _) =>
+        {
+            directRequest = request;
+            return Task.FromResult(reply);
+        };
+
+        await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
+
+        var request = oneShot ? provider.Request : directRequest;
+        Assert.NotNull(request);
+        Assert.Equal(PipelineCatalogue.OrchestratorDecisionStepId, request.StepId);
+        Assert.Equal(CliTypes.Codex, request.CliType);
+        Assert.Equal(CodexCliRelease.Gpt62Sol, request.Model);
+        Assert.Equal(pin ?? "medium", request.ThinkingLevel);
+        Assert.Equal(ReviewDecisionKind.Escalate, ReadOnlyDecisionRecord().Kind);
     }
 
     [Fact]
@@ -1684,6 +1725,27 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task TaskDone_CleanPassWithoutLocalAdmission_PromotesAndRecordsAcceptDecision()
+    {
+        const string slug = "clean-pass-without-admission";
+        SeedReviewJobWithDone(slug, withLocalDelivery: false);
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var orchestrator = BuildOrchestratorWithAspects(
+            _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]", pipelineLog: pipeline);
+
+        await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
+
+        var promoted = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        Assert.True(Directory.Exists(promoted));
+        Assert.False(File.Exists(Path.Combine(promoted, CompletionContentEvidence.LocalAdmissionFile)));
+        var execution = pipeline.Read(promoted);
+        Assert.NotNull(execution);
+        var decision = Assert.Single(execution.Steps, step => step.StepId == PipelineCatalogue.OrchestratorDecisionStepId);
+        Assert.Equal(PipelineStepStatus.Passed, decision.Status);
+        Assert.Equal("accept", decision.Verdict);
+    }
+
+    [Fact]
     public async Task ResearchDone_WithPrimaryHtml_ReviewsOnlyRequirementFit_AndCompletesOnPass()
     {
         const string slug = "research-report";
@@ -1874,7 +1936,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         SeedReviewJobWithDone("concerns-job");
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
-            "code-quality" => "[[ASPECT_VERDICT: status=concerns; summary=Helper duplicated.]]\n[[TASK_DONE]]",
+            "code-quality" => "[[ASPECT_VERDICT: status=concerns; classification=quality-advisory; summary=Duplicate helper is not used.]]\n[[TASK_DONE]]",
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
         });
 
@@ -1892,7 +1954,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         // The aspect MD itself records the concern.
         var qualityMd = File.ReadAllText(Path.Combine(_watchPath, TaskStates.HumanReview, "concerns-job", "aspect-code-quality.md"));
         Assert.Equal(AspectStatus.Concerns, AspectVerdictParsing.ReadStatusFromReport(qualityMd));
-        Assert.Contains("Helper duplicated.", qualityMd);
+        Assert.Contains("Duplicate helper is not used.", qualityMd);
 
         var record = ReadOnlyDecisionRecord();
         Assert.Equal(ReviewDecisionKind.AcceptAsDone, record.Kind);
@@ -1908,7 +1970,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         // Seeded in the flat task store because the follow-up card lands there.
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
-            "code-quality" => "[[ASPECT_VERDICT: status=block; summary=Rename the helper in backend/Other.cs.]]\n[[TASK_DONE]]",
+            "code-quality" => "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A write failure leaves the receipt marked complete in backend/Other.cs.; evidence_checked=backend/Other.cs SaveReceipt; missing=The error branch must leave the receipt pending.]]\n[[TASK_DONE]]",
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
         }, withTaskMutations: true);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -1934,6 +1996,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder, "logs"));
         File.WriteAllText(Path.Combine(folder, "logs", "cli-output.log"),
             $"[12:00:00.000] [stdout] starting{Environment.NewLine}[12:00:01.000] [stdout] [[TASK_DONE]]{Environment.NewLine}");
+        SeedLocalReviewDelivery(folder);
         File.WriteAllText(Path.Combine(folder, ReviewRoundBudgetStore.FileName),
             System.Text.Json.JsonSerializer.Serialize(new ReviewRoundBudgetLedger(
                     Enumerable.Range(1, 3).Select(round =>
@@ -1949,7 +2012,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Assert.Equal(ReviewDecisionKind.AcceptAsDone, record.Kind);
         var qualityMd = File.ReadAllText(Path.Combine(source.FolderPath, "aspect-code-quality.md"));
         Assert.Equal(AspectStatus.Concerns, AspectVerdictParsing.ReadStatusFromReport(qualityMd));
-        Assert.Contains("Rename the helper", qualityMd);
+        Assert.Contains("A write failure leaves the receipt marked complete", qualityMd);
 
         var ledger = ReviewRoundBudgetStore.Read(source.FolderPath);
         Assert.Equal(4, ledger.Delivered);
@@ -1961,7 +2024,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Assert.Equal(TaskStates.Ready, followUp.State);
         Assert.Contains(sourceId!, followUp.References?.FollowUpOf ?? []);
         Assert.Equal([charged.FollowUpTaskKey!], source.References?.RaisedFollowUps);
-        Assert.Contains("Rename the helper", File.ReadAllText(Path.Combine(followUp.FolderPath, "prompt.md")));
+        Assert.Contains("A write failure leaves the receipt marked complete", File.ReadAllText(Path.Combine(followUp.FolderPath, "prompt.md")));
     }
 
     [Fact]
@@ -1991,7 +2054,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     {
         var (orchestrator, scanner, sourceId) = SpentCardBudgetDelivery("budget-code-block",
             aspect => aspect == "code-quality"
-                ? "[[ASPECT_VERDICT: status=block; summary=Rename the helper in backend/Other.cs.]]\n[[TASK_DONE]]"
+                ? "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A write failure leaves the receipt marked complete in backend/Other.cs.; evidence_checked=backend/Other.cs SaveReceipt; missing=The error branch must leave the receipt pending.]]\n[[TASK_DONE]]"
                 : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
@@ -2064,6 +2127,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(folder, "logs"));
         File.WriteAllText(Path.Combine(folder, "logs", "cli-output.log"),
             $"[12:00:00.000] [stdout] starting{Environment.NewLine}[12:00:01.000] [stdout] [[TASK_DONE]]{Environment.NewLine}");
+        SeedLocalReviewDelivery(folder);
         for (var round = 1; round <= CardRoundBudget.DefaultRoundsPerCard; round++)
             _timeline.Append(folder, TimelineEventKinds.QualityLoopReopened, TimelineActors.QualityLoop,
                 $"Seeded review finding round {round}.",
@@ -2273,6 +2337,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
             "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Acceptance criterion 2 missing.]]\n[[TASK_DONE]]",
+            "code-quality" => "[[ASPECT_VERDICT: status=concerns; classification=quality-advisory; summary=Remove the redundant release argument.]]\n[[TASK_DONE]]",
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
         });
 
@@ -2291,6 +2356,9 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         var followUp = File.ReadAllText(Path.Combine(_watchPath, TaskStates.Ready, "blocked-job", "orchestrator-follow-up.md"));
         Assert.Contains("requirement-fit", followUp);
         Assert.Contains("Acceptance criterion 2 missing.", followUp);
+        Assert.DoesNotContain("redundant release argument", followUp);
+        Assert.Contains("redundant release argument", File.ReadAllText(
+            Path.Combine(_watchPath, TaskStates.Ready, "blocked-job", "aspect-code-quality.md")));
 
         // Aspect MDs travel with the folder to 2-ready.
         Assert.True(File.Exists(Path.Combine(_watchPath, TaskStates.Ready, "blocked-job", "aspect-requirement-fit.md")));
@@ -2313,7 +2381,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     {
         SeedReviewJobWithDone("product-block");
         var orchestrator = BuildOrchestratorWithAspects(aspect => aspect == "code-quality"
-            ? $"[[ASPECT_VERDICT: status=block; summary={summary}]]\n[[TASK_DONE]]"
+            ? $"[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary={summary}; evidence_checked=backend/Resume.cs ResumePending; missing=ResumePending drops the recorded result.]]\n[[TASK_DONE]]"
             : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
@@ -2602,6 +2670,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
                 "Host recovered; run the complete assessment again.",
                 TimelineActors.Human("operator@example.com"));
 
+        SeedLocalReviewDelivery(folder);
         var calls = 0;
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: _ =>
         {
@@ -2676,12 +2745,25 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             FollowUp: string.Empty));
     }
 
+    private static void SeedLocalReviewDelivery(string folder)
+    {
+        var startedAt = new DateTime(2026, 11, 26, 10, 0, 0, DateTimeKind.Utc);
+        File.WriteAllText(TaskPaths.SessionEventsLog(folder), System.Text.Json.JsonSerializer.Serialize(new SessionEvent
+        {
+            Ts = startedAt, Kind = "start", Status = "completed", Result = "done",
+            FinishedAt = startedAt.AddMinutes(1), ExitCode = 0, CapturedSessionId = "local-session",
+            HeadShaBefore = new string('0', 40), HeadShaAfter = new string('a', 40),
+        }) + "\n");
+        CompletionContentEvidence.StampLocalRun(folder);
+    }
+
     private void SeedReviewJobWithDone(
         string slug,
         bool includeRunnerActiveClearedMarker = false,
         IReadOnlyList<string>? initialTags = null,
         string agent = CliTypes.Claude,
-        string? mode = null)
+        string? mode = null,
+        bool withLocalDelivery = true)
     {
         var dir = Path.Combine(_watchPath, TaskStates.AutoReview, slug);
         Directory.CreateDirectory(Path.Combine(dir, "logs"));
@@ -2694,6 +2776,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "task.json"),
             $"{{\"id\":\"{slug}\",\"title\":\"{slug} title\",\"state\":\"{TaskStates.AutoReview}\",\"order\":1,\"agent\":\"{agent}\",\"cliType\":\"{agent}\"{modeJson}{tagsJson}}}");
         File.WriteAllText(Path.Combine(dir, "prompt.md"), $"# {slug}\n\nDo the thing.\n");
+        if (withLocalDelivery) SeedLocalReviewDelivery(dir);
         var suffix = includeRunnerActiveClearedMarker
             ? $"[12:00:02.000] [orchestrator] [decision] Runner active state cleared: job moved out of 3-progress externally (3-progress -> 4-auto-review){Environment.NewLine}"
             : string.Empty;
@@ -2820,6 +2903,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             scanner, stateMachine, taskAccess, chatLog, prompts, aspectRunner, statusSnapshot ?? new AutoReviewStatusSnapshot(), config,
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             timeline: _timeline,
+            sessions: new TaskSessionLog(scanner, NullLogger<TaskSessionLog>.Instance),
             pipelineLog: pipelineLog,
             taskMutations: withTaskMutations ? BuildTaskMutations(scanner, config) : null);
         return orchestrator;
@@ -2977,13 +3061,29 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         return records[0];
     }
 
+    private sealed class RecordingDecisionOneShot(string reply) : ICliOneShot
+    {
+        public string CliType => CliTypes.Codex;
+        public CliOneShotRequest? Request { get; private set; }
+
+        public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct)
+        {
+            Request = request;
+            var result = new CliOneShotResult(true, 0, "", "", TimeSpan.Zero, reply, null, null,
+                new(), null);
+            return Task.FromResult(result);
+        }
+    }
+
     private ReviewDecisionOrchestrator BuildOrchestrator(
         string cliResponse,
         Action? onCall = null,
         OrchestratorChatLog? chatLogOverride = null,
         string? reviewCli = null,
         AttemptAuthorityService? attemptAuthority = null,
-        bool withDecisionRequests = false)
+        bool withDecisionRequests = false,
+        CliOneShotRegistry? oneShots = null,
+        string? decisionEffort = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -2995,6 +3095,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
                 ["ReviewDecisionOrchestrator:Enabled"] = "true",
                 ["ReviewDecisionOrchestrator:CallsPerHour"] = "100",
                 ["ReviewDecisionOrchestrator:Cli"] = reviewCli ?? CliTypes.Codex,
+                ["ReviewDecisionOrchestrator:ThinkingLevel"] = decisionEffort,
             })
             .Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
@@ -3019,8 +3120,9 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             timeline: _timeline,
             attemptAuthority: attemptAuthority,
-            decisionRequests: decisionRequests);
-        orchestrator.CliRunner = (cli, model, prompt, timeout, ct) =>
+            decisionRequests: decisionRequests,
+            oneShotRegistry: oneShots);
+        orchestrator.CliRunner = (_, _) =>
         {
             onCall?.Invoke();
             return Task.FromResult(cliResponse);

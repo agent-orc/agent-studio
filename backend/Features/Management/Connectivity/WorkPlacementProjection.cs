@@ -1,0 +1,254 @@
+using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Management;
+
+public sealed record WorkPlacementProject(string Id, string Name, string Location, bool ClaimedGate);
+public sealed record WorkPlacementSettings(string GateMode, bool ClaimedGate, bool ClaimedBatchGate, int SshSlots,
+    bool LocalOneShot, string? PlacementMode, string? GateAdmissionMode, bool SshConfigured = false, bool? AttemptCredentialCanary = null, int? SshBusy = null);
+public sealed record WorkPlacementCell(string Work, string State, string Reason, int? Busy = null, int? Free = null,
+    double? LoadPerCore = null, double? Limit = null, string? Subject = null, string? RunnerId = null, int? Slots = null);
+public sealed record WorkPlacementHost(string Id, string Name, bool TaskServer, bool PublicWeb, double? Load,
+    int? Cores, double? Cpu, DateTime? ObservedAt, string Pressure, IReadOnlyList<WorkPlacementCell> Cells);
+public sealed record WorkPlacementBlock(string Id, string State, string Source, string? Mode = null);
+public sealed record WorkPlacementView(IReadOnlyList<WorkPlacementHost> Hosts, IReadOnlyList<WorkPlacementProject> Projects,
+    string? Project, IReadOnlyList<WorkPlacementBlock> Blocks, string? EnrollOnHost,
+    string? SshHost, bool UnevenLoad);
+
+/// <summary>Explains installation-level placement. Job-specific requirements remain with the claim authority.</summary>
+public static class WorkPlacementProjection
+{
+    private static readonly TimeSpan TelemetryWindow = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan RegistrationWindow = TimeSpan.FromMinutes(3);
+
+    public static WorkPlacementView Build(StructureResponse structure, IReadOnlyList<RunnerCapabilitySnapshotDto> reports,
+        string? studioMachineId, IReadOnlyList<WorkPlacementProject> projects, string? projectId, WorkPlacementSettings settings,
+        DateTime now)
+    {
+        var nodes = structure.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        var studio = studioMachineId is null ? null : $"machine:{studioMachineId}";
+        var sshNode = structure.Links.FirstOrDefault(link => link.Kind == "gate-ssh")?.To;
+        var ssh = sshNode is null ? null : ExecutionMachine(sshNode, nodes);
+        var project = projects.FirstOrDefault(item => item.Id == projectId);
+        var claimed = project?.ClaimedGate ?? settings.ClaimedGate;
+        var useSsh = !claimed || !settings.ClaimedBatchGate;
+        var groups = reports.GroupBy(report => ExecutionMachine($"machine:{report.HostId}", nodes))
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        var pullIntegration = reports.Any(report => Connected(report, now) && Registered(report, IntegrationCapabilities.Executor));
+        var postOnGate = reports.Any(report => Connected(report, now) &&
+            Registered(report, GateCapabilities.Executor) && Registered(report, GateCapabilities.PostMerge));
+        var publicWebs = structure.Nodes.Where(node => node.Role == "web" && node.ParentId is not null)
+            .Select(node => ExecutionMachine(node.ParentId!, nodes)).ToHashSet(StringComparer.Ordinal);
+        var ids = groups.Keys.Concat(structure.Nodes.Where(node => node.Kind is "physical" or "vm" or "server" or "host")
+                .Select(node => ExecutionMachine(node.Id, nodes)))
+            .Concat(publicWebs)
+            .Concat(new[] { studio, useSsh ? ssh : null }.OfType<string>())
+            .Distinct(StringComparer.Ordinal).OrderBy(id => id != studio).ThenBy(id => nodes.GetValueOrDefault(id)?.Label ?? id, StringComparer.Ordinal);
+        var hosts = ids.Select(id =>
+        {
+            var node = nodes.GetValueOrDefault(id);
+            var registered = groups.GetValueOrDefault(id) ?? [];
+            var current = node?.Facts?.Performance;
+            var fresh = current is not null && now <= (current.Sample?.FreshUntil ?? current.ObservedAt + TelemetryWindow);
+            var pressure = !fresh ? "unknown" : current!.CpuPercent >= 90 || (current.CpuCores > 0 && current.Load1 >= current.CpuCores)
+                ? "full" : current.CpuPercent <= 10 && !(current.CpuCores > 0 && current.Load1 >= current.CpuCores)
+                    ? "idle" : "normal";
+            var coding = Role("coding", registered.Where(IsCoding), now, project, id == studio);
+            var gate = Gate(registered, now, useSsh, claimed || settings.ClaimedBatchGate, useSsh && id == ssh && id != studio, settings);
+            var post = postOnGate
+                ? Role("post-merge", registered.Where(report => Registered(report, GateCapabilities.Executor)
+                    && Registered(report, GateCapabilities.PostMerge)), now, null, false)
+                : coding with { Work = "post-merge", Reason = coding.State is "runs" or "available" ? "coding-fallback" : coding.Reason,
+                    State = coding.State == "runs" ? "available" : coding.State, Busy = null, Free = null };
+            if (!postOnGate && structure.Nodes.Any(unit => unit.Role == "post-merge" &&
+                    ExecutionMachine(unit.ParentId ?? unit.Id, nodes) == id && unit.Facts?.Sample?.FreshUntil >= now))
+                post = new("post-merge", "runs", "post-merge-service");
+            return new WorkPlacementHost(id, node?.Label ?? registered.FirstOrDefault()?.Name ?? id, id == studio,
+                publicWebs.Contains(id), fresh ? current!.Load1 : null, fresh ? current!.CpuCores : null,
+                fresh ? current!.CpuPercent : null, current?.ObservedAt, pressure,
+                [coding, Role("review", registered.Where(report => ObservedStructureProjection.RoleOf(report) == "review"), now, null, false),
+                    gate, pullIntegration && id != studio
+                        ? Role("integration", registered.Where(report => Registered(report, IntegrationCapabilities.Executor)), now, null, false)
+                        : Central("integration", id == studio), post,
+                    settings.LocalOneShot ? Central("one-shot", id == studio)
+                        : Role("one-shot", registered.Where(report => report.Capabilities.Any(cap => cap.Key.StartsWith("model-acceptance:", StringComparison.Ordinal))),
+                            now, null, false)]);
+        }).ToArray();
+        var enroll = hosts.FirstOrDefault(host => host.Pressure == "idle" &&
+            host.Cells[0].Reason == "role-missing" && groups.ContainsKey(host.Id));
+        var sshLabel = useSsh ? hosts.FirstOrDefault(host => host.Id == ssh)?.Name : null;
+        var anyClaimedGate = settings.ClaimedGate || projects.Any(item => item.ClaimedGate);
+        return new(hosts, projects, project?.Id, Blocks(reports, settings, postOnGate, anyClaimedGate, pullIntegration, now), enroll?.Name,
+            sshLabel, hosts.Any(host => host.Pressure == "full") && hosts.Any(host => host.Pressure == "idle"));
+    }
+
+    private static string ExecutionMachine(string id, IReadOnlyDictionary<string, StructureNode> nodes)
+    {
+        // Keep VM kernels separate. Collapse services and containers into the kernel that provides their capacity.
+        var current = id;
+        for (var remaining = nodes.Count; remaining > 0 && nodes.TryGetValue(current, out var node); remaining--)
+        {
+            if (node.Kind is "physical" or "vm" or "server" ||
+                node.ParentId is not { } parent || !nodes.TryGetValue(parent, out var enclosing) ||
+                parent == "installation" || enclosing.Kind is "boundary" or "system" or "environment" or "location" or "region")
+                break;
+            current = parent;
+        }
+        return current;
+    }
+
+    private static bool Connected(RunnerCapabilitySnapshotDto report, DateTime now) =>
+        report.Status is "active" or "online" && now - report.LastSeenAt <= RegistrationWindow;
+
+    private static bool IsCoding(RunnerCapabilitySnapshotDto report) =>
+        report.Telemetry?.Structure?.Role == "coding" || Registered(report, CapabilityProtocol.CodingExecutor)
+        || Registered(report, ReviewCapabilities.CodingExecutor);
+
+    private static bool Registered(RunnerCapabilitySnapshotDto report, string key) =>
+        report.Capabilities.Any(capability => capability.Key == key);
+
+    private static bool Ready(CapabilityHealthDto capability, DateTime now) =>
+        capability.IsFresh && capability.FreshUntil >= now && capability.AdvertisedStatus == "ready" &&
+        capability.HealthState == CapabilityHealthStates.Healthy;
+
+    private static bool HasReady(RunnerCapabilitySnapshotDto report, string key, DateTime now) =>
+        report.Capabilities.Any(capability => capability.Key == key && Ready(capability, now));
+
+    private static WorkPlacementCell Central(string work, bool studio) =>
+        new(work, studio ? "special" : "blocked", "studio-only");
+
+    private static WorkPlacementCell Gate(RunnerCapabilitySnapshotDto[] reports, DateTime now, bool useSsh,
+        bool allowPull, bool sshHere, WorkPlacementSettings settings)
+    {
+        var pull = Role("gate", reports.Where(report => Registered(report, GateCapabilities.Executor)), now, null, false);
+        if (sshHere)
+        {
+            var busy = settings.SshBusy;
+            int? free = busy is null ? null : Math.Max(0, settings.SshSlots - busy.Value);
+            if (allowPull && (pull.State is "runs" or "available"))
+                return pull with { State = busy > 0 ? "runs" : pull.State, Reason = "ssh-and-claimed",
+                    Busy = Add(busy, pull.Busy), Free = Add(free, pull.Free) };
+            return new("gate", "runs", "fixed-ssh", busy, free, Slots: settings.SshSlots);
+        }
+        if (useSsh && pull.State == "blocked" && pull.Reason == "role-missing")
+            return new("gate", "blocked", settings.SshConfigured ? "fixed-elsewhere" : "ssh-unconfigured");
+        if (useSsh && !allowPull && (pull.State is "runs" or "available"))
+            return pull with { State = "waiting", Reason = "gate-bridge" };
+        return pull;
+    }
+
+    private static int? Add(int? left, int? right) => left is null && right is null
+        ? null : left.GetValueOrDefault() + right.GetValueOrDefault();
+
+    private static WorkPlacementCell Role(string work, IEnumerable<RunnerCapabilitySnapshotDto> candidates, DateTime now,
+        WorkPlacementProject? project, bool studio)
+    {
+        var reports = candidates.ToArray();
+        if (project?.Location == ExecutionLocations.Local)
+            return studio ? new(work, "runs", "project-local") : new(work, "blocked", "project-local");
+        var location = project?.Location;
+        var classCapability = ExecutionLocations.RequiredClassCapability(location);
+        if (location is not null)
+        {
+            var matched = reports.Where(report => classCapability is null
+                ? string.Equals(report.RunnerId, location, StringComparison.OrdinalIgnoreCase) ||
+                  string.Equals(report.Name, location, StringComparison.OrdinalIgnoreCase)
+                : Registered(report, classCapability)).ToArray();
+            if (matched.Length == 0)
+                return new(work, "blocked", classCapability is null ? "project-pinned" : "project-class", Subject: location);
+            reports = matched;
+        }
+        if (reports.Length == 0) return new(work, "blocked", "role-missing");
+        if (project is not null)
+        {
+            reports = reports.Where(report => report.ProjectPolicy is not { AllowAllProjects: false } policy
+                || policy.AllowedProjectIds.Contains(project.Id, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (reports.Length == 0) return new(work, "blocked", "project-policy", Subject: project.Name);
+        }
+        var cells = reports.Select(report => RunnerCell(work, report, now)).ToArray();
+        var best = cells.OrderBy(cell => cell.State switch { "runs" => 0, "available" => 1, "waiting" => 2, _ => 3 }).First();
+        var current = cells.Where(cell => cell.Busy is not null).ToArray();
+        return best with
+        {
+            Busy = current.Length == 0 ? null : current.Sum(cell => cell.Busy),
+            Free = current.Any(cell => cell.Free is not null) ? current.Sum(cell => cell.Free) : null,
+        };
+    }
+
+    private static WorkPlacementCell RunnerCell(string work, RunnerCapabilitySnapshotDto report, DateTime now)
+    {
+        WorkPlacementCell Cell(string state, string reason) => new(work, state, reason, RunnerId: report.RunnerId);
+        if (!Connected(report, now)) return Cell("blocked", "offline");
+
+        var telemetry = report.Telemetry is { } sample && now - sample.ObservedAt <= TelemetryWindow ? sample : null;
+        var gate = work is "coding" or "review" ? telemetry?.ClaimLoadGate : null;
+        int? busy = work is "gate" or "post-merge" ? report.ActiveGateCount : work == "one-shot" ? null : telemetry?.ActiveSlots;
+        var slots = work == "one-shot" ? null : telemetry?.ReviewPlane?.CurrentCeiling ??
+            telemetry?.Structure?.EffectiveSlotLimit ?? report.RoleMaxParallelism ?? report.EffectiveMaxParallelism
+            ?? telemetry?.Structure?.SlotLimit;
+        int? free = busy is null || slots is null ? null : Math.Max(0, slots.Value - busy.Value);
+
+        var cell = Assess() with { Busy = busy, Free = free };
+        if (busy > 0 && cell.State == "available")
+            cell = cell with { State = "runs" };
+        return cell;
+
+        WorkPlacementCell Assess()
+        {
+            if (work is "coding" or "review" && !report.Capabilities.Any(capability =>
+                capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal) && Ready(capability, now)))
+                return Cell("blocked", report.Capabilities.Count == 0 ? "capabilities-unknown" : "provider");
+            if (work == "coding" && !HasReady(report, CapabilityProtocol.GitPush, now))
+                return Cell("blocked", "push");
+            if (work == "one-shot" && !report.Capabilities.Any(capability =>
+                capability.Key.StartsWith("model-acceptance:", StringComparison.Ordinal) && Ready(capability, now)))
+                return Cell("blocked", "provider");
+            var containment = report.Capabilities.FirstOrDefault(capability => capability.Key == CapabilityProtocol.AttemptContainment);
+            if (containment?.Identity == "refuse") return Cell("blocked", "containment");
+            if (gate?.State == "closed")
+                return Cell("waiting", "claim-load") with { LoadPerCore = gate.LoadPerCore, Limit = gate.Threshold };
+            if (work != "one-shot" && report.HostAdmission.AdmissionState != "open")
+                return Cell("waiting", "draining");
+            if (free == 0) return Cell(busy > 0 ? "runs" : "waiting", "slots-full");
+            return Cell("available", work == "review" && gate is null && busy is not > 0 ? "review-load-unreported" : "eligible");
+        }
+    }
+
+    private static WorkPlacementBlock[] Blocks(IReadOnlyList<RunnerCapabilitySnapshotDto> reports, WorkPlacementSettings settings,
+        bool postOnGate, bool claimed, bool pullIntegration, DateTime now)
+    {
+        var active = reports.Where(report => Connected(report, now)).ToArray();
+        var containment = active.SelectMany(report => report.Capabilities)
+            .Where(capability => capability.Key == CapabilityProtocol.AttemptContainment && capability.IsFresh && capability.FreshUntil >= now)
+            .ToArray();
+        var containerMode = containment.Any(cap => cap.Detail?.Contains("contained-default", StringComparison.Ordinal) == true) ? "contained"
+            : containment.Any(cap => cap.Detail?.Contains("shadow", StringComparison.Ordinal) == true) ? "shadow"
+            : containment.Any(cap => cap.Detail?.Contains("canary", StringComparison.Ordinal) == true) ? "canary"
+            : containment.Any(cap => cap.Detail?.Contains("mode-off", StringComparison.Ordinal) == true) ? "off" : null;
+        return
+        [
+            new("pull-coding", active.Any(IsCoding) ? "in-use" : "off", "executor:coding"),
+            new("pull-review", active.Any(report => ObservedStructureProjection.RoleOf(report) == "review") ? "in-use" : "off", "executor:review"),
+            new("pull-gate", (claimed || settings.ClaimedBatchGate) && active.Any(report => Registered(report, GateCapabilities.Executor))
+                ? "in-use" : "off", "RemoteGate:Transport / BatchGate:Execution",
+                settings.ClaimedBatchGate ? $"{settings.GateMode} / claimed" : settings.GateMode),
+            new("pull-integration", pullIntegration ? "in-use" : "off", IntegrationCapabilities.Executor),
+            new("pull-post-merge", postOnGate ? "in-use" : "off", GateCapabilities.PostMerge),
+            new("pull-one-shot", !settings.LocalOneShot && active.Any(report => report.Capabilities.Any(cap =>
+                cap.Key.StartsWith("model-acceptance:", StringComparison.Ordinal) && Ready(cap, now))) ? "in-use" : "off", "Security:Profile"),
+            new("host-agent", "missing", "AGT-4410"),
+            new("machine-budget", "missing", "AGT-4403 / AGT-4404"),
+            new("gate-admission", settings.GateAdmissionMode switch
+                { "grant" or "canary" => "in-use", null => "unknown", _ => "off" },
+                "TaskServer:GateAdmissionMode", settings.GateAdmissionMode),
+            new("work-container", containment.Any(cap => cap.Identity == "container") ? "in-use"
+                : containerMode is null ? "unknown" : "off", "RUNNER_WORK_CONTAINER_MODE", containerMode),
+            new("job-access", settings.AttemptCredentialCanary switch { true => "in-use", false => "off", _ => "unknown" },
+                "TaskServer:AttemptCredentialCanaryEnabled", settings.AttemptCredentialCanary == true ? "canary" : null),
+            new("account-access", "missing", "AGT-4401 / AGT-4402 / AGT-4407"),
+            new("enroll", "in-use", "Runner enrollments"),
+            new("drain", "missing", "AGT-4405"),
+            new("load-placement", settings.PlacementMode switch { "canary" or "on" => "in-use", null => "unknown", _ => "off" }, "TaskServer:DynamicPlacementMode", settings.PlacementMode),
+        ];
+    }
+}

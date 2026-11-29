@@ -1,7 +1,15 @@
+extern alias TaskServerAssembly;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Cli;
+using AgentStudio.Host;
+using Microsoft.AspNetCore.TestHost;
+using OperatorCaseExport = AgentStudio.TaskServer.Contracts.OperatorCaseExport;
+using OperatorCaseReceipt = AgentStudio.TaskServer.Contracts.OperatorCaseReceipt;
+using TaskServerProtocol = AgentStudio.TaskServer.Contracts.TaskServerProtocol;
+using TaskServerProgram = TaskServerAssembly::Program;
 using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.Security;
@@ -33,6 +41,7 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         });
 
     private const string Password = "correct horse battery staple!";
+    private const string CaseAuthorityOrigin = "http://localhost";
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "operator-decisions-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
@@ -98,6 +107,32 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
             TaskStates.HumanReview, ProjectPath("alpha"), cause: "test", reason: "ready for review");
         await WaitUntilAttention(factory, owner, list => list.Items.Any(item =>
             item.CardKey == "alpha-backlog" && item.Type == OperatorDecisionTypes.HumanReviewReady));
+    }
+
+    [Fact]
+    public async Task Dismissal_checks_each_project_and_audits_the_operator_token_and_reason()
+    {
+        using var factory = BuildFactory();
+        using var owner = Client(factory, Login(factory));
+        using var writer = BearerClient(factory, Token(factory, "alpha operator", StudioRoles.Operator, "alpha"));
+        using var viewer = BearerClient(factory, Token(factory, "alpha reader", StudioRoles.Viewer, "alpha"));
+        await Sweep(factory);
+        var rows = (await Attention(owner)).Items.Where(item => item.Type == OperatorDecisionTypes.EscalationOpened)
+            .ToDictionary(item => item.Project!);
+        const string route = "/api/operator/attention/dismiss";
+        var request = new AttentionDismissRequest([rows["alpha"].Id], "Tracked in the handover");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync(route, request)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await writer.PostAsJsonAsync(route, request with
+            { Ids = [rows["alpha"].Id, rows["beta"].Id] })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await writer.PostAsJsonAsync(route, request with { Reason = " " })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await writer.PostAsJsonAsync(route, request)).StatusCode);
+        var remaining = (await Attention(owner)).Items;
+        Assert.DoesNotContain(remaining, item => item.Id == rows["alpha"].Id);
+        Assert.Contains(remaining, item => item.Id == rows["beta"].Id);
+        var receipt = Assert.Single(factory.Services.GetRequiredService<ControlPlaneAuditLog>()
+            .ReadNewest(entry => entry.Operation == "attention.dismiss", 1));
+        Assert.StartsWith("service-account:", receipt.Actor);
+        Assert.Contains(request.Reason!, receipt.Details.ToString());
     }
 
     [Fact]
@@ -213,6 +248,61 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         using var scoped = BearerClient(factory, Token(factory, "alpha log reader", StudioRoles.Viewer, "alpha"));
         using var forbidden = await scoped.GetAsync("/api/operator/log?project=beta");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Operator_cases_use_the_selected_authority_and_check_project_and_reviewer_scope(bool remote)
+    {
+        using var authority = remote ? new CaseTaskServerFactory(Path.Combine(_workspace, "case-authority")) : null;
+        using var direct = authority?.CreateClient();
+        if (direct is not null)
+        {
+            direct.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+            (await direct.PostAsJsonAsync("/api/v1/workspaces", new AgentStudio.TaskServer.Contracts.CreateWorkspaceRequest("Case workspace", "case-workspace"))).EnsureSuccessStatusCode();
+            (await direct.PostAsJsonAsync("/api/v1/projects",
+                new AgentStudio.TaskServer.Contracts.CreateProjectRequest("case-workspace", "alpha", "ALP", "remote-alpha"))).EnsureSuccessStatusCode();
+        }
+        using var factory = BuildFactory(authority);
+        using var owner = Client(factory, Login(factory));
+        using var scoped = BearerClient(factory, Token(factory, "case viewer", StudioRoles.Viewer, "alpha"));
+        const string cases = "/api/projects/alpha/operator-cases";
+        using var create = await owner.PostAsJsonAsync(cases, new
+        {
+            idempotencyKey = "local-create", schemaVersion = 1, family = "load", occurrence = "operator-load",
+            subjectGeneration = "run-1", provenance = "retrospective", sourceLabel = "Operator log, 27 November.",
+        });
+        Assert.True(create.IsSuccessStatusCode, await create.Content.ReadAsStringAsync());
+        var first = (await create.Content.ReadFromJsonAsync<OperatorCaseReceipt>())!;
+        var path = $"{cases}/{first.CaseId}";
+        Assert.Equal(HttpStatusCode.OK, (await scoped.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync("/api/projects/beta/operator-cases/export")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync($"/api/projects/beta/operator-cases/{first.CaseId}")).StatusCode);
+        var annotation = new
+        {
+            idempotencyKey = "review-note", expectedRevision = 1, kind = "annotation",
+            detail = new { targetRevision = 1, text = "The source date is historical." },
+        };
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.PostAsJsonAsync(path + "/reviews", annotation)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync(path + "/reviews", annotation)).StatusCode);
+        var exported = Assert.Single((await owner.GetFromJsonAsync<OperatorCaseExport>(cases + "/export"))!.Cases);
+        Assert.Equal(first, exported.Revisions[0].Receipt);
+        Assert.Equal("annotation", exported.Revisions[1].Receipt.Kind);
+        Assert.Equal(exported.Revisions[0].Actor, exported.Revisions[1].Actor);
+
+        var journal = direct is null
+            ? await owner.GetStringAsync("/api/operator/log?project=alpha")
+            : await direct.GetStringAsync("/api/v1/studio/operator-log?project=alpha");
+        Assert.Contains(first.AuditReference, journal);
+        if (direct is not null)
+        {
+            var remoteExport = await direct.GetStringAsync("/api/v1/studio/projects/remote-alpha/operator-cases/export");
+            Assert.Equal(remoteExport, await owner.GetStringAsync(cases + "/export"));
+            Assert.False(Directory.Exists(Path.Combine(_workspace, ".operator", "cases")));
+            Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync(
+                "/api/v1/studio/projects/remote-alpha/operator-cases/export")).StatusCode);
+        }
     }
 
     [Fact]
@@ -370,7 +460,7 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         return store.CreateApiToken(new CreateApiTokenRequest(name, role, [project], Now(factory).AddDays(1)), ownerId).Secret;
     }
 
-    private WebApplicationFactory<Program> BuildFactory()
+    private WebApplicationFactory<Program> BuildFactory(CaseTaskServerFactory? authority = null)
     {
         foreach (var project in new[] { "alpha", "beta" })
         {
@@ -388,6 +478,7 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
                 ["Security:Profile"] = "networked",
                 ["AllowedHosts"] = "studio.test",
                 ["DeliveryChain:Guarded"] = "false",
+                ["TaskServer:BaseUrl"] = authority is null ? null : CaseAuthorityOrigin,
                 ["Secrets:KeyFile"] = Path.Combine(_workspace + "-keys", "secrets.kek"),
                 ["Secrets:KeyEnvironmentVariable"] = "AGENT_STUDIO_TEST_UNSET_KEK_" + Guid.NewGuid().ToString("N"),
                 ["WatchPaths:0:Name"] = "alpha",
@@ -397,6 +488,14 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
                 ["WatchPaths:1:Path"] = ProjectPath("beta"),
                 ["WatchPaths:1:RootPath"] = ProjectPath("beta"),
             }));
+            if (authority is not null)
+                builder.ConfigureTestServices(services => services.AddHttpClient(TaskServerPlaneProxy.ClientName, client =>
+                    {
+                        client.BaseAddress = new Uri(CaseAuthorityOrigin);
+                        if (!client.DefaultRequestHeaders.Contains(TaskServerProtocol.HeaderName))
+                            client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+                    })
+                    .ConfigurePrimaryHttpMessageHandler(() => authority.Server.CreateHandler()));
         });
         factory.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", Password, null));
         return factory;
@@ -437,6 +536,20 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         client.DefaultRequestHeaders.Add("X-CSRF-Token", user.Csrf);
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         return client;
+    }
+
+    private sealed class CaseTaskServerFactory(string data) : WebApplicationFactory<TaskServerProgram>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskServer:DataDirectory"] = data,
+                ["TaskServer:ListenUrl"] = string.Empty,
+                ["TaskServer:RetentionSchedulerEnabled"] = "false",
+            }));
+        }
     }
 
     public void Dispose()

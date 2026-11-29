@@ -15,6 +15,44 @@ and the binding lease contract in
 the Runner API surface added by RM-3 (fenced lease) and RM-4 (log + artifact
 upload).
 
+## Credential inventory and rotation plans (WI-1)
+
+After updating Studio and Task Server, open Settings > Credentials. Check the
+holder and target of each host's provider login, repository deploy key, PAT
+fallback and service principal. Host registry observations supply custody
+metadata only; never paste credentials or token prefixes into metadata fields.
+The Studio inventory also includes deploy secrets and external-store tokens.
+
+Studio-enrolled runner credentials renew automatically over HTTPS by default.
+Each role's token file and its containing directory must be writable by that
+role's service user. The inventory shows the current expiry, last and next
+renewal, failure reason and any refused reuse of a superseded credential.
+Use Settings > Access to disable renewal for one role. See
+[Automatic credential renewal](networked-task-server.md#automatic-credential-renewal)
+for the installation switch, rollover, and recovery after missed expiry.
+
+Every entry is marked `short-lived` or `long-lived`. A refreshable CLI login is
+long-lived even if its current access token expires in minutes. A principal
+bootstrapped from a file without expiry remains allowed and shows `none`.
+Unknown creation and real-use dates stay unknown; a probe is not a real use.
+
+Record `rotationDueAt` and the known renewal date through the existing
+Owner-only credential registry metadata API. The inventory retains their
+whole-day interval. When an interval cannot be established, Studio supplies a
+labelled 90-day manual reminder plan. Dates without issuance metadata are anchored to the first
+persisted inventory observation, rather than sliding forward on refresh.
+Task Server's direct inventory uses installation creation as its conservative
+fallback for unknown source dates. Studio retains its own first observations.
+
+When the Owner feed raises a 14-day or 3-day expiry or rotation warning, rotate
+at the target using its existing runbook, replace the host credential, verify
+access and let the host report its new generation and dates. For a bootstrap
+principal, replace its configured secret file through the established bootstrap
+procedure. Updating inventory metadata alone does not rotate a credential.
+Stored fallbacks remain allowed for targets without federation and always
+retain their long-lived mark (WI-D6 option A). Federation and automatic target
+rotation are outside WI-1.
+
 ## Subscription quota reporting
 
 Deploy the updated Task Server and Studio before updating coding and review
@@ -27,11 +65,19 @@ Gate, post, and integration role images do not need this change.
 
 The authenticated host channel uses `POST /api/v1/runners/{runnerId}/quota/claim`
 with `instanceId`, `provider`, and a SHA-256 `subscriptionKey`. A granted claim
-returns a `probeId`. The same runner submits `PUT
-/api/v1/runners/{runnerId}/quota/report` with that probe ID, the actual
-`observedAt`, CLI version, plan, parsed window labels, used percentages and reset
-times, or a short error. The route requires the matching runner identity and
-provider capability; read-only keys cannot report. The 90-second probe lease
+returns a `probeId` and the Task Server's canonical `subscriptionKey` for
+[quota grouping](../../system/domains/runner.md#native-provider-account-bindings-agt-4401).
+The same runner submits `PUT /api/v1/runners/{runnerId}/quota/report` with that
+`probeId`, the same `instanceId` and `provider`, and the exact
+`subscriptionKey` from the original claim request. Use the original request key
+even when the canonical key in the claim response differs. A report with a
+mismatched key returns HTTP 409 (`quota-report-rejected`). Task Server stores
+the reading under the canonical key.
+
+The report includes the actual `observedAt` and either the parsed quota
+reading (CLI version, plan, window labels, used percentages and reset times)
+or a short error. The route requires the matching runner identity and provider
+capability; read-only keys cannot report. The 90-second probe lease
 prevents concurrent reads, and the 600-second reading TTL prevents a probe per
 host. Studio reads the Task Server's parsed readings through its internal
 `GET /api/v1/quota/readings` sync. No terminal transcript, token or account
@@ -555,7 +601,7 @@ Ubuntu LTS. Install the runtime the runner and the agent CLIs need:
 sudo apt-get update && sudo apt-get install -y git curl build-essential
 # dotnet 10 SDK (or runtime) and node 22 via the usual channels, then:
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -589,7 +635,7 @@ target after applying the file.
 ### CLI version policy and managed updates
 
 The Task Server release owns pinned targets for Codex CLI and Claude Code. The
-defaults for this release are Codex CLI `0.166.0` and Claude Code `2.1.305`.
+defaults for this release are Codex CLI `0.172.0` and Claude Code `2.1.332`.
 Each Coding and Review daemon reports the installed version, resolved path, and
 check timestamp through the same capability probe. Execution Hosts shows the
 age of that observation. A yellow **Update due** chip means the installed
@@ -606,7 +652,7 @@ versions. The helper installs into an immutable staging prefix and probes both
 CLIs for version, login status, and model visibility before switching the
 current symlink. A failed install or probe leaves the previous prefix active.
 The Task Server records request, terminal outcome, and a deduplicated drift
-alarm after 24 hours below target.
+alarm after more than one hour below target.
 
 Direct root SSH is an emergency fallback only. It was used during the
 2026-09-12 incident before the managed action existed. First drain the host in
@@ -614,7 +660,7 @@ Execution Hosts and verify that Coding and Review both show zero active slots.
 Then, from a root-owned SSH session, run exactly the release-pinned helper:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
 sudo systemctl status agent-runner.service agent-runner-review.service --no-pager
 sudo journalctl -t agent-runner-deploy -n 20 --no-pager
 ```
@@ -625,7 +671,7 @@ assets first. If that is impossible during an incident, the historical root-SSH
 fallback is the following pinned global install:
 
 ```bash
-sudo npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305
+sudo npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332
 sudo -u agent-runner codex --version
 sudo -u agent-runner claude --version
 sudo systemctl restart agent-runner.service agent-runner-review.service
@@ -899,19 +945,63 @@ or runner service. An `unknown` badge never produces sign-in guidance.
 
 ## 2. Build agent-host
 
+Run this procedure from an independently trusted, operator-controlled checkout
+and build environment. The checkout, publish output, and approval source must
+not be writable by the `agent` service account. On an existing host, complete
+[Release approval migration](#release-approval-migration) first. The source
+promotion block installs and enables the privileged work launcher only after
+publishing succeeds.
+
 ```bash
-git clone <origin> agent-taskboard && cd agent-taskboard
-# Run this from the trusted operator checkout before every promotion.
-sudo ./scripts/harden-agent-runner-host.sh --apply
-release_id="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short=12 HEAD)"
-staging_root="$(mktemp -d)"
-dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root"
-incoming_root=/var/lib/agent-runner/deploy/incoming
-test -z "$(find "$incoming_root" -mindepth 1 -print -quit)"
-cp -a "$staging_root/." "$incoming_root/"
-printf '%s\n' "$release_id" >"$incoming_root/release-id"
-sudo /usr/local/sbin/agent-runner-deploy
+git clone <origin> agent-taskboard && cd agent-taskboard && (
+  set -uo pipefail
+  release_time="$(date -u +%Y%m%dT%H%M%SZ)" || exit
+  release_revision="$(git rev-parse --short=12 HEAD)" || exit
+  release_id="$release_time-$release_revision"
+  staging_root="$(mktemp -d)" || exit
+  dotnet publish runner/AgentRunner.csproj -c Release -o "$staging_root" || exit
+  printf '%s\n' "$release_id" >"$staging_root/release-id" || exit
+  # Run this from the trusted operator checkout before every promotion.
+  sudo ./scripts/harden-agent-runner-host.sh --apply || exit
+
+  # Approve the complete trusted publisher output, before copying to incoming.
+  release_digest="$(sudo /usr/local/sbin/agent-runner-deploy --release-digest "$staging_root")" || exit
+  approval_file="$(mktemp)" || exit
+  printf '%s\n' "$release_digest" >"$approval_file" || exit
+  sudo install -d -o root -g root -m 0755 /etc/agent-host /etc/agent-host/release-approvals || exit
+  sudo install -o root -g root -m 0644 "$approval_file" \
+    "/etc/agent-host/release-approvals/$release_id.sha256" || exit
+
+  incoming_root=/var/lib/agent-runner/deploy/incoming
+  incoming_entry="$(sudo find "$incoming_root" -mindepth 1 -print -quit)" || exit
+  [[ -z "$incoming_entry" ]] || exit
+  # Read trusted output as the operator; write the upload as the service user.
+  tar -C "$staging_root" -cf - . | sudo -u agent tar -C "$incoming_root" -xf - || exit
+  sudo /usr/local/sbin/agent-runner-deploy
+)
 ```
+
+Run this block together. Each step checks its exit status explicitly, so the
+block also stops on failure when used in a shell conditional. A publish failure
+stops before hardening or approval installation. A digest failure stops before
+approval installation.
+
+The approval is one lowercase SHA-256 digest line, in
+`/etc/agent-host/release-approvals/<release-id>.sha256`, owned by `root:root`
+with mode `0644` and one hard link. All approval-directory ancestors must be
+root-owned, free of symlinks, and not writable by group or others. The canonical
+digest covers every relative file name, file content, and directory, including
+`release-id`. Write that file before computing the digest; adding, deleting, or
+changing any release entry invalidates approval. A dependency closure check,
+`--version` success, or copying bytes into root ownership is not publisher
+authentication.
+
+Obtain the approval from independently trusted publisher output or a digest
+transported through an authenticated publisher channel. Never generate an
+approval from `incoming`, the installed release, or an agent-provided checksum.
+`--release-digest` only computes a digest; it does not authenticate its input.
+The digest and verification commands are root-only and are not in the service
+account's sudo allowlist. Run them from the operator session.
 
 The hardening step is a required, separate control-plane promotion. It installs
 the checked-out `deploy/agent-host/agent-runner-deploy` at
@@ -944,13 +1034,16 @@ must be accepted, otherwise it prints the rollback command and exits nonzero.
 See [Post-restart completion check](#post-restart-completion-check).
 
 The root-owned deploy helper rejects an invalid or incomplete publish before
-changing `current`. It resolves the selected target in `agent-host.deps.json`
+changing `current`. It authenticates the private root-owned snapshot against
+the publisher approval, then resolves the selected target in `agent-host.deps.json`
 and requires every managed runtime assembly by its flattened publish name. It
-then runs `agent-host --version` from the root-owned staging directory as the
+then runs `agent-host --version` from the staging directory as the
 `agent` service user with a 10-second timeout. The sanitized smoke-check
 environment receives the root-resolved .NET installation path so it matches the
 host runtime even when .NET is installed outside `/usr/share/dotnet`. Only a
-candidate that passes both checks becomes an immutable release.
+candidate that passes provenance, dependency, smoke, and Review restart checks
+becomes an immutable release. Missing or mismatched approval refuses promotion
+before any candidate executable runs and leaves `current` unchanged.
 
 The validator uses the host's `/usr/bin/python3` standard library. The hardening
 migration refuses to install the helper when that interpreter is absent.
@@ -964,6 +1057,87 @@ planned Review replacement may advance `NRestarts` once; any further
 counter change, replacement failure, or inactive unit makes the command fail
 and prints the previous release id plus an operator rollback one-liner. The
 failed release remains immutable for investigation.
+
+### Release approval migration
+
+Existing hosts need approvals for the active release and each retained rollback
+release before installing the new helper and work launcher. Hardening does not
+create these approvals. The launcher verifies the complete resolved release on
+every request, including `--stdio`, cleanup, and `--probe`; an unapproved active
+release therefore blocks container operations even when no new release is
+being promoted.
+
+1. Arrange a maintenance window. Pause claim admission for Coding and Review
+   through the existing operator controls and drain active work while the old
+   launcher is still available. Preserve the normal Review drain and handoff
+   checks; `--force` does not bypass release provenance.
+2. For each active or rollback release, recover the exact original publish tree
+   from the independently trusted publisher, including all directories and any
+   archived `release-id`. Confirm the release identity against the publisher's
+   authenticated records and the existing release directory name. Match the
+   layout produced by the helper that originally promoted that release:
+
+   **Legacy promotion removed `release-id` from the installed tree.** Hash a
+   disposable copy of the trusted publisher artifact with only that marker
+   removed if present. An original `dotnet publish` artifact may already lack
+   the marker because the old procedure added it only to incoming. Keep the
+   original artifact intact. From the trusted operator checkout, before
+   upgrading the installed helper:
+
+   ```bash
+   trusted_publish=/absolute/trusted/publish
+   (
+     set -euo pipefail
+     approval_tree="$(mktemp -d)"
+     trap 'rm -rf -- "$approval_tree"' EXIT
+     cp -R --no-preserve=all "$trusted_publish/." "$approval_tree/"
+     rm -f -- "$approval_tree/release-id"
+     sudo bash ./deploy/agent-host/agent-runner-deploy --release-digest "$approval_tree"
+   )
+   ```
+
+   **New promotion retains `release-id`.** For a release promoted by the new
+   helper, hash the complete trusted publisher tree, including the unchanged
+   marker, with `sudo bash ./deploy/agent-host/agent-runner-deploy --release-digest
+   /absolute/trusted/publish`. Do not apply the legacy conversion to this layout.
+
+   Install the resulting digest as above under that release's existing
+   directory name. The verifier hashes the complete installed tree in both
+   cases; it does not ignore `release-id` or modify installed releases. Do not
+   hash the host's current tree and bless it. A publisher digest for the original
+   tree including `release-id` cannot approve a legacy tree without the marker;
+   obtain the trusted artifact or an authenticated digest for the legacy layout.
+   If neither is available, leave admission paused and restore or promote a new
+   independently approved release before resuming container work.
+3. Verify the active release and each intended rollback target with the new
+   checked-out verifier before enabling the new launcher:
+
+   ```bash
+   (
+     set -uo pipefail
+     active_release="$(readlink -f /opt/agent-host/current)" || exit
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "$active_release" || exit
+     # Repeat for each real, retained rollback release directory.
+     sudo bash ./deploy/agent-host/agent-runner-deploy --verify-release "/opt/agent-host/releases/<rollback-id>" || exit
+     sudo ./scripts/harden-agent-runner-host.sh --apply || exit
+     sudo /usr/local/sbin/agent-runner-deploy --verify-release "$active_release"
+   )
+   ```
+
+   Run this block together. Explicit exit checks preserve the verification
+   precondition even inside a shell conditional. Both release verifications
+   must succeed before launcher installation can proceed. Verification is
+   silent on success and exits nonzero on refusal. Investigate a refused tree
+   or restore it from trusted publisher output. Keep its existing approval
+   while investigating unexplained changes. If installation or the final
+   installed-verifier check fails, keep admission paused and resolve that
+   failure before continuing.
+4. Resume admission only after the installed verifier succeeds and the existing
+   work-container canary verifies launcher admission. Keep approval files for
+   every active, detached-worker, or rollback release as long as that release is
+   retained. Before using a printed rollback command, verify its target with
+   `--verify-release`; switching `current` alone does not admit an unapproved
+   release.
 
 ## 3. Configure
 
@@ -980,6 +1154,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 |---|---|---|---|
 | `RUNNER_SERVER_URL` | `--server` | `http://127.0.0.1:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
+| `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
 | `RUNNER_NAME` | `--runner-name` | `agent-runner-01` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
@@ -992,6 +1167,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_WORKDIR` | `--workdir` | `$TMPDIR/agent-runner-work` | Where repo checkouts, result files, and attempt evidence live. |
 | `RUNNER_ROLE` | `--role` | `coding` | `coding`, the separately registered `review` service, the separately registered `gate` service, or the separately registered `integration` service. The gate role uses its own runner identity, credential, state directory, and disposable `RUNNER_REVIEW_WORKDIR`; see the [claimable gate contract](../../system/domains/runner.md#claimable-gate-host-and-task-api). The integration role (AGT-3061) claims accepted deliveries from a standalone Task Server under the project's publication lease, merges them into the registered integration ref in a disposable repository below `RUNNER_STATE_DIR`, and pushes without force; the host's Git credentials must allow that push. |
 | `RUNNER_REVIEW_WORKDIR` | `--review-workdir` | `$TMPDIR/agent-review-work` | Disposable review-only workspace, cache, temp, and evidence root. Must differ from `RUNNER_WORKDIR`. Settled attempt workspaces are removed after report acceptance; inactive attempt remnants older than 72 hours are swept hourly, with a combined size budget across this root and its `-stale` sibling. The reusable `.baseline-cache`, `.verify-cache` and `.dependency-cache` are preserved; the shared NuGet folder `.dependency-cache/nuget-packages` drops package versions older than 30 days while no attempt is active. Attempt temp directories live in `/tmp/rv-<digest>` and are removed with their attempt; see [Baseline verify result cache](#baseline-verify-result-cache) and [Verify result reuse after ReviewInfra](#verify-result-reuse-after-reviewinfra). |
+| `RUNNER_PREPARATION_COPIES_MAX_GB` | env only | `20` | Combined coding preparation copy budget in decimal GB across projects under the work directory. The lower of this budget and 15 percent of disk capacity applies. The oldest unreferenced copies are evicted first. |
 | `RUNNER_REVIEW_RETENTION_GIB` | none | `20` | Combined budget in GiB for inactive review attempts and their temp directories, including the review work root's `-stale` sibling. Oldest attempts are removed first. Active attempts and current-root reusable caches are preserved; abandoned caches in the stale sibling count toward the budget. Divide the host budget across containers with separate work roots. |
 | `RUNNER_REVIEW_CREDENTIAL_ENV` | `--review-credential-env` | (none) | Legacy review credential allowlist. It does not admit credentials into RT-6 project commands; semantic review and Git fetch use separate authentication paths. |
 | `TEST_ENVELOPE_CORES` | env only | `3` | Shared CPU token for review, build-test gate and post-merge commands. Integer `1..64`; invalid values use `3`. Sets `DOTNET_PROCESSOR_COUNT` and Linux worker `cpu.max`. Configure consistently on every execution service; see [Shared test command envelope](#shared-test-command-envelope-rt-6). |
@@ -1003,6 +1179,8 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_CLI_TYPE` | `--cli-type` | `claude` | Default coding provider. Accepted values are `claude` and `codex`; a card-level typed run spec may select either available provider. |
 | `RUNNER_CLAUDE_CLI_BIN` | `--claude-cli` | `claude` | Claude binary used for Claude-pinned cards when the primary CLI is Codex. The native setup flow writes the discovered path. |
 | `RUNNER_CODEX_CLI_BIN` | `--codex-cli` | `codex` | Codex binary used for Codex-pinned cards and the GPT-only project chat path when the primary CLI is Claude. The native setup flow writes the discovered path. |
+| `RUNNER_CODEX_IMAGE_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into image generation. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
+| `RUNNER_CODEX_WEB_TASKS` | | Empty | Comma-separated task keys or `*` that opt detached Codex coding launches into web search. [Tool group settings](../../system/domains/cli.md#tool-groups-in-detached-codex-coding-runs). |
 | `RUNNER_REPOSITORY_KEY_FILE` | none | (none) | Owner-only file with this host's key for fetching GitHub App repository tokens in the local profile. See [GitHub App](github-app.md). A networked host needs none. |
 | `RUNNER_AUTH_TOKEN_FILE` | `--auth-token-file` | (none on loopback) | Protected file containing the owner-enrolled Runner service credential. Required for every non-loopback Task Server. |
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
@@ -1791,35 +1969,56 @@ stale once the checkout's HEAD moves past it.
 
 ### Post-merge develop checks
 
-The coding Runner automatically polls registered projects whose `testing.mode`
-is `post-merge`. No project environment file or timer is needed. The project
-registry supplies the repository URL, and its integration branch setting supplies
-the branch. `pre-merge` projects (the strict strategy) are excluded. The current
-settings default remains `pre-merge`; this host feature does not migrate project
-policy or change model review placement.
+Coding roles ask Studio for eligible projects using the `fast` or `balanced`
+testing strategy. Studio applies the Runner credential's project binding and
+the Task Server host project policy when present. The project registry supplies
+the repository URL and integration branch. Model review aspects still run
+before integration in every strategy. See the
+[testing strategy overview](../../system/domains/pipeline.md#testing-strategy-agt-3965).
 
-The host uses its existing Runner service credential, registered client identity,
-and TLS settings. When
-`RUNNER_SERVER_URL` addresses Task Server directly, set the existing
-`RUNNER_POST_MERGE_STATE_URL` to Studio. Dedicated checkouts live below
-`RUNNER_STATE_DIR/post-merge/<project-id>`; each poll updates the registered
-origin and fetches the configured branch. The host restores tracked changes left
-by previous test commands in its owned clone; cached and untracked build outputs
-remain available. Manual checkouts retain their dirty-tree refusal. No card
-checkout is used. Repository
-access uses the service account's existing Git credential setup.
+To trial a second machine with coding work only, set
+`RUNNER_POST_MERGE_ENABLED=false` in that machine's coding role environment
+file. For the supervised host agent, use the environment file configured for
+its coding role. The systemd coding role normally reads
+`/etc/agent-runner/runner-coding.env` or `/etc/agent-runner/runner.env`, as listed
+in the role table above. Apply the setting with the role's normal drain and
+restart procedure. Settings → Environment shows **After-merge work** on the
+coding role, with **Excluded** after the new role advertises. The default is
+**Enabled**. During rollout, deploy Studio first and upgrade the participating
+runners to the claim protocol. Older coding daemons cannot claim windows.
 
-Every minute, the host observes all eligible projects, including while another
-project's suite is executing. A locked active checkout is observed through a
-separate Git ref (`refs/agent-studio/post-merge-observed`) using
-`--no-write-fetch-head`; neither the tested worktree nor
-its pinned `FETCH_HEAD` changes. Its one sequential post-merge executor also counts
-as occupied admission for other queued projects. The host discovers local sibling
-state roots and reuses `COVERAGE_RUN_STATE_DIRS` when already configured, so coding,
-review and gate claims keep their existing admission effect. Window sizing comes from the project's look-ahead minutes and maximum batch
-size. Admission retains the occupied-slot and load-per-core limits; observation
-and fetching continue while tests wait. `/api/develop-states` includes
-`pendingWindow` with the fetched tip, opening and observation timestamps,
+A coding host probes the configured integration branch with its service
+account's Git credentials. Failed access produces one log line per outage for
+that repository and branch. The host backs off the probe and can resume
+automatically after access is restored. Studio grants only one eligible coding
+host custody of a project's window at a time, subject to open host admission.
+When a post-merge gate is connected, a busy coding host can receive a
+placement-only grant to observe the window and queue it on the gate. Local
+execution requires a grant issued with free coding capacity. During a local
+suite the runner keeps polling other eligible projects with separate
+placement-only grants. It records their windows and can queue due work on a
+connected gate. A role drain ends new claims and lets the owner finish and
+release its current grant. Another eligible host can then claim the project.
+After a process loss, the grant expires and the existing exact-tip receipt
+recovery rules apply. See the
+[after-merge API contract](../../system/contracts/post-merge-api.md).
+
+The host uses its existing Runner service credential, registered client
+identity and TLS settings. When `RUNNER_SERVER_URL` addresses Task Server
+directly, set `RUNNER_POST_MERGE_STATE_URL` to Studio. Dedicated checkouts live
+below `RUNNER_STATE_DIR/post-merge/<project-id>`. A grant holder can continue
+observing a moving branch through a separate Git ref while its suite tests a
+pinned tip. The host discovers local sibling state roots and reuses
+`COVERAGE_RUN_STATE_DIRS` when configured.
+
+A connected gate executor advertising `gate:post-merge` takes due windows
+and nightly runs through the existing gate claims. The coding grant holder is
+the fallback when there is no connected gate executor. Window sizing comes
+from the project's look-ahead minutes and maximum batch size. Project
+**Operations** lists the recorded host on each run, including the active run.
+Older receipts can show **Unknown** for host.
+`/api/develop-states` includes `pendingWindow` with the fetched tip, opening
+and observation timestamps,
 window minutes, admission reason, and `starved`. Operations shows an alert when
 admission kept a changed branch waiting longer than its window. An admitted
 window clears its pending observation. These facts do not change a test verdict
@@ -1832,8 +2031,8 @@ window already made the tip green. Release suite policy is separate. Test runs
 remain sequential within the host scheduler; all windows precede nightly work.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
-The server's existing exact-tip run fencing prevents competing hosts or legacy
-timers from executing the same project concurrently.
+The server's existing exact-tip run fencing prevents competing executors from
+running the same project concurrently.
 Commands use the [shared test envelope](#shared-test-command-envelope-rt-6),
 including the coding daemon's `TEST_ENVELOPE_CORES` setting. An undelegated host
 records an unavailable cgroup in the receipt and continues execution; it does
@@ -1841,7 +2040,13 @@ not wait for delegation before admitting a window or nightly run.
 
 #### Retiring hand-installed timers
 
-Existing system units, environment files and dedicated clones continue to work.
+The stock `agent-post-merge-*` timers call the standalone `agent-host
+post-merge-run` command. That command sends a Runner bearer from
+`POST_MERGE_TOKEN_FILE`. Studio rejects its writes because the command lacks
+both a window grant and the client identity required for trusted local manual
+writes. Use the enabled coding role to schedule after-merge work. It can place
+the work on a connected gate executor.
+
 After deploying the updated coding Runner, verify a host-owned window receipt
 and its checkout path in the Runner log. Then disable the legacy timers, wait
 for any already-running services to finish, and remove only their project files:
@@ -1863,36 +2068,15 @@ no process uses it. Do not remove shared unit templates while other projects
 still use them. Neither migration nor this feature updates a live installation
 by itself.
 
-#### Optional manual fallback without a fixed user name
-
-The repository templates are user units. Run these commands as the actual host
-service account; `%h` resolves its home, regardless of its user name. Existing
-system-installed copies are unchanged until explicitly replaced. Do not copy
-these user templates into `/etc/systemd/system` without a `User=` override.
-
-```bash
-install -d -m 0700 "$HOME/.config/agent-studio" "$HOME/.config/systemd/user"
-install -m 0600 deploy/systemd/agent-post-merge.env.example \
-  "$HOME/.config/agent-studio/post-merge-agent-studio.env"
-install -m 0644 deploy/systemd/agent-post-merge-{window,nightly}@.{service,timer} \
-  "$HOME/.config/systemd/user/"
-# Edit the environment file with absolute checkout, credential and state paths.
-# Create a dedicated clone owned by this account first.
-systemctl --user daemon-reload
-systemctl --user enable --now agent-post-merge-window@agent-studio.timer \
-  agent-post-merge-nightly@agent-studio.timer
-```
-
-User timers need a persistent user manager (for example, an administrator can
-enable lingering for the service account). Manual nightly timers retain their
-02:15 and 04:15 local-time attempts. The worker posts receipts to
-`/api/runner/post-merge/projects/{project}/runs`; it never mutates card folders.
+For user-installed copies, disable the timers with `systemctl --user` as the
+account that installed them. The
+[after-merge API contract](../../system/contracts/post-merge-api.md#window-updates-and-run-history)
+describes the authorization conditions for trusted local manual writes.
 
 Every project on testing strategy `fast` (the default since AGT-3965) or
 `balanced` needs T3 runs: those strategies integrate before the tests run, and
-T3 is develop's only check. `GET /api/runner/post-merge/projects` lists exactly
-these projects, so the coding daemon's host scheduler picks them up without
-timers; this manual pair is only the fallback. A project whose develop
+T3 is develop's only check. `GET /api/runner/post-merge/projects` lists the
+eligible projects in the coding daemon's scope. A project whose develop
 moved without a receipt for six hours shows "Post-merge runs missing" on its
 settings page and Operations view and a `post-merge.missing` item in Needs
 you until a receipt arrives. A project that cannot get T3 runs yet chooses
@@ -2742,6 +2926,7 @@ never needs Docker. The switch is host-local; since SM-11 it defaults to
 | `RUNNER_WORK_CONTAINER_CACHE_VERSION` | `1` | Generation of the npm, NuGet and repository-mirror cache volumes. |
 | `RUNNER_WORK_CONTAINER_NETWORK` | `agent-work` in contained mode, else `bridge` | `host` and `container:*` are refused; the launcher admits only networks of the applied work zone. |
 | `RUNNER_WORK_CONTAINER_LAUNCHER` | `/run/agent-work-launcher.sock` in contained mode | Every runtime call goes to the socket-activated root launcher; set it in canary mode to use the launcher there too. |
+| `RUNNER_WORK_CONTAINER_GIT_READ_TASK` | unset | Selects a single task key for the daemon checkout canary. Equivalent to `--work-container-git-read-task <TASK-KEY>`. |
 
 Detached coding and review workers stay on the process executor in every mode.
 The DP-S5 coding canary uses Task Server's brokered GitHub App read token,
@@ -2774,6 +2959,90 @@ the attempt file contains no token. Exchange and renewal require the current
 lease and fence. The broker requests one registered repository with
 `contents:read`, records issuance metadata, and revokes on teardown; an
 unavailable issuer leaves at most the token's one-hour expiry backstop.
+
+#### Daemon checkout canary for one coding claim
+
+After AGT-4106, AGT-4107, AGT-4113 and AGT-4147 are integrated and the selected
+host has passed launcher and work-zone validation, use one test task with a
+registered private GitHub repository. The coding daemon must be enrolled with
+Task Server, have its server allocation applied and have platform Git access
+to prepare and publish for that same registered repository. The input commit
+must be fetchable from GitHub. Give the test card a fresh published base and
+hold it until the host is ready. The isolated checkout runs a fixed command
+before project preparation and the coding CLI. The platform publishes the
+coding result through its existing fenced result handoff.
+
+Set `RUNNER_WORK_CONTAINER_GIT_READ_TASK` in the daemon environment or pass
+`agent-host --poll --work-container-git-read-task PILOT-1` with the enrolled
+daemon's usual connection options and the canary settings below. The task key
+matches case-insensitively after a normal claim. The selector leaves the claim
+queue unchanged. A matching task fails preparation if the canary cannot run or
+verify the checkout and credential cleanup. Leave the selector unset to skip
+the check on all claims.
+
+On the Task Server, finish the provisioning above and enable issuance in a
+named override. Apply the restart during the approved maintenance window.
+
+```sh
+sudo systemctl edit --drop-in=80-attempt-git-read.conf agent-task-server.service
+# Enter the following in the editor, then save.
+# [Service]
+# Environment=TaskServer__AttemptCredentialCanaryEnabled=true
+sudo systemctl restart agent-task-server.service
+```
+
+On a standalone coding host, apply a separate override. Replace `PILOT-1`
+with the test task key. For the host supervisor, set the same variables in the
+coding role's configured environment file and restart `agent-host.service`
+after draining. Use the network name covered by the applied work-zone policy
+if it differs from `agent-work`.
+
+```sh
+sudo test -S /run/agent-work-launcher.sock
+sudo systemctl edit --drop-in=80-attempt-git-read.conf agent-host.service
+# Enter the following in the editor, then save.
+# [Service]
+# Environment=RUNNER_WORK_CONTAINER_MODE=canary
+# Environment=RUNNER_WORK_CONTAINER_NETWORK=agent-work
+# Environment=RUNNER_WORK_CONTAINER_LAUNCHER=/run/agent-work-launcher.sock
+# Environment=RUNNER_WORK_CONTAINER_GIT_READ_TASK=PILOT-1
+sudo systemctl restart agent-host.service
+sudo journalctl -u agent-host.service --since "10 minutes ago" --no-pager
+```
+
+Queue the selected card for the enrolled coding host once registration and
+capacity are ready. After it runs, match the attempt and fence from the daemon
+log to the JSON below. The default location is
+`$RUNNER_STATE_DIR/work-containers/receipts`. A running claim may complete
+before its token needs a refresh.
+
+```sh
+printf 'Path to the selected attempt receipt: '
+IFS= read -r receipt
+jq -e '
+  select(.outcome == "succeeded" and .shaVerified and .cleanupVerified
+         and .secretDeletionStatus == "container-tmpfs-removed")
+  | {attemptId, fence, exactSha, credentialIssuanceId, credentialRefreshCount,
+     credentialRevocationStatus, secretDeletionStatus}
+' "$receipt"
+```
+
+After the pilot drains, remove only the overrides created for it and reload
+both services on their respective hosts. For a supervised role configured
+through its role file, remove the canary variables there and restore any
+previous values before restarting the host service.
+
+```sh
+# Coding host
+sudo rm /etc/systemd/system/agent-host.service.d/80-attempt-git-read.conf
+sudo systemctl daemon-reload
+sudo systemctl restart agent-host.service
+
+# Task Server
+sudo rm /etc/systemd/system/agent-task-server.service.d/80-attempt-git-read.conf
+sudo systemctl daemon-reload
+sudo systemctl restart agent-task-server.service
+```
 
 Install a released role image manifest, or roll it back, with:
 
@@ -2980,11 +3249,10 @@ sudo /usr/local/sbin/agent-runner-deploy --force
 ```
 
 The first upgrade from a daemon that predates the host-local control protocol
-is deliberately fail closed: the staged candidate understands
-`--restart-guard`, but the still-running old daemon cannot acknowledge its
-admission barrier, so an ordinary promotion is refused without signaling the
-daemon or flipping `current`. For that one-time migration, retire or otherwise
-pause the Review identity at the Task Server, wait until Execution Hosts reports
+is deliberately fail closed: the installed control binary or the still-running
+old daemon cannot complete the `--restart-guard` admission barrier, so an
+ordinary promotion is refused without signaling the daemon or flipping
+`current`. For that one-time migration, retire or otherwise pause the Review identity at the Task Server, wait until Execution Hosts reports
 zero active Review slots, run the root-only forced promotion, then revive the
 identity. Do not use `--force` while the old identity can still claim work.
 
@@ -2994,11 +3262,14 @@ For an active unit, the helper reads the effective `RUNNER_STATE_DIR` from that
 MainPID's `/proc/<pid>/environ`. Because `Type=simple` can expose the MainPID
 before `ExecStart` has replaced the forked child, it waits up to five seconds
 for the value, rechecking the MainPID, and fails closed if it remains absent.
-Release promotion runs the already validated staged `agent-host` for the guard,
-so upgrading from a current binary that predates the guard flag cannot bypass or deadlock the
-check. Onboarding and the native installer apply the same admission barrier
-before signaling an existing Review daemon; only a genuinely inactive first
-install skips it.
+Release promotion runs the already installed `agent-host` control binary as
+`agent`, with a cleared environment, for the guard. The staged candidate is used
+only for the service-user `--version` smoke check after provenance verification.
+An installed control binary that predates the guard protocol fails closed; use
+the one-time migration above rather than running staged code as root.
+Onboarding and the native installer apply the same admission barrier before
+signaling an existing Review daemon; only a genuinely inactive first install
+skips it.
 The service account's
 sudoers policy deliberately does **not** allow `--force`: automation drains, and
 only a human operator overrides.
@@ -3040,9 +3311,9 @@ A planned Runner deploy uses the bounded Review drain rather than replacing a
 busy role. On a hardened host, stage the complete application and invoke the
 no-argument deploy helper as described in section 2. Drain the Review Executor
 first, or the helper refuses. The helper records the previous release,
-validates the dependency closure, runs the
-service-user boot smoke check, atomically switches `/opt/agent-host/current`,
-starts the already-drained Review role, restarts Coding, waits for both
+authenticates the staged snapshot against its independently installed publisher
+approval, validates the dependency closure, runs the service-user boot smoke
+check, atomically switches `/opt/agent-host/current`, starts the already-drained Review role, restarts Coding, waits for both
 replacement processes, and watches for an immediate restart loop. It then runs
 the [post-restart completion check](#post-restart-completion-check), which can
 take up to ten minutes.
@@ -3555,6 +3826,128 @@ Review test commands also write TRX alongside verbose console output; the
 runner retains compressed TRX and a compact per-class timing summary with the
 review evidence.
 
+
+### Codex read-only sandbox on review hosts
+
+The Review Executor runs Codex aspects with the CLI's read-only sandbox.
+At startup it uses the configured Codex executable to read a temporary
+file under that sandbox. The startup probe makes no provider request.
+Run the same check as the service user, inside the actual review container
+for a container deployment:
+
+```sh
+probe_dir=$(mktemp -d)
+(
+  cd "$probe_dir" || exit 1
+  printf '%s' codex-review-checkout-read > probe.txt
+  timeout 20s codex -c 'sandbox_mode="read-only"' sandbox linux -- /bin/cat probe.txt
+)
+probe_exit=$?
+rm -r -- "$probe_dir"
+test "$probe_exit" -eq 0
+```
+
+A working host prints `codex-review-checkout-read` and advertises
+`review:codex-checkout-read` as ready. A permission failure is advertised
+with its diagnostic. Codex routes that may inspect the delivery checkout
+require the proof. This includes concept-fit, which reads the full Dossier
+even when the prompt includes excerpts, and any other aspect that explicitly
+declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
+when the probe fails. Checkout-reading aspects can fall back to an eligible
+provider such as Claude within the configured model and review correctness rules.
+
+If a review command reports a bubblewrap permission error, the executor
+repeats this probe before reporting the host as unable to read the checkout.
+The probe uses a runner-owned file because ordinary command output can
+include the same error text.
+
+[OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
+describes nested Linux sandbox requirements. Use the nested sandbox option.
+For Docker on AppArmor hosts, derive a pair of profiles for the exact engine
+version and review image. Test with a disposable copy of the review service,
+using the same service UID, capability drops, mounts and network settings,
+with no task-server or provider credentials. Use the harmless probe above
+as its command. Record the base profile versions and the final diffs so they
+can be reviewed and regenerated on engine or image upgrades.
+
+1. **Copy the current profiles.** Record the engine version with
+   `docker version --format '{{.Server.Version}}'` and identify the service's
+   settings with `docker inspect --format '{{json .HostConfig.SecurityOpt}}' <container>`.
+   Start from those profile sources. For Docker defaults, use the AppArmor
+   template and seccomp JSON shipped with that engine release. For versions
+   that vendor [Moby profiles](https://github.com/moby/profiles), use the
+   revision pinned by the engine source. Render the AppArmor template with
+   the engine's host-specific substitutions. For AppArmor ABI 3.0 on
+   Ubuntu, the rendered header includes `abi <abi/3.0>,` and
+   `#include <tunables/global>`, with `#include <abstractions/base>` inside
+   the profile. Use the daemon's AppArmor label for its signal peer. Set
+   the profile name and self-peer references to `studio-review-codex`.
+   Keep the daemon's profile and defaults in place.
+   [Docker AppArmor documentation](https://docs.docker.com/engine/security/apparmor/).
+2. **Derive the AppArmor changes from the probe's audit records.** Start the
+   disposable service with the copied profiles in enforce mode. After each
+   probe, check `sudo journalctl -k --since '5 minutes ago' -g 'apparmor="DENIED"'`
+   for records naming the test profile and the probe process. Where the ABI
+   supports user namespace mediation and the denial is for namespace
+   creation, add `userns,` to the copied profile. The Docker default has
+   an explicit `deny mount,` rule. If it blocks bubblewrap, replace that
+   blanket deny in the copy with allow rules limited to the mount operations,
+   filesystem types, flags and paths in the probe's denials. Unlisted mounts
+   remain denied. For example, for an audited proc mount at `/newroot/proc/`,
+   use `mount fstype=proc -> /newroot/proc/,`. Use the actual path and
+   options from your audit records. Reload the copy after each edit with
+   `sudo apparmor_parser -r /etc/apparmor.d/studio-review-codex`.
+3. **Derive the seccomp changes from the failed syscalls.** In the disposable
+   service, trace the probe with
+   `strace -f -e trace=clone,clone3,unshare,setns,mount,umount2,pivot_root`
+   prefixed to the Codex command. Correlate failures with kernel audit
+   records and the baseline seccomp rules. An `EPERM` alone can also come
+   from AppArmor or a kernel capability check. For a confirmed seccomp
+   denial, add a `SCMP_ACT_ALLOW` entry for that syscall and the observed
+   scalar flags. For example, if `unshare(CLONE_NEWUSER)` is denied by the
+   baseline, append the entry below to its `syscalls` array. Preserve its
+   default action, other entries, architecture checks and the `clone3`
+   fallback to `clone` where present. Limit mount operations by path in
+   AppArmor, since seccomp cannot match pathname arguments.
+   [Docker seccomp documentation](https://docs.docker.com/engine/security/seccomp/).
+
+```json
+{
+  "names": ["unshare"],
+  "action": "SCMP_ACT_ALLOW",
+  "args": [{"index": 0, "value": 268435456, "op": "SCMP_CMP_EQ"}]
+}
+```
+
+For `Failed RTM_NEWADDR`, check whether the audit log shows a denial of
+`net_admin` during bubblewrap's loopback setup. Where the review profile
+itself denies that capability, check whether it has an explicit
+`deny capability net_admin,` rule. To allow the operation in the review
+profile, remove that deny and add `capability net_admin,` only if the
+profile has no existing capability allowance. AppArmor permits the use of
+the capability, while the kernel grants it in the child user namespace,
+which must own the new network namespace. Keep `NET_ADMIN` and `SYS_ADMIN`
+out of the outer container's capabilities. If an inherited
+filter or host policy still prohibits the nested sandbox, keep checkout-reading
+reviews routed to an eligible host or provider. For native Linux review
+services, apply the same audit-driven approach to the service's executable
+profile and keep the service's other isolation settings in place.
+
+Load the tested profile on the review host and have the operator merge the
+[review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+into the review service after draining claims. Use the actual service name
+as the key under `services` in the override. Replace any earlier AppArmor
+and seccomp entries for this service and retain its other security options. Set
+`REVIEW_CODEX_APPARMOR_PROFILE=studio-review-codex` and
+`REVIEW_CODEX_SECCOMP_PROFILE` to the absolute path of the derived JSON file
+on the machine running Compose. Render the effective config with
+`docker compose config` using both Compose files. Recreate the review service,
+verify the named profile is in enforce mode with `sudo aa-status`, and rerun
+the probe under the service UID before returning the host to review duty.
+The daemon advertises the repaired capability on startup. Codex continues to
+enforce read-only filesystem access and restricted command networking inside
+the container, which retains its outer AppArmor and seccomp profiles,
+non-root user, mounts, network restrictions and capability drops.
 
 ### Review image rollout retention
 
