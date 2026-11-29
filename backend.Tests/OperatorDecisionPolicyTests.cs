@@ -1,5 +1,6 @@
 // clock-independent: every date here is a pure policy input; the policies under test read no clock.
 using AgentStudio.Operator;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -229,6 +230,27 @@ public sealed class OperatorDecisionPolicyTests
         Assert.Equal("/api/projects/alpha/batch-gate/state", isolating[0].Evidence[0].Href);
         // The finished child is red itself, so it reports as a red batch; nothing isolates any more.
         Assert.Equal([OperatorDecisionTypes.BatchRed, OperatorDecisionTypes.BatchRed], finished.Select(fact => fact.Type));
+    }
+
+    [Fact]
+    public void A_measured_red_batch_with_a_live_isolation_owner_is_a_notice()
+    {
+        var parent = Manifest("parent", null, "A-1", "A-2");
+        var child = Manifest("child", "parent", "A-1");
+        var now = new DateTimeOffset(At);
+        var flight = new BatchFlightClaim("claim", "alpha", child.BatchId, "gate", 1,
+            BatchFlightStage.Gating, now, now, now.AddMinutes(12), 12, now.AddMinutes(1));
+        var red = State(parent.BatchId, BatchPhase.Red) with { BatchRunId = "run" };
+        var verdict = new BatchGateRunVerdict("run", parent.BatchId, "digest", parent.BaseSha, "digest",
+            "red", "ProductFailure", "evidence", now, BaseCheck: "same-envelope control");
+        var facts = OperatorDecisionFacts.FromBatches([(parent, red), (child, State(child.BatchId, BatchPhase.Running))],
+            _ => flight, _ => verdict);
+        var items = OperatorAttention.Project(facts, OperatorDecisionReader.Everything);
+        Assert.Equal(0, items.DecisionCount);
+        Assert.Equal(2, items.NoticeCount);
+        Assert.All(items.Items, item => Assert.Contains("flight child owns Gating", item.Reason));
+        Assert.All(items.Items, item => Assert.Contains("Progress due", item.Reason));
+        Assert.Contains("measured ProductFailure", Assert.Single(items.Items, item => item.Type == OperatorDecisionTypes.BatchRed).Reason);
     }
 
     [Fact]

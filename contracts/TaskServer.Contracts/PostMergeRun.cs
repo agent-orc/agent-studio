@@ -175,6 +175,8 @@ public sealed record PostMergeProjectState(
     public PostMergeWindowObservation? PendingWindow { get; init; }
     public PostMergeWindowClosure? ClosedWindow { get; init; }
     public string? GateSubjectId { get; init; }
+    /// <summary>Latest tip that still requires a nightly measurement, independent of the merge window.</summary>
+    public string? NightlyRequiredTipSha { get; init; }
     /// <summary>
     /// What a merge-window run selects, from the project's testing strategy
     /// (AGT-3965): <see cref="PostMergeWindowSuiteModes.Affected"/> (fast) or

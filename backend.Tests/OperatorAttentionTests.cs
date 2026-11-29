@@ -239,6 +239,31 @@ public sealed class OperatorAttentionTests : IDisposable
     }
 
     [Fact]
+    public void A_legacy_timer_is_an_observation_until_proof_and_a_scope_choice_stays_open()
+    {
+        var question = new PostMergeOwnerQuestion(["RevertAttributedMerge", "KeepFixingForward", "SwitchProjectToStrict"],
+            "KeepFixingForward", "Repair first", "red", "abc");
+        var timer = new PostMergeIncident("fingerprint", "repair", "FixForward", At, null, null, [], [],
+            OwnerAskedAtUtc: At.AddHours(2), OwnerQuestion: question);
+        var t2 = timer with { Fingerprint = "scope", TestId = "Protected.Check", OwnerQuestion = null,
+            OwnerQuestions = [new(["GrantWithExpiry", "Refuse"], "Refuse", "Explicit permission", "red", "abc")
+                { Reason = "T2Request", AskedAtUtc = At.AddHours(2) }] };
+        var state = PostMergeProjectState.Empty("alpha") with { DevelopState = "red", Incidents = [timer, t2] };
+        var source = new OperatorPostMergeRedIncidentFactSource(() => [("alpha", state)]);
+
+        var facts = source.Collect(At.AddHours(2));
+        Assert.Null(Assert.Single(facts, fact => fact.Key.Contains("fingerprint")).OwnerOptions);
+        Assert.NotNull(Assert.Single(facts, fact => fact.Key.Contains("scope")).OwnerOptions);
+        Assert.Equal(1, OperatorAttention.Project(facts, OperatorDecisionReader.Everything).DecisionCount);
+
+        var green = new PostMergeRunRecord("green", "alpha", "window", "def", null, null, null, 1,
+            [], [], "green", At.AddHours(3), At.AddHours(3));
+        state = state with { Runs = [green], DevelopState = "green" };
+        Assert.Contains("scope", Assert.Single(source.Collect(At.AddHours(3))).Key);
+        Assert.Same(question, state.Incidents![0].OwnerQuestion);
+    }
+
+    [Fact]
     public void November_27_fixture_reconciles_each_of_the_722_reported_rows()
     {
         var cards = new List<TaskInfo>();

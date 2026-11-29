@@ -55,11 +55,12 @@ public static class AiOperatorDeciders
     /// <summary>AGT-3207: interventions on operational stall events of hosts, containers, gates and queues.</summary>
     public const string StallIntervention = "stall-intervention";
     public const string DispatchLease = "dispatch-lease";
+    public const string ParkedReviewRecall = "parked-review-recall";
 
     public static readonly IReadOnlyList<string> All =
     [
         RunLiveness, StaleProgress, SteerTimeout, TimeoutSalvage, GateEnvironmentRetry,
-        DeliveryChain, CauseBreaker, IntakeRouting, AcceptanceRail, StallIntervention, DispatchLease,
+        DeliveryChain, CauseBreaker, IntakeRouting, AcceptanceRail, StallIntervention, DispatchLease, ParkedReviewRecall,
     ];
 }
 
@@ -97,6 +98,18 @@ public sealed record TimeoutSalvageFacts(
     int AutomaticContinuationRoundsUsed,
     string? ReportedReason);
 
+/// <summary>The exact delivery and watchdog park observed by the recall sweep.</summary>
+public sealed record ParkedReviewRecallFacts(
+    string RunAttemptId,
+    long RunFence,
+    long RunAuthorityEpoch,
+    string ResultSha,
+    string? ReviewAttemptId,
+    string? UnusedParkReceiptId,
+    bool BlockerResolved,
+    bool HasHumanHold,
+    bool HasRetryBudget);
+
 /// <summary>
 /// One occurrence payload. Exactly the facts record that matches
 /// <see cref="Decider"/> is set.
@@ -114,7 +127,8 @@ public sealed record AiOperatorDecisionPayload(
     IntakeOperatorFacts? IntakeRouting = null,
     AcceptanceRailOperatorFacts? AcceptanceRail = null,
     StallInterventionFacts? StallIntervention = null,
-    DispatchLeaseOccurrence? DispatchLease = null);
+    DispatchLeaseOccurrence? DispatchLease = null,
+    ParkedReviewRecallFacts? ParkedReviewRecall = null);
 
 /// <summary>The receipt-bearing answer of one AI Operator occurrence.</summary>
 public sealed record AiOperatorDecision(
@@ -167,6 +181,8 @@ public static class AiOperatorDecisionPolicy
             AiOperatorDeciders.StallIntervention => StallIntervention(payload,
                 Required(payload.StallIntervention, payload.Decider)),
             AiOperatorDeciders.DispatchLease => DispatchLease(payload, Required(payload.DispatchLease, payload.Decider)),
+            AiOperatorDeciders.ParkedReviewRecall => ParkedReviewRecall(payload,
+                Required(payload.ParkedReviewRecall, payload.Decider)),
             _ => throw new ArgumentOutOfRangeException(nameof(payload), payload.Decider,
                 "Unknown AI Operator decider."),
         };
@@ -179,6 +195,12 @@ public static class AiOperatorDecisionPolicy
         AutonomyClass.A2 => AiOperatorDisposition.Propose,
         _ => AiOperatorDisposition.Ask,
     };
+
+    private static AiOperatorDecision ParkedReviewRecall(AiOperatorDecisionPayload payload, ParkedReviewRecallFacts facts)
+        => facts is { BlockerResolved: true, UnusedParkReceiptId: not null, HasHumanHold: false, HasRetryBudget: true }
+            ? Effect(payload, AutonomyClass.A1, AiOperatorEffects.ReturnToAutoReview, "parked-review-recall",
+                "Restore Auto Review for the unchanged delivery after the watchdog blocker resolved.")
+            : Hold(payload, "parked-review-hold", "The current park remains in force.");
 
     private static AiOperatorDecision DispatchLease(AiOperatorDecisionPayload payload, DispatchLeaseOccurrence occurrence)
     {

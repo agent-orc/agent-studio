@@ -1,5 +1,5 @@
 import { observedStructure } from '../structure.fixtures';
-import type { StructureData, StructureLink, StructureNode } from '../structure.model';
+import type { StructureData, StructureDataLocation, StructureLink, StructureNode } from '../structure.model';
 import type { LiveSources } from './live-structure.sources';
 
 // AGT-4024: the installation as GET /api/v1/operations/structure and the three optional
@@ -49,6 +49,36 @@ export const liveStructureFixture: StructureData = {
     { id: 'link:machine:studio-server>machine:gate-1:ssh-reverse', from: 'machine:studio-server', to: 'machine:gate-1', kind: 'ssh-reverse',
       label: 'Runner link', sourceRef: 'host report', observation: { difference: 'undeclared', health: 'up', observedAt: seen },
       facts: { state: 'up', latencyMs: null, probedAt: seen, transport: 'ssh-reverse' } },
+  ],
+};
+
+const studioWorkspace: StructureDataLocation = {
+  id: 'data:studio-server:workspace-repository', role: 'workspace-repository', label: 'Studio workspace', sourceRef: 'TaskRepository',
+  exists: true, sizeBytes: 3 * GIB, sizeComplete: true, measuredAt: seen, backupCovered: true, gitRemoteCovered: false, coverage: 'backup',
+};
+const storageWorkspace: StructureDataLocation = {
+  ...studioWorkspace, id: 'data:storage-host:workspace-repository', label: 'Storage host workspace', sizeBytes: 8 * GIB,
+  backupCovered: false, coverage: 'none',
+};
+
+export const multiHostBackupFixture: StructureData = {
+  ...liveStructureFixture,
+  nodes: [
+    ...liveStructureFixture.nodes.map(node => node.id === 'machine:studio-server'
+      ? { ...node, facts: { ...node.facts, dataLocations: [studioWorkspace] } } : node),
+    {
+      id: 'machine:storage-host', kind: 'physical', label: 'Storage host', parentId: 'installation',
+      unitId: null, environmentId: null, project: null, provenance: 'observed', sourceRef: 'host report',
+      observation: { difference: 'undeclared', health: 'up', observedAt: seen },
+      facts: {
+        hostId: 'storage-host', lastSeenAt: seen,
+        performance: { observedAt: seen, disks: [{ mount: '/', purpose: 'host data', usedBytes: 32 * GIB, freeBytes: 68 * GIB, totalBytes: 100 * GIB }] },
+        dataLocations: [storageWorkspace, {
+          id: 'data:storage-host:edge-certificates', role: 'edge-certificates', label: 'Edge certificates', sourceRef: 'Structure:EdgeCertificatesPath',
+          exists: false, sizeComplete: false, backupCovered: false, gitRemoteCovered: false, coverage: 'none',
+        }],
+      },
+    },
   ],
 };
 

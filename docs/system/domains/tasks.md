@@ -63,16 +63,59 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects`. The backend reads
-`AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` from the host environment, creates the
-repository through `IProjectRepositoryProvisioner`, installs the selected
-product template on `main` and `develop`, and checks out `develop` under
-`ProjectOnboarding:RepositoryRoot` (or the host's local application data
-directory). The token stays out of the browser, project registry, task storage
-and Git remote URL. The template's `.agent-studio/project.yml` is the
-repository-owned build and test contract. Studio validates the initial local
-build profile before offering the "Hello world change" card. Registration
+template to `POST /api/projects`. Set `ProjectOnboarding:AllowedOwners` to the
+list of GitHub account logins Studio may provision for. An empty list disables
+generated repository creation. In the networked profile this operation requires
+the Studio Owner role.
+
+The provisioner resolves the platform-only workspace secret
+`secret://workspace/AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` with an audited
+provisioning or rollback purpose. The grant must authenticate `GET /user`.
+Studio uses `POST /user/repos` for that login and `POST /orgs/{owner}/repos`
+for another allowed owner. The grant seeds `main` and `develop`, clones
+`develop` over HTTPS, and can delete the new repository if onboarding fails.
+It stays out of the browser, project registry, task storage, Git remote URL,
+and runner credentials. With `ProjectOnboarding:AllowLegacyProvisioningToken`
+explicitly enabled, Studio may read the legacy environment binding when the
+workspace secret is missing. Keep this setting disabled when proving the
+deposited route and retire the environment binding after canary and production
+proof.
+
+Before registering the project, Studio checks the new repository against an
+adopted App installation for its owner. It uses the Task Server broker when
+configured and the local broker otherwise. If the installation does not yet
+cover the repository, Studio uses the provisioning grant to request access
+for that repository ID and checks coverage again. Failure to confirm coverage
+rolls back provisioning. Deploy the Task Server with the
+[provisioning coverage endpoint](#task-server-provisioning-coverage) before
+upgrading a Studio backend that uses it.
+
+Studio stages the clone under `ProjectOnboarding:RepositoryRoot` (or the host's
+local application data directory), then moves it into its final path. The
+attempt journal and GitHub repository description identify the creation attempt.
+A retry can finish pending cleanup for the same request and GitHub account
+after checking the description and the recorded GitHub repository ID. If the
+create response was lost, Studio records the ID from the first lookup that
+matches the attempt description before trying to delete. Rollback calls
+`DELETE /repositories/{id}` so a replacement at the same name cannot become
+the deletion target. A failed delete keeps the journal for recovery. Verify
+this ID route with the deposited grant in both personal and organization
+sandboxes before cutover. [Octokit repository client](https://github.com/octokit/octokit.net/blob/main/Octokit/Clients/RepositoriesClient.cs)
+
+An interruption while moving the checkout can require operator inspection if
+the checkout may already be in use. The template's `.agent-studio/project.yml` is
+the repository-owned build and test contract. Studio validates the initial
+local build profile before offering the "Hello world change" card. Registration
 failures compensate the registry, task storage and newly created repository.
+
+A future organization-only App provisioner needs an explicit mapping from the
+allowed organization to a dedicated provisioning installation. Prove its
+create, seed, clone, delete and App handoff permissions on freshly created
+repositories before enabling it. GitHub documents separate token types for
+repository creation and the authenticated-user lookup.
+[Repository operations](https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28#create-an-organization-repository),
+[authenticated-user lookup](https://docs.github.com/en/rest/users/users?apiVersion=2022-11-28#get-the-authenticated-user),
+[installation repository access](https://docs.github.com/en/rest/apps/installations?apiVersion=2022-11-28#add-a-repository-to-an-app-installation)
 
 When `QualityStudio:BaseUrl` is set, a separate registration attempt follows
 project creation. Its failure never rolls back the project. The 15-minute
@@ -88,6 +131,43 @@ The service token is `secret://workspace/quality-studio-api-token` by default;
 `QualityStudio:ApiTokenReference` may point to another platform secret.
 `POST /api/projects/{projectName}/quality-studio/reconcile` runs one Owner retry;
 the matching GET supplies the Deck status panel.
+
+### Task Server provisioning coverage
+
+`GET /api/v1/management/github-app/provisioning-coverage` checks whether the
+adopted GitHub App installation covers a newly created repository before
+project registration. Studio calls it with its Task Server service identity
+when `TaskServer:BaseUrl` is configured. The route requires the `management`
+scope in authenticated deployments. A human acting through Studio must have
+the Owner role. Runner credentials cannot call the route.
+
+| Required query parameter | Meaning |
+|---|---|
+| `repositoryUrl` | URL of a `github.com` repository. Studio sends the URL-encoded HTTPS clone URL, such as `https%3A%2F%2Fgithub.com%2Fexample-org%2Fnew-project.git`. |
+| `personalOwner` | Boolean. Use `true` to match an adopted `User` installation and `false` to match an adopted `Organization` installation. |
+
+The broker matches the owner and account type against adopted installations. It
+asks GitHub for the repository's current installation without relying on the
+registered repository catalog or cached coverage. A `200 OK` response uses the
+following JSON fields and carries `Cache-Control: no-store`.
+
+| `installationId` | `covered` | Meaning |
+|---|---|---|
+| Positive integer | `true` | GitHub confirmed that the adopted installation covers the repository. |
+| Positive integer | `false` | Studio has adopted an installation for this owner and account type. GitHub did not find an installation for the repository. Studio can request access for the new repository ID and then check again. |
+| `null` | `false` | The broker could not establish an eligible installation. This includes a missing connection, adoption or App secret, an installation mismatch, or a concurrent change to the connection. |
+
+Missing or malformed required query parameters return `400`. A supplied URL
+that fails repository validation returns `400` with `invalid-repository` in
+the `error` field. Authentication or authorization failures return `401` or
+`403`. The coverage handler returns `502` with `github-refused` or
+`github-unreachable` for GitHub or transport failures, `504` with
+`github-timeout` for a GitHub request timeout, and `503` with
+`root-store-unavailable` for an unavailable encrypted root store.
+
+The check returns installation metadata only. Studio makes any subsequent
+access request to GitHub with the dedicated provisioning grant and requires
+confirmed coverage before enrolment.
 
 ## Board read contract
 
@@ -1575,13 +1655,23 @@ names the gate and the count, and the card lists which files and why from
 `withheld-commit-candidates.json`; see the
 [commit / push doctrine](../../operations/git/commit-push-doctrine.md).
 
-`ParkedCardRecallSweep` re-evaluates those conditions on a timer and through
-`GET /api/parked-cards`. A card whose precondition is provably gone is REPORTED -
-one `parked_blocker_resolved` timeline row plus a `recallable` status on
-`TaskInfo.ParkedBlocker` - and is never re-queued: "no auto rerun" stays the
-decision of whoever parked the card, and re-queueing remains the operator lane
-move that opens a fresh review-attempt epoch. A condition no probe can decide is
-reported as `undeterminable` rather than optimistically as resolved.
+`ParkedCardRecallSweep` evaluates those conditions on a timer and through
+`GET /api/parked-cards`. It records a `parked_blocker_resolved` timeline row
+and projects `recallable` when a probe proves recovery. A condition without
+enough evidence reads `undeterminable`.
+
+The timer can restore the first unchanged Auto Review watchdog park for an
+immutable delivery. It requires a `review-retry-available` verdict, the
+exact intervention receipt, and a remaining infrastructure retry budget when
+applicable. The timer submits these facts through the AI Operator gateway.
+With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
+stays parked until the engine returns a recall decision. The authority
+rechecks the blocker, receipt and delivery before applying it through Retry review.
+A pending intent, pickup hold, or explicit question keeps the park
+under its existing owner. Legacy ancestry and human-owned parks remain
+report-only, as does the GET route. The normal lane change and review attempt
+records audit a successful restore. Retry review and Undo remain available
+under their usual fences.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a
