@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AgentStudio.Git;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
@@ -16,6 +17,36 @@ public sealed class ReviewBaselineService(
     TaskScannerService scanner, PipelineExecutionLog pipeline, ITokenPricing pricing,
     ProjectCycleTimeService cycleTime, GitCardFactReader gitFacts, TimeProvider clock)
 {
+    private readonly ConditionalWeakTable<TaskInfo, CardSamples> _samples = new();
+
+    private sealed class CardSamples
+    {
+        internal PipelineExecutionRecord? Pipeline;
+        internal IReadOnlyList<ReviewObservation>? Observations;
+        internal IReadOnlyList<ReviewStepSample> Samples = [];
+    }
+
+    private IReadOnlyList<ReviewStepSample> SamplesFor(TaskInfo task)
+    {
+        var cached = _samples.GetValue(task, static _ => new CardSamples());
+        lock (cached)
+        {
+            var record = pipeline.Read(task.FolderPath);
+            var observations = ReviewObservationStore.Read(task.FolderPath).Reviews;
+            if (ReferenceEquals(cached.Pipeline, record) && ReferenceEquals(cached.Observations, observations))
+                return cached.Samples;
+
+            var samples = new List<ReviewStepSample>();
+            if (record is not null)
+                samples.AddRange(ReviewStepSampleReader.Read(task.Id, record, pricing));
+            foreach (var review in observations)
+                if (ObservationSample(review) is { } sample) samples.Add(sample);
+            cached.Pipeline = record;
+            cached.Observations = observations;
+            return cached.Samples = samples;
+        }
+    }
+
     public ReviewBaselineReport Build(string project, string watchPath, int days)
     {
         var now = clock.GetUtcNow().UtcDateTime;
@@ -25,14 +56,9 @@ public sealed class ReviewBaselineService(
             .ToDictionary(group => group.Key, group => group.First().Stages!.ReviewOther, StringComparer.OrdinalIgnoreCase);
         var facts = gitFacts.Read(watchPath).Facts;
         var cards = new List<ReviewBaselineCard>();
-        foreach (var task in scanner.ScanAllAutomationJobsWithArchive())
+        foreach (var task in scanner.ScanAutomationJobsWithArchive(watchPath))
         {
-            if (!string.Equals(task.WatchPath, watchPath, StringComparison.OrdinalIgnoreCase)) continue;
-            var samples = new List<ReviewStepSample>();
-            if (pipeline.Read(task.FolderPath) is { } record)
-                samples.AddRange(ReviewStepSampleReader.Read(task.Id, record, pricing));
-            samples.AddRange(ReviewObservationStore.Read(task.FolderPath).Reviews.Select(ObservationSample)
-                .Where(sample => sample is not null).Select(sample => sample!));
+            var samples = SamplesFor(task);
             if (samples.Count == 0) continue;
             var (material, bySha) = facts is null
                 ? (null, new Dictionary<string, ReviewMaterialSize>(StringComparer.OrdinalIgnoreCase))

@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "operator-case-export.schema.json",
+  "title": "Operator case comparison export v1",
+  "type": "object",
+  "required": ["schemaVersion", "project", "cases"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "project": { "type": "string" },
+    "cases": { "type": "array", "items": { "$ref": "#/$defs/caseView" } }
+  },
+  "$defs": {
+    "identity": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,199}$" },
+    "time": { "type": "string", "format": "date-time" },
+    "provenance": { "enum": ["prospective", "retrospective"] },
+    "number": { "type": "integer", "minimum": 1 },
+    "optionalNumber": { "oneOf": [{ "$ref": "#/$defs/number" }, { "type": "null" }] },
+    "digest": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+    "references": { "type": "array", "items": { "$ref": "#/$defs/identity" }, "maxItems": 50 },
+    "caseView": {
+      "type": "object",
+      "required": ["case", "revisions", "comparisons"],
+      "properties": {
+        "case": { "$ref": "#/$defs/summary" },
+        "revisions": { "type": "array", "items": { "$ref": "#/$defs/revision" }, "minItems": 1 },
+        "comparisons": { "type": "array", "items": { "$ref": "#/$defs/comparison" } }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["workspace", "project", "caseId", "family", "provenance", "revision", "createdAtUtc", "detailExpiresAtUtc", "detailExpired", "legalHold"],
+      "properties": {
+        "workspace": { "type": "string" },
+        "project": { "type": "string" },
+        "caseId": { "type": "string", "format": "uuid" },
+        "family": { "$ref": "#/$defs/identity" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "revision": { "$ref": "#/$defs/number" },
+        "createdAtUtc": { "$ref": "#/$defs/time" },
+        "detailExpiresAtUtc": { "$ref": "#/$defs/time" },
+        "detailExpired": { "type": "boolean" },
+        "legalHold": { "type": "boolean" }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": ["caseId", "revision", "kind", "recordedAtUtc", "auditReference"],
+      "properties": {
+        "caseId": { "type": "string", "format": "uuid" },
+        "revision": { "$ref": "#/$defs/number" },
+        "kind": { "enum": ["case", "advice", "action", "outcome", "annotation", "hold"] },
+        "recordedAtUtc": { "$ref": "#/$defs/time" },
+        "auditReference": { "$ref": "#/$defs/identity" }
+      }
+    },
+    "revision": {
+      "type": "object",
+      "required": ["receipt", "evidenceReferences"],
+      "properties": {
+        "receipt": { "$ref": "#/$defs/receipt" },
+        "supersedesRevision": { "$ref": "#/$defs/optionalNumber" },
+        "actor": { "type": ["string", "null"] },
+        "payload": { "type": ["object", "null"], "description": "Sanitized create or append body, with the idempotency key removed. Null after expiry." },
+        "factDigest": { "$ref": "#/$defs/digest" },
+        "argumentDigest": { "$ref": "#/$defs/digest" },
+        "adviceDigest": { "$ref": "#/$defs/digest" },
+        "adviceRevision": { "$ref": "#/$defs/optionalNumber" },
+        "actionRevision": { "$ref": "#/$defs/optionalNumber" },
+        "evidenceReferences": { "$ref": "#/$defs/references" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["classification", "outcomeEvidenceReferences", "eligibleForPromotion"],
+      "properties": {
+        "adviceRevision": { "$ref": "#/$defs/optionalNumber" },
+        "actionRevision": { "$ref": "#/$defs/optionalNumber" },
+        "outcomeRevision": { "$ref": "#/$defs/optionalNumber" },
+        "classification": { "enum": ["exact", "compatible", "different", "missed", "incomparable", "pending"] },
+        "reviewer": { "type": ["string", "null"] },
+        "outcomeEvidenceReferences": { "$ref": "#/$defs/references" },
+        "eligibleForPromotion": { "type": "boolean" }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["cutoffUtc", "facts"],
+      "properties": {
+        "cutoffUtc": { "$ref": "#/$defs/time" },
+        "facts": { "type": "object" },
+        "evidenceRefs": { "$ref": "#/$defs/references" }
+      }
+    },
+    "create": {
+      "type": "object",
+      "required": ["idempotencyKey", "schemaVersion", "family", "occurrence", "subjectGeneration", "provenance"],
+      "properties": {
+        "idempotencyKey": { "$ref": "#/$defs/identity" },
+        "schemaVersion": { "const": 1 },
+        "family": { "$ref": "#/$defs/identity" },
+        "occurrence": { "$ref": "#/$defs/identity" },
+        "subjectGeneration": { "$ref": "#/$defs/identity" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "snapshot": { "oneOf": [{ "$ref": "#/$defs/snapshot" }, { "type": "null" }] },
+        "sourceLabel": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      },
+      "if": { "properties": { "provenance": { "const": "prospective" } } },
+      "then": { "required": ["snapshot"], "properties": { "snapshot": { "$ref": "#/$defs/snapshot" } } },
+      "else": { "required": ["sourceLabel"] }
+    },
+    "append": {
+      "type": "object",
+      "required": ["idempotencyKey", "expectedRevision", "kind", "detail"],
+      "properties": {
+        "idempotencyKey": { "$ref": "#/$defs/identity" },
+        "expectedRevision": { "$ref": "#/$defs/number" },
+        "kind": { "enum": ["advice", "action", "outcome", "annotation", "hold"] },
+        "supersedesRevision": { "$ref": "#/$defs/optionalNumber" },
+        "detail": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "advice" } } }, "then": { "properties": { "detail": { "$ref": "#/$defs/advice" } } } },
+        { "if": { "properties": { "kind": { "const": "action" } } }, "then": { "properties": { "detail": { "$ref": "#/$defs/action" } } } },
+        { "if": { "properties": { "kind": { "const": "outcome" } } }, "then": { "properties": { "detail": { "$ref": "#/$defs/outcome" } } } },
+        { "if": { "properties": { "kind": { "const": "annotation" } } }, "then": { "properties": { "detail": { "$ref": "#/$defs/annotation" } } } },
+        { "if": { "properties": { "kind": { "const": "hold" } } }, "then": { "properties": { "detail": { "$ref": "#/$defs/hold" } } } }
+      ]
+    },
+    "advice": {
+      "type": "object",
+      "required": ["decision", "receivingOwner"],
+      "properties": {
+        "decision": { "enum": ["act", "no-action", "defer", "insufficient"] },
+        "receivingOwner": { "$ref": "#/$defs/identity" },
+        "operation": { "$ref": "#/$defs/identity" },
+        "arguments": { "type": "object" },
+        "evidenceRefs": { "$ref": "#/$defs/references" }
+      },
+      "if": { "properties": { "decision": { "const": "act" } } },
+      "then": { "required": ["operation", "arguments"] }
+    },
+    "action": {
+      "type": "object",
+      "required": ["disposition"],
+      "properties": {
+        "disposition": { "enum": ["acted", "no-action", "deferred", "missing"] },
+        "actorKind": { "enum": ["human", "system"] },
+        "actor": { "$ref": "#/$defs/identity" },
+        "operation": { "$ref": "#/$defs/identity" },
+        "arguments": { "type": "object" },
+        "receivingOwner": { "$ref": "#/$defs/identity" },
+        "occurredAtUtc": { "$ref": "#/$defs/time" },
+        "adviceRevision": { "$ref": "#/$defs/optionalNumber" },
+        "receiptRefs": { "$ref": "#/$defs/references" },
+        "attestation": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      },
+      "allOf": [
+        { "if": { "properties": { "disposition": { "const": "acted" } } }, "then": { "required": ["operation", "arguments"] } },
+        { "if": { "properties": { "disposition": { "const": "deferred" } } }, "then": { "required": ["receivingOwner"] } },
+        {
+          "if": { "properties": { "disposition": { "not": { "const": "missing" } } } },
+          "then": {
+            "required": ["actorKind", "actor"],
+            "anyOf": [
+              { "required": ["receiptRefs"], "properties": { "receiptRefs": { "minItems": 1 } } },
+              { "required": ["attestation"], "properties": { "actorKind": { "const": "human" } } }
+            ]
+          }
+        }
+      ]
+    },
+    "outcome": {
+      "type": "object",
+      "required": ["summary", "observedAtUtc", "evidenceRefs"],
+      "properties": {
+        "actionRevision": { "$ref": "#/$defs/optionalNumber" },
+        "assessment": { "enum": ["compatible", "incomparable", null] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "observedAtUtc": { "$ref": "#/$defs/time" },
+        "evidenceRefs": { "allOf": [{ "$ref": "#/$defs/references" }, { "minItems": 1 }] }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "required": ["targetRevision", "text"],
+      "properties": {
+        "targetRevision": { "$ref": "#/$defs/number" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "hold": {
+      "type": "object",
+      "required": ["active", "reason"],
+      "properties": {
+        "active": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    }
+  }
+}

@@ -2505,6 +2505,12 @@ public static class LeaseEndpoints
                     _ => $"TASK_{outcome.ToUpperInvariant()}",
                 },
             };
+            if (tokenReceipt.StatusCommands is { } statusCommands)
+            {
+                details["commandCalls"] = statusCommands.CommandCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["delayedCommandCalls"] = statusCommands.DelayedCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["repeatedStatusCommandShare"] = statusCommands.RepeatedStatusShare.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             if (reviewAttemptRequest?.Plan?.DeepReviewDecision is { } deepReview)
             {
                 details["deepReviewReceiptId"] = deepReview.ReceiptId;
@@ -2522,6 +2528,11 @@ public static class LeaseEndpoints
                 details["salvageBranchUrl"] = salvageBranchUrl;
             if (!string.IsNullOrWhiteSpace(req.ResultSha))
                 details["resultSha"] = req.ResultSha;
+            if (req.SessionContinuation?.IntegrationConflictResolved == true)
+                details["integrationConflictResolved"] = "true";
+            if (req.OutcomeDecision?.RawFacts.TimedOut == true
+                && req.OutcomeDecision.Detail != "resume-token-ceiling")
+                details["timedOut"] = "true";
             if (!string.IsNullOrWhiteSpace(req.AttemptChainId))
                 details["attemptChainId"] = req.AttemptChainId;
             if (!string.IsNullOrWhiteSpace(req.SalvageResolution))
@@ -3241,26 +3252,33 @@ public static class LeaseEndpoints
 
             // Persist recovery custody before either authority can publish Ready.
             // Engine completion returns below without running the monolith lane path.
+            var resolutionReported = outcome == "mechanicalfallback"
+                && req.SessionContinuation?.IntegrationConflictResolved == true;
+            var recoveryRef = req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch;
+            var recoverySha = req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha;
+            var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
+                && ReviewSubjectStore.IsValidResultSha(recoverySha);
+            var recoveryBaseSaved = !resolutionReported;
             if (outcome is "mechanicalfallback" or "transientfailure"
-                && !string.IsNullOrWhiteSpace(req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch)
-                && ReviewSubjectStore.IsValidResultSha(req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha))
+                && hasRecoveryResult)
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
                 var recoveryBase = new ContinuationBaseRecord(
-                    req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch!,
-                    req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha!,
+                    recoveryRef!,
+                    recoverySha!,
                     outcome == "transientfailure" ? "transient-model-capacity" :
                         req.SessionContinuation?.FallbackReason ?? "mechanical-fallback",
                     attemptId, DateTime.UtcNow);
-                var saved = outcome == "mechanicalfallback"
+                recoveryBaseSaved = outcome == "mechanicalfallback"
                     ? IntegrationConflictRecovery.SaveMechanicalFallbackBase(
-                        git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase, req.BaseSha)
+                        git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase,
+                        resolutionReported)
                     : ContinuationBaseStore.SaveAttemptResult(ready.FolderPath, recoveryBase);
-                if (!saved)
-                    return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
-                        title: "Continuation base persistence failed",
-                        detail: $"Run {attemptId} settled, but its fresh-attempt base was not saved. Retry completion.");
             }
+            if (!recoveryBaseSaved)
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Continuation base persistence failed",
+                    detail: $"Run {attemptId} settled, but its fresh-attempt base could not be verified or saved. Retry completion.");
             if (outcome == "mechanicalfallback")
             {
                 var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
@@ -3682,7 +3700,8 @@ public static class LeaseEndpoints
             RunTimeoutSeconds: operatorLimit ?? emergency.Item1,
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
             TaskTitle: task.Title,
-            AllowWebAccess: task.AllowWebAccess);
+            AllowWebAccess: task.AllowWebAccess,
+            StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds);
     }
 
     internal static string? BuildModeFraming(

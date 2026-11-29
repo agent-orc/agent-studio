@@ -378,6 +378,11 @@ public sealed class ManagementApiTests : IClassFixture<ManagementApiTests.Host>
     {
         using var client = _host.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var backups = _host.Services.GetRequiredService<StudioBackupService>();
+        var fallback = await backups.CreateAsync("test", CancellationToken.None);
+        Assert.Equal("verified", (await backups.VerifyAsync(fallback.Id, "test", CancellationToken.None)).Outcome);
+        var surplus = await backups.CreateAsync("test", CancellationToken.None);
+        var newest = await backups.CreateAsync("test", CancellationToken.None);
         var audit = _host.Services.GetRequiredService<AgentStudio.Security.ControlPlaneAuditLog>();
         AgentStudio.Security.ControlPlaneAuditEntry Newest()
             => audit.ReadNewest(entry => entry.Stream == AgentStudio.Security.ControlPlaneAuditStreams.Backup, 1).Single();
@@ -395,11 +400,18 @@ public sealed class ManagementApiTests : IClassFixture<ManagementApiTests.Host>
         Assert.Equal(1, denied.Details!.Value.GetProperty("facts").GetProperty("keep").GetInt32());
 
         // A preview deletes nothing, and the configured count stays open to operators.
-        (await client.PostAsJsonAsync("/api/v1/management/commands", new
+        var preview = await client.PostAsJsonAsync("/api/v1/management/commands", new
         {
             kind = "backup-retention", dryRun = true, idempotencyKey = "retention-preview-below", retentionCount = 1,
-        })).EnsureSuccessStatusCode();
-        var configured = _host.Services.GetRequiredService<StudioBackupService>().Options.RetentionCount;
+        });
+        preview.EnsureSuccessStatusCode();
+        var previewBody = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, previewBody.GetProperty("matched").GetInt32());
+        Assert.Equal(0, previewBody.GetProperty("affected").GetInt32());
+        Assert.Contains($"restore-verified fallback {fallback.Id}", previewBody.GetProperty("summary").GetString());
+        Assert.Equal([newest.Id, surplus.Id, fallback.Id], backups.List().Select(record => record.Id));
+
+        var configured = backups.Options.RetentionCount;
         (await client.PostAsJsonAsync("/api/v1/management/commands", new
         {
             kind = "backup-retention", dryRun = false, confirmation = "backup-retention",
@@ -413,6 +425,9 @@ public sealed class ManagementApiTests : IClassFixture<ManagementApiTests.Host>
                 IdempotencyKey: "owner-retention-below", RetentionCount: 1),
             "usr_owner", AgentStudio.Security.StudioRoles.Owner, "");
         Assert.Equal("completed", owner.State);
+        Assert.Equal(previewBody.GetProperty("matched").GetInt32(), owner.Affected);
+        Assert.Contains($"restore-verified fallback {fallback.Id}", owner.Summary);
+        Assert.Equal([newest.Id, fallback.Id], backups.List().Select(record => record.Id));
         Assert.Equal((BackupAudit.Retention, BackupAudit.Succeeded, "usr_owner"),
             (Newest().Operation, Newest().Outcome, Newest().Actor));
     }

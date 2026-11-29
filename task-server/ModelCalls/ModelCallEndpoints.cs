@@ -10,19 +10,21 @@ internal static class ModelCallEndpoints
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 
         calls.MapGet("/query", async (HttpContext http, string project, long fromMs, long untilMs,
-            string? card, int? run, string? cursor, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            string? card, int? run, string? cursor, bool? waitCounts, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeAsync(async () =>
             {
-                var scope = await ReadScopeAsync(http, tasks, project, ct);
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
                 ModelCallStore.ValidateWindow(fromMs, untilMs, card, run, cursor);
-                return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct);
+                if (waitCounts == true && cursor is not null)
+                    throw new ArgumentException("Wait counts do not support response paging.");
+                return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, waitCounts == true);
             }));
 
         calls.MapGet("/{id}", async (HttpContext http, string project, string id,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeNullableAsync(async () =>
             {
-                var scope = await ReadScopeAsync(http, tasks, project, ct);
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
                 var detail = await ledger.DetailAsync(scope, id, ct);
                 if (detail is null) return null;
                 var task = await tasks.GetTaskAsync(scope.ProjectId, detail.TaskId, ct);
@@ -32,18 +34,13 @@ internal static class ModelCallEndpoints
                 };
             }));
 
-        // The management bearer is issued separately for unattended operator imports.
-        // Browser traffic also carries the acting role through the trusted Studio edge.
         app.MapPost("/api/v1/management/model-calls/{project}/historical-import",
             async (HttpContext http, string project, HistoricalModelCallBatch batch, TaskServerStore tasks,
                 ModelCallStore ledger, CancellationToken ct) =>
                 await TaskServerEndpoints.InvokeAsync(async () =>
                 {
-                    var principal = http.TaskServerPrincipal();
-                    if (principal?.Kind != TaskServerPrincipalKinds.Studio)
-                        throw new StudioAuthorizationException("operator-required", "A Task Server management credential is required.");
+                    var (scope, actor) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
                     tasks.RequireWritable();
-                    var scope = await tasks.RequireProjectAsync(project, ct);
                     ModelCallStore.Validate(batch);
                     var ids = new Dictionary<string, string>(StringComparer.Ordinal);
                     foreach (var card in batch.Calls.Select(item => item.Card).Distinct(StringComparer.Ordinal))
@@ -53,26 +50,36 @@ internal static class ModelCallEndpoints
                             throw new ArgumentException($"Card {card} is absent from the import project.");
                         ids.Add(card, task.TaskId);
                     }
-                    return await ledger.ImportAsync(scope, batch, ids,
-                        http.Items["StudioActorId"] as string ?? principal.PrincipalId, ct);
+                    return await ledger.ImportAsync(scope, batch, ids, actor, ct);
                 }))
             .RequireTaskServerScope(TaskServerScopes.Management)
             .RequireStudioRole(StudioUserRoles.Operator);
     }
 
-    private static async Task<ProjectDto> ReadScopeAsync(
-        HttpContext http, TaskServerStore tasks, string project, CancellationToken ct)
+    private static async Task<(ProjectDto Project, string Actor)> RequireProjectAccessAsync(
+        HttpContext http, TaskServerStore tasks, string project, CancellationToken ct, bool import = false)
     {
-        if (http.TaskServerPrincipal()?.Kind != TaskServerPrincipalKinds.Studio)
+        if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Studio } principal)
             throw new StudioAuthorizationException("studio-required", "A Studio principal is required.");
-        var scope = await tasks.RequireProjectAsync(project, ct);
-        if (StudioEndpoints.StudioSessionToken(http) is { } token)
+
+        var token = StudioEndpoints.StudioSessionToken(http);
+        if (token is null)
         {
-            var user = (await tasks.GetStudioAuthStatusAsync(token, ct)).User;
-            if (user is null || user.Disabled || user.MustChangePassword ||
-                user.Role != StudioUserRoles.Owner && !user.ProjectIds.Contains(scope.ProjectId, StringComparer.Ordinal))
-                throw new StudioAuthorizationException("project-scope-denied", "Project access is required.");
+            if (http.Request.Headers.ContainsKey(TaskServerProtocol.BrowserRequestHeader)
+                || import && http.Request.Headers.ContainsKey(CredentialViewProtocol.ActingRoleHeader))
+                throw new StudioAuthenticationException("authentication-required", "A Studio session is required.");
+            if (import && !principal.Scopes.Contains(TaskServerScopes.ModelCallsImport))
+                throw new StudioAuthorizationException("insufficient-scope", "Unattended import requires the model-calls:import scope.");
+            return (await tasks.RequireProjectAsync(project, ct), principal.PrincipalId);
         }
-        return scope;
+
+        var user = (await tasks.GetStudioAuthStatusAsync(token, ct, touch: false)).User;
+        if (user is null)
+            throw new StudioAuthenticationException("authentication-required", "A Studio session is required.");
+        var scope = await tasks.RequireProjectAsync(project, ct);
+        if (user.Disabled || user.MustChangePassword ||
+            user.Role != StudioUserRoles.Owner && !user.ProjectIds.Contains(scope.ProjectId, StringComparer.Ordinal))
+            throw new StudioAuthorizationException("project-scope-denied", "Project access is required.");
+        return (scope, user.UserId);
     }
 }

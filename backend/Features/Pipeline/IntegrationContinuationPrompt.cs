@@ -1,4 +1,5 @@
 using AgentStudio.Git;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
 
@@ -13,7 +14,9 @@ public static class IntegrationContinuationPrompt
         "Build, run the test classes that cover the change plus new or changed tests, "
         + "run the guard tests on every .NET test project (filter \"" + GuardFirstGatePlan.GuardFilter + "\") "
         + "and the project's lint commands, "
-        + "and leave whole test projects to the gates. ";
+        + "and leave whole test projects to the gates. "
+        + "Use the worktree's `scripts/agent-check.sh` for supported checks when available. "
+        + "Search its finished log if the summary leaves a failure unresolved. ";
 
     /// <summary>
     /// Keyed to the build-test gate's own output (<c>gateEvidence</c>, or the
@@ -42,7 +45,8 @@ public static class IntegrationContinuationPrompt
         string? evidenceRef = null,
         string? gateEvidence = null,
         bool runnerMergesIntegration = false,
-        IReadOnlyList<string>? involvedCards = null)
+        IReadOnlyList<string>? involvedCards = null,
+        bool focusConflictResolution = false)
     {
         var stages = conflict?.Stages.Count > 0
             ? string.Join("; ", conflict.Stages.Select(item =>
@@ -74,7 +78,8 @@ public static class IntegrationContinuationPrompt
                   + "Do not run Git mutations (merge, abort, reset, add, commit, rebase, push or branch changes). "
                   + "The platform stages and commits your file edits and publishes the delivery. "
                   + "Retain a one-to-one delivery commit mapping: do not squash, split, drop, or combine delivery commits. "
-                  + VerificationScope + "Then finish the delivery report. "
+                  + (focusConflictResolution ? MechanicalRoundDelta.ConflictVerification + " " : VerificationScope)
+                  + "Then finish the delivery report. "
                 : "Resolve the recorded failure on this same task. " + VerificationScope
                   + "Then publish the corrected delivery. ";
         return "## CONTINUATION\n\n"

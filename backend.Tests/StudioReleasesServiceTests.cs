@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Git;
@@ -6,7 +8,10 @@ using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runtime;
 using AgentStudio.Registry;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -24,7 +29,7 @@ public sealed class StudioReleasesServiceTests : IDisposable
     [Trait("Category", "MachineBound")]
     [InlineData(false)]
     [InlineData(true)]
-    public void Remembers_deployment_occurrences_with_or_without_reports_and_enriches_waiting_cards(bool reports)
+    public async Task Remembers_deployment_occurrences_with_or_without_reports_and_enriches_waiting_cards(bool reports)
     {
         Directory.CreateDirectory(Repo);
         Directory.CreateDirectory(Watch);
@@ -56,10 +61,6 @@ public sealed class StudioReleasesServiceTests : IDisposable
             state = "6-completed", createdAt = _clock.GetUtcNow(), agent = "codex",
         }));
         File.WriteAllText(Path.Combine(legacy, "prompt.md"), "fixture");
-        IntegrationVerificationStore.Write(legacy, new IntegrationVerificationRecord {
-            State = IntegrationVerificationStates.Verified, Sha = delivery, IntegrationBranch = "develop",
-            RecordedAtUtc = _clock.GetUtcNow().AddHours(-1),
-        });
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
             ["TaskRepository"] = Path.Combine(_root, "state"), ["InstanceDeploy:SourceProject"] = "demo",
             ["WatchPaths:0:Name"] = "demo", ["WatchPaths:0:Path"] = Watch,
@@ -79,7 +80,48 @@ public sealed class StudioReleasesServiceTests : IDisposable
         StudioReleasesService Service(string running) => new(instance, store, attribution, scanner, git, settings,
             Identity(running), config, _clock, projects);
         var first = Service(baseline);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(first);
+        builder.Services.AddSingleton(projects);
+        await using var app = builder.Build();
+        app.MapStudioReleasesEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        config["InstanceDeploy:SourceProject"] = null;
+        var discovering = await ReleaseSnapshot(client, "warming");
+        Assert.Contains("discovery", discovering.GetProperty("detail").GetString());
+        config["InstanceDeploy:SourceProject"] = "demo";
+        var warming = await ReleaseSnapshot(client, "warming");
+        Assert.Empty(warming.GetProperty("pending").EnumerateArray());
+        Assert.Empty(warming.GetProperty("releases").EnumerateArray());
+
         first.Refresh();
+        var complete = await ReleaseSnapshot(client, "complete");
+        Assert.Single(complete.GetProperty("pending").EnumerateArray());
+        Assert.Single(complete.GetProperty("releases").EnumerateArray());
+
+        first.Unavailable("fixture unavailable");
+        var unavailable = await ReleaseSnapshot(client, "unavailable");
+        Assert.Equal("fixture unavailable", unavailable.GetProperty("detail").GetString());
+        Assert.Empty(unavailable.GetProperty("pending").EnumerateArray());
+        Assert.Empty(unavailable.GetProperty("releases").EnumerateArray());
+        Assert.Empty(first.View!.CardStates);
+
+        first.Refresh();
+        var recovered = await ReleaseSnapshot(client, "complete");
+        Assert.Single(recovered.GetProperty("pending").EnumerateArray());
+        Assert.Single(recovered.GetProperty("releases").EnumerateArray());
+
+        IntegrationVerificationStore.Write(legacy, new IntegrationVerificationRecord {
+            State = IntegrationVerificationStates.Verified, Sha = delivery, IntegrationBranch = "develop",
+            RecordedAtUtc = _clock.GetUtcNow().AddHours(-1),
+        });
+        first.Refresh();
+        var partial = await ReleaseSnapshot(client, "partial");
+        Assert.Single(partial.GetProperty("pending").EnumerateArray());
+        Assert.Single(partial.GetProperty("releases").EnumerateArray());
         var waiting = Assert.Single(first.View!.Pending);
         Assert.Equal(delivery, first.View.Tip);
         var dashboardCard = Assert.Single(first.View.Waiting);
@@ -98,6 +140,7 @@ public sealed class StudioReleasesServiceTests : IDisposable
         }] });
         first.Refresh();
         Assert.Equal(_clock.GetUtcNow().UtcDateTime, Assert.Single(first.View!.Releases).AtUtc);
+
         _clock.Advance(TimeSpan.FromHours(1));
         var nextProcess = Service(delivery);
         nextProcess.Refresh();
@@ -180,9 +223,15 @@ public sealed class StudioReleasesServiceTests : IDisposable
         Assert.Equal(5, redeployed.View!.Releases.Count);
         Assert.Equal("deploy:b-redeploy", Assert.Single(redeployed.View.Releases, row => row.Running).OccurrenceId);
         Assert.Equal(beforeRedeploy, redeployed.Card("demo", "DEMO-1"));
-        nextProcess.Unavailable("fixture unavailable");
-        Assert.Empty(nextProcess.View.CardStates);
-        Assert.Equal("fixture unavailable", nextProcess.View.Detail);
+    }
+
+    private static async Task<JsonElement> ReleaseSnapshot(HttpClient client, string availability)
+    {
+        using var response = await client.GetAsync("/api/projects/demo/studio-releases");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var view = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(availability, view.GetProperty("availability").GetString());
+        return view;
     }
 
     private InstanceRelease Report(string id, string sha, int hours) => new() {

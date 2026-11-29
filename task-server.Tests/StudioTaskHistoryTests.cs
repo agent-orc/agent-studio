@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Builder;
@@ -24,6 +25,9 @@ public sealed class StudioTaskHistoryTests
         await CompleteRunAsync(store, run1, lease1);
         await MoveTaskBackToReadyAsync(store, project, task);
         var (run2, _) = await ClaimRunAsync(store, "runner-runs", "instance-runs-2");
+        var summary = new StatusCommandRunSummary(run2.RunId, new(20, 4, 5));
+        await IngestEventAsync(store, run2, StatusCommandRunSummary.EventKind,
+            JsonSerializer.Serialize(new { stream = "system", text = summary.ToLogLine() }));
 
         var basePath = $"/api/v1/projects/{project.ProjectId}/tasks/{task.TaskId}";
 
@@ -37,6 +41,9 @@ public sealed class StudioTaskHistoryTests
         Assert.Equal(expected.Select(item => item.Run.RunId), attempts.Select(item => item.Run.RunId));
         Assert.Equal(run1.RunId, attempts[0].Run.RunId);
         Assert.Equal(run2.RunId, attempts[1].Run.RunId);
+        Assert.Null(attempts[0].Run.StatusCommands);
+        Assert.Equal(summary.Commands, attempts[1].Run.StatusCommands);
+        Assert.Equal(0.25, attempts[1].Run.StatusCommands!.RepeatedStatusShare);
 
         var commits1 = await client.GetFromJsonAsync<RunCommitsDto>($"{basePath}/runs/1/commits");
         Assert.Equal(run1.RunId, commits1!.RunId);

@@ -31,11 +31,14 @@ public static class OperatorEndpoints
                 return Results.BadRequest(new { error = "invalid-cursor", message = "after must be a cursor from this stream." });
             var reader = ReaderFor(context, projects);
             var page = log.Read(cursor, Math.Clamp(limit ?? DefaultLimit, 1, MaxLimit),
-                item => OperatorDecisionPolicy.Shows(item, reader));
+                item => Shows(item, reader, context, projects));
             return Results.Ok(new OperatorDecisionsResponse(page.Events, Format(page.Cursor), Format(page.Head),
                 page.Oldest is { } oldest ? Format(oldest) : null, page.HasMore, page.Gap,
                 (int)log.Retention.TotalHours));
         });
+
+        group.MapDecisionDeskReadEndpoints();
+        group.MapDecisionDeskActionEndpoints();
 
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
@@ -87,7 +90,7 @@ public static class OperatorEndpoints
                 var first = true;
                 while (!ct.IsCancellationRequested)
                 {
-                    var page = log.Read(cursor, DefaultLimit, item => OperatorDecisionPolicy.Shows(item, reader));
+                    var page = log.Read(cursor, DefaultLimit, item => Shows(item, reader, context, projects));
                     if (first && page.Gap)
                         await WriteFrameAsync(context, null, "stream.gap", new
                         {
@@ -153,6 +156,12 @@ public static class OperatorEndpoints
     }
 
     /// <summary>The project scope of the caller; the local profile has no principal and reads everything.</summary>
+    private static bool Shows(OperatorDecisionEvent item, OperatorDecisionReader reader,
+        HttpContext context, ProjectRegistry projects)
+        => OperatorDecisionPolicy.Shows(item, reader)
+           && (item.Type != OperatorDecisionTypes.AcceptanceCandidateChanged
+               || ProjectAccessAuthorization.AllowsTasks(context, [item.Project], IamPermissions.ProjectRead, projects));
+
     internal static OperatorDecisionReader ReaderFor(HttpContext context, ProjectRegistry projects)
     {
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human

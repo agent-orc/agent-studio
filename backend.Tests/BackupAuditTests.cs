@@ -84,21 +84,26 @@ public sealed class BackupAuditTests : IDisposable
     {
         var service = Service(null);
         var first = await service.CreateAsync("manual:usr_owner", CancellationToken.None);
+        Assert.Equal("verified", (await service.VerifyAsync(first.Id, "manual:usr_owner", CancellationToken.None)).Outcome);
         _clock.Advance(TimeSpan.FromMinutes(1));
         var second = await service.CreateAsync("manual:usr_owner", CancellationToken.None);
         _clock.Advance(TimeSpan.FromMinutes(1));
+        var third = await service.CreateAsync("manual:usr_owner", CancellationToken.None);
+        _clock.Advance(TimeSpan.FromMinutes(1));
         await service.CreateAsync("manual:usr_owner", CancellationToken.None);
 
-        Assert.Equal((2, 0), service.ApplyRetention(1, dryRun: true, "manual:usr_owner"));
-        Assert.Equal(3, Backups().Count);
-        Assert.Equal((2, 2), service.ApplyRetention(1, dryRun: false, "manual:usr_owner"));
+        Assert.Equal(new(2, 0, 1, 2, first.Id), service.ApplyRetention(1, dryRun: true, "manual:usr_owner"));
+        Assert.Equal(5, Backups().Count);
+        Assert.Equal(new(2, 2, 1, 2, first.Id), service.ApplyRetention(1, dryRun: false, "manual:usr_owner"));
 
         var retention = Backups()[^1];
         Assert.Equal((BackupAudit.Retention, BackupAudit.Succeeded, "usr_owner"), (retention.Operation, retention.Outcome, retention.Actor));
         var facts = retention.Details!.Value.GetProperty("facts");
         Assert.Equal(1, facts.GetProperty("keep").GetInt32());
         Assert.Equal(12, facts.GetProperty("configured").GetInt32());
-        Assert.Equal([second.Id, first.Id], facts.GetProperty("removed").EnumerateArray().Select(item => item.GetString()).ToArray());
+        Assert.Equal([third.Id, second.Id], facts.GetProperty("removed").EnumerateArray().Select(item => item.GetString()).ToArray());
+        Assert.Equal(first.Id, facts.GetProperty("verifiedFallbackId").GetString());
+        Assert.Contains($"restore-verified fallback {first.Id}", Summary(retention));
 
         var unconfigured = Service(null, withKey: false);
         await Assert.ThrowsAsync<BackupException>(() => unconfigured.CreateAsync("manual:usr_operator", CancellationToken.None));

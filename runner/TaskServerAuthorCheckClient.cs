@@ -54,7 +54,10 @@ public sealed partial class TaskServerClient
     {
         if (response.IsSuccessStatusCode) return;
         var body = await response.Content.ReadAsStringAsync(ct);
-        throw new TaskServerException((int)response.StatusCode, $"Author-check request failed: {Trim(body)}",
-            TryReadApiErrorCode(body));
+        ApiError? error = null;
+        try { error = JsonSerializer.Deserialize<ApiError>(body, TaskServerContractJson); }
+        catch (JsonException) { }
+        throw new TaskServerException((int)response.StatusCode,
+            error?.Message is { } message ? Trim(message) : "The Task Server refused the author-check request.", error?.Code);
     }
 }

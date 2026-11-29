@@ -108,6 +108,13 @@
       "bytes": 76114
     },
     {
+      "path": "backend/Features/Runner/ReviewDecisionOrchestrator.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract partial files for review candidate admission, post-processing execution, and verdict settlement and recovery. Preserve the hosted loop, decision adapter calls, and gate ownership in the coordinator.",
+      "lines": 9453,
+      "bytes": 475617
+    },
+    {
       "path": "backend/Features/Runner/V1ReviewPlaneEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Move V1ReviewExecutorRegistry into its own file. Split endpoint mapping by runner registration and quota, review claims and leases, and report intake, cleanup and handoff. Preserve the v1 routes.",
@@ -155,6 +162,13 @@
       "strategy": "Extract ordered feature registration extension methods, preserving service and endpoint order.",
       "lines": 2747,
       "bytes": 168620
+    },
+    {
+      "path": "task-server/TaskServerEndpoints.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract route mappings by runs and artifacts, runner registration and claims, and review, gate and post-work authority. Preserve the versioned route groups, their scope checks and shared error mapping.",
+      "lines": 1701,
+      "bytes": 108816
     },
     {
       "path": "contracts/TaskServer.Contracts/PostMergeRun.cs",
@@ -260,6 +274,13 @@
       "strategy": "Move onboarding and central storage, board and card projections, detail reads, lifecycle and decisions, and result and Dossier evidence into linked domain pages. Retain the domain map as their entry point and preserve stable anchors.",
       "lines": 3047,
       "bytes": 204882
+    },
+    {
+      "path": "runner.Tests/RemoteReviewWorkspaceTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split review workspace tests into partial fixtures for assertion attribution, baseline and repeat measurement, and preparation and dependency caches. Share the existing repository and command fixtures.",
+      "lines": 4715,
+      "bytes": 239103
     },
     {
       "path": "runner/RemoteReviewWorkspace.cs",

@@ -28,8 +28,18 @@ public sealed record WorkspaceBusUsage(
         var byProject = new Dictionary<string, List<OrchestratorLogEntry>>(StringComparer.OrdinalIgnoreCase);
         var unattributed = new List<OrchestratorLogEntry>();
         var jobOwners = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var message in messages)
+        foreach (var message in TokenLedgerDuplicates.CollapseMessages(messages, out _))
         {
+            var tags = (message.Tags ?? []).Where(tag =>
+                tag.StartsWith(TokenUsageAttribution.ProjectTagPrefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var hasScope = !string.IsNullOrWhiteSpace(message.Project) || tags.Length > 0;
+            // A scoped producer is authoritative. A workspace-filtered
+            // projection must leave out rows explicitly scoped elsewhere.
+            if (!string.IsNullOrWhiteSpace(message.Project)
+                && UsageCockpitEndpoints.MatchProject(workspaceProjects, message.Project) is null) continue;
+            if (string.IsNullOrWhiteSpace(message.Project) && tags.Length > 0
+                && tags.Any(tag => UsageCockpitEndpoints.MatchProject(workspaceProjects,
+                    tag[TokenUsageAttribution.ProjectTagPrefix.Length..].Trim()) is null)) continue;
             var entry = BusTokenEntryConverter.ToEntry(message);
             var attribution = TokenUsageAttribution.Resolve(message.Project, message.Tags, message.JobId,
                 name => UsageCockpitEndpoints.MatchProject(workspaceProjects, name)?.Id,
@@ -37,7 +47,7 @@ public sealed record WorkspaceBusUsage(
             if (attribution.ProjectId is null)
             {
                 // A row naming a project outside this workspace is not ours.
-                if (string.IsNullOrWhiteSpace(message.Project)) unattributed.Add(entry);
+                if (!hasScope) unattributed.Add(entry);
                 continue;
             }
             if (!byProject.TryGetValue(attribution.ProjectId, out var rows))
