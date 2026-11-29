@@ -390,6 +390,32 @@ public sealed class ReportContentReviewTests : IDisposable
         Assert.Null(step.Model);
     }
 
+    [Theory]
+    [InlineData(TaskModes.Research, "report.html")]
+    [InlineData(TaskModes.Planning, "chart.html")]
+    public async Task Chart_only_html_is_readable_delivery_evidence(string mode, string filename)
+    {
+        var (task, _) = RemoteResearchCard();
+        task = task with { Mode = mode };
+        var results = Path.Combine(task.FolderPath, "results");
+        File.Delete(Path.Combine(results, "report.html"));
+        const string chart = """
+            <!doctype html><html><body><canvas aria-label="Lease renewal chart"></canvas>
+            <script>document.querySelector('canvas').getContext('2d').fillRect(0, 0, 30, 10);</script>
+            </body></html>
+            """;
+        File.WriteAllText(Path.Combine(results, filename), chart);
+
+        var result = await Service("pass").RunAsync(task, task.ProjectName, CancellationToken.None);
+
+        Assert.True(result.Ran, result.Reason);
+        Assert.False(result.DeliveryUnreadable);
+        var prompt = Assert.Single(_calls).Prompt;
+        Assert.Contains($"- results/{filename} ({chart.Length} bytes)", prompt);
+        Assert.Contains($"No visible text was extracted from results/{filename}.", prompt);
+        Assert.DoesNotContain("fillRect", prompt);
+    }
+
     [Fact]
     public async Task One_unreadable_result_does_not_discard_the_other_artifacts()
     {

@@ -4137,9 +4137,10 @@ operator changes cause the step to fail before its writer runs.
   and the task-root runner record to 1,500. The primary HTML report supplies
   up to 64,000 characters of visible text from its first 1,024,000 bytes.
   For a clipped report, it also supplies headings and internal contents links
-  from that scan, each limited to 4,000 characters. Project prompt overrides
-  receive the delivery evidence too. Concept cards use their separate Dossier
-  review.
+  from that scan, each limited to 4,000 characters. Readable HTML with no
+  visible text, such as a chart-only report, supplies the file name, byte
+  size, and a note about the extract. Project prompt overrides receive the
+  delivery evidence too. Concept cards use their separate Dossier review.
 
   An individual file read failure leaves the other evidence available.
   When there are no readable result files, the requirement-fit step records

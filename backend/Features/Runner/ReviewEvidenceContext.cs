@@ -165,8 +165,12 @@ public static class ResultsInventory
                         ? BoundedFileRead.ReadTailText(file, (limit + 1) * 4, out _)
                         : BoundedFileRead.ReadHeadText(file, (limit + 1) * 4);
                     var truncated = raw.Length > limit || new FileInfo(file).Length > (limit + 1) * 4;
-                    if (reportDelivery && extension.Equals(".html", StringComparison.OrdinalIgnoreCase))
+                    if (reportDelivery && extension.Equals(".html", StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrWhiteSpace(raw))
+                    {
                         raw = ReportContentReviewService.ReportText(raw);
+                        if (raw.Length == 0) raw = $"No visible text was extracted from results/{relative}.";
+                    }
                     var selected = raw.Length > limit ? tail ? raw[^limit..] : raw[..limit] : raw;
                     if (string.IsNullOrWhiteSpace(selected)) continue;
                     hasReadableFile = true;

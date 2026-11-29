@@ -297,7 +297,8 @@ public sealed class ReportContentReviewService
     }
 
     /// <summary>
-    /// Reads the visible text and outline of the primary HTML report.
+    /// Reads the visible text and outline of the primary HTML report, or records
+    /// that the report was readable when the scan yields no visible text.
     /// </summary>
     private static string ReadReportEvidence(string folder)
     {
@@ -315,8 +316,13 @@ public sealed class ReportContentReviewService
             SilentCatch.Note(ex, "ReportContentReviewService: report text is best-effort review evidence");
             return string.Empty;
         }
+        if (string.IsNullOrWhiteSpace(html) && !partialRead) return string.Empty;
         var text = ReportText(html);
-        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        if (text.Length == 0)
+        {
+            const string note = "\n\nNo visible text was extracted from results/report.html.";
+            return partialRead ? note + $" The scan was limited to the first {ReportScanBytes} bytes." : note;
+        }
         var report = new StringBuilder();
         if (text.Length > ReportTextCharacters || partialRead)
         {
