@@ -55,7 +55,10 @@ refused because of a Codex checkout-read failure, the watchdog lifts the
 executor-wide pause. The checkout-read capability remains blocked, so ordinary
 review admission can again offer work that the executor can run. The watchdog
 records the change in the oldest pending card's timeline and the project's
-Operations feed.
+Operations feed. The Task Server records the repair in the workspace under
+`.metadata/review-claim-recovery/` before lifting the pause. The watchdog
+replays unfinished writes after restart. Both logs recognize the same receipt
+ID, and the watchdog removes the pending record after both writes succeed.
 
 ## Package subjects (AGT-3400 S4)
 

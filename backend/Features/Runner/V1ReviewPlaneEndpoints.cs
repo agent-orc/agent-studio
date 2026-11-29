@@ -4719,23 +4719,33 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 .ToArray();
     }
 
-    internal bool ScopeReviewCheckoutPause(ReviewClaimEmptyObservation answer)
+    internal void ScopeReviewCheckoutPauses(IReadOnlyList<ReviewClaimEmptyObservation> answers,
+        Action<IReadOnlyList<string>> recordRepair)
     {
         lock (_gate)
         {
             var key = Contract.ReviewCapabilities.CodexCheckoutRead;
-            if (!_lastEmptyReviewClaims.TryGetValue(answer.ExecutorId, out var current)
-                || current.InstanceId != answer.InstanceId || current.ObservedAt < answer.ObservedAt
-                || current.Reason != Contract.ReviewClaimEmptyReasons.ExecutorPaused || current.AdmissionReason != key
-                || !_capabilityFailures.TryGetValue(answer.ExecutorId, out var failures)
-                || !failures.TryGetValue(key, out var failure)
-                || failure.ScopedToCapability
-                || failure.Classification != Contract.ReviewCheckoutReadPolicy.FailureClassification
-                || failure.LastFailureAt > current.ObservedAt)
-                return false;
+            var repairs = new List<string>();
+            foreach (var answer in answers)
+            {
+                if (_lastEmptyReviewClaims.TryGetValue(answer.ExecutorId, out var current)
+                    && current.InstanceId == answer.InstanceId && current.ObservedAt >= answer.ObservedAt
+                    && current.Reason == Contract.ReviewClaimEmptyReasons.ExecutorPaused && current.AdmissionReason == key
+                    && _capabilityFailures.TryGetValue(answer.ExecutorId, out var failures)
+                    && failures.TryGetValue(key, out var failure)
+                    && !failure.ScopedToCapability
+                    && failure.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification
+                    && failure.LastFailureAt <= current.ObservedAt)
+                    repairs.Add(answer.ExecutorId);
+            }
 
-            failures[key] = failure with { ScopedToCapability = true };
-            return true;
+            if (repairs.Count == 0) return;
+            recordRepair(repairs);
+            foreach (var executorId in repairs)
+            {
+                var failures = _capabilityFailures[executorId];
+                failures[key] = failures[key] with { ScopedToCapability = true };
+            }
         }
     }
 
