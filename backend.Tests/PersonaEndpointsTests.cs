@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using AgentStudio.Host;
+using AgentStudio.Personas;
+using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -122,6 +125,114 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(daily.GetProperty("key").GetString(), repeated.GetProperty("daily").GetProperty("key").GetString());
         await ReadOk(owner.PostAsJsonAsync($"{path}/stop", new { }));
         Assert.Equal("inactive", (await ReadOk(owner.GetAsync(path))).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Installation_quality_daily_receipt_excludes_failures_and_guards_at_and_after_its_cutoff()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        const string path = "/api/personas/installation/duties/integration-tests";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+        var project = RegisterAlpha(factory);
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var cutoff = new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero);
+        var sha = new string('a', 40);
+        foreach (var (id, end) in new[] { ("before", cutoff.AddMinutes(-1)), ("at", cutoff), ("after", cutoff.AddMinutes(1)) })
+        {
+            var run = new AgentStudio.TaskServer.Contracts.PostMergeRunRecord(id, project.Id, "window", sha,
+                null, null, null, 1, ["test"], [new("test", 1, false, FailedTests: [id]) { SuiteId = "guard" }],
+                "red", end.AddMinutes(-2), end)
+            {
+                TestVerdicts = [new(id, "guard", "guard", [new("initial", "fail", null, sha)], "unknown")],
+            };
+            Assert.NotNull(store.Record(project.Id, run with { Status = "running", FinishedAtUtc = null }));
+            Assert.NotNull(store.Record(project.Id, run));
+        }
+
+        _clock.Advance(TimeSpan.FromMinutes(8));
+        await factory.Services.GetRequiredService<InstallationDuties>()
+            .SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var result = await ReadOk(owner.GetAsync(path));
+        var daily = result.GetProperty("daily").GetProperty("installationDuty").GetProperty("integration");
+        var latest = result.GetProperty("latest").GetProperty("installationDuty").GetProperty("integration");
+        Assert.Equal("guard/before", Assert.Single(daily.GetProperty("failures").EnumerateArray()).GetProperty("signature").GetString());
+        Assert.Equal("before", Assert.Single(daily.GetProperty("guards").EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(new[] { "after", "at" }, latest.GetProperty("guards").EnumerateArray()
+            .Select(guard => guard.GetProperty("id").GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Installation_spend_reads_repeat_counts_and_evidence_from_the_model_call_ledger()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory(taskServer: () => new WaitCountHandler());
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/model-watch/activate", new { }));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await factory.Services.GetRequiredService<InstallationDuties>()
+            .SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+
+        var result = await ReadOk(owner.GetAsync("/api/personas/installation/duties/spend-efficiency"));
+        var duty = result.GetProperty("daily").GetProperty("installationDuty");
+        var goal = duty.GetProperty("goals").EnumerateArray().First();
+        Assert.Equal(25m, goal.GetProperty("value").GetDecimal());
+        Assert.Equal(5, goal.GetProperty("denominator").GetInt32());
+        Assert.Equal(4, goal.GetProperty("sample").GetInt32());
+        Assert.Equal("unknown", goal.GetProperty("status").GetString());
+        var evidence = Assert.Single(goal.GetProperty("evidence").EnumerateArray()).GetString();
+        Assert.Equal($"/api/v1/projects/{project.Id}/model-calls/mc_repeat", evidence);
+        Assert.Equal("mc_repeat", (await ReadOk(owner.GetAsync(evidence))).GetProperty("id").GetString());
+        Assert.Equal(1, duty.GetProperty("efficiency").GetProperty("repeatedWaitCalls").GetInt32());
+    }
+
+    [Fact]
+    public async Task Installation_reactivation_releases_unpublished_reservations_and_recovers_owned_drafts()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var installation = factory.Services.GetRequiredService<InstallationModelWatch>();
+        var scheduling = factory.Services.GetRequiredService<PersonaSchedulingService>();
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+        const string path = "/api/personas/installation/duties/integration-tests";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+
+        var active = installation.CurrentActivation(InstallationMeasurements.QualityRole)!;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var receipt = scheduling.RecordInstallationDuty(active, now, new(
+            InstallationMeasurements.Integration, active.PersonaId, new(now.AddHours(-1), now.AddHours(1), now),
+            "signal/test", "partial", [], now.AddHours(1), [], []));
+        var absent = new InstallationResearch("unpublished-draft", "absent", "reserved", null, project.Id, null, 25_000, 1m, now);
+        var persisted = absent with { Id = "persisted-draft", Condition = "persisted" };
+        scheduling.RecordInstallationResearch(receipt.Key, absent);
+        scheduling.RecordInstallationResearch(receipt.Key, persisted);
+        Assert.Equal(persisted.Id, mutations.CreateInstallationResearch(new()
+        {
+            Id = persisted.Id, Project = project.Id, Title = "Existing diagnostic draft",
+            CreationSource = $"installation-persona:{receipt.Key}",
+            CreatedBy = TimelineActors.Persona(active.PersonaId, receipt.Key),
+            PromptMarkdown = "Verify the recorded evidence.",
+            Mode = TaskModes.Research,
+        }));
+
+        await ReadOk(owner.PostAsJsonAsync($"{path}/stop", new { }));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+        var duties = factory.Services.GetRequiredService<InstallationDuties>();
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+
+        var actions = scheduling.Receipts(receipt.WorkspaceId).Single(row => row.Key == receipt.Key).InstallationDuty!.Research;
+        Assert.Equal(absent with { Status = "released", Reason = "activation-ended", ReservedTokens = 0, ReservedUsd = 0 },
+            actions.Single(row => row.Id == absent.Id));
+        Assert.Equal(persisted with { Status = "drafted", Card = persisted.Id }, actions.Single(row => row.Id == persisted.Id));
+        Assert.Null(factory.Services.GetRequiredService<TaskScannerService>().FindJob(absent.Id, project.StorageLocation));
     }
 
     [Fact]
@@ -465,7 +576,28 @@ public sealed class PersonaEndpointsTests : IDisposable
         return client;
     }
 
-    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human")
+    private ProjectRecord RegisterAlpha(WebApplicationFactory<Program> factory) =>
+        factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
+            Path.Combine(_workspace, "projects", "alpha"), "alpha", DefaultWorkspace.Id, _clock);
+
+    private sealed class WaitCountHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/model-calls/mc_repeat", StringComparison.Ordinal) == true)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new { id = "mc_repeat" }) });
+            if (request.RequestUri?.AbsolutePath.EndsWith("/model-calls/query", StringComparison.Ordinal) != true
+                || !request.RequestUri.Query.Contains("waitCounts=true", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            var result = new AgentStudio.TaskServer.Contracts.ModelCallWindow(
+                new(5, 0, 3, 0, 0, 0, 0, 0, 0, 5, null, WorkCalls: 2),
+                [], null, [], null, new(2, 1, ["mc_repeat"]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+        }
+    }
+
+    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human", Func<HttpMessageHandler>? taskServer = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -485,6 +617,7 @@ public sealed class PersonaEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
+                ["InstallationPersonas:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",
                 ["Security:Profile"] = "networked",
                 ["AllowedHosts"] = "studio.test",
                 ["DeliveryChain:Guarded"] = "false",
@@ -498,6 +631,8 @@ public sealed class PersonaEndpointsTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                if (taskServer is not null)
+                    services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(taskServer);
             });
         });
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();

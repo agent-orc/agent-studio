@@ -61,6 +61,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
         {
             var cost = Active(InstallationMeasurements.CostRole);
             var tests = Active(InstallationMeasurements.QualityRole);
+            research.RecoverStoppedReservations(cost?.Activation.ActivationRevision, tests?.Activation.ActivationRevision);
             if (cost is null && tests is null) return;
 
             var cutoff = MeasurementPeriod.DailyCutoff(now);
@@ -172,30 +173,35 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
         var livePeriod = new MeasurementPeriod(day.CutoffUtc, Next(day.CutoffUtc), now);
         var due = day.CutoffUtc > activation.ActivatedAt &&
             !rows.Any(row => row.WindowEndUtc == day.CutoffUtc && row.InstallationDuty!.Trigger == Daily);
-        var facts = quality.Read(projects, tasks, new(day.StartUtc, livePeriod.EndUtc, now), ct);
-        var current = Project(now, facts, previous);
+        var facts = quality.Read(projects, tasks, livePeriod, ct);
         var history = rows.Where(row => row.InstallationDuty!.Integration is not null).Select(row =>
             (row.WindowEndUtc, row.InstallationDuty!.Integration!)).ToArray();
         InstallationDutySnapshot? priorConditions = latest?.InstallationDuty;
         if (due)
         {
             var earlier = history.LastOrDefault(row => row.WindowEndUtc <= day.CutoffUtc).Item2;
-            var atCutoff = Project(day.CutoffUtc, facts, earlier?.Tips.ToDictionary(tip => (tip.Project, tip.Branch)));
-            priorConditions = Store(day, Daily, atCutoff, priorConditions);
+            var dailyFacts = quality.Read(projects, tasks, day, ct);
+            var atCutoff = Project(day.CutoffUtc, dailyFacts, earlier?.Tips.ToDictionary(tip => (tip.Project, tip.Branch)),
+                useCurrentRef: day.CutoffUtc == now);
+            priorConditions = Store(day, Daily, atCutoff, priorConditions, dailyFacts.Gaps);
+            previous = atCutoff.Tips.ToDictionary(tip => (tip.Project, tip.Branch));
+            history = [.. history, (day.CutoffUtc, atCutoff)];
         }
 
+        var current = Project(now, facts, previous, useCurrentRef: true);
         var signal = Signal(current, now);
         if (latest?.InstallationDuty?.Integration is not { } old || signal != Signal(old, latest.WindowEndUtc))
-            Store(livePeriod, "signal/" + signal, current, priorConditions);
+            Store(livePeriod, "signal/" + signal, current, priorConditions, facts.Gaps);
 
-        IntegrationPeriod Project(DateTime at, QualityFacts source, Dictionary<(string, string), IntegrationTip>? saved)
+        IntegrationPeriod Project(DateTime at, QualityFacts source, Dictionary<(string, string), IntegrationTip>? saved,
+            bool useCurrentRef)
         {
             var tips = source.Refs.Select(item =>
             {
                 var prior = saved?.GetValueOrDefault((item.Project, item.Branch));
                 // Git supplies an observation, not a historical ref log. A
                 // later ref change cannot retroactively become the cutoff tip.
-                var observed = at == now ? item : item with { Sha = prior?.Sha };
+                var observed = useCurrentRef ? item : item with { Sha = prior?.Sha };
                 return InstallationQuality.Observe(observed, prior, at);
             }).ToArray();
             return new(tips, source.Failures, source.Guards);
@@ -203,11 +209,13 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
 
         string Signal(IntegrationPeriod projection, DateTime at) => InstallationResearchCards.Hash(string.Join('\n',
             projection.Tips.Select(tip => $"{tip.Project}/{tip.Branch}/{tip.Sha}/{tip.Status}/{tip.Verification?.Id}/{tip.RedSinceUtc:O}/{at - tip.RedSinceUtc > TimeSpan.FromMinutes(120)}")
-                .Concat(projection.Failures.Select(failure => $"{failure.Id}/{failure.LoadLink}"))
+                .Concat(projection.Failures.Select(failure =>
+                    $"{failure.Id}/{failure.LoadLink}/{string.Join(',', failure.Evidence)}"))
                 .Concat(projection.Guards.Select(guard => $"{guard.Project}/{guard.Id}/{guard.Sha}"))
                 .Order(StringComparer.Ordinal)));
 
-        InstallationDutySnapshot Store(MeasurementPeriod period, string trigger, IntegrationPeriod projection, InstallationDutySnapshot? old)
+        InstallationDutySnapshot Store(MeasurementPeriod period, string trigger, IntegrationPeriod projection,
+            InstallationDutySnapshot? old, IReadOnlyList<string> sourceGaps)
         {
             var rule = InstallationMeasurements.Red;
             var priorSnapshot = rows.LastOrDefault(row => row.InstallationDuty!.Trigger == Daily
@@ -225,7 +233,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
                 .Concat(projection.Tips.Where(tip => tip.RedSinceUtc is { } red && period.CutoffUtc - red > TimeSpan.FromHours(2))
                     .Select(tip => ($"red/{tip.Project}/{tip.Branch}", "red-tip",
                         (IReadOnlyList<string>)(tip.Verification is { } proof ? [proof.Id] : []))));
-            var gaps = facts.Gaps.Concat(projection.Tips.Where(tip => tip.Status is "unverified" or "unknown")
+            var gaps = sourceGaps.Concat(projection.Tips.Where(tip => tip.Status is "unverified" or "unknown")
                 .Select(tip => $"exact-tip-verification/{tip.Project}/{tip.Branch}")).Distinct().ToArray();
             var snapshot = new InstallationDutySnapshot(InstallationMeasurements.Integration, principal, period, trigger,
                 gaps.Length == 0 && goal.Status != "unknown" ? "covered" : "partial", gaps, Next(day.CutoffUtc),

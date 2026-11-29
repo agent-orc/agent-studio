@@ -282,6 +282,21 @@ The remaining work belongs to the following cards or slices.
 - A **later GP-1 source follow-up** owns official provider price feeds.
   The current receipt labels the gap and uses the historical catalogue.
 
+### Installation Quality lead controls
+
+The installation Owner reads Quality lead receipts with
+`GET /api/personas/installation/duties/integration-tests`. Use the
+signed-in console helper above with a fresh step-up to send
+`POST /api/personas/installation/duties/integration-tests/activate`.
+
+To stop the duty, run
+`await modelWatchRequest('/api/personas/installation/duties/integration-tests/stop')`.
+This `POST` requires the installation Owner session and CSRF token. A
+fresh step-up is unnecessary. The status read then shows
+`state: "inactive"` and a null `nextRunUtc`. Prior receipts and existing
+research drafts remain available. The integration gate continues to own
+integration decisions.
+
 ## Dynamic placement host agent, DP-S2
 
 Selected working decision: dynamic placement D2 option A, one supervised host

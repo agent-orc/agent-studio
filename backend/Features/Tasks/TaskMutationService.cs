@@ -2488,11 +2488,22 @@ public class TaskMutationService
 
         using (TaskSwitchTrace.Span("mutation.write"))
         {
-            File.WriteAllText(Path.Combine(jobDir, "task.json"),
-                JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true }));
-
-            if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
-                File.WriteAllText(Path.Combine(jobDir, "prompt.md"), req.PromptMarkdown);
+            var metadataPath = Path.Combine(jobDir, "task.json");
+            var metadata = JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true });
+            var promptPath = Path.Combine(jobDir, "prompt.md");
+            if (authenticatedPersona)
+            {
+                // The scanner only recognizes a card once its metadata is
+                // visible. Make that the commit point for a complete draft.
+                File.WriteAllText(promptPath, req.PromptMarkdown!);
+                (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
+            }
+            else
+            {
+                File.WriteAllText(metadataPath, metadata);
+                if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
+                    File.WriteAllText(promptPath, req.PromptMarkdown);
+            }
         }
 
         var location = TaskStorageLayout.Location(storageNumber, storageId);

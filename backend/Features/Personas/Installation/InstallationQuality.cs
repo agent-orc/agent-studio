@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Personas;
@@ -110,7 +111,7 @@ internal static class InstallationQuality
                     attempt.Phase == PostMergeRunPhases.Initial && attempt.Result == PostMergeTestResults.Fail
                     && SameSha(attempt.Sha, run.TipSha)))
                 .Select(test => (Run: run, Test: test)))
-            .GroupBy(row => (row.Test.SuiteId, row.Test.Test))
+            .GroupBy(row => (row.Test.SuiteId, row.Test.Test, Context: Context(row.Run)))
             .Select(group =>
             {
                 var high = group.Where(row => Load(row.Run) == true).ToArray();
@@ -121,10 +122,11 @@ internal static class InstallationQuality
                         test.Test == row.Test.Test && test.SuiteId == row.Test.SuiteId
                          && test.Attempts.Any(attempt => attempt.Result == PostMergeTestResults.Fail
                              && SameSha(attempt.Sha, candidate.TipSha))) == true));
-                var last = group.MaxBy(row => row.Run.FinishedAtUtc).Run;
                 var signature = $"{group.Key.SuiteId}/{group.Key.Test}";
-                return new QualityFailure($"test/{project}/{signature}", project, signature, last.TipSha,
-                    last.ExecutionHost, high.Length > 0 && ordinary.Length > 0 && !ordinaryFailure
+                var context = group.Key.Context;
+                var id = InstallationResearchCards.Hash(JsonSerializer.Serialize(new { signature, context }));
+                return new QualityFailure($"test/{project}/{id}", project, signature, context.Sha,
+                    context.Host, high.Length > 0 && ordinary.Length > 0 && !ordinaryFailure
                         ? "matched-load-contrast" : "unconfirmed",
                     high.Length, ordinary.Length, group.Select(row => row.Run.Id).Concat(ordinary.Select(run => run.Id))
                         .Distinct().Order(StringComparer.Ordinal).ToArray());
@@ -143,11 +145,14 @@ internal static class InstallationQuality
                 && row.Command == original[0] && row.ExitCode == 0 && !row.TimedOut);
     }
 
+    private sealed record FailureContext(string Sha, string? Host, string? Plane, PostMergeEnvelopeFingerprint? Envelope);
+
+    private static FailureContext Context(PostMergeRunRecord run) => new(run.TipSha.ToLowerInvariant(), run.ExecutionHost,
+        run.ExecutionPlane, run.Envelope is { } envelope
+            ? envelope with { StartLoadPerCore = null, PeakLoadPerCore = null } : null);
+
     private static bool Match(PostMergeRunRecord a, PostMergeRunRecord b) =>
-        SameSha(a.TipSha, b.TipSha) && a.ExecutionHost is not null && a.ExecutionHost == b.ExecutionHost
-        && a.ExecutionPlane == b.ExecutionPlane && a.Envelope is { } x && b.Envelope is { } y
-        && (x with { StartLoadPerCore = null, PeakLoadPerCore = null })
-            == (y with { StartLoadPerCore = null, PeakLoadPerCore = null });
+        !string.IsNullOrWhiteSpace(a.ExecutionHost) && a.Envelope is not null && Context(a) == Context(b);
 
     private static bool? Load(PostMergeRunRecord run)
     {

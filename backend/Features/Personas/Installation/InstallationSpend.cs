@@ -12,8 +12,10 @@ public sealed record EfficiencyPeriod(MeasurementPeriod Period, int ObservedCall
     int AboveStandardReceipts, int KnownRouteReceipts, IReadOnlyList<EfficiencyMode> Modes,
     IReadOnlyList<EfficiencyRoute> Routes, EfficiencyReviews Reviews);
 
-internal sealed record EfficiencyInvocation(string Id, DateTime At, bool? WaitOnly,
-    string? Card = null, string? Operation = null, string? ObservedStep = null, string? EvidenceRevision = null);
+internal sealed record EfficiencyCalls(int All, int Known, int Repeats, IReadOnlyList<string> Evidence)
+{
+    internal static readonly EfficiencyCalls Empty = new(0, 0, 0, []);
+}
 internal sealed record EfficiencyUsage(string Id, DateTime At, string? Card, string? Attempt,
     long Tokens, decimal? Usd, string? Model, string? Effort, string? Reason);
 internal sealed record EfficiencyAttempt(string Card, string Id, string? Cause);
@@ -22,51 +24,19 @@ internal sealed record EfficiencyReview(string Id, string Card, string? Dimensio
     string? Sha, DateTime At, decimal? Usd);
 
 internal sealed class InstallationSpend(
-    IReadOnlyList<EfficiencyInvocation> calls, IReadOnlyList<EfficiencyUsage> usage,
-    IReadOnlyList<EfficiencyAttempt> attempts, IReadOnlyList<EfficiencyCard> cards,
-    IReadOnlyList<EfficiencyReview> reviews, bool usageComplete, bool callsComplete,
-    IReadOnlyDictionary<MeasurementPeriod, (int All, int Work)>? imported = null)
+    IReadOnlyList<EfficiencyUsage> usage, IReadOnlyList<EfficiencyAttempt> attempts,
+    IReadOnlyList<EfficiencyCard> cards, IReadOnlyList<EfficiencyReview> reviews, bool usageComplete,
+    IReadOnlyDictionary<MeasurementPeriod, EfficiencyCalls> calls)
 {
     internal IReadOnlyList<string> Modes { get; } = TaskModes.All;
 
     internal MeasurementInput Waits(MeasurementPeriod period)
     {
-        var classified = Calls(period);
+        var classified = calls.GetValueOrDefault(period) ?? EfficiencyCalls.Empty;
         var rate = classified.Known == 0 ? (decimal?)null : 100m * classified.Repeats / classified.Known;
-        var bound = classified.All == 0 || !callsComplete ? (decimal?)null : 100m * classified.Repeats / classified.All;
-        return new(rate, classified.Repeats, classified.All, classified.Known, callsComplete, bound,
-            classified.All == 0 ? [] : ["model-call-ledger"]);
-    }
-
-    private (int All, int Known, int Repeats) Calls(MeasurementPeriod period)
-    {
-        var prior = new Dictionary<(string, string, string, string), DateTime>();
-        var historical = imported?.GetValueOrDefault(period) ?? default;
-        int all = historical.All, known = historical.Work, repeats = 0;
-        foreach (var group in calls.GroupBy(call => call.Id).OrderBy(group => group.Min(row => row.At))
-                     .ThenBy(group => group.Key, StringComparer.Ordinal))
-        {
-            var call = group.OrderBy(row => row.At).First();
-            if (call.At >= period.CutoffUtc) break;
-            var inside = period.Contains(call.At);
-            if (inside) all++;
-            if (group.Any(row => row != call) || call.WaitOnly is null) continue;
-            if (call.WaitOnly == false)
-            {
-                if (inside) known++;
-                continue;
-            }
-            if (call.Card is null || call.Operation is null || call.ObservedStep is null
-                || call.EvidenceRevision is null) continue;
-            // An earlier call with the same clock timestamp does not prove ordering.
-            var key = (call.Card, call.Operation, call.ObservedStep, call.EvidenceRevision);
-            var repeated = prior.TryGetValue(key, out var first) && first < call.At;
-            prior.TryAdd(key, call.At);
-            if (!inside) continue;
-            known++;
-            if (repeated) repeats++;
-        }
-        return (all, known, repeats);
+        // The ledger currently measures observed responses. Absent capture
+        // coverage there is no finite bound on uncaptured installation calls.
+        return new(rate, classified.Repeats, classified.All, classified.Known, false, null, classified.Evidence);
     }
 
     internal MeasurementInput Tokens(string mode, MeasurementPeriod period)
@@ -81,7 +51,7 @@ internal sealed class InstallationSpend(
     internal EfficiencyPeriod Summarize(MeasurementPeriod period)
     {
         var rows = DistinctUsage().Where(row => period.Contains(row.At)).ToArray();
-        var classified = Calls(period);
+        var classified = calls.GetValueOrDefault(period) ?? EfficiencyCalls.Empty;
         var routes = rows.GroupBy(row => (row.Model, row.Effort, row.Reason))
             .Select(group => new EfficiencyRoute(group.Key.Model, group.Key.Effort, group.Key.Reason,
                 AboveStandard(group.Key.Model, group.Key.Effort), group.Count(), group.Sum(row => row.Tokens),

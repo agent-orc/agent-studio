@@ -11,22 +11,20 @@ public sealed class InstallationDutyTests
     private static readonly MeasurementPeriod Week = new(Cutoff.AddDays(-7), Cutoff, Cutoff);
 
     [Fact]
-    public void RepeatedWaitNeedsAnEarlierInvocationOnTheSameEvidence()
+    public void ObservedRepeatWaitRateRetainsTheUnknownInstallationCoverage()
     {
-        EfficiencyInvocation call = new("first", Week.StartUtc, true, "card", "read-log", "gate", "etag-1");
-        var spend = new InstallationSpend(
-            [call, call, call with { Id = "repeat", At = Week.StartUtc.AddMinutes(1) },
-                call with { Id = "changed", At = Week.StartUtc.AddMinutes(2), EvidenceRevision = "etag-2" },
-                call with { Id = "unknown", EvidenceRevision = null },
-                call with { Id = "same-time" },
-                call with { Id = "next-period", At = Cutoff }], [], [], [], [], true, true);
+        var spend = new InstallationSpend([], [], [], [], true, new Dictionary<MeasurementPeriod, EfficiencyCalls>
+        {
+            [Week] = new(5, 4, 1, ["repeat"]),
+        });
         var input = spend.Waits(Week);
         var snapshot = InstallationMeasurements.Evaluate(InstallationMeasurements.Waits, Week, Cutoff, input);
         Assert.Equal(5, snapshot.Denominator);
         Assert.Equal(4, snapshot.Sample);
         Assert.Equal(1m, snapshot.Numerator);
         Assert.Equal(25m, snapshot.Value);
-        Assert.Equal("missed", snapshot.Status);
+        Assert.Equal("unknown", snapshot.Status);
+        Assert.Equal("repeat", Assert.Single(snapshot.Evidence));
     }
 
     [Fact]
@@ -36,7 +34,8 @@ public sealed class InstallationDutyTests
         var attempts = cards.Select(card => new EfficiencyAttempt(card.Id, "run", RunTriggers.ReviewFinding)).ToArray();
         var usage = cards.Select((card, i) => new EfficiencyUsage($"usage-{i}", Cutoff.AddHours(-3),
             card.Id, "run", (i + 1) * 100, i == 0 ? null : 0.1m, "gpt-6.2-sol", "medium", null)).ToArray();
-        var spend = new InstallationSpend([], [.. usage, usage[0]], [.. attempts, attempts[0]], cards, [], true, false);
+        var spend = new InstallationSpend([.. usage, usage[0]], [.. attempts, attempts[0]], cards, [], true,
+            new Dictionary<MeasurementPeriod, EfficiencyCalls>());
         var input = spend.Tokens("research", Week);
         var rule = InstallationMeasurements.Tokens with { Target = 600 };
         var result = InstallationMeasurements.Evaluate(rule, Week, Cutoff, input, input with { Value = 525 });
@@ -86,6 +85,26 @@ public sealed class InstallationDutyTests
         Assert.Equal("matched-load-contrast", success.LoadLink);
         Assert.Equal(1, success.OrdinaryLoadPasses);
         Assert.Equal("unconfirmed", Assert.Single(InstallationQuality.Diagnose("project", [failed, other], Week)).LoadLink);
+    }
+
+    [Fact]
+    public void LaterFailureOnAnotherTipAndHostCannotRelabelAnExactLoadContrast()
+    {
+        var high = Run("high", "sha", .8, false);
+        var ordinary = Run("ordinary", "sha", .2, true);
+        var unrelated = Run("later", "new", .2, false) with
+        {
+            ExecutionHost = "other-host",
+            FinishedAtUtc = Cutoff.AddMinutes(-30),
+        };
+        var failures = InstallationQuality.Diagnose("project", [high, ordinary, unrelated], Week);
+        Assert.Equal(2, failures.Length);
+        var contrast = Assert.Single(failures, row => row.LoadLink == "matched-load-contrast");
+        Assert.Equal(("sha", "host"), (contrast.Sha, contrast.Host));
+        Assert.Equal(["high", "ordinary"], contrast.Evidence);
+        var other = Assert.Single(failures, row => row.Sha == "new");
+        Assert.Equal("unconfirmed", other.LoadLink);
+        Assert.Equal(["later"], other.Evidence);
     }
 
     [Theory]

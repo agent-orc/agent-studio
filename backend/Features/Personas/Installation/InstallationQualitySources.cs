@@ -77,8 +77,6 @@ public sealed class InstallationQualitySources(IDevelopCoverageGit git, ProjectS
                 gaps.Add($"verification/{project.Id}/{branch}");
             }
             refs.Add(new(project.Id, branch, sha, evidence));
-            if (!evidence.Any(row => InstallationQuality.SameSha(row.Sha, sha) && row.AtUtc < period.CutoffUtc))
-                gaps.Add($"exact-tip-verification/{project.Id}/{branch}");
         }
         return new(refs, failures, guards.GroupBy(guard => (guard.Project, guard.Id, guard.Sha))
             .Select(group => group.First() with
@@ -94,7 +92,8 @@ public sealed class InstallationQualitySources(IDevelopCoverageGit git, ProjectS
         return runs.Select(run =>
         {
             if (run is not { ExecutionHost: { Length: > 0 } host, FinishedAtUtc: { } end }
-                || run.Envelope?.PeakLoadPerCore is not null || end.UtcDateTime < through.AddDays(-14)) return run;
+                || run.Envelope?.PeakLoadPerCore is not null || end.UtcDateTime >= through
+                || end.UtcDateTime < through.AddDays(-14)) return run;
             if (!samples.TryGetValue(host, out var points))
                 samples[host] = points = telemetry.Query(host, "14d", through).Points;
             var maximum = points.Where(point => point.Timestamp >= run.StartedAtUtc.UtcDateTime

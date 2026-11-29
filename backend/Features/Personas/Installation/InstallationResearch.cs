@@ -17,6 +17,33 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
     private const long MaximumOutput = 15_000;
     private const long MinimumOutput = 2_000;
 
+    internal void RecoverStoppedReservations(int? costRevision, int? qualityRevision)
+    {
+        foreach (var receipt in scheduling.Receipts(InstallationModelWatch.ScopeId))
+        {
+            if (receipt.InstallationDuty is not { } duty) continue;
+            int? activeRevision = duty.Duty switch
+            {
+                InstallationMeasurements.Efficiency => costRevision,
+                InstallationMeasurements.Integration => qualityRevision,
+                _ => receipt.ActivationRevision,
+            };
+            if (receipt.ActivationRevision == activeRevision) continue;
+            foreach (var action in duty.Research.Where(action => action.Status == "reserved"))
+            {
+                var target = projects.FindById(action.Project!);
+                var found = target is null ? null : FindReservedCard(action, target);
+                if (found?.CreationSource == Source(receipt))
+                    ConfirmDraft(receipt, action, found);
+                else if (target is { Archived: false } && CanReadTasks(target))
+                    scheduling.RecordInstallationResearch(receipt.Key, action with
+                    {
+                        Status = "released", Reason = "activation-ended", ReservedTokens = 0, ReservedUsd = 0,
+                    });
+            }
+        }
+    }
+
     internal void Reconcile(PersonaOccurrenceReceipt receipt, PersonaActivationV1 activation, DateTime now)
     {
         var duty = receipt.InstallationDuty!;
@@ -113,10 +140,15 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
         if (receipt.ActivationRevision != activation.ActivationRevision) return;
         var target = projects.FindById(action.Project!);
         if (target is not { Archived: false }) return;
-        var found = scanner.FindJob(action.Id, target.StorageLocation);
-        var source = $"installation-persona:{receipt.Key}";
+        var found = FindReservedCard(action, target);
+        var source = Source(receipt);
         if (found is not null && found.CreationSource != source) return;
-        var key = found?.Id ?? tasks.CreateInstallationResearch(new CreateTaskRequest
+        if (found is not null)
+        {
+            ConfirmDraft(receipt, action, found);
+            return;
+        }
+        var key = tasks.CreateInstallationResearch(new CreateTaskRequest
         {
             Id = action.Id,
             Project = target.Id,
@@ -148,6 +180,32 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
         if (key is not null)
             scheduling.RecordInstallationResearch(receipt.Key, action with { Status = "drafted", Card = key });
     }
+
+    private TaskInfo? FindReservedCard(InstallationResearch action, ProjectRecord target)
+    {
+        var found = scanner.FindJob(action.Id, target.StorageLocation);
+        // A crash can occur after the task files are written and before the
+        // task index publishes the card.
+        return found ?? (CanReadTasks(target) ? TaskScannerService.FindMatches(
+            scanner.ScanWatchPathRaw(target.StorageLocation), action.Id, target.StorageLocation).SingleOrDefault() : null);
+    }
+
+    private bool CanReadTasks(ProjectRecord target) => Directory.Exists(target.StorageLocation) &&
+        scanner.GetWatchPaths().Any(entry => WatchPathComparison.PathsEqual(entry.Path, target.StorageLocation));
+
+    private void ConfirmDraft(PersonaOccurrenceReceipt receipt, InstallationResearch action, TaskInfo found)
+    {
+        // Older writes could publish metadata before saving the prompt.
+        if (!File.Exists(Path.Combine(found.FolderPath, "prompt.md")))
+        {
+            if (action.Reason != "draft-prompt-unavailable")
+                scheduling.RecordInstallationResearch(receipt.Key, action with { Reason = "draft-prompt-unavailable" });
+            return;
+        }
+        scheduling.RecordInstallationResearch(receipt.Key, action with { Status = "drafted", Reason = null, Card = found.Id });
+    }
+
+    private static string Source(PersonaOccurrenceReceipt receipt) => $"installation-persona:{receipt.Key}";
 
     internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32].ToLowerInvariant();
 }

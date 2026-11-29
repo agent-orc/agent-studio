@@ -8,6 +8,7 @@ using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
+using System.Text.Json;
 
 namespace AgentStudio.Personas;
 
@@ -104,12 +105,11 @@ public sealed class InstallationSpendSources(ProjectTokenLedger ledger, AgentMes
             }
         }
 
-        // The historical import supplies deduplicated IDs internally and publishes
-        // disjoint project totals. Its wait/status labels carry no observed-state
-        // revision. The ledger and the import have no lossless cross-source join.
-        var imported = await ReadImportedAsync(projects, callWindows, ct);
-        gaps.Add("invocation-universe-and-repeat-process-links");
-        return new([], usage, rounds, cards, reviews, usageComplete, false, imported);
+        // The model-call ledger owns response deduplication. Turn and session
+        // usage totals cannot establish how many provider requests were made.
+        var calls = await ReadCallWindowsAsync(projects, callWindows, gaps, ct);
+        gaps.Add("invocation-universe");
+        return new(usage, rounds, cards, reviews, usageComplete, calls);
     }
 
     private ILookup<string, ModelSelectionEvent> ReadSelection(DateTime from, DateTime to)
@@ -143,12 +143,17 @@ public sealed class InstallationSpendSources(ProjectTokenLedger ledger, AgentMes
         return end > prefix.Length ? participant[prefix.Length..end] : null;
     }
 
-    private async Task<Dictionary<MeasurementPeriod, (int All, int Work)>> ReadImportedAsync(
-        IReadOnlyList<ProjectRecord> projects, IReadOnlyList<MeasurementPeriod> windows, CancellationToken ct)
+    private async Task<Dictionary<MeasurementPeriod, EfficiencyCalls>> ReadCallWindowsAsync(
+        IReadOnlyList<ProjectRecord> projects, IReadOnlyList<MeasurementPeriod> windows, List<string> gaps,
+        CancellationToken ct)
     {
-        var totals = new Dictionary<MeasurementPeriod, (int All, int Work)>();
-        if (!TaskServerPlaneProxy.IsConfigured(config)) return totals;
-        using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
+        var totals = new Dictionary<MeasurementPeriod, EfficiencyCalls>();
+        if (TaskServerPlaneProxy.ModelCallLedgerClient(config) is not { } clientName)
+        {
+            gaps.Add("model-call-ledger");
+            return totals;
+        }
+        using var client = clients.CreateClient(clientName);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(20));
         try
@@ -158,18 +163,36 @@ public sealed class InstallationSpendSources(ProjectTokenLedger ledger, AgentMes
             {
                 var from = new DateTimeOffset(window.StartUtc).ToUnixTimeMilliseconds();
                 var until = new DateTimeOffset(window.CutoffUtc).ToUnixTimeMilliseconds();
-                var route = FormattableString.Invariant($"/api/v1/projects/{Uri.EscapeDataString(project.Id)}/model-calls/query?fromMs={from}&untilMs={until}");
-                var result = await client.GetFromJsonAsync<ModelCallWindow>(route, deadline.Token);
-                if (result is null) continue;
-                var prior = totals.GetValueOrDefault(window);
-                totals[window] = (checked(prior.All + (int)result.Totals.Calls),
-                    checked(prior.Work + (int)(result.Totals.WorkCalls ?? 0)));
+                var root = $"/api/v1/projects/{Uri.EscapeDataString(project.Id)}/model-calls";
+                var route = FormattableString.Invariant($"{root}/query?fromMs={from}&untilMs={until}&waitCounts=true");
+                ModelCallWindow? result;
+                try { result = await client.GetFromJsonAsync<ModelCallWindow>(route, deadline.Token); }
+                catch (Exception ex) when (ex is HttpRequestException or JsonException)
+                {
+                    logger.LogDebug(ex, "Could not read model-call window for project {ProjectId}", project.Id);
+                    result = null;
+                }
+                if (result is null)
+                {
+                    gaps.Add($"model-call-ledger/{project.Id}");
+                    continue;
+                }
+                var waits = result.WaitCounts;
+                if ((waits?.ClassifiedWaits ?? 0) < result.Totals.Waits + result.Totals.StatusChecks)
+                    gaps.Add($"repeat-process-links/{project.Id}");
+                var prior = totals.GetValueOrDefault(window) ?? EfficiencyCalls.Empty;
+                totals[window] = new(
+                    checked(prior.All + (int)result.Totals.Calls),
+                    checked(prior.Known + (int)((result.Totals.WorkCalls ?? 0) + (waits?.ClassifiedWaits ?? 0))),
+                    checked(prior.Repeats + (int)(waits?.RepeatedWaits ?? 0)),
+                    prior.Evidence.Concat(waits?.Evidence.Select(id => $"{root}/{id}") ?? [])
+                        .Order(StringComparer.Ordinal).Take(30).ToArray());
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested &&
-            (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException))
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Could not read all imported model-call totals for the efficiency duty");
+            gaps.Add("model-call-ledger");
+            logger.LogWarning(ex, "Could not read all model-call windows for the efficiency duty");
         }
         return totals;
     }

@@ -12,6 +12,8 @@ namespace AgentStudio.Host;
 public static class TaskServerPlaneProxy
 {
     public const string ClientName = "standalone-task-server";
+    internal const string ModelCallLedgerClientName = "model-call-ledger";
+    private const string ModelCallLedgerUrlKey = "InstallationPersonas:ModelCallLedgerUrl";
 
     // ForwardAsync always chooses explicitly. Requests made by backend services
     // with this named client have no option and retain their own edge identity.
@@ -40,30 +42,50 @@ public static class TaskServerPlaneProxy
         if (!TryGetBaseUri(configuration, out var baseUri))
         {
             services.AddHttpClient(ClientName);
-            return;
+        }
+        else
+        {
+            AddClient(ClientName, _ => baseUri);
         }
 
-        services.AddHttpClient(ClientName, client =>
-        {
-            client.BaseAddress = baseUri;
-            client.Timeout = TimeSpan.FromSeconds(100);
-            client.DefaultRequestHeaders.Add(
-                TaskServerProtocol.HeaderName,
-                TaskServerProtocol.Current.ToString());
-            client.DefaultRequestHeaders.Add(
-                TaskServerProtocol.ClientVersionHeaderName,
-                typeof(TaskServerPlaneProxy).Assembly.GetName().Version?.ToString(3)
-                ?? "unknown");
-        }).AddHttpMessageHandler(() => new ReloadingProxyCredentialHandler(configuration));
+        AddClient(ModelCallLedgerClientName, serviceProvider =>
+            TryGetHttpUri(ServiceConfiguration(serviceProvider), ModelCallLedgerUrlKey, out var ledgerUri) ? ledgerUri : null);
+
+        IConfiguration ServiceConfiguration(IServiceProvider serviceProvider) =>
+            serviceProvider.GetService<IConfiguration>() ?? configuration;
+
+        void AddClient(string name, Func<IServiceProvider, Uri?> address) => services.AddHttpClient(name, (serviceProvider, client) =>
+            {
+                client.BaseAddress = address(serviceProvider);
+                client.Timeout = TimeSpan.FromSeconds(100);
+                client.DefaultRequestHeaders.Add(
+                    TaskServerProtocol.HeaderName,
+                    TaskServerProtocol.Current.ToString());
+                client.DefaultRequestHeaders.Add(
+                    TaskServerProtocol.ClientVersionHeaderName,
+                    typeof(TaskServerPlaneProxy).Assembly.GetName().Version?.ToString(3)
+                    ?? "unknown");
+            }).AddHttpMessageHandler(serviceProvider => new ReloadingProxyCredentialHandler(ServiceConfiguration(serviceProvider)));
+    }
+
+    internal static string? ModelCallLedgerClient(IConfiguration configuration) =>
+        IsConfigured(configuration) ? ClientName
+            : TryGetHttpUri(configuration, ModelCallLedgerUrlKey, out _) ? ModelCallLedgerClientName : null;
+
+    internal static void MapModelCallLedgerProxy(this WebApplication app)
+    {
+        if (ModelCallLedgerClient(app.Configuration) is not { } clientName) return;
+        app.MapGet("/api/v1/projects/{project}/model-calls/{segment}",
+                (HttpContext context) => ForwardAsync(context, clientName))
+            .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
+            .RequirePermission(IamPermissions.ProjectRead);
     }
 
     public static bool MapTaskServerPlaneProxy(this WebApplication app)
     {
         if (!IsConfigured(app.Configuration)) return false;
 
-        app.MapGet("/api/v1/projects/{project}/model-calls/{segment}", ForwardAsync)
-            .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
-            .RequirePermission(IamPermissions.ProjectRead);
+        app.MapModelCallLedgerProxy();
 
         if (SecurityProfiles.IsPublicDemo(app.Configuration))
         {
@@ -100,9 +122,11 @@ public static class TaskServerPlaneProxy
 
     internal static bool TryGetBaseUri(
         IConfiguration configuration,
-        out Uri? baseUri)
+        out Uri? baseUri) => TryGetHttpUri(configuration, "TaskServer:BaseUrl", out baseUri);
+
+    private static bool TryGetHttpUri(IConfiguration configuration, string key, out Uri? baseUri)
     {
-        var configured = configuration["TaskServer:BaseUrl"]?.Trim();
+        var configured = configuration[key]?.Trim();
         if (string.IsNullOrEmpty(configured))
         {
             baseUri = null;
@@ -112,13 +136,15 @@ public static class TaskServerPlaneProxy
             || parsed.Scheme is not ("http" or "https"))
         {
             throw new InvalidOperationException(
-                "TaskServer:BaseUrl must be an absolute HTTP or HTTPS URL when set.");
+                $"{key} must be an absolute HTTP or HTTPS URL when set.");
         }
         baseUri = new Uri(parsed.ToString().TrimEnd('/') + "/", UriKind.Absolute);
         return true;
     }
 
-    private static async Task ForwardAsync(HttpContext context)
+    private static Task ForwardAsync(HttpContext context) => ForwardAsync(context, ClientName);
+
+    private static async Task ForwardAsync(HttpContext context, string clientName)
     {
         var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
         var actingRole = ActingRole(context, configuration);
@@ -131,7 +157,7 @@ public static class TaskServerPlaneProxy
                 : SecurityProfiles.IsLocal(configuration) && actingRole is not null);
         var client = context.RequestServices
             .GetRequiredService<IHttpClientFactory>()
-            .CreateClient(ClientName);
+            .CreateClient(clientName);
         var target = context.Request.Path + context.Request.QueryString;
         using var request = new HttpRequestMessage(
             new HttpMethod(context.Request.Method),
