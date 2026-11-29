@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
@@ -13,19 +14,23 @@ namespace AgentStudio.Pipeline;
 /// </summary>
 public static class RemoteGateWorker
 {
+    internal const string SourceProbePrefix = "@source-cache-probe:";
     internal static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan HeartbeatPollInterval = TimeSpan.FromSeconds(2);
 
     public static async Task<int> RunAsync(string requestPath,
         Action<string>? progress = null, CancellationToken shutdown = default,
         Func<ILogger<BuildTestGateRunner>, BuildTestGateRunner>? runnerFactory = null,
-        IHostFilesystemProbe? diskProbe = null, GateHostCacheRoots? cacheRoots = null)
+        IHostFilesystemProbe? diskProbe = null, GateHostCacheRoots? cacheRoots = null,
+        FileStream? sourceCacheLease = null)
     {
         if (!OperatingSystem.IsLinux())
         {
             Console.Error.WriteLine("The remote gate worker requires Linux; local backend execution is disabled.");
             return 2;
         }
+        if (requestPath.StartsWith(SourceProbePrefix, StringComparison.Ordinal))
+            return await RunSourceProbeAsync(requestPath[SourceProbePrefix.Length..], progress ?? Console.WriteLine, shutdown);
         requestPath = Path.GetFullPath(requestPath);
         var directory = Path.GetDirectoryName(requestPath)!;
         if (Path.GetFileName(requestPath) != "request.json"
@@ -45,6 +50,8 @@ public static class RemoteGateWorker
         var bareReady = TimeSpan.Zero;
         var acquiredAt = TimeSpan.Zero;
         var sourceLockWaitMs = 0L;
+        var validation = new Stopwatch();
+        var copy = new Stopwatch();
         Directory.CreateDirectory(artifactDirectory);
         var slotHeld = 0;
         var request = invocation.Request with
@@ -120,72 +127,109 @@ public static class RemoteGateWorker
             }
             if (!invocation.SourceFromCache)
             {
+                validation.Start();
                 await using var source = File.OpenRead(bundle);
                 var actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(source, lifetime.Token));
                 if (!string.Equals(actual, invocation.TransferBundleSha256 ?? invocation.BundleSha256,
                     StringComparison.Ordinal))
                     throw new InvalidDataException("Remote gate source bundle digest mismatch.");
+                validation.Stop();
             }
-            // Ordinary gates get a private clone; integration retains a mirror under
-            // its process lease. Both advertise only the exact candidate and
-            // BuildTestGateRunner independently proves HEAD.
+            var sha = request.ExpectedSha!;
+            var budget = request.InfrastructureTimeout;
+            var ct = lifetime.Token;
+            var existingMirror = warmIntegration && Directory.Exists(repository);
             if (invocation.CachePath is { } cache)
             {
-                if (invocation.SourceCacheKey is null)
+                if (sourceCacheLease is null)
                 {
                     var wait = Stopwatch.StartNew();
                     cacheLease = await GateSourceCacheRetention.LockAsync(cache + ".lock", lifetime.Token);
                     sourceLockWaitMs += wait.ElapsedMilliseconds;
                 }
-                if (!Directory.Exists(cache))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
-                    await RemoteGateProcess.RunAsync("git", ["init", "--bare", "--quiet", cache],
-                        directory, request.InfrastructureTimeout, lifetime.Token);
-                }
-                if (!Directory.Exists(repository))
-                    await RemoteGateProcess.RunAsync("git", ["clone", "--bare", "--quiet", "--no-hardlinks", cache, repository],
-                    directory, request.InfrastructureTimeout, lifetime.Token);
-                if (!invocation.SourceFromCache)
-                    await RemoteGateProcess.RunAsync("git", ["-C", repository, "fetch", "--no-tags", bundle,
-                        "+refs/heads/gate-subject:refs/heads/gate-subject"],
-                        directory, request.InfrastructureTimeout, lifetime.Token);
-                else
-                    await RemoteGateProcess.RunAsync("git", ["-C", repository, "fetch", "--no-tags", cache,
-                        request.ExpectedSha!],
-                        directory, request.InfrastructureTimeout, lifetime.Token);
-                await RemoteGateProcess.RunAsync("git", ["-C", repository, "update-ref", "refs/heads/gate-subject", request.ExpectedSha!],
-                    directory, request.InfrastructureTimeout, lifetime.Token);
-                await RemoteGateProcess.RunAsync("git", ["-C", repository, "symbolic-ref", "HEAD", "refs/heads/gate-subject"],
-                    directory, request.InfrastructureTimeout, lifetime.Token);
+                if (!Directory.Exists(cache) && invocation.SourceFromCache)
+                    throw new InvalidDataException("Verified host source cache is missing.");
+
+                copy.Start();
                 try
                 {
-                    await RemoteGateProcess.RunAsync("git", ["-C", cache, "fetch", "--no-tags", repository,
-                        "refs/heads/gate-subject:refs/heads/gate-cache/" + request.ExpectedSha],
-                        directory, request.InfrastructureTimeout, lifetime.Token);
+                    if (!Directory.Exists(cache))
+                        await InitSourceAsync(cache, sha, directory, budget, ct);
+                    if (!invocation.SourceFromCache)
+                        await ImportSourceAsync(cache, bundle, directory, budget, ct);
                 }
-                catch (Exception exception) when (!lifetime.IsCancellationRequested)
+                finally { copy.Stop(); }
+
+                validation.Start();
+                string generation;
+                bool needsProof;
+                try
                 {
-                    logger.LogWarning(exception, "remote_gate_cache_update_failed run_id={RunId}", invocation.RunId);
+                    generation = SourceGeneration(cache);
+                    await RequireCommitAsync(cache, sha, directory, budget, ct);
+                    needsProof = !HasSourceProof(cache, sha, generation);
+                }
+                finally { validation.Stop(); }
+                copy.Start();
+                try
+                {
+                    if (!existingMirror)
+                        await InitSourceAsync(repository, sha, directory, budget, ct);
+                    // An empty receiver gets only this commit's closure over upload-pack.
+                    // A warm integration mirror can negotiate with its own existing objects.
+                    await FetchSourceAsync(repository, cache, sha, directory, budget, ct, verifyObjects: needsProof);
+                }
+                finally { copy.Stop(); }
+                validation.Start();
+                try
+                {
+                    if (existingMirror)
+                        await VerifySourceAsync(repository, sha, directory, budget, ct);
+                    else
+                        await RequireCommitAsync(repository, sha, directory, budget, ct);
+
+                    if (warmIntegration && !existingMirror)
+                        RecordSourceProof(repository, sha, SourceGeneration(repository));
+                    if (!existingMirror && needsProof)
+                        RecordSourceProof(cache, sha, generation);
+                }
+                finally { validation.Stop(); }
+                if (!invocation.SourceFromCache)
+                {
+                    try
+                    {
+                        await SourceGitAsync(cache, ["update-ref", "refs/heads/gate-cache/" + sha, sha],
+                            directory, budget, ct);
+                    }
+                    catch (IOException exception) when (!ct.IsCancellationRequested)
+                    {
+                        logger.LogWarning(exception, "remote_gate_cache_update_failed run_id={RunId}", invocation.RunId);
+                    }
                 }
             }
             else
             {
                 if (invocation.SourceFromCache)
                     throw new InvalidDataException("Verified host source cache is missing.");
-                await RemoteGateProcess.RunAsync("git", ["clone", "--bare", "--quiet", bundle, repository],
-                    directory, request.InfrastructureTimeout, lifetime.Token);
+                copy.Start();
+                try
+                {
+                    await InitSourceAsync(repository, sha, directory, budget, ct);
+                    await ImportSourceAsync(repository, bundle, directory, budget, ct);
+                }
+                finally { copy.Stop(); }
+                validation.Start();
+                try { await RequireCommitAsync(repository, sha, directory, budget, ct); }
+                finally { validation.Stop(); }
             }
-            await RemoteGateProcess.RunAsync("git", ["-C", repository, "fsck", "--full",
-                "--no-reflogs", "--no-progress"], directory, request.InfrastructureTimeout, lifetime.Token);
-            await RemoteGateProcess.RunAsync("git", ["-C", repository, "rev-parse", "--verify",
-                request.ExpectedSha! + "^{commit}"], directory, request.InfrastructureTimeout, lifetime.Token);
+            await SourceGitAsync(repository, ["update-ref", "refs/heads/gate-subject", sha], directory, budget, ct);
+            await SourceGitAsync(repository, ["symbolic-ref", "HEAD", "refs/heads/gate-subject"], directory, budget, ct);
             if (warmIntegration) Directory.SetLastWriteTimeUtc(repository, DateTime.UtcNow);
             bareReady = sourceTimer.Elapsed;
             Report("REMOTE_GATE_OBJECTS_READY " + invocation.RunId);
             cacheLease?.Dispose();
             cacheLease = null;
-            if (invocation.CachePath is { } sweepCache && invocation.SourceCacheKey is null)
+            if (invocation.CachePath is { } sweepCache && sourceCacheLease is null)
             {
                 try
                 {
@@ -223,6 +267,8 @@ public static class RemoteGateWorker
         }
         finally
         {
+            validation.Stop();
+            copy.Stop();
             cacheLease?.Dispose();
             integrationLease?.Dispose();
             if (Volatile.Read(ref slotHeld) != 0 && lifetime.IsCancellationRequested)
@@ -241,7 +287,11 @@ public static class RemoteGateWorker
             }
         }
         var sourceStages = new Dictionary<string, long>(result.StageDurationsMs)
-        { ["sourceLockWait"] = sourceLockWaitMs };
+        {
+            ["sourceLockWait"] = sourceLockWaitMs,
+            ["sourceValidation"] = validation.ElapsedMilliseconds,
+            ["sourceCopyImport"] = copy.ElapsedMilliseconds,
+        };
         if (bareReady > TimeSpan.Zero)
             sourceStages["sourceObjects"] = Math.Max(0, (long)bareReady.TotalMilliseconds - sourceLockWaitMs);
         result = result with { StageDurationsMs = sourceStages };
@@ -281,6 +331,125 @@ public static class RemoteGateWorker
         }
         return 0;
     }
+
+    private static async Task<int> RunSourceProbeAsync(string argument, Action<string> report, CancellationToken ct)
+    {
+        var fields = argument.Split(':', 2);
+        if (fields.Length != 2 || !RemoteBuildTestGateRunner.ValidSha(fields[0]) || !ValidCachePath(fields[1]))
+            throw new InvalidDataException("Invalid remote gate cache probe.");
+        var (sha, cache) = (fields[0], fields[1]);
+        var timer = Stopwatch.StartNew();
+        await using var lease = await GateSourceCacheRetention.LockAsync(cache + ".lock", ct);
+        report(FormattableString.Invariant($"CACHE_WAIT_MS {timer.ElapsedMilliseconds}"));
+        timer.Restart();
+        var state = await PullGateDaemon.InspectCacheAsync(cache, sha, Path.GetDirectoryName(cache)!, ct);
+        if (state == PullGateDaemon.GateSourceCacheState.Corrupt)
+            PullGateDaemon.DiscardCache(cache);
+        else if (state == PullGateDaemon.GateSourceCacheState.Ready)
+            report("CACHE_WARM");
+        else if (state == PullGateDaemon.GateSourceCacheState.HealthyWithoutSubject &&
+            await PullGateDaemon.CacheTipAsync(cache, Path.GetDirectoryName(cache)!, ct) is { } tip)
+            report(tip);
+        report(FormattableString.Invariant($"CACHE_VALIDATION_MS {timer.ElapsedMilliseconds}"));
+        return 0;
+    }
+
+    internal static Task SourceGitAsync(string repository, IReadOnlyList<string> args, string cwd,
+        TimeSpan budget, CancellationToken ct, Action<string>? output = null)
+        => RemoteGateProcess.RunAsync("git", ["--no-replace-objects", "-C", repository, .. args],
+            cwd, budget, ct, output);
+
+    private static Task InitSourceAsync(string repository, string sha, string cwd, TimeSpan budget, CancellationToken ct)
+        => RemoteGateProcess.RunAsync("git", ["init", "--bare", "--quiet",
+            sha.Length == 64 ? "--object-format=sha256" : "--object-format=sha1", repository], cwd, budget, ct);
+
+    private static Task ImportSourceAsync(string repository, string bundle, string cwd,
+        TimeSpan budget, CancellationToken ct)
+        => FetchSourceAsync(repository, bundle, "refs/heads/gate-subject", cwd, budget, ct, verifyObjects: true);
+
+    private static Task FetchSourceAsync(string destination, string source, string subject, string cwd,
+        TimeSpan budget, CancellationToken ct, bool verifyObjects)
+        => SourceGitAsync(destination, ["-c", "fetch.unpackLimit=1", "-c",
+            verifyObjects ? "fetch.fsckObjects=true" : "fetch.fsckObjects=false",
+            "fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", "--no-write-fetch-head",
+            source, subject], cwd, budget, ct);
+
+    internal static async Task RequireCommitAsync(string repository, string sha, string cwd, TimeSpan budget,
+        CancellationToken ct)
+    {
+        string? resolved = null;
+        await SourceGitAsync(repository, ["rev-parse", "--verify", sha + "^{commit}"], cwd, budget, ct,
+            line => resolved = line);
+        if (!string.Equals(resolved, sha, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Gate source does not resolve to the requested commit.");
+    }
+
+    // Metadata keys the memo across worker processes. An independent Git fetch
+    // still checks object identities and connectivity at the materialization boundary.
+    private static string SourceGeneration(string repository)
+    {
+        if (File.Exists(Path.Combine(repository, "shallow")) ||
+            File.Exists(Path.Combine(repository, "info", "grafts")) ||
+            File.Exists(Path.Combine(repository, "objects", "info", "alternates")))
+            throw new IOException("Gate source requires a complete, independent object store.");
+        var objects = new DirectoryInfo(Path.Combine(repository, "objects"));
+        var inventory = new StringBuilder();
+        foreach (var file in objects.EnumerateFiles("*", SearchOption.AllDirectories)
+            .OrderBy(file => file.FullName, StringComparer.Ordinal))
+            inventory.Append(Path.GetRelativePath(objects.FullName, file.FullName)).Append('|')
+                .Append(file.Length).Append('|').Append(file.LastWriteTimeUtc.Ticks).Append('\n');
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(inventory.ToString())));
+    }
+
+    internal static string SourceProofPath(string repository, string sha)
+        => Path.Combine(repository, "source-verified", sha.ToLowerInvariant());
+
+    private static bool HasSourceProof(string repository, string sha, string generation)
+    {
+        try { return File.ReadAllText(SourceProofPath(repository, sha)) == generation; }
+        catch (IOException exception)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source proof unavailable");
+            return false;
+        }
+    }
+
+    private static void RecordSourceProof(string repository, string sha, string generation)
+    {
+        var path = SourceProofPath(repository, sha);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // A truncated marker on interruption cannot equal the generation.
+            File.WriteAllText(path, generation);
+        }
+        catch (IOException exception)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source proof could not be saved");
+        }
+    }
+
+    internal static async Task VerifySourceAsync(string repository, string sha, string cwd, TimeSpan budget,
+        CancellationToken ct, bool commitKnown = false)
+    {
+        var generation = SourceGeneration(repository);
+        if (!commitKnown)
+            await RequireCommitAsync(repository, sha, cwd, budget, ct);
+        if (HasSourceProof(repository, sha, generation)) return;
+        var validation = Directory.CreateTempSubdirectory("agentstudio-gate-source-proof-");
+        try
+        {
+            await InitSourceAsync(validation.FullName, sha, cwd, budget, ct);
+            await FetchSourceAsync(validation.FullName, repository, sha, cwd, budget, ct, verifyObjects: true);
+            await RequireCommitAsync(validation.FullName, sha, cwd, budget, ct);
+            RecordSourceProof(repository, sha, generation);
+        }
+        finally { validation.Delete(recursive: true); }
+    }
+
+    private static bool ValidCachePath(string cache)
+        => Regex.IsMatch(cache, "^/[a-zA-Z0-9_./-]+/cache/[0-9a-f]{64}$")
+            && !cache.Split('/').Any(part => part is "." or "..");
 
     private static void PruneHostCaches(GateHostCacheRoots roots, RemoteGateInvocation invocation,
         ILogger logger)
@@ -323,9 +492,7 @@ public static class RemoteGateWorker
             || invocation.ProcessorCount is < 1 or > 64
             || (invocation.SourceFromCache && invocation.CachePath is null)
             || (invocation.SourceCacheKey is { } key && !Regex.IsMatch(key, "^[0-9a-f]{64}$"))
-            || (invocation.CachePath is { } cachePath
-                && (!Regex.IsMatch(cachePath, "^/[a-zA-Z0-9_./-]+/cache/[0-9a-f]{64}$")
-                    || cachePath.Split('/').Any(part => part is "." or "..")))
+            || (invocation.CachePath is { } cachePath && !ValidCachePath(cachePath))
             || invocation.Mode == PostStepMode.Off
             || invocation.Request.Sharding is { } sharding
                 && (sharding.Part is { IsValid: false } || sharding.Timings is { IsWithinBounds: false }))

@@ -137,12 +137,20 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             await Git(origin, ["add", "."]);
             await Git(origin, ["commit", "-qm", "source"]);
             var sha = (await Git(origin, ["rev-parse", "HEAD"])).StdOut.Trim();
+            var unrequestedBlob = (await Git(origin, ["rev-parse", "HEAD:skip/b.txt"])).StdOut.Trim();
+            var unrelated = (await Git(origin, ["commit-tree", "HEAD^{tree}", "-m", "unrelated"])).StdOut.Trim();
+            await Git(origin, ["branch", "unrelated", unrelated]);
+            var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(origin)));
+            var cache = Path.Combine(cacheRoot, key);
             var clock = new FakeTimeProvider();
             var fetches = 0;
+            var validations = 0;
             async Task<ProcessResult> Run(string cwd, IReadOnlyList<string> args,
                 bool _, CancellationToken ct)
             {
                 if (args[0] == "fetch") fetches++;
+                Assert.DoesNotContain("fsck", args);
+                if (args.Contains("fetch.fsckObjects=true")) validations++;
                 return await ProcessRunner.RunAsync("git", args, cwd, ct: ct);
             }
 
@@ -152,12 +160,17 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             Assert.Equal("wanted", File.ReadAllText(Path.Combine(first, "keep", "a.txt")));
             Assert.False(File.Exists(Path.Combine(first, "skip", "b.txt")));
             Assert.Equal(1, fetches);
+            Assert.Equal(1, validations);
+            await Git(cache, ["fetch", origin, "refs/heads/unrelated:refs/heads/unrelated"]);
 
             var second = Path.Combine(root, "second");
             var warm = await HostSourceObjectCache.MaterializeAsync(origin, sha, sha, second,
                 Run, () => clock.GetUtcNow().UtcDateTime, CancellationToken.None, ["keep"], cacheRoot);
             Assert.Equal(0, warm.Bytes);
             Assert.Equal(1, fetches);
+            Assert.Equal(2, validations);
+            var unrelatedInAttempt = await ProcessRunner.RunAsync("git", ["cat-file", "-e", unrelated], second);
+            Assert.False(unrelatedInAttempt.Success);
             var warmSeconds = new List<double> { warm.Ready.TotalSeconds };
             for (var index = 0; index < 4; index++)
             {
@@ -168,14 +181,10 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
                 warmSeconds.Add(sample.Ready.TotalSeconds);
             }
             Assert.Equal(1, fetches);
+            Assert.Equal(2, validations);
             output.WriteLine($"Warm source median bytes=0 ready_seconds={warmSeconds.Order().ElementAt(2):F3} samples=5");
 
-            var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(origin)));
-            var cache = Path.Combine(cacheRoot, key);
-            var objectFile = Directory.EnumerateFiles(Path.Combine(cache, "objects"), "*",
-                    SearchOption.AllDirectories)
-                .First(path => path.EndsWith(".pack", StringComparison.Ordinal)
-                    || Path.GetFileName(Path.GetDirectoryName(path)!).Length == 2);
+            var objectFile = Path.Combine(cache, "objects", unrequestedBlob[..2], unrequestedBlob[2..]);
             File.SetAttributes(objectFile, FileAttributes.Normal);
             await using (var stream = File.Open(objectFile, FileMode.Open, FileAccess.Write))
                 stream.WriteByte(0);
@@ -185,6 +194,9 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
                 Run, () => clock.GetUtcNow().UtcDateTime, CancellationToken.None, ["keep"], cacheRoot);
             Assert.Equal(2, fetches);
             Assert.Equal("wanted", File.ReadAllText(Path.Combine(third, "keep", "a.txt")));
+            Directory.Delete(cache, recursive: true);
+            Assert.Equal(unrequestedBlob, (await Git(second, ["rev-parse", "HEAD:skip/b.txt"])).StdOut.Trim());
+            Assert.Equal("not in checkout", (await Git(second, ["show", "HEAD:skip/b.txt"])).StdOut.Trim());
         }
         finally { Directory.Delete(root, recursive: true); }
     }

@@ -41,8 +41,12 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
                 File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
                     new RemoteGateResponse(1, runId, new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
             }
-            else if (fileName == "ssh" && args[^1].Contains("git init --bare", StringComparison.Ordinal))
+            else if (fileName == "ssh" && args[^1].Contains("@source-cache-probe:", StringComparison.Ordinal))
+            {
                 output?.Invoke("CACHE_WARM");
+                output?.Invoke("CACHE_WAIT_MS 37");
+                output?.Invoke("CACHE_VALIDATION_MS 13");
+            }
             else if (fileName == "ssh" && args[^1].Contains("--remote-build-test-gate-worker", StringComparison.Ordinal))
             {
                 var runId = Path.GetFileName(cwd);
@@ -61,6 +65,8 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
             var result = await transport.RunAsync(new BuildTestGateRequest(_root, Sha, "integration-gate")
                 { Project = "ai-patterns" }, [], null, PostStepMode.Fail, TimeSpan.FromMinutes(30), CancellationToken.None);
             Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
+            Assert.Equal(37, result.StageDurationsMs["sourceLockWait"]);
+            Assert.Equal(13, result.StageDurationsMs["sourceValidation"]);
         }
 
         Assert.Equal([GateDurationClass.Long, GateDurationClass.Long, GateDurationClass.Long, GateDurationClass.Short], sent);

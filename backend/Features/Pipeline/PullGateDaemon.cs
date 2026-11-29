@@ -111,26 +111,25 @@ public static class PullGateDaemon
             var cacheRoot = LocalStateRoot.Combine("agentstudio", "source", "cache");
             var cachePath = invocation.SourceCacheKey is { } key
                 ? Path.Combine(cacheRoot, key) : null;
+            var sourceTimer = Stopwatch.StartNew();
             if (cachePath is not null)
                 cacheLease = await GateSourceCacheRetention.LockAsync(cachePath + ".lock", lifetime.Token);
-            var sourceTimer = Stopwatch.StartNew();
+            var cacheWaitMs = sourceTimer.ElapsedMilliseconds;
             var transferTimer = new Stopwatch();
             long workerSourceReadyMs = -1;
+            var validation = Stopwatch.StartNew();
             var cacheState = cachePath is null ? GateSourceCacheState.Missing
                 : await InspectCacheAsync(cachePath, invocation.Request.ExpectedSha!,
                     directory, lifetime.Token);
             var warm = cacheState == GateSourceCacheState.Ready;
+            if (cacheState == GateSourceCacheState.Corrupt)
+                DiscardCache(cachePath!);
+            var tip = cacheState == GateSourceCacheState.HealthyWithoutSubject
+                ? await CacheTipAsync(cachePath!, directory, lifetime.Token) : null;
+            validation.Stop();
             long sourceBytes = 0;
             if (!warm)
             {
-                if (cacheState == GateSourceCacheState.Corrupt && cachePath is not null)
-                {
-                    var corrupt = cachePath + ".corrupt-" + claim.RunId;
-                    Directory.Move(cachePath, corrupt);
-                    Directory.Delete(corrupt, recursive: true);
-                }
-                var tip = cacheState == GateSourceCacheState.HealthyWithoutSubject
-                    ? await CacheTipAsync(cachePath!, directory, lifetime.Token) : null;
                 using var request = LeaseRequest(HttpMethod.Post,
                     $"api/pull-gates/runs/{claim.RunId}/source-bundle"
                     + (tip is null ? "" : "?base=" + Uri.EscapeDataString(tip)), claim.Lease);
@@ -165,7 +164,7 @@ public static class PullGateDaemon
                             out var readyMs)) workerSourceReadyMs = readyMs;
                     Volatile.Write(ref progress, line);
                     lines.Writer.TryWrite(line);
-                }, lifetime.Token);
+                }, lifetime.Token, sourceCacheLease: cacheLease);
             lines.Writer.TryComplete();
             await progressSender;
             var artifacts = Path.Combine(directory, "artifacts");
@@ -188,11 +187,17 @@ public static class PullGateDaemon
             var result = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllTextAsync(responsePath, lifetime.Token), Json)
                 ?? throw new InvalidDataException("Gate worker produced no result.");
+            var stages = new Dictionary<string, long>(result.Result.StageDurationsMs)
+            {
+                ["bundleTransfer"] = transferTimer.ElapsedMilliseconds,
+                ["sourceLockWait"] = result.Result.StageDurationsMs.GetValueOrDefault("sourceLockWait") + cacheWaitMs,
+                ["sourceValidation"] = result.Result.StageDurationsMs.GetValueOrDefault("sourceValidation")
+                    + validation.ElapsedMilliseconds,
+            };
             result = result with { Result = result.Result with {
-                StageDurationsMs = new Dictionary<string, long>(result.Result.StageDurationsMs)
-                { ["bundleTransfer"] = transferTimer.ElapsedMilliseconds },
+                StageDurationsMs = stages,
                 Reason = result.Result.Reason
-                + $" Source bundle {sourceBytes} bytes transferred in {sourceTimer.Elapsed.TotalSeconds:F1}s."
+                + $" Source bundle {sourceBytes} bytes transferred in {transferTimer.Elapsed.TotalSeconds:F1}s."
                 + (workerSourceReadyMs < 0 ? " Source ready unavailable."
                     : $" Source ready {(sourceTimer.Elapsed + TimeSpan.FromMilliseconds(workerSourceReadyMs)).TotalSeconds:F1}s.") } };
             using var complete = LeaseRequest(HttpMethod.Post,
@@ -253,6 +258,7 @@ public static class PullGateDaemon
         => await InspectCacheAsync(cache, sha, cwd, ct) == GateSourceCacheState.Ready;
 
     internal enum GateSourceCacheState { Missing, HealthyWithoutSubject, Ready, Corrupt }
+    private static readonly TimeSpan CacheInspectionBudget = TimeSpan.FromMinutes(2);
 
     internal static async Task<GateSourceCacheState> InspectCacheAsync(string cache, string sha,
         string cwd, CancellationToken ct)
@@ -260,18 +266,26 @@ public static class PullGateDaemon
         if (!Directory.Exists(cache)) return GateSourceCacheState.Missing;
         try
         {
-            await RemoteGateProcess.RunAsync("git", ["-C", cache, "fsck", "--full", "--no-reflogs",
-                "--no-progress"], cwd, TimeSpan.FromMinutes(2), ct);
-            try
-            {
-                await RemoteGateProcess.RunAsync("git", ["-C", cache, "cat-file", "-e", sha + "^{commit}"],
-                    cwd, TimeSpan.FromMinutes(2), ct);
-                return GateSourceCacheState.Ready;
-            }
-            catch (IOException) { return GateSourceCacheState.HealthyWithoutSubject; }
+            await RemoteGateWorker.RequireCommitAsync(cache, sha, cwd, CacheInspectionBudget, ct);
         }
-        catch (IOException)
+        catch (IOException exception)
         {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source commit unavailable during cache inspection");
+            if (File.Exists(RemoteGateWorker.SourceProofPath(cache, sha))
+                || File.Exists(Path.Combine(cache, "refs", "heads", "gate-cache", sha))
+                || !File.Exists(Path.Combine(cache, "HEAD"))
+                || !Directory.Exists(Path.Combine(cache, "objects")))
+                return GateSourceCacheState.Corrupt;
+            return GateSourceCacheState.HealthyWithoutSubject;
+        }
+        try
+        {
+            await RemoteGateWorker.VerifySourceAsync(cache, sha, cwd, CacheInspectionBudget, ct, commitKnown: true);
+            return GateSourceCacheState.Ready;
+        }
+        catch (IOException exception)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache failed exact verification");
             return GateSourceCacheState.Corrupt;
         }
     }
@@ -279,10 +293,30 @@ public static class PullGateDaemon
     internal static async Task<string?> CacheTipAsync(string cache, string cwd, CancellationToken ct)
     {
         var tips = new List<string>();
-        await RemoteGateProcess.RunAsync("git", ["-C", cache, "for-each-ref",
-            "--sort=-committerdate", "--format=%(objectname)", "refs/heads/gate-cache"],
-            cwd, TimeSpan.FromMinutes(2), ct, tips.Add);
-        return tips.FirstOrDefault(RemoteBuildTestGateRunner.ValidSha);
+        try
+        {
+            await RemoteGateWorker.SourceGitAsync(cache, ["for-each-ref", "--count=1",
+                "--sort=-committerdate", "--format=%(objectname)", "refs/heads/gate-cache"],
+                cwd, CacheInspectionBudget, ct, tips.Add);
+            var tip = tips.SingleOrDefault(RemoteBuildTestGateRunner.ValidSha);
+            if (tip is not null)
+                await RemoteGateWorker.VerifySourceAsync(cache, tip, cwd, CacheInspectionBudget, ct);
+            return tip;
+        }
+        catch (IOException exception)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache base unavailable");
+            DiscardCache(cache);
+            return null;
+        }
+    }
+
+    // Callers hold the same lease as import and eviction.
+    internal static void DiscardCache(string cache)
+    {
+        var corrupt = cache + ".corrupt-" + Guid.NewGuid().ToString("N");
+        Directory.Move(cache, corrupt);
+        Directory.Delete(corrupt, recursive: true);
     }
 
     private static async Task SendProgressAsync(HttpClient client, PullGateClaim claim,
