@@ -878,6 +878,15 @@ once. A delivery conflict queues the existing integration recovery round,
 which steers the next coding attempt against `develop` and records the round
 on the timeline.
 
+When the target merge used to measure a repaired baseline has unmerged paths,
+the executor stops before running controls on that target. It reports
+`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+report releases the review slot without scheduling another review of that
+delivery. The settlement reconciler or the Engine applies the existing bounded
+integration conflict round with the branch from the frozen review plan and the
+tip from the same merge. The card timeline also renders paths and tip from
+older settled target merge conflicts.
+
 
 ### Review after a merge-only round (AGT-3968)
 

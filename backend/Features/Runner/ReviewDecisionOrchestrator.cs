@@ -436,7 +436,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var intervalSeconds = _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30);
         var bootDelaySeconds = _configuration.GetValue("ReviewDecisionOrchestrator:BootDelaySeconds", 5);
 
         // Brief warm-up so the scanner has indexed the lanes; then the
@@ -483,7 +482,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            intervalSeconds = _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30);
+            var intervalSeconds = Math.Max(1, _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30));
             try { await Task.Delay(TimeSpan.FromSeconds(intervalSeconds), stoppingToken); }
             catch (OperationCanceledException) { break; }
 

@@ -152,8 +152,8 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
                 selection = new(AuthorCheckProtocol.PlanDigest(revision, command.Name),
                     AuthorCheckProtocol.ProfileDigest(profile), command.TestClass, command.TimeoutSeconds);
             }
-            else if (command.Name != AuthorCheckProtocol.Name || command.TestClass is not null || command.TimeoutSeconds is not null)
-                throw new InvalidDataException("The remote profile approves only the pilot solution build.");
+            else if (command.TestClass is not null || command.TimeoutSeconds is not null)
+                throw new InvalidDataException("A test class or timeout override requires an approved project definition.");
             var capture = Directory.CreateDirectory(Path.Combine(_directory.FullName, command.RequestId.ToString("N")));
             try
             {

@@ -543,6 +543,7 @@ and its stage result (`DecisionReceipt`).
 | HumanReview | CodingCompletion, ReviewReport | Human Review | Lane move; a review occurrence records its park verdict |
 | Escalate | CodingCompletion, ReviewReport, GateResult | Escalated | Lane move |
 | ReviewInfrastructureRetry | ReviewReport | none | Scheduled review infrastructure retry; lane kept |
+| IntegrationConflictRound | ReviewReport | selected by integration recovery | Bounded integration recovery round or conflict escalation |
 | DegradeWithFollowUp | ReviewReport | Human Review | Linked follow-up in Ready, settlement journal, lane move, park verdict |
 | SweepIgnore, SweepHold | operator sweep | none | Lane kept |
 | SweepRound, SweepWaitForPerson | operator sweep | stage lane | Lane move when they reach a transition profile |
@@ -1172,3 +1173,15 @@ The gate authority serializes conditional
 cancellation against the worker's transition to `running` immediately before
 tests. Run-host promotion keeps the worker test envelope and load receipts.
 This changes verification placement, never the project's testing strategy.
+
+
+## Author-check admission and lifecycle (AGT-4458)
+
+`AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
+reserve and terminal status from Task Server facts. The Task Server evaluates
+these facts inside its write transaction and persists the decision with the
+check. A terminal advisory receipt can coexist with an occupied grant while
+containment is unconfirmed. The execution adapter confirms containment for
+that exact attempt and fence. At the independently enforced hard deadline the
+server can return the grant without treating the worker as a verifier. Author
+checks use their own post-work kind, with no review, gate, or lane action.

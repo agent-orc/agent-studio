@@ -856,6 +856,22 @@ public sealed record ReviewReportRequest(
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingRound? FindingRound { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
+}
+
+public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)
+{
+    public string Summary() => $"The delivery conflicts with the integration branch in these files: {string.Join(", ", Files)}. Integration tip {IntegrationTipSha}.";
+
+    public static bool IsValid(ReviewReportRequest report, ReviewPlanDto? plan)
+        => !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
+           && string.Equals(plan.IntegrationRef, report.Workspace.IntegrationRef, StringComparison.Ordinal)
+           && report.TargetMergeConflict is { IntegrationTipSha: { Length: 40 or 64 } tip, Files.Count: > 0 } conflict
+           && tip.All(Uri.IsHexDigit)
+           && string.Equals(tip, report.Workspace.IntegrationTipSha, StringComparison.OrdinalIgnoreCase)
+           && conflict.Files.All(file => !string.IsNullOrEmpty(file) && !file.Contains('\0'))
+           && report.Commands.Count == 0 && report.Verdicts.Count == 0;
 }
 
 /// <summary>

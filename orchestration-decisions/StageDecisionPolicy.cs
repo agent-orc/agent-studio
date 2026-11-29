@@ -63,7 +63,8 @@ public static class StageDecisionPolicy
 
     public static StagePolicyDecision Review(string taskId, int reissues, StagePayload payload)
     {
-        if (payload.Verdicts is not null || payload.ReviewPlan is not null)
+        if (payload.Verdicts is not null || payload.ReviewPlan is not null
+            || payload.ReviewOutcome == ReviewOutcomeKinds.DeliveryMergeConflict)
         {
             var decision = TransitionDecisionPolicy.Decide(Facts(taskId, reissues, payload));
             return new(ToStageAction(decision.Action), decision);
@@ -108,7 +109,7 @@ public static class StageDecisionPolicy
         if (!string.IsNullOrWhiteSpace(reviewOutcome))
             return Normalize(reviewOutcome) switch
             {
-                "pass" or "integrationbranchdefect" => OrchestrationAction.Continue,
+                "pass" or "integrationbranchdefect" or "deliverymergeconflict" => OrchestrationAction.Continue,
                 "productfailure" => OrchestrationAction.Reissue,
                 _ => OrchestrationAction.Escalate,
             };

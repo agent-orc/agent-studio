@@ -11,6 +11,7 @@ using AgentStudio.Tasks;
 using AgentStudio.TestSupport;
 
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -34,11 +35,13 @@ namespace AgentStudio.Tests;
 public sealed class TaskIntegrationStatusServiceTests : IDisposable
 {
     private readonly string _tempDir;
+    private readonly ITestOutputHelper _output;
     private static FakeTimeProvider NewClock() => new(
         new DateTimeOffset(2026, 9, 26, 12, 0, 0, TimeSpan.Zero));
 
-    public TaskIntegrationStatusServiceTests()
+    public TaskIntegrationStatusServiceTests(ITestOutputHelper output)
     {
+        _output = output;
         _tempDir = Path.Combine(Path.GetTempPath(), "task-integration-status-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
     }
@@ -54,6 +57,74 @@ public sealed class TaskIntegrationStatusServiceTests : IDisposable
             Directory.Delete(_tempDir, recursive: true);
         }
         catch { /* best-effort */ }
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_integration_lookup_poll()
+    {
+        var repo = SeedDevelopMainRepo();
+        var sha = RunGit(repo, "rev-parse develop").Out.Trim();
+        var service = BuildService(repo, out var project, out var log);
+        var jobs = Enumerable.Range(0, 180).Select(index =>
+        {
+            var job = Job($"poll-{index}", $"AGT-{index}", project, repo, log,
+                commits: [Commit(sha)]);
+            ReviewSubjectStore.Write(job.FolderPath, new ReviewSubjectRecord
+            {
+                TaskKey = job.Key!, RunAttemptId = "poll-run",
+                AttemptChainId = "poll-chain", ResultSha = sha,
+            });
+            return job;
+        }).ToArray();
+
+        Task Poll()
+        {
+            var lookup = service.BuildLookup(jobs);
+            Assert.Equal(jobs.Length, lookup.Count);
+            Assert.All(lookup.Values, status => Assert.Equal(IntegrationStatuses.Integrated, status.Status));
+            return Task.CompletedTask;
+        }
+
+        await PollCost.MeasureAsync(_output, "integration-lookup-first", Poll);
+        var second = await PollCost.MeasureAsync(_output, "integration-lookup-second", Poll);
+        Assert.Equal((0, 0), second);
+
+        ReviewSubjectStore.Write(jobs[0].FolderPath, new ReviewSubjectRecord
+        {
+            TaskKey = jobs[0].Key!, RunAttemptId = "replacement",
+            AttemptChainId = "poll-chain", ResultSha = sha,
+        });
+        var changed = await PollCost.MeasureAsync(_output, "integration-lookup-after-card-change", Poll);
+        Assert.Equal((0, 1), changed);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_integration_acceptance_projection_poll()
+    {
+        var repo = SeedDevelopMainRepo();
+        var sha = RunGit(repo, "rev-parse develop").Out.Trim();
+        var service = BuildService(repo, out var project, out var log);
+        var jobs = Enumerable.Range(0, 18).Select(index =>
+            Job($"acceptance-poll-{index}", $"AGT-{index}", project, repo, log, commits: [Commit(sha)])
+                with { State = TaskStates.HumanReview }).ToArray();
+
+        Task Poll()
+        {
+            var lookup = service.BuildProjectionLookup(jobs);
+            Assert.Equal(jobs.Length, lookup.Count);
+            Assert.All(lookup.Values, status =>
+            {
+                Assert.Equal(IntegrationStatuses.Integrated, status.Status);
+                Assert.Equal(sha, status.Verification?.UncoveredPublication);
+            });
+            return Task.CompletedTask;
+        }
+
+        await PollCost.MeasureAsync(_output, "integration-acceptance-projection-first", Poll);
+        var second = await PollCost.MeasureAsync(_output, "integration-acceptance-projection-second", Poll);
+        Assert.Equal((0, 0), second);
     }
 
     [Fact]
