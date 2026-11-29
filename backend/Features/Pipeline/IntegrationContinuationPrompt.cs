@@ -13,7 +13,9 @@ public static class IntegrationContinuationPrompt
         "Build, run the test classes that cover the change plus new or changed tests, "
         + "run the guard tests on every .NET test project (filter \"" + GuardFirstGatePlan.GuardFilter + "\") "
         + "and the project's lint commands, "
-        + "and leave whole test projects to the gates. ";
+        + "and leave whole test projects to the gates. "
+        + "Use the worktree's `scripts/agent-check.sh` for supported checks when available. "
+        + "Search its finished log if the summary leaves a failure unresolved. ";
 
     /// <summary>
     /// Keyed to the build-test gate's own output (<c>gateEvidence</c>, or the
