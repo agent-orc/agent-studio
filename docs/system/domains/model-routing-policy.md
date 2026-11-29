@@ -244,6 +244,11 @@ model.
 | `sol-high` | GPT-6.2 Sol / high | Opus 5 / xhigh | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
 | `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
 
+Unpinned review aspects, grades, report checks, review decisions, drift analysis,
+task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
+generation uses Sol at low. The aspect budget recognizes both exact GPT-6.2
+model IDs and weights Ultra at 2.3, above Max at 2.0.
+
 Codex deep review uses Sol/medium for discretionary large-diff or
 history-triggered review and Sol/high for correctness-critical work. The
 frozen decision is attached to the remote ReviewSubject. Active mode runs

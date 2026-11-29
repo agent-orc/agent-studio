@@ -2415,26 +2415,28 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Theory]
-    [InlineData(false, "RemoteAspectVerdict", "ProductFailure", "ReviewFinding", false)]
-    [InlineData(true, CodeQualityReviewPolicy.Confirmed, "ProductFailure", "ReviewFinding", false)]
-    [InlineData(true, "RemoteAspectVerdict", "Pass", CodeQualityReviewPolicy.Uncorroborated, false)]
-    [InlineData(true, CodeQualityReviewPolicy.Rechecked, "Pass", CodeQualityReviewPolicy.Uncorroborated, false)]
-    [InlineData(true, CodeQualityReviewPolicy.Independent, "Pass", CodeQualityReviewPolicy.Uncorroborated, false)]
-    [InlineData(true, CodeQualityReviewPolicy.Independent, "ProductFailure", "ReviewFinding", true)]
+    [InlineData(false, "RemoteAspectVerdict", "ProductFailure", "ReviewFinding", false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Confirmed, "ProductFailure", "ReviewFinding", false, false)]
+    [InlineData(true, "RemoteAspectVerdict", "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Rechecked, "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "ProductFailure", "ReviewFinding", true, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "Pass", CodeQualityReviewPolicy.Uncorroborated, true, true)]
     public async Task Cited_semantic_block_uses_shared_grade_even_without_delivery_diagnosis(
         bool currentPrompt, string classification, string expectedOutcome, string expectedClassification,
-        bool previousRechecked)
+        bool previousRechecked, bool repeatPriorDefect)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
         await store.InitializeAsync();
         const string previousEvidence = "docs/concept/workbench.json ResolveDefaultWorkspace";
         const string previousSummary = "A new workbench opens with the wrong default workspace.";
+        const string previousGap = "The default workspace must match the active project.";
         var prompt = currentPrompt ? CodeQualityReviewPolicy.ProtocolHeading : "Review the delivered implementation.";
         if (classification is CodeQualityReviewPolicy.Rechecked or CodeQualityReviewPolicy.Independent)
             prompt = CodeQualityReviewPolicy.WithPreviousFinding(prompt, "previous-review", new ReviewVerdictDto(
                 "code-quality", "block", CodeQualityReviewPolicy.Confirmed, previousSummary,
-                previousEvidence, "The default workspace must match the active project."));
+                previousEvidence, previousGap));
         var plan = new ReviewPlanDto(
             [new ReviewCommandDto(
                 "aspect-code-quality", "code-quality", "codex", [],
@@ -2457,9 +2459,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             },
             Verdicts = [new ReviewVerdictDto(
                 "code-quality", "block", classification,
-                "Loading an existing workbench record discards its saved configuration.",
-                EvidenceChecked: "docs/concept/workbench.json",
-                Missing: "The reader must preserve the saved configuration on load.")
+                repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
+                EvidenceChecked: repeatPriorDefect ? previousEvidence + " new workbench branch" : "docs/concept/workbench.json",
+                Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,
                 PreviousRecheck = previousRechecked ? "A newly opened workbench uses the active project." : null,

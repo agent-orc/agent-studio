@@ -69,9 +69,8 @@ public sealed partial class RuntimePromptService
         IReadOnlyDictionary<string, string?> values,
         PromptCallContext? context = null)
     {
-        var loaded = Load(templateName);
-        var rendered = RenderContent(loaded.Content, values);
-        RecordCall(templateName, loaded, rendered, values, context);
+        var (rendered, record) = PrepareRender(templateName, values);
+        record(context);
         return rendered;
     }
 
@@ -82,6 +81,14 @@ public sealed partial class RuntimePromptService
     /// </summary>
     public string RenderUnrecorded(string templateName, IReadOnlyDictionary<string, string?> values)
         => RenderContent(Load(templateName).Content, values);
+
+    internal (string Text, Action<PromptCallContext?> Record) PrepareRender(
+        string templateName, IReadOnlyDictionary<string, string?> values)
+    {
+        var loaded = Load(templateName);
+        var rendered = RenderContent(loaded.Content, values);
+        return (rendered, context => RecordCall(templateName, loaded, rendered, values, context));
+    }
 
     /// <summary>
     /// Records and returns a project-level pipeline prompt override. Legacy

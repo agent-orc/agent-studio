@@ -7,11 +7,11 @@ public static class ReviewCheckoutReadPolicy
     public static bool IsFailure(ReviewReportRequest report)
         => report.Outcome == "ReviewInfra" && report.FailureClassification == FailureClassification;
 
-    // Older plans have no declaration. Their agent prompts can use the
-    // checkout, including legacy concept prompts upgraded by the executor.
+    // The executor adds checkout instructions to legacy concept-fit prompts,
+    // so those plans need proof even without an explicit declaration.
     public static bool NeedsSandbox(ReviewCommandDto command, string? provider)
         => ReviewCommandKinds.IsAgent(command.ExecutionKind)
-            && (command.RequiresCheckoutReads != false
+            && (command.RequiresCheckoutReads == true
                 || string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase))
             && string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase);
 

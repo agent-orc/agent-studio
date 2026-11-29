@@ -84,6 +84,18 @@ public class ClientIdentityMiddleware
         }
 
         var clientId = context.Request.Headers["X-Client-Id"].FirstOrDefault();
+        // The decision desk POST is a query. Preserve a registered client's
+        // identity for decision eligibility without scheduling a last-seen write.
+        if (HttpMethods.IsPost(method)
+            && string.Equals(Path.TrimEndingDirectorySeparator(path),
+                AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(clientId)
+                && _store.FindPublished(clientId) is { Kind: not ClientIdentityKind.Retired })
+                context.Items["ClientId"] = clientId;
+            await _next(context);
+            return;
+        }
         var isWrite = !HttpMethods.IsGet(method)
                       && !HttpMethods.IsHead(method)
                       && !HttpMethods.IsOptions(method);

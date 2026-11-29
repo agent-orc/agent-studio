@@ -21,7 +21,8 @@ public sealed partial class RemoteReviewAuthorityTests
         var aspects = new[] { "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence", "code-review-grade" };
         var plan = ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(aspects.Select(aspect => new ReviewCommandDto(
             "aspect-" + aspect, aspect, preferred, [], ExecutionKind: ReviewCommandKinds.AgentAspect,
-            Prompt: "Review the immutable delivery.", CliType: preferred, Model: "fixture-" + preferred, ThinkingLevel: "high")).ToArray(),
+            Prompt: "Review the immutable delivery.", CliType: preferred, Model: "fixture-" + preferred, ThinkingLevel: "high",
+            RequiresCheckoutReads: true)).ToArray(),
             aspects, IntegrationRef: "refs/heads/develop", LibraryVersion: 1), ResultSha);
         await SeedReviewSubjectAsync(seed, plan: plan);
         await RegisterReviewerAsync(seed, "review-a", "instance-a", "host-a");

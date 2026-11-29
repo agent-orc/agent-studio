@@ -54,6 +54,14 @@ absent when the round keeps today's checkout: the card has no result ref, the
 round starts on this host, or it joins a run that is still live. The card
 timeline shows the same base as a "Run base" entry with the base SHA.
 
+If a remote round is still running, the follow-up is saved for the next claim
+and leaves the card's authored brief unchanged. The active round keeps its lease.
+Its verified delivery supplies the next round's starting point when no other
+base was already selected. The next claim receives the saved follow-up as its
+instruction. Save a direct edit to `prompt.md` to change the card's brief.
+A remote round that delivers after such an edit can produce an
+[older-brief delivery offer](#decide-an-older-brief-delivery).
+
 | Status | `error` | When |
 |---|---|---|
 | `200` | | The round started on this host (`status: started`). |
@@ -72,6 +80,27 @@ read only and sends the round through the route above (AGT-3582).
 `{ "available": true|false, "reason": "<refusal or null>" }` from the guard of
 `POST /api/tasks/{id}/failure/continue`, without continuing. The task detail
 offers "Continue with delivery context" only when `available` is true.
+
+### Decide an older-brief delivery
+
+`POST /api/tasks/{id}/older-brief-delivery/decision?watchPath=<project path>`
+
+A direct edit to the card brief while a remote round runs can park its
+delivery in Escalated for an operator decision. A follow-up queued through
+`/continue` leaves the active round's brief version unchanged.
+
+Send a JSON body with a `decision` field. The choices are:
+
+| Decision | Effect |
+|---|---|
+| `accept` | Send the retained delivery to Auto Review. Coding cards require an immutable result envelope. |
+| `starting-point` | Return the card to Ready with the retained result or salvage pinned as the next run's base. |
+| `discard` | Return the card to Ready without choosing the offered delivery as a base. |
+
+The route requires a pending offer for the card's current completed run. An
+attempt mismatch returns `409` with `offeredAttemptId`, `offeredAttemptState`,
+`currentAttemptId`, and `currentAttemptState`. Missing authority values are
+`null`.
 
 ### Requeue
 

@@ -107,22 +107,36 @@ public sealed class TokenAggregationService : ITokenAggregator
     public TokenSummaryAggregate WorkspaceAggregate(IEnumerable<(string Name, string WatchPath)> projects)
     {
         var selected = projects.ToList();
+        return BuildWorkspaceAggregate(selected, CanShowUnattributed(selected));
+    }
+
+    public TokenSummaryAggregate RefreshWorkspaceAggregate()
+    {
+        var scanner = _scanner ?? throw new InvalidOperationException("A task scanner is required to refresh the workspace token summary.");
+        var watched = scanner.GetWatchPaths();
+        var aggregate = BuildWorkspaceAggregate(watched.Select(project => (project.Name, project.Path)).ToList(),
+            includeUnattributed: true);
+        _summaryCache.Write(watched, aggregate);
+        return aggregate;
+    }
+
+    private TokenSummaryAggregate BuildWorkspaceAggregate(IReadOnlyList<(string Name, string WatchPath)> selected,
+        bool includeUnattributed)
+    {
         var workspaceRows = ReadWorkspaceUsage(DateTime.MinValue);
         var summaries = selected
             .Select(project => (project.Name, ProjectLifetimeSummary(project.Name, project.WatchPath, workspaceRows)))
             .ToList();
-        if (workspaceRows is { Unattributed.Count: > 0 } && CanShowUnattributed(selected))
+        if (includeUnattributed && workspaceRows is { Unattributed.Count: > 0 })
             summaries.Add(("Unattributed one-shot jobs",
                 TokenSummaryFold.ForProject("Unattributed one-shot jobs", _pricing.Price(workspaceRows.Unattributed))));
         foreach (var (_, summary) in summaries)
             _pricingDrift?.Observe(summary);
-        var aggregate = TokenSummaryFold.ForWorkspace(summaries) with { Projects = selected.Count };
-        _summaryCache.Write(aggregate);
-        return aggregate;
+        return TokenSummaryFold.ForWorkspace(summaries) with { Projects = selected.Count };
     }
 
     public TokenSummaryAggregate? CachedWorkspaceAggregate()
-        => _summaryCache.Read();
+        => _scanner is null ? null : _summaryCache.Read(_scanner.GetWatchPaths());
 
     public Dictionary<string, TaskTokenSummary> WorkspacePerJob(string projectName, string watchPath)
     {

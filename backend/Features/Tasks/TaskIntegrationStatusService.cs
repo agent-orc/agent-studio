@@ -173,6 +173,10 @@ public sealed class TaskIntegrationStatusService
     public TaskIntegrationStatus BuildForAcceptance(TaskInfo job)
         => WithAcceptanceReason(job, BuildForCompletion(job));
 
+    // A preview must not refresh an origin tracking ref to test replayability.
+    internal TaskIntegrationStatus ReadForAcceptance(TaskInfo job)
+        => WithAcceptanceReason(job, BuildLookupCore([job], deliveredOnly: false, allowRefRefresh: false)[job.TaskKey]);
+
     private PostMergeAcceptanceEvidence? PostMergeEvidence(string projectName)
     {
         try
@@ -244,7 +248,8 @@ public sealed class TaskIntegrationStatusService
     }
 
     private Dictionary<string, TaskIntegrationStatus> BuildLookupCore(
-        IReadOnlyCollection<TaskInfo> jobs, bool deliveredOnly, bool memoizeVerification = false)
+        IReadOnlyCollection<TaskInfo> jobs, bool deliveredOnly, bool memoizeVerification = false,
+        bool allowRefRefresh = true)
     {
         Interlocked.Increment(ref _lookupCount);
         var result = new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal);
@@ -323,7 +328,7 @@ public sealed class TaskIntegrationStatusService
                     IntegrationBranch = ConfiguredIntegrationBranch(job),
                     Detail = "The delivery contract expects no repository change.",
                 }
-                : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches));
+                : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches), allowRefRefresh);
             var fingerprint = string.Join("|", card.Groups.Select(group => group.Key)
                 .Append(card.PrimaryKey)
                 .Where(key => key is not null)
@@ -387,9 +392,9 @@ public sealed class TaskIntegrationStatusService
     /// integration base can also be resolved. Runs only on the Git-derived
     /// lookup; cache-only card reads stay free of Git processes.
     /// </summary>
-    private TaskIntegrationStatus WithServerCheckoutReplay(TaskInfo job, TaskIntegrationStatus status)
+    private TaskIntegrationStatus WithServerCheckoutReplay(TaskInfo job, TaskIntegrationStatus status, bool allowRefRefresh)
         => status.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: false } failure
-           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch)
+           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch, allowRefRefresh)
             ? status with { Failure = failure with { ReplayAvailable = true } }
             : status;
 
@@ -398,7 +403,7 @@ public sealed class TaskIntegrationStatusService
     /// a Git checkout and its selected base ref. A local developer branch is
     /// not a substitute for a missing origin tracking ref.
     /// </summary>
-    private bool HasServerCheckoutAndIntegrationBase(TaskInfo job, string branch)
+    private bool HasServerCheckoutAndIntegrationBase(TaskInfo job, string branch, bool allowRefRefresh)
     {
         if (!_git.HasConfiguredRepository(job.WatchPath)) return false;
         var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
@@ -407,7 +412,7 @@ public sealed class TaskIntegrationStatusService
                 && !File.Exists(Path.Combine(root, ".git"))) return false;
         if (string.IsNullOrWhiteSpace(branch)) return false;
         var baseRef = _git.IntegrationBaseRef(root, branch);
-        if (baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
+        if (allowRefRefresh && baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
             && _git.GetBranchTip(root, baseRef) is null)
             _git.RefreshIntegrationBranch(root, branch);
         return _git.GetBranchTip(root, baseRef) is not null;

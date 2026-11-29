@@ -39,6 +39,7 @@ public static class DeepReviewPolicy
 {
     public const int MaximumDeepRounds = 3;
     public const string Model = CodexRoutingPolicy.StandardModel;
+    public const string DefaultThinkingLevel = CodexRoutingPolicy.StandardThinkingLevel;
     public const string Shadow = "shadow";
     public const string Active = "active";
 
@@ -85,7 +86,7 @@ public static class DeepReviewPolicy
                 ruleSelection?.ToString() ?? "", ruleModel ?? "", ruleThinkingLevel ?? ""))));
         var model = critical || string.IsNullOrWhiteSpace(ruleModel) ? Model : ruleModel;
         var thinking = critical ? CodexRoutingPolicy.HighThinkingLevel
-            : CodexRoutingPolicy.IsGpt62(model) ? CodexRoutingPolicy.ResolveThinkingLevel(ruleThinkingLevel)
+            : CodexRoutingPolicy.IsGpt62(model) ? CodexRoutingPolicy.ResolveThinkingLevel(ruleThinkingLevel, DefaultThinkingLevel)
             : ruleThinkingLevel is "medium" or "high" or "xhigh" ? ruleThinkingLevel : "medium";
         return new("deep-review-" + digest[..24], selectedMode, selected,
             selected && selectedMode == Active, model, thinking,
