@@ -2966,6 +2966,7 @@ public static class V1ReviewPlaneEndpoints
             bool CheckoutAvailable(string provider)
                 => Contract.ReviewCheckoutReadPolicy.Allows(command, provider, checkoutCapabilities);
             var operatorSwitch = quotaAdmission.IsOperatorSwitchActive(command.CliType);
+            var fallbackCheckoutBlocked = false;
             string? deniedFallbackKey = null;
             Contract.ModelAcceptanceAdmission? deniedFallbackDecision = null;
             var plan = quotaAdmission.Plan(new QuotaAdmissionRequest(
@@ -2985,7 +2986,11 @@ public static class V1ReviewPlaneEndpoints
                 WorkClass: command.Aspect == "deep-review" ? Contract.SelectionWorkClasses.Analysis : Contract.SelectionWorkClasses.Review,
                 FallbackModelAccepted: (provider, model) =>
                 {
-                    if (!CheckoutAvailable(provider)) return false;
+                    if (!CheckoutAvailable(provider))
+                    {
+                        fallbackCheckoutBlocked = true;
+                        return false;
+                    }
                     var decision = modelAdmission(provider, model);
                     if (decision != Contract.ModelAcceptanceAdmission.Accepted
                         && deniedFallbackKey is null && !string.IsNullOrWhiteSpace(model))
@@ -2998,16 +3003,16 @@ public static class V1ReviewPlaneEndpoints
             var needsCheckoutProof = !CheckoutAvailable(command.CliType ?? command.FileName);
             if (!plan.ShouldLaunch)
             {
-                checkoutUnavailable |= needsCheckoutProof;
+                var checkoutBlocked = needsCheckoutProof || fallbackCheckoutBlocked;
+                checkoutUnavailable |= checkoutBlocked;
                 if (plan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                 {
-                    var modelDecision = deniedFallbackDecision
-                        ?? modelAdmission(plan.CliType, plan.Model);
-                    var capabilityKey = needsCheckoutProof
+                    var modelDecision = checkoutBlocked
+                        ? Contract.ModelAcceptanceAdmission.Unavailable
+                        : deniedFallbackDecision ?? modelAdmission(plan.CliType, plan.Model);
+                    var capabilityKey = checkoutBlocked
                         ? Contract.ReviewCapabilities.CodexCheckoutRead
                         : deniedFallbackKey ?? Contract.CapabilityProtocol.ModelAcceptance(plan.CliType, plan.Model!);
-                    if (needsCheckoutProof)
-                        modelDecision = Contract.ModelAcceptanceAdmission.Unavailable;
                     capabilityDeferred = modelDecision == Contract.ModelAcceptanceAdmission.Unavailable
                         ? Contract.ReviewClaimEmptyReasons.HostModelUnavailable
                         : Contract.ReviewClaimEmptyReasons.HostCapabilityMissing;
