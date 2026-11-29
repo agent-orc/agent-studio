@@ -1,0 +1,113 @@
+using System.Text.Json;
+
+namespace AgentStudio.Pipeline;
+
+/// <summary>Evidence for the two backend scanner classes on the publishable tree.</summary>
+public sealed record IntegrationBackendGuardEvidence(
+    string Tree, string Filter, string? ToolchainIdentity, string Artifact,
+    long? TestMs, GateTestCounts? Counts, IReadOnlyCollection<string> Classes,
+    IReadOnlyList<string> FailedTests, bool Passed);
+
+internal static class IntegrationBackendGuardCheck
+{
+    internal const string ConfigKey = "Pipeline:FastIntegrationBackendGuards";
+    private const string Project = "backend.Tests/OrchestratorApi.Tests.csproj";
+    private const string CliClass = "AgentStudio.Tests.CliInvocationCentralizationGuardTests";
+    private const string WikiClass = "AgentStudio.Tests.WikiPathCentralizationGuardTests";
+    internal const string Filter = "(Category!=MachineBound)&(FullyQualifiedName~" + CliClass
+        + ".|FullyQualifiedName~" + WikiClass + ".)";
+    internal const string SolutionBuild = "dotnet build agent-taskboard.sln --no-restore";
+    internal static readonly IReadOnlyList<string> TestClasses = [CliClass, WikiClass];
+    internal static readonly VerifyCommand Command = new(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "",
+        $"dotnet test {Project} --no-build --filter \"{Filter}\"")
+    {
+        TestScope = GuardFirstGatePlan.GuardScope,
+        SelectionReason = "Fast integration backend scanner pilot",
+    };
+    internal static readonly VerifyCommand TestProjectBuild = new(VerifyEcosystem.DotNet, VerifyCommandKind.Build, "",
+        $"dotnet build {Project} --no-restore");
+
+    internal static bool Applies(IConfiguration? configuration, string repository, IReadOnlyList<string> paths)
+        => configuration?.GetValue<bool>(ConfigKey) == true && File.Exists(Path.Combine(repository, Project))
+            && paths.Any(TouchesBackend);
+
+    private static bool TouchesBackend(string path)
+        => path.StartsWith("backend.Tests/", StringComparison.Ordinal)
+            || path is "global.json" or "NuGet.config" or "nuget.config"
+            || (Path.GetExtension(path) is ".cs" or ".csproj" or ".props" or ".targets"
+                    or ".sln" or ".slnx" or ".slnf" or ".json" or ".yaml" or ".yml"
+                && (path.StartsWith("backend/", StringComparison.Ordinal)
+                    || path.StartsWith("contracts/", StringComparison.Ordinal)
+                    || path.StartsWith("orchestration-decisions/", StringComparison.Ordinal)
+                    || path.StartsWith("git-library/", StringComparison.Ordinal)
+                    || path.StartsWith("testsupport/", StringComparison.Ordinal)
+                    || !path.Contains('/') && Path.GetExtension(path) is ".props" or ".targets" or ".sln" or ".slnx" or ".slnf"));
+
+    internal static BuildTestGateResult RequireEvidence(BuildTestGateResult result, string expectedSha, string tree)
+        => !PreDevelopBuildGate.IsGreen(result) || (result.Verdict == BuildTestGateVerdict.Ok
+                && string.Equals(result.TestedSha, expectedSha, StringComparison.OrdinalIgnoreCase)
+                && HasProof(result, tree, result.ToolchainIdentity))
+            ? result
+            : result with
+            {
+                Verdict = BuildTestGateVerdict.Fail,
+                FailureKind = BuildTestGateFailureKind.Environment,
+                Reason = "The exact integration tree has no passing backend scanner result.",
+            };
+
+    internal static bool HasProof(BuildTestGateResult result, string tree, string? toolchain)
+        => result.BackendGuards is { Passed: true, TestMs: >= 0 } evidence
+            && !string.IsNullOrWhiteSpace(toolchain) && toolchain != "n/a"
+            && result.ToolchainIdentity == toolchain && evidence.ToolchainIdentity == toolchain
+            && evidence.Tree == tree && evidence.Filter == Filter
+            && evidence.Classes is { } classes && Complete(evidence.Counts, classes)
+            && evidence.FailedTests is { Count: 0 };
+
+    internal static bool Complete(GateTestCounts? counts, IReadOnlyCollection<string> classes)
+        => counts is { Total: >= 2, Failed: 0, Skipped: 0 } && counts.Passed == counts.Total
+            && classes.Count == TestClasses.Count && TestClasses.All(classes.Contains);
+
+    internal static IntegrationBackendGuardEvidence Evidence(string tree, string? toolchain, string artifact,
+        BuildTestGateProcessEvidence? process)
+    {
+        var report = process?.TestReport;
+        return new(tree, Filter, toolchain, artifact,
+            process is null ? null : (long)(process.CompletedAtUtc - process.StartedAtUtc).TotalMilliseconds,
+            report?.Counts, report?.Classes ?? [], report?.FailedTests ?? [],
+            process is { ExitCode: 0, TimedOut: false, Cancelled: false, LaunchError: null, FailedTestsObserved: false }
+                && report is { AbortedOutcome: null } && Complete(report.Counts, report.Classes));
+    }
+
+    // The marker shares the worker's existing warm-worktree lease and lifetime.
+    // Consume before any preparation or command can change the ignored build outputs.
+    private static string MarkerPath(string workspace) => Path.Combine(workspace, "backend.Tests", "bin", "integration-build.json");
+    private static bool HasAssembly(string workspace) => File.Exists(Path.Combine(workspace, "backend.Tests",
+        "bin", "Debug", "net10.0", "OrchestratorApi.Tests.dll"));
+
+    internal sealed record BuildArtifact(string Tree, string ToolchainIdentity, IReadOnlyList<string> Commands);
+
+    internal static BuildArtifact? TakeArtifact(string workspace)
+    {
+        var path = MarkerPath(workspace);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return HasAssembly(workspace) ? JsonSerializer.Deserialize<BuildArtifact>(File.ReadAllText(path)) : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "Fast integration build marker is unreadable");
+            return null;
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    internal static void RecordArtifact(string workspace, string tree, string toolchain, IReadOnlyList<string> commands)
+    {
+        if (HasAssembly(workspace))
+            File.WriteAllText(MarkerPath(workspace), JsonSerializer.Serialize(new BuildArtifact(tree, toolchain, commands)));
+    }
+}

@@ -80,10 +80,27 @@ public sealed partial class MergeIntoDevelopRunner
                || (tree is not null
                    && string.Equals(_git.GetCommitTree(repoRoot, candidate), tree, StringComparison.Ordinal));
 
+        var settings = ProjectSettingsFor(project);
+        IReadOnlyList<string>? guardPaths = null;
+        if (!noOp && !releaseGate && sha is not null
+            && _configuration?.GetValue<bool>(IntegrationBackendGuardCheck.ConfigKey) == true
+            && TestingStrategies.Resolve(settings) == TestingStrategies.Fast
+            && PostMergeModeService.Effective(_postMergeMode, project, settings) == IntegrationTestModes.PostMerge)
+        {
+            // The contained-delivery verification scope can include inferred stack
+            // anchors. Select the pilot from the actual publication diff.
+            var published = _git.GetBranchTip(repoRoot, _git.PublishedIntegrationRef(repoRoot, branch))
+                ?? _git.GetFirstParent(repoRoot, sha);
+            if (published is not null
+                && _git.ChangedPathsAgainstMergeBase(repoRoot, published, sha) is { } paths
+                && IntegrationBackendGuardCheck.Applies(_configuration, repoRoot, paths))
+                guardPaths = paths;
+        }
+
         var facts = new IntegrationVerificationFacts(
             result.Outcome,
             sha,
-            ExactReceipt: tree is null
+            ExactReceipt: tree is null || guardPaths is not null
                 ? null
                 : IntegrationGateReceipts.ReadNewest(
                     jobFolderPath,
@@ -92,7 +109,7 @@ public sealed partial class MergeIntoDevelopRunner
                     // the same tree. Only reuse a receipt from this target's gate.
                     [releaseGate ? PreMainTestGateStep : IntegrationGateJournal.PreDevelopBuildGateStep],
                     SameTree),
-            HasVerifiedIntegrationRecord: tree is not null
+            HasVerifiedIntegrationRecord: tree is not null && guardPaths is null
                 && integrationRecords.Any(record =>
                     string.Equals(record.Classification, IntegrationRecordClasses.IntegratedVerified, StringComparison.Ordinal)
                     && IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, branch)
@@ -129,7 +146,8 @@ public sealed partial class MergeIntoDevelopRunner
             if (!releaseGate)
                 IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-requested", level: "full");
             gate = await RunVerificationGateAsync(
-                project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate).ConfigureAwait(false);
+                project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate,
+                guardPaths is null ? null : tree ?? string.Empty, guardPaths).ConfigureAwait(false);
             Volatile.Write(ref _integrationGateHolder, null);
             IntegrationGateReceipts.Record(
                 jobFolderPath,
@@ -422,7 +440,9 @@ public sealed partial class MergeIntoDevelopRunner
         string repoRoot,
         string branch,
         string sha,
-        bool releaseGate)
+        bool releaseGate,
+        string? guardTree,
+        IReadOnlyList<string>? guardPaths)
     {
         if (releaseGate)
         {
@@ -448,7 +468,9 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         var profile = BuildProfileFor(project);
-        var (changedPaths, scopeVerdict) = VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile);
+        var (changedPaths, scopeVerdict) = guardPaths is null
+            ? VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile)
+            : (guardPaths, null);
         if (scopeVerdict is not null) return scopeVerdict;
 
         if (_preDevelopBuildGate is null)
@@ -466,6 +488,7 @@ public sealed partial class MergeIntoDevelopRunner
                 SubjectRef = branch,
                 TimeoutBudgetSource = preDevelopTimeoutSource,
                 InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
+                BackendGuardTree = guardTree,
                 OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                 OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
             },

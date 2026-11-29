@@ -1495,22 +1495,32 @@ public sealed partial class MergeIntoDevelopRunner
         // the exact synchronized integration tip and therefore the authoritative
         // rollback anchor.
         var preMergeTip = _git.GetFirstParent(repoRoot, gatedSha);
-        IntegrationGateJournal.RecordMergeResult(jobFolderPath, gatedSha, preMergeTip);
         var changedPaths = string.IsNullOrWhiteSpace(preMergeTip)
             ? null
             : _git.ChangedPathsAgainstMergeBase(repoRoot, preMergeTip, gatedSha);
-        var gateApplies = PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
+        var settings = ProjectSettingsFor(project);
+        var postMergeMode = PostMergeModeService.Effective(_postMergeMode, project, settings)
+            == IntegrationTestModes.PostMerge
+            && !IsReleaseBranch(integrationBranch);
+        var testingStrategy = TestingStrategies.Resolve(settings);
+        var fastPostMerge = postMergeMode && TestingStrategies.Normalize(testingStrategy) == TestingStrategies.Fast;
+        var guardTree = fastPostMerge && changedPaths is not null
+            && IntegrationBackendGuardCheck.Applies(_configuration, repoRoot, changedPaths)
+                ? _git.GetCommitTree(repoRoot, gatedSha) ?? string.Empty : null;
+        IntegrationGateJournal.RecordMergeResult(jobFolderPath, gatedSha, preMergeTip, guardTree);
+        var gateApplies = guardTree is not null || PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
         var replayGate = _rejectedPushReplayGate.Value?.Approval;
-        if (gateApplies && replayGate is not null
+        var replayCovered = gateApplies && replayGate is not null
             && string.Equals(preMergeTip, replayGate.BaseSha, StringComparison.OrdinalIgnoreCase)
             && string.Equals(ReviewSubjectStore.Read(jobFolderPath)?.ResultSha,
                 replayGate.DeliverySha, StringComparison.OrdinalIgnoreCase)
             && replayGate.Gate.Verdict == BuildTestGateVerdict.Ok
             && replayGate.Gate.TestedSha is { Length: > 0 } priorTestedSha
             && _git.GetCommitTree(repoRoot, priorTestedSha) is { Length: > 0 } priorTree
-            && string.Equals(_git.GetCommitTree(repoRoot, gatedSha), priorTree, StringComparison.OrdinalIgnoreCase))
+            && string.Equals(_git.GetCommitTree(repoRoot, gatedSha), priorTree, StringComparison.OrdinalIgnoreCase);
+        if (replayCovered && guardTree is null)
         {
-            var reused = replayGate.Gate with
+            var reused = replayGate!.Gate with
             {
                 ExpectedSha = gatedSha,
                 TestedSha = gatedSha,
@@ -1567,7 +1577,7 @@ public sealed partial class MergeIntoDevelopRunner
         // delivery merged onto an integration tip. The same tree on the same
         // tip stands on that verdict; anything else keeps the gate below.
         var perTask = DecidePerTaskVerdictReuse(repoRoot, integrationBranch, jobFolderPath, gatedSha, preMergeTip);
-        if (perTask.Reused)
+        if (perTask.Reused && guardTree is null)
         {
             var reused = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, string.Empty,
                 "Reused the per-task gate verdict: " + perTask.Reason + ".", false, false)
@@ -1592,11 +1602,6 @@ public sealed partial class MergeIntoDevelopRunner
             return (result with { GateVerdictReused = true }, reused);
         }
 
-        var settings = ProjectSettingsFor(project);
-        var postMergeMode = PostMergeModeService.Effective(_postMergeMode, project, settings)
-            == IntegrationTestModes.PostMerge
-            && !IsReleaseBranch(integrationBranch);
-        var testingStrategy = TestingStrategies.Resolve(settings);
         var review = postMergeMode ? ReviewVerificationStore.Read(jobFolderPath) : null;
         IReadOnlyList<string>? deliveryPaths = null;
         IReadOnlyList<string>? developPaths = null;
@@ -1623,9 +1628,9 @@ public sealed partial class MergeIntoDevelopRunner
         // AGT-4020: a fast card that a post-merge train already compiled with
         // the cards in front of it stands on that compile, provided its own
         // merge reproduced exactly the tree the train laid out.
-        if (postMergeLevel == TestExecutionLevels.CompileOnly
-            && TestingStrategies.Normalize(testingStrategy) == TestingStrategies.Fast
-            && TrainCompileFor(repoRoot, jobFolderPath, gatedSha) is { } train)
+        var train = fastPostMerge && postMergeLevel == TestExecutionLevels.CompileOnly
+            ? TrainCompileFor(repoRoot, jobFolderPath, gatedSha) : null;
+        if (train is not null && guardTree is null)
         {
             var reused = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, string.Empty,
                 $"Compiled in post-merge train {train.TrainId} with {train.Members.Count} card(s) "
@@ -1676,7 +1681,7 @@ public sealed partial class MergeIntoDevelopRunner
                 FailureKind = BuildTestGateFailureKind.MissingSource,
             };
         }
-        else if (reuse.Reused)
+        else if (reuse.Reused && guardTree is null)
         {
             gate = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, "", reuse.Reason, false, false)
             {
@@ -1708,6 +1713,8 @@ public sealed partial class MergeIntoDevelopRunner
                         ? BatchIntegrationReservationService.IntegrationGateQueueCap : null,
                     InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
                     CoveredRequirements = reuse.Reused ? reuse.CoveredRequirements : [],
+                    BackendGuardTree = guardTree,
+                    UseBackendGuardBuild = train is not null || replayCovered || perTask.Reused || reuse.Reused,
                     OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                     OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
                 },
@@ -1720,6 +1727,8 @@ public sealed partial class MergeIntoDevelopRunner
                 CancellationToken.None,
                 reuse.Reused, postMergeLevel).ConfigureAwait(false);
         }
+        if (guardTree is not null)
+            gate = gate with { IntegrationGateOwner = journalOwner };
         Volatile.Write(ref _integrationGateHolder, null);
         var gateEvidenceFolder = CaptureCancellationSubject(jobId, watchPath, jobFolderPath, null).Folder;
         var invalidNetChangeGate = result.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase
@@ -1786,7 +1795,7 @@ public sealed partial class MergeIntoDevelopRunner
         {
             IntegrationGateJournal.ClearOwned(gateEvidenceFolder, journalOwner);
             if (postMergeLevel is not null)
-                RecordWindowCoverage(project, jobId, jobFolderPath, gatedSha, testingStrategy, postMergeLevel, null);
+                RecordWindowCoverage(project, jobId, jobFolderPath, gatedSha, testingStrategy, postMergeLevel, train);
             _logger.LogInformation(
                 "merge-into-develop build gate passed for project={Project} job={JobId} integration={Integration} merged={MergedSha} verdict={Verdict} reuse={Reuse} reuseReason={ReuseReason} perTaskReuse={PerTaskReason}",
                 project, jobId, integrationBranch, gatedSha, gate.Verdict, reuse.Token, reuse.Reason, perTask.Reason);
