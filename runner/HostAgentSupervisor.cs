@@ -55,6 +55,8 @@ public static class HostAgentSupervisor
     }
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int SendUnixSignal(int pid, int signal);
+    [DllImport("libc", EntryPoint = "readlink", SetLastError = true)]
+    private static extern nint ReadUnixLink(string path, byte[] buffer, nuint size);
 
     public static async Task<int> ExecuteAsync(string[] args, Action<string> log, CancellationToken ct)
     {
@@ -121,13 +123,13 @@ public static class HostAgentSupervisor
         IReadOnlyDictionary<string, RunnerOptions> options, RunnerOptions gate)
     {
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var linux = OperatingSystem.IsLinux();
-        var gateState = linux ? null : ResolveStateDirectory(gate.StateDir);
-        var gateIdentity = linux ? ReadLinuxStateDirectoryIdentity(gate.StateDir) : default;
+        var useUnixIdentity = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+        var gateState = useUnixIdentity ? null : ResolveStateDirectory(gate.StateDir);
+        var gateIdentity = useUnixIdentity ? ReadUnixStateDirectoryIdentity(gate.StateDir) : default;
         bool SharesGateState(string path)
         {
-            return linux
-                ? gateIdentity == ReadLinuxStateDirectoryIdentity(path)
+            return useUnixIdentity
+                ? gateIdentity == ReadUnixStateDirectoryIdentity(path)
                 : pathComparer.Equals(gateState, ResolveStateDirectory(path));
         }
 
@@ -139,11 +141,10 @@ public static class HostAgentSupervisor
             throw new InvalidOperationException("The gate adapter needs its own runner identity and state directory on the same host and Task Server.");
     }
 
-    private static (uint Major, uint Minor, ulong Inode, string Suffix) ReadLinuxStateDirectoryIdentity(string path)
+    private static ((uint Device, uint DeviceMinor, ulong Inode) Directory, string Suffix)
+        ReadUnixStateDirectoryIdentity(string path)
     {
-        const int currentDirectory = -100; // AT_FDCWD
         const int noEntry = 2; // ENOENT
-        const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
         var missing = new Stack<string>();
         // Match the managed file operations on the configured path. From here on,
         // only the kernel may interpret traversal components in symlink targets.
@@ -152,15 +153,8 @@ public static class HostAgentSupervisor
         var links = 0;
         while (true)
         {
-            if (LinuxFileMetadata.Read(currentDirectory, candidate, 0, inodeAndType, out var metadata) == 0)
-            {
-                if ((metadata.Mask & inodeAndType) != inodeAndType || (metadata.Mode & 0xf000) != 0x4000)
-                    throw new IOException($"Could not establish the identity of state directory '{path}'.");
-                // Bind mounts share a device and inode even when their mount IDs differ.
-                return (metadata.DeviceMajor, metadata.DeviceMinor, metadata.Inode, string.Join('/', missing));
-            }
-
-            var error = Marshal.GetLastPInvokeError();
+            var error = ReadUnixDirectoryMetadata(candidate, out var identity);
+            if (error == 0) return (identity, string.Join('/', missing));
             if (error != noEntry)
                 throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
 
@@ -173,7 +167,7 @@ public static class HostAgentSupervisor
             // Read its literal target so a later lookup still traverses every
             // intermediate symlink before interpreting a parent component.
             linkBuffer ??= new byte[4096];
-            var length = LinuxFileMetadata.ReadLink(currentDirectory, candidate, linkBuffer, (nuint)linkBuffer.Length);
+            var length = ReadUnixLink(candidate, linkBuffer, (nuint)linkBuffer.Length);
             if (length > 0)
             {
                 if (++links > 40 || length >= linkBuffer.Length)
@@ -193,6 +187,29 @@ public static class HostAgentSupervisor
             var parent = candidate[..separator].TrimEnd('/');
             candidate = parent.Length == 0 ? "/" : parent;
         }
+    }
+
+    private static int ReadUnixDirectoryMetadata(string path, out (uint Device, uint DeviceMinor, ulong Inode) identity)
+    {
+        identity = default;
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacFileMetadata.Read(path, out var attributes) != 0) return Marshal.GetLastPInvokeError();
+            if (!attributes.IsDirectory)
+                throw new IOException($"Could not establish the identity of state directory '{path}'.");
+            identity = (attributes.Device, 0, attributes.FileId);
+            return 0;
+        }
+
+        const int currentDirectory = -100; // AT_FDCWD
+        const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
+        if (LinuxFileMetadata.Read(currentDirectory, path, 0, inodeAndType, out var metadata) != 0)
+            return Marshal.GetLastPInvokeError();
+        if ((metadata.Mask & inodeAndType) != inodeAndType || (metadata.Mode & 0xf000) != 0x4000)
+            throw new IOException($"Could not establish the identity of state directory '{path}'.");
+        // Bind mounts share a device and inode even when their mount IDs differ.
+        identity = (metadata.DeviceMajor, metadata.DeviceMinor, metadata.Inode);
+        return 0;
     }
 
     private static string ResolveStateDirectory(string path, int linksRemaining = 40)

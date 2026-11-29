@@ -142,11 +142,14 @@ public sealed class HostAgentSupervisorTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Gate_rejects_state_shared_through_parent_traversal_in_a_symlink_target(bool stateExists)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Gate_rejects_state_shared_through_parent_traversal_in_a_symlink_target(
+        bool stateExists, bool absoluteTarget)
     {
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
         var config = CreateConfiguration(withGate: true);
         var codingState = Path.Combine(_root, "coding-state");
         if (stateExists) Directory.CreateDirectory(codingState);
@@ -154,7 +157,8 @@ public sealed class HostAgentSupervisorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "nested"));
         Directory.CreateSymbolicLink(Path.Combine(links, "jump"), "../nested");
         var alias = Path.Combine(_root, "alias");
-        Directory.CreateSymbolicLink(alias, "links/jump/../coding-state");
+        const string target = "links/jump/../coding-state";
+        Directory.CreateSymbolicLink(alias, absoluteTarget ? Path.Combine(_root, target) : target);
 
         await AssertGateStateAliasRejectedAsync(config, alias);
         Assert.Equal(stateExists, Directory.Exists(codingState));
