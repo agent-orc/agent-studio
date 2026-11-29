@@ -228,8 +228,14 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         if (live)
         {
-            guardian.SetLive(project.Id, false, "owner", true, clock.GetUtcNow().AddDays(-7));
-            guardian.SetLive(project.Id, true, "owner", true, clock.GetUtcNow());
+            EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
+            Assert.Null(mutations.CreateJob(new()
+            {
+                Project = project.Id,
+                Title = "Untrusted repair request",
+                CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
+                CreatedBy = AgentStudio.Personas.LineGuardianStore.Principal(project.Id),
+            }));
         }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
@@ -317,11 +323,17 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Lift_requires_two_covering_greens_and_relapse_routes_a_new_repair(bool containsRepair)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Lift_requires_two_covering_greens_and_relapse_routes_a_new_repair(bool containsRepair, bool live)
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup(containsRepair);
+        if (live)
+        {
+            var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+            EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
+        }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -345,6 +357,12 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.NotEqual(entry.Card, relapse.Card);
         var incident = store.Read(project.Id).Incidents!.Single(item => item.ResolvedAtUtc is null);
         Assert.Empty(incident.OwnerQuestions);
+    }
+
+    private static void EnableLiveGuardian(AgentStudio.Personas.LineGuardianStore guardian, string projectId, DateTimeOffset now)
+    {
+        guardian.SetLive(projectId, false, "owner", true, now.AddDays(-7));
+        guardian.SetLive(projectId, true, "owner", true, now);
     }
 
     [Fact]
