@@ -673,8 +673,8 @@ are refused as receipt conflicts. The settings path is one shell-quoted argument
 apostrophes use the runner's `'\''` escape. UNC paths require a host and share
 before the run directory. They can begin with `\\` or use `/` throughout with
 a `//` prefix. Windows drive paths and UNC paths beginning with `\\` accept
-either separator after the prefix. POSIX paths begin with `/` and preserve
-literal backslashes within path components.
+either separator after the prefix. A single leading `/` denotes a POSIX path,
+where backslashes are literal even at the start of the first directory name.
 The absolute path must name a shard file directly inside `post-merge-<run-id>`,
 with a decimal index and no leading zeros. Dot segments and extra arguments
 invalidate coverage.

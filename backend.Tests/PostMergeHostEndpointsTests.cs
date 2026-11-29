@@ -5,6 +5,7 @@ using AgentStudio.Projects;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -207,20 +208,65 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task PosixShardReceiptPreservesALeadingBackslashInADirectoryName()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var path = Path.Combine(_root, "one");
+        Directory.CreateDirectory(path);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>()
+            .EnsureProjectForStorage(path, "one", DefaultWorkspace.Id, _clock);
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        const string route = "/api/runner/post-merge/projects/one/runs";
+        const string command = "dotnet test tests.csproj --no-build";
+        var envelope = new PostMergeEnvelopeFingerprint("a", "b", "worker", null, 2, null, "tests=auto", null, null);
+        var running = new PostMergeRunRecord("posix", "one", "nightly", new string('a', 40), null,
+            null, null, 1, [command], [], "running", _clock.GetUtcNow(), null)
+        {
+            Envelope = envelope,
+            SuiteSelection = new(["tests"], [], []) { SuiteCommands = new Dictionary<string, string> { ["tests"] = command } },
+        };
+        using (var started = await client.PostAsJsonAsync(route, running)) started.EnsureSuccessStatusCode();
+
+        PostMergeRunRecord Receipt(string directory, string separator = "/", string firstIndex = "0") => running with
+        {
+            Status = "green",
+            FinishedAtUtc = _clock.GetUtcNow(),
+            Envelope = envelope with { ShardPlan = "tests=2" },
+            Verdicts =
+            [
+                new($"{command} --settings '{directory}{separator}shard-{firstIndex}.runsettings'", 0, false) { SuiteId = "tests" },
+                new($"{command} --settings '{directory}{separator}shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+            ],
+        };
+        const string runDirectory = @"/\runner/post-merge-posix";
+        foreach (var invalid in new[]
+                 {
+                     Receipt(runDirectory, separator: @"\"),
+                     Receipt(runDirectory, firstIndex: "00"),
+                     Receipt("//host/post-merge-posix"),
+                 })
+        {
+            using var response = await client.PostAsJsonAsync(route, invalid);
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            var state = store.Read(project.Id);
+            Assert.Null(state.LastGreenSha);
+            Assert.Equal(running.Id, state.ActiveRun?.Id);
+        }
+        var valid = Receipt(runDirectory);
+        using (var accepted = await client.PostAsJsonAsync(route, valid)) accepted.EnsureSuccessStatusCode();
+        using (var replay = await client.PostAsJsonAsync(route, valid)) replay.EnsureSuccessStatusCode();
+        var settled = store.Read(project.Id);
+        Assert.Equal(running.TipSha, settled.LastGreenSha);
+        Assert.Null(settled.ActiveRun);
+        Assert.Equal(valid.Verdicts, Assert.Single(settled.Runs).Verdicts);
+    }
+
+    [Fact]
     public async Task TerminalCoverageConflictsLeaveTheClaimAvailableForAnExactLegacyReceipt()
     {
-        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            { ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*" }));
-            builder.ConfigureServices(services =>
-            {
-                TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
-                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
-            });
-        });
+        using var factory = CreateIsolatedFactory();
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         var path = Path.Combine(_root, "one");
@@ -314,6 +360,19 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
                 System.Text.Json.JsonSerializer.Serialize(Assert.Single(stored.Runs)));
         }
     }
+
+    private WebApplicationFactory<Program> CreateIsolatedFactory() => new TestHostFactory().WithWebHostBuilder(builder =>
+    {
+        builder.UseEnvironment("Test");
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        { ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*" }));
+        builder.ConfigureServices(services =>
+        {
+            TestHostFactory.RemoveBackgroundHostedServices(services);
+            services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+        });
+    });
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 }
