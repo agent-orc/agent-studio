@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
+using ReviewAttemptDto = AgentStudio.Shared.ReviewAttemptDto;
 
 namespace AgentStudio.Runner;
 
@@ -35,25 +36,27 @@ public sealed partial class ReviewDecisionOrchestrator
     private sealed record BlockerInventoryObservation(
         string Authority, long ReadAt, IReadOnlyList<RunnerCapabilitySnapshotDto>? Hosts);
 
-    private async Task<IReadOnlyList<RunnerCapabilitySnapshotDto>?> ReadBlockerHostFactsAsync(CancellationToken ct)
+    private async Task<(IReadOnlyList<RunnerCapabilitySnapshotDto>? Hosts, BlockerInventoryObservation? Cached)>
+        ReadBlockerHostFactsAsync(CancellationToken ct, BlockerInventoryObservation? refresh = null)
     {
         if (!AgentStudio.Host.TaskServerPlaneProxy.TryGetBaseUri(_configuration, out var authority))
-            return _blockerExecutors?.ListCapabilitySnapshots();
+            return (_blockerExecutors?.ListCapabilitySnapshots(), null);
 
         var authorityUri = authority!.AbsoluteUri;
+        var previous = Volatile.Read(ref _blockerInventory);
         // Share successes and outages across the tick and concurrent per-card workers.
-        // This only caches observations; each card still checks live time and review authority.
         await _blockerInventoryGate.WaitAsync(ct);
         try
         {
             if (_blockerInventory is { } cached && cached.Authority == authorityUri
+                && !ReferenceEquals(cached, refresh)
                 && _gateTime.GetElapsedTime(cached.ReadAt) < BlockerInventoryRefreshInterval)
-                return cached.Hosts;
+                return (cached.Hosts, ReferenceEquals(cached, previous) ? cached : null);
 
             var hosts = await FetchBlockerHostFactsAsync(ct);
             ct.ThrowIfCancellationRequested();
-            _blockerInventory = new(authorityUri, _gateTime.GetTimestamp(), hosts);
-            return hosts;
+            Volatile.Write(ref _blockerInventory, new(authorityUri, _gateTime.GetTimestamp(), hosts));
+            return (hosts, null);
         }
         finally
         {
@@ -133,7 +136,7 @@ public sealed partial class ReviewDecisionOrchestrator
         // An optional check can only be removed from a still-pending authoritative plan.
         if (disposition.Action == MachineBlockerAction.RecordUnavailable && review?.Subject.Plan is { } optionalPlan)
         {
-            var replanned = _attemptAuthority!.ReplanPendingReview(review.AttemptId,
+            var replanned = _attemptAuthority!.ReplanPendingReview(review,
                 RemoteReviewPlanBuilder.WithoutUnavailableOptionalCommands(optionalPlan, disposition.Reason));
             if (!replanned.Accepted)
                 _logger.LogDebug("Machine blocker optional verification replan deferred for {AttemptId}: {Status} {Message}",
@@ -181,20 +184,25 @@ public sealed partial class ReviewDecisionOrchestrator
     }
 
     private async Task<MachineBlockerEvaluation?> EvaluateVerificationBlockerAsync(
-        PendingDecision pending, AgentStudio.Shared.ReviewAttemptDto? review, string reason,
+        PendingDecision pending, ReviewAttemptDto? review, string reason,
         bool ownerHold, MachineBlockerReceipt receipt, CancellationToken ct)
     {
         var plan = review?.Subject.Plan;
-        var observedHosts = await ReadBlockerHostFactsAsync(ct);
+        var (observedHosts, cached) = await ReadBlockerHostFactsAsync(ct);
         var now = _gateTime.GetUtcNow();
-        if (review is not null)
+        var capableHosts = FindCapableHosts(observedHosts, now);
+        if (cached?.Hosts is not null && plan is not null && now >= receipt.Deadline && capableHosts.Count == 0)
         {
-            var live = _attemptAuthority!.GetTaskProjection(review.TaskKey).CurrentReviewAttempt;
-            if (live?.AttemptId != review.AttemptId || live.State != AttemptLifecycleState.Pending
-                || live.LastFence != review.LastFence || live.AuthorityEpoch != review.AuthorityEpoch) return null;
+            // Confirm a cached absence before the deadline can change the plan or revoke the review.
+            (observedHosts, _) = await ReadBlockerHostFactsAsync(ct, refresh: cached);
+            now = _gateTime.GetUtcNow();
+            capableHosts = FindCapableHosts(observedHosts, now);
         }
+        if (review is not null
+            && !MatchesPendingReview(_attemptAuthority!.GetTaskProjection(review.TaskKey).CurrentReviewAttempt, review))
+            return null;
+
         var hosts = observedHosts ?? [];
-        IReadOnlyList<string> capableHosts = plan is null ? [] : EvidenceGate.CapableVerificationHosts(plan, hosts, now.UtcDateTime, review?.Subject.CodingHostId);
         ownerHold |= plan is not null && capableHosts.Count == 0
             && EvidenceGate.HasOwnerHeldVerificationHost(plan, hosts, review?.Subject.CodingHostId);
         receipt = receipt with { Evidence = [
@@ -211,9 +219,18 @@ public sealed partial class ReviewDecisionOrchestrator
             {
                 Commands = plan.Commands.Where(command => command.Required).ToArray(),
             }, hosts, now.UtcDateTime, review?.Subject.CodingHostId).Count == 0, capableHosts.Count > 0,
-            ownerHold, now, receipt.Deadline));
+            ownerHold, now, receipt.Deadline, InventoryAvailable: observedHosts is not null));
         return new(receipt, disposition, now, capableHosts);
+
+        IReadOnlyList<string> FindCapableHosts(IReadOnlyList<RunnerCapabilitySnapshotDto>? snapshots, DateTimeOffset at)
+            => plan is null || snapshots is null ? []
+                : EvidenceGate.CapableVerificationHosts(plan, snapshots, at.UtcDateTime, review?.Subject.CodingHostId);
     }
+
+    private static bool MatchesPendingReview(ReviewAttemptDto? live, ReviewAttemptDto expected)
+        => live?.AttemptId == expected.AttemptId && live.State == AttemptLifecycleState.Pending
+            && live.LastFence == expected.LastFence && live.AuthorityEpoch == expected.AuthorityEpoch
+            && ReferenceEquals(live.Subject.Plan, expected.Subject.Plan);
 
     private async Task RequeueMachineBlockerAsync(
         string workspace, WatchPathEntry entry, TaskInfo current, string? dependency,
@@ -282,7 +299,7 @@ public sealed partial class ReviewDecisionOrchestrator
     }
 
     private void QuarantineMachineBlocker(
-        string workspace, WatchPathEntry entry, TaskInfo current, AgentStudio.Shared.ReviewAttemptDto? review,
+        string workspace, WatchPathEntry entry, TaskInfo current, ReviewAttemptDto? review,
         MachineBlockerDisposition disposition, MachineBlockerReceipt receipt, DateTimeOffset now)
     {
         var repairKey = receipt.RepairKey;
@@ -300,9 +317,7 @@ public sealed partial class ReviewDecisionOrchestrator
             {
                 if (key != review.TaskKey) return null;
                 var live = _attemptAuthority.GetTaskProjection(key).CurrentReviewAttempt;
-                return live?.AttemptId == review.AttemptId && live.State == AttemptLifecycleState.Pending
-                    && live.LastFence == review.LastFence && live.AuthorityEpoch == review.AuthorityEpoch
-                    ? quarantineReason : null;
+                return MatchesPendingReview(live, review) ? quarantineReason : null;
             });
             if (!revoked.Any(attempt => attempt.AttemptId == review.AttemptId)
                 || !_attemptAuthority.TryApplyForCurrentReviewedDelivery(review.AttemptId, ApplyQuarantine)) return;

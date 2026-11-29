@@ -2318,9 +2318,11 @@ advertisements are authoritative for verification placement. With a standalone
 Task Server, the configured authority supplies the inventory; the local registry
 is not an empty-fleet fallback. The orchestrator shares remote inventory reads
 across cards and concurrent post-processing for 30 seconds, including failed
-reads. Each card still evaluates host heartbeat and advertisement freshness at
-the current time and revalidates review authority after the read. A failed
-inventory read records unknown feasibility under the same deadline. A matching review
+reads. Each card evaluates host heartbeat and advertisement freshness at the
+current time and revalidates the pending review plan after the read. At the
+deadline, a cached absence requires confirmation from the Task Server before
+quarantine or optional-command removal. A failed confirmation keeps the review
+pending with its original deadline until inventory is available. A matching review
 host claims the same immutable result through the existing review admission;
 this preflight never grants a lease or manufactures verification evidence.
 Expired advertisements, stale heartbeats and drained or unhealthy capabilities
