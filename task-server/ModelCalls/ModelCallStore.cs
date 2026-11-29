@@ -317,7 +317,15 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         AND c.happened_at_ms >= $from AND c.happened_at_ms < $until
         AND ($card IS NULL OR c.card = $card)
         AND ($run IS NULL OR c.run = $run)
-        AND NOT EXISTS (SELECT 1 FROM codex_live_call live WHERE live.historical_id = c.id)
+        AND NOT EXISTS (
+            SELECT 1 FROM codex_live_call live
+            JOIN model_call canonical ON canonical.id = live.call_id
+            WHERE live.historical_id = c.id
+              AND canonical.workspace_id = c.workspace_id AND canonical.project_id = c.project_id
+              AND canonical.happened_at_ms >= $from AND canonical.happened_at_ms < $until
+              AND ($card IS NULL OR canonical.card = $card)
+              AND ($run IS NULL OR canonical.run = $run)
+        )
         """;
 
     // Cache and reasoning are subsets. Use them as lower bounds when the corresponding totals are absent.

@@ -41,7 +41,7 @@ internal sealed class CodexCallDelivery(string stateRoot, string runner,
         foreach (var (launch, reader) in outbox.OpenCaptures(runner))
         {
             ct.ThrowIfCancellationRequested();
-            if (!CodexSessionCapture.WorkerAlive(reader))
+            if (reader.PendingTerminal is not null || !CodexSessionCapture.WorkerAlive(reader))
                 CodexSessionCapture.Drain(outbox, launch, reader, "interrupted", log, clock: time);
         }
 

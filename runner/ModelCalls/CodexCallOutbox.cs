@@ -9,7 +9,8 @@ internal sealed record CodexCaptureRegistration(string StateRoot, string RunnerI
 
 internal sealed record CodexReaderState(
     string SessionsRoot, int WorkerPid, long WorkerStartMs, string? RootThread,
-    Dictionary<string, CodexFileCursor> Files, CodexCaptureProgress Progress, long Sequence = 0);
+    Dictionary<string, CodexFileCursor> Files, CodexCaptureProgress Progress, long Sequence = 0,
+    string? PendingTerminal = null);
 
 internal sealed class CodexCallOutbox(string stateRoot)
 {
@@ -77,13 +78,15 @@ internal sealed class CodexCallOutbox(string stateRoot)
         insert.ExecuteNonQuery();
     }
 
-    internal void Save(string stream, CodexReaderState state, IReadOnlyList<CodexCallEvent> calls, Action<int> capacity)
+    internal bool Save(string stream, long expectedObservation, CodexReaderState state,
+        IReadOnlyList<CodexCallEvent> calls, Action<int>? capacity)
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
+        if (!TryUpdateReader(db, tx, stream, expectedObservation, state)) return false;
         var bytes = UsedBytes(db, tx);
-        capacity((int)(bytes * 100 / VolumeLimit));
-        if (bytes >= VolumeLimit - GapReserve)
+        capacity?.Invoke((int)(bytes * 100 / VolumeLimit));
+        if (calls.Count > 0 && bytes >= VolumeLimit - GapReserve)
             throw new CodexOutboxFullException();
 
         using var insert = Command(db, tx, """
@@ -96,25 +99,29 @@ internal sealed class CodexCallOutbox(string stateRoot)
             insert.Parameters["$json"].Value = Serialize(call);
             insert.ExecuteNonQuery();
         }
-        UpdateReader(db, tx, stream, state);
         tx.Commit();
+        return true;
     }
 
-    internal void SaveGap(string stream, CodexReaderState state)
+    internal bool SaveCheckpoint(string stream, long expectedObservation, CodexReaderState state)
     {
         using var db = Open();
         using var tx = db.BeginTransaction();
-        UpdateReader(db, tx, stream, state);
+        if (!TryUpdateReader(db, tx, stream, expectedObservation, state)) return false;
         tx.Commit();
+        return true;
     }
 
-    private static void UpdateReader(SqliteConnection db, SqliteTransaction tx, string stream, CodexReaderState state)
+    private static bool TryUpdateReader(SqliteConnection db, SqliteTransaction tx, string stream,
+        long expectedObservation, CodexReaderState state)
     {
+        // The daemon can hold an open snapshot while the worker commits its final page.
         using var update = Command(db, tx, """
-            UPDATE capture SET reader_json = $reader, observed_ms = $observed, state = $state WHERE stream = $stream;
+            UPDATE capture SET reader_json = $reader, observed_ms = $observed, state = $state
+             WHERE stream = $stream AND state = 'open' AND observed_ms = $expected;
             """, ("$reader", Serialize(state)), ("$observed", state.Progress.ObservedAtMs),
-            ("$state", state.Progress.State), ("$stream", stream));
-        if (update.ExecuteNonQuery() != 1) throw new IOException("The Codex capture registration is missing.");
+            ("$state", state.Progress.State), ("$stream", stream), ("$expected", expectedObservation));
+        return update.ExecuteNonQuery() == 1;
     }
 
     internal IReadOnlyList<(CodexCallLaunch Launch, CodexReaderState Reader)> OpenCaptures(string runner)

@@ -3,6 +3,7 @@ using System.Text.Json;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -111,6 +112,116 @@ public sealed class CodexSessionCaptureTests
         }, _ => { }, clock);
         await restarted.FlushAsync(default);
         Assert.Empty(outbox.PendingStreams("runner"));
+    }
+
+    [Fact]
+    public async Task Failed_final_write_keeps_the_cursor_and_retries_with_the_original_terminal_state()
+    {
+        using var directory = new TempWorkspace("codex-ledger");
+        var (outbox, launch, initial, file, root, started, clock) = Register(directory.Path);
+        var turn = Guid.NewGuid().ToString("D");
+        File.AppendAllText(file, Context(started, turn) + Usage(started, root, turn, "first")
+            + Usage(started, root, turn, "second"));
+
+        using var database = new SqliteConnection($"Data Source={Path.Combine(directory.Path, "model-call-outbox", "codex.sqlite")}");
+        database.Open();
+        using var sql = database.CreateCommand();
+        sql.CommandText = """
+            CREATE TRIGGER fail_second_event BEFORE INSERT ON pending_event WHEN NEW.sequence = 2
+            BEGIN SELECT RAISE(ABORT, 'test write failure'); END;
+            """;
+        sql.ExecuteNonQuery();
+
+        var exit = CodexSessionCapture.Drain(outbox, launch, initial, "closed", _ => { }, clock: clock);
+        Assert.Equal("open", exit.Progress.State);
+        Assert.Equal("closed", exit.PendingTerminal);
+        Assert.NotNull(exit.Progress.GapFromMs);
+        Assert.Equal(0, exit.Sequence);
+        Assert.Empty(exit.Files);
+        Assert.Empty(outbox.Batch(launch.StreamId)!.Events);
+
+        var sent = new List<CodexCallBatch>();
+        var recovered = new CodexCallDelivery(directory.Path, "runner", (_, batch, _) =>
+        {
+            sent.Add(batch);
+            return Task.FromResult(new CodexCallAck(launch.StreamId, batch.Events.LastOrDefault()?.Sequence ?? 0,
+                batch.Progress.ObservedAtMs, batch.Events.Count, 0, 0));
+        }, _ => { }, clock);
+        await recovered.FlushAsync(default);
+        Assert.Equal("open", Assert.Single(sent).Progress.State);
+        Assert.Single(outbox.OpenCaptures("runner"));
+
+        sql.CommandText = "DROP TRIGGER fail_second_event;";
+        sql.ExecuteNonQuery();
+        await recovered.FlushAsync(default);
+        Assert.Equal(new long[] { 1, 2 }, sent[1].Events.Select(call => call.Sequence));
+        Assert.Equal("closed", sent[1].Progress.State);
+        Assert.Empty(outbox.OpenCaptures("runner"));
+        Assert.Empty(outbox.PendingStreams("runner"));
+    }
+
+    [Fact]
+    public void Bounded_final_drain_can_resume_and_stale_recovery_cannot_overwrite_it()
+    {
+        using var directory = new TempWorkspace("codex-ledger");
+        var (outbox, launch, initial, file, root, started, clock) = Register(directory.Path);
+        var turn = Guid.NewGuid().ToString("D");
+        var count = 32 * CodexCallBatch.MaxEvents + 1;
+        var usage = Usage(started, root, turn, null);
+        File.AppendAllText(file, Context(started, turn) + string.Concat(Enumerable.Repeat(usage, count)) + "{partial");
+
+        var first = CodexSessionCapture.Drain(outbox, launch, initial, "closed", _ => { }, clock: clock);
+        Assert.Equal(count - 1, first.Sequence);
+        Assert.Equal("open", first.Progress.State);
+        Assert.Equal("closed", first.PendingTerminal);
+
+        // The daemon could have read this snapshot before the worker checkpointed.
+        CodexSessionCapture.Drain(outbox, launch, initial, "interrupted", _ => { }, clock: clock);
+        var pending = Assert.Single(outbox.OpenCaptures("runner")).Reader;
+        Assert.Equal(first.Sequence, pending.Sequence);
+        Assert.Equal(first.Progress, pending.Progress);
+        Assert.Equal(first.PendingTerminal, pending.PendingTerminal);
+        var final = CodexSessionCapture.Drain(outbox, launch, pending, "interrupted", _ => { }, clock: clock);
+        Assert.Equal(count, final.Sequence);
+        Assert.Equal("closed", final.Progress.State);
+        Assert.Equal(1, final.Progress.RejectedFrames);
+        Assert.Null(final.PendingTerminal);
+
+        CodexSessionCapture.Drain(outbox, launch, pending, "interrupted", _ => { }, clock: clock);
+        Assert.Empty(outbox.OpenCaptures("runner"));
+        var page = outbox.Batch(launch.StreamId)!;
+        Assert.Equal("open", page.Progress.State);
+        Assert.Equal(final.Progress.ObservedAtMs, page.Progress.ObservedAtMs);
+        long through = 0;
+        while (outbox.Batch(launch.StreamId) is { } batch)
+        {
+            Assert.Equal(through + 1, batch.Events[0].Sequence);
+            through = batch.Events[^1].Sequence;
+            Assert.Equal(through == count ? final.Progress : page.Progress, batch.Progress);
+            outbox.Acknowledge(batch, new(launch.StreamId, through, batch.Progress.ObservedAtMs, batch.Events.Count, 0, 0));
+        }
+        Assert.Equal(count, through);
+    }
+
+    private static (CodexCallOutbox, CodexCallLaunch, CodexReaderState, string File, string Root,
+        DateTimeOffset Started, FakeTimeProvider Clock) Register(string stateRoot)
+    {
+        var started = new DateTimeOffset(2026, 1, 5, 6, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(started.AddSeconds(20));
+        var at = started.ToUnixTimeMilliseconds();
+        var sessions = Path.Combine(stateRoot, "sessions");
+        var folder = Path.Combine(sessions, "2026", "01", "05");
+        Directory.CreateDirectory(folder);
+        var root = Guid.NewGuid().ToString("D");
+        var file = Path.Combine(folder, $"rollout-{root}.jsonl");
+        File.WriteAllText(file, Meta(started, root));
+        var launch = new CodexCallLaunch(new string('a', 64), "project", "run", "lease", "instance", "host", 1, at, null, null);
+        using var worker = Process.GetCurrentProcess();
+        var reader = new CodexReaderState(sessions, worker.Id, new DateTimeOffset(worker.StartTime.ToUniversalTime())
+            .ToUnixTimeMilliseconds(), root, new(), new(at, null, 0, null, null, "open"));
+        var outbox = new CodexCallOutbox(stateRoot);
+        outbox.Register("runner", launch, reader);
+        return (outbox, launch, reader, file, root, started, clock);
     }
 
     private static string Frame(DateTimeOffset at, string type, object payload)

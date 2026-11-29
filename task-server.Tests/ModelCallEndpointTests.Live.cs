@@ -64,14 +64,21 @@ public sealed partial class ModelCallEndpointTests
             clock.Advance(TimeSpan.FromSeconds(1));
             var import = $"/api/v1/management/model-calls/{project}/historical-import";
             await ImportAsync(owner, import, historical);
+            var historicalRun = query + "&card=AGT-1&run=1";
+            var imported = (await owner.GetFromJsonAsync<ModelCallWindow>(historicalRun))!;
             var store = factory.Services.GetRequiredService<TaskServerStore>();
             await store.MoveTaskAsync(project, claim.Task.TaskId, new MoveTaskRequest("0-backlog", RunIntent: "revoke"),
                 "human:owner", default);
             using var staleWrite = await runner.PostAsJsonAsync($"/api/v1/runs/{launch.RunId}/lease/renew",
                 new LeaseRenewRequest(RunnerId, InstanceId, launch.LeaseId, launch.Fence));
             Assert.Equal(HttpStatusCode.Conflict, staleWrite.StatusCode);
+            var openPage = batch with { Events = [], Progress = new(at + 7, null, 0, null, null, "open") };
+            await SendAsync(runner, openPage);
             Assert.Equal(new CodexCallAck(launch.StreamId, 2, at + 7, 2, 0, 0), await SendAsync(runner, batch));
             Assert.Equal(3, (await owner.GetFromJsonAsync<ModelCallWindow>(query))!.Totals.Calls);
+            var afterLiveLink = (await owner.GetFromJsonAsync<ModelCallWindow>(historicalRun))!;
+            Assert.Equal(imported.Totals, afterLiveLink.Totals);
+            Assert.Equal(imported.Responses, afterLiveLink.Responses);
 
             await ImportAsync(owner, import, historical with
             {
@@ -87,6 +94,12 @@ public sealed partial class ModelCallEndpointTests
         using var restartingRunner = Client(restarted, runnerToken);
         using var reader = Client(restarted, ownerToken);
         Assert.Equal(new CodexCallAck(batch.Launch.StreamId, 3, at + 7, 0, 2, 0), await SendAsync(restartingRunner, batch));
+        foreach (var observed in new[] { at + 8, at + 9 })
+        {
+            // An earlier outbox page and its terminal page can share an observation.
+            var openReplay = batch with { Progress = new(observed, null, 0, null, null, "open") };
+            Assert.Equal(2, (await SendAsync(restartingRunner, openReplay)).Duplicate);
+        }
         var rows = (await reader.GetFromJsonAsync<ModelCallWindow>(
             query + $"&card=AGT-1&run={100_000 + batch.Launch.Fence}"))!.Responses;
         Assert.Equal(2, rows.Count);
@@ -96,12 +109,24 @@ public sealed partial class ModelCallEndpointTests
         Assert.Equal(batch.Launch.RunId, detail.LiveSource?.RunId);
         Assert.Equal(HostId, detail.LiveSource?.HostId);
         Assert.Equal(3, (await reader.GetFromJsonAsync<ModelCallWindow>(query))!.Totals.Calls);
+        var historicalRows = (await reader.GetFromJsonAsync<ModelCallWindow>(query + "&card=AGT-1&run=1"))!;
+        Assert.Equal(3, historicalRows.Totals.Calls);
+        Assert.Equal(330, historicalRows.Totals.Tokens);
+        Assert.Equal(new[] { 1, 2, 3 }, historicalRows.Responses.Select(row => row.Ordinal).Order());
+        var card = (await reader.GetFromJsonAsync<ModelCallWindow>(query + "&card=AGT-1"))!;
+        Assert.Equal(3, card.Totals.Calls);
+        Assert.Equal(card.Totals.Calls, card.Groups.Sum(group => group.Totals.Calls));
+        var narrow = (await reader.GetFromJsonAsync<ModelCallWindow>(
+            $"/api/v1/projects/{project}/model-calls/query?fromMs={at + 5}&untilMs={at + 6}"))!;
+        Assert.Equal(3, narrow.Totals.Calls);
         var coverage = Assert.Single((await reader.GetFromJsonAsync<CodexCaptureCoverage[]>(
             $"/api/v1/projects/{project}/model-calls/coverage?fromMs={at}&untilMs={at + 60000}"))!);
         Assert.Equal(3, coverage.ThroughSequence);
         Assert.Equal(1, coverage.Quarantined);
         Assert.Equal(1, coverage.Progress.RejectedFrames);
         Assert.Equal(at + 1, coverage.Progress.GapFromMs);
+        Assert.Equal(at + 6, coverage.Progress.LastSourceAtMs);
+        Assert.Equal(at + 8, coverage.Progress.ObservedAtMs);
         Assert.Equal("interrupted", coverage.Progress.State);
     }
 

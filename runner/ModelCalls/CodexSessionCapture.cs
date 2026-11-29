@@ -74,10 +74,10 @@ internal sealed partial class CodexSessionCapture(
 
     public void ObserveOutput(string line)
     {
-        if (launch is null || !line.Contains("thread.started", StringComparison.Ordinal)) return;
+        if (!line.Contains("thread.started", StringComparison.Ordinal)) return;
         lock (gate)
         {
-            if (state is null || state.RootThread is not null) return;
+            if (launch is null || state is null || state.RootThread is not null) return;
             try
             {
                 using var output = JsonDocument.Parse(line);
@@ -85,7 +85,10 @@ internal sealed partial class CodexSessionCapture(
                     CodexResponseParser.ThreadId(CodexResponseParser.Text(output.RootElement, "thread_id")) is not { } thread)
                     return;
                 state = state with { RootThread = thread };
-                outbox.SaveGap(launch.StreamId, state);
+                var next = state with { Progress = state.Progress with
+                    { ObservedAtMs = Math.Max(Now(), state.Progress.ObservedAtMs + 1) } };
+                if (outbox.SaveCheckpoint(launch.StreamId, state.Progress.ObservedAtMs, next))
+                    state = next;
             }
             catch (Exception ex) when (IsCaptureFault(ex))
             {
@@ -138,6 +141,7 @@ internal sealed partial class CodexSessionCapture(
     internal static CodexReaderState Drain(CodexCallOutbox outbox, CodexCallLaunch launch,
         CodexReaderState persisted, string? terminal, Action<string> log, Action<int>? capacity = null, TimeProvider? clock = null)
     {
+        terminal = persisted.PendingTerminal ?? terminal;
         var state = persisted;
         clock ??= TimeProvider.System;
         try
@@ -147,9 +151,9 @@ internal sealed partial class CodexSessionCapture(
             {
                 var now = clock.GetUtcNow();
                 var (next, calls, more) = Read(launch, state, terminal, now);
-                if (terminal is not null && more && pass == 31)
-                    next = WithGap(next, launch, terminal, now.ToUnixTimeMilliseconds());
-                outbox.Save(launch.StreamId, next, calls, capacity ?? (_ => { }));
+                next = next with { PendingTerminal = more ? terminal : null };
+                if (!outbox.Save(launch.StreamId, state.Progress.ObservedAtMs, next, calls, capacity))
+                    break;
                 state = next;
                 if (!more) break;
             }
@@ -157,11 +161,11 @@ internal sealed partial class CodexSessionCapture(
         catch (Exception ex) when (IsCaptureFault(ex))
         {
             log($"model-call source drain incomplete ({ex.GetType().Name})");
-            var gap = WithGap(state, launch, terminal ?? "open", clock.GetUtcNow().ToUnixTimeMilliseconds());
+            var gap = WithGap(state, launch, terminal, clock.GetUtcNow().ToUnixTimeMilliseconds());
             try
             {
-                outbox.SaveGap(launch.StreamId, gap);
-                state = gap;
+                if (outbox.SaveCheckpoint(launch.StreamId, state.Progress.ObservedAtMs, gap))
+                    state = gap;
             }
             catch (Exception write) when (IsCaptureFault(write))
             {
@@ -171,16 +175,16 @@ internal sealed partial class CodexSessionCapture(
         return state;
     }
 
-    private static CodexReaderState WithGap(CodexReaderState state, CodexCallLaunch launch, string status, long observed)
+    private static CodexReaderState WithGap(CodexReaderState state, CodexCallLaunch launch, string? terminal, long observed)
     {
         var progress = state.Progress;
         var now = Math.Max(observed, progress.ObservedAtMs + 1);
-        return state with { Progress = progress with
+        return state with { PendingTerminal = terminal, Progress = progress with
         {
             ObservedAtMs = now,
             GapFromMs = progress.GapFromMs ?? progress.LastSourceAtMs ?? launch.StartedAtMs,
             GapUntilMs = now,
-            State = status,
+            State = "open",
         } };
     }
 
@@ -192,6 +196,7 @@ internal sealed partial class CodexSessionCapture(
         var progress = state.Progress;
         long? last = progress.LastSourceAtMs;
         var rejected = progress.RejectedFrames;
+        var partialFrames = 0;
         var more = false;
         var gap = false;
         long bytes = 0;
@@ -239,7 +244,9 @@ internal sealed partial class CodexSessionCapture(
                     more = true;
                     break;
                 }
-                if (!File.Exists(path))
+                FileStream source;
+                try { source = OpenSource(path); }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
                     // Renamed segments are discovered by their verified session
                     // header. An unread missing file is an observable gap.
@@ -249,7 +256,7 @@ internal sealed partial class CodexSessionCapture(
                     continue;
                 }
 
-                using var journal = OpenSource(path);
+                using var journal = source;
                 var cursor = existing;
                 if (journal.Length < cursor.Offset || Anchor(journal, cursor.Offset) != cursor.Anchor)
                 {
@@ -271,7 +278,7 @@ internal sealed partial class CodexSessionCapture(
                     bytes += journal.Position - start;
                     if (!complete)
                     {
-                        if (terminal is not null) { rejected++; gap = true; }
+                        partialFrames++;
                         break;
                     }
 
@@ -304,7 +311,11 @@ internal sealed partial class CodexSessionCapture(
         }
 
         var now = Math.Max(observed.ToUnixTimeMilliseconds(), progress.ObservedAtMs + 1);
-        if (terminal is not null && !more && last is null) gap = true;
+        if (terminal is not null && !more)
+        {
+            rejected += partialFrames;
+            gap |= partialFrames > 0 || last is null;
+        }
         var next = state with
         {
             Files = files,

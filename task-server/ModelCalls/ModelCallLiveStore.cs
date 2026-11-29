@@ -140,16 +140,19 @@ internal sealed partial class ModelCallStore
                 through = call.Sequence;
             }
 
+            // Intermediate outbox pages can share the final page's observation time.
             await using (var advance = Write("""
-                UPDATE codex_call_stream SET through_sequence = $through, quarantined = quarantined + $quarantined,
-                    received_ms = CASE WHEN observed_ms < $observed THEN $now ELSE received_ms END,
-                    observed_ms = MAX(observed_ms, $observed),
-                    last_source_ms = CASE WHEN observed_ms <= $observed THEN $last ELSE last_source_ms END,
-                    rejected_frames = MAX(rejected_frames, $rejected),
-                    gap_from_ms = CASE WHEN observed_ms <= $observed THEN $gapFrom ELSE gap_from_ms END,
-                    gap_until_ms = CASE WHEN observed_ms <= $observed THEN $gapUntil ELSE gap_until_ms END,
-                    state = CASE WHEN observed_ms <= $observed THEN $state ELSE state END
+                UPDATE codex_call_stream SET through_sequence = $through, quarantined = quarantined + $quarantined
                  WHERE id = $stream;
+                UPDATE codex_call_stream SET
+                    received_ms = CASE WHEN observed_ms < $observed OR state != $state THEN $now ELSE received_ms END,
+                    observed_ms = $observed, last_source_ms = $last,
+                    rejected_frames = MAX(rejected_frames, $rejected),
+                    gap_from_ms = $gapFrom, gap_until_ms = $gapUntil, state = $state
+                 WHERE id = $stream AND (
+                    (state = 'open' AND observed_ms <= $observed)
+                    OR ($state != 'open' AND observed_ms < $observed)
+                 );
                 """, ("$through", through), ("$quarantined", newQuarantined), ("$now", received),
                 ("$observed", progress.ObservedAtMs), ("$last", progress.LastSourceAtMs), ("$rejected", progress.RejectedFrames),
                 ("$gapFrom", progress.GapFromMs), ("$gapUntil", progress.GapUntilMs), ("$state", progress.State)))

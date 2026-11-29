@@ -62,7 +62,15 @@ claim can replay within its recorded time bounds. Acknowledging usage gives
 the caller no authority to renew or complete the run. The ledger acknowledges
 committed sequence positions only. The host retries from its pending outbox.
 Exact provider response aliases link overlapping live and historical records.
-Historical rows remain addressable by their original IDs. Uncorroborated
+When both copies match a query's project, card, run and time filters, totals
+and response pages count the live copy once. An explicit historical run filter
+keeps the original export rows and ordinals because the live copy belongs to a
+separate fenced run. A time window that includes only the historical copy also
+counts it. In a card breakdown, linked calls can move from a historical run's
+group to the live run's group. Adding totals from separate run-filtered queries
+can therefore count a linked response twice. Use the card or project query for
+deduplicated totals.
+Historical rows remain addressable by their original IDs, and uncorroborated
 export rows remain independently visible.
 
 `GET /api/v1/projects/{project}/model-calls/coverage?fromMs=&untilMs=` returns up
@@ -70,8 +78,12 @@ to 500 recent streams intersecting a bounded UTC window. A row includes the
 host, launch, last server receipt, last observed response, accepted sequence,
 rejected frame and quarantine counts, and the bounds of any known gap.
 An open stream with an ageing server receipt indicates a missed capture
-heartbeat. An interrupted stream can contain valid billed responses. Compare
-the server receipt time with the observation time for delivery lag.
+heartbeat. If the exit drain fails or reaches its scan limit, coverage stays
+open while the daemon retries from the last committed cursor. A failed drain
+records a gap diagnostic when the outbox can still write it. The final
+coverage state is sent with the last batch only. An interrupted stream can
+contain valid billed responses. Compare the server receipt time with the
+observation time for delivery lag.
 
 The outbox lives at `RUNNER_STATE_DIR/model-call-outbox/codex.sqlite`, separate
 from disposable worker directories, and preserves unacknowledged rows at the
