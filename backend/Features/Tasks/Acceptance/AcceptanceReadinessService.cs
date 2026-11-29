@@ -63,8 +63,11 @@ public sealed class AcceptanceReadinessService(
     }
 
     public AcceptanceReadinessItem Evaluate(TaskInfo card, CancellationToken ct = default)
+        => Evaluate(card, out _, ct);
+
+    internal AcceptanceReadinessItem Evaluate(TaskInfo card, out CompletionAdmissionPreview admission,
+        CancellationToken ct)
     {
-        CompletionAdmissionPreview admission;
         try
         {
             admission = transitions.PreviewCompletion(card, ct);

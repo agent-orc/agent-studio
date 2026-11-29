@@ -1,0 +1,129 @@
+using System.Globalization;
+using AgentStudio.Docs;
+using AgentStudio.Security;
+
+namespace AgentStudio.Operator;
+
+internal sealed partial class DecisionDeskReadModel
+{
+    private DecisionDeskDetail? ReadSettledNative(HttpContext context, DecisionDeskQuery query, ProjectRecord project)
+    {
+        var card = scanner.FindJob(query.SubjectKey, project.StorageLocation);
+        if (card is not { Fixture: false, State: TaskStates.Completed, Decision: { } decision }
+            || !TaskKinds.IsDecision(card.Kind) || DecisionStatuses.IsOpen(decision.Status)
+            || !string.Equals(OperatorDecisionFacts.CardKey(card), query.SubjectKey, StringComparison.OrdinalIgnoreCase)
+            || query.OccurrenceId != OperatorDecisionFacts.DecisionCardOccurrence(card, Math.Max(0, decision.History.Count - 1)))
+            return null;
+        var revision = DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath));
+        if (revision is null) return null;
+        var item = new OperatorAttentionItem(query.OccurrenceId, OperatorDecisionTypes.DecisionCardOpened,
+            project.Id, OperatorDecisionFacts.CardKey(card), [], decision.Question, card.CreatedAt, [], []);
+        return ReadNative(context, item, project, card, decision, revision);
+    }
+
+    private DecisionDeskDetail ReadNative(HttpContext context, OperatorAttentionItem item, ProjectRecord project,
+        TaskInfo card, DecisionContent decision, string revision)
+    {
+        var owner = new OperatorEvidenceLink("Decision card", TaskUrl(project, card, ""));
+        var options = (decision.Options ?? []).Select(option =>
+            new DeskOption(option.Id, option.Label, option.Consequences, option.Effort, option.Risk)).ToArray();
+        var pending = DecisionStatuses.IsOpen(decision.Status) && card.State != TaskStates.Completed;
+        var recommendation = options.FirstOrDefault(option => string.Equals(option.Id, decision.RecommendedOptionId,
+            StringComparison.OrdinalIgnoreCase)) is { } recommended
+            ? DeskEvidence<DeskRecommendation>.Known(new(recommended.Id, Text(decision.RecommendationReason), owner))
+            : DeskEvidence<DeskRecommendation>.Unavailable();
+        IReadOnlyList<DeskAction> actions = pending && Allows(context, project.Id, IamPermissions.ProjectCardsWrite)
+            && DecisionCardPolicy.MayDecide(decision, context.Items["ClientId"] as string ?? DecisionDeciders.Operator,
+                ProjectAccessAuthorization.DecisionRole(context))
+            ? [new("decide", new("Decision card", TaskUrl(project, card, "decision")))] : [];
+        var waits = VisibleWaits(context, project, (decision.Dependants ?? []).Concat(decision.AppliesTo ?? []));
+        var historical = (decision.History ?? []).LastOrDefault(entry => entry.Status == DecisionStatuses.Decided);
+        var choice = decision.ChosenOptionId is { Length: > 0 } chosen
+            ? new DeskChoice([chosen], Text(decision.Rationale), decision.DecidedBy, decision.DecidedAt)
+            : historical?.OptionId is { } prior
+                ? new DeskChoice([prior], Text(historical.Rationale), historical.Actor, historical.At)
+                : null;
+        var due = decision.DueDate is { } dueDate
+            ? new DateTimeOffset(DateTime.SpecifyKind(dueDate, DateTimeKind.Utc)) : (DateTimeOffset?)null;
+        var overdue = due < clock.GetUtcNow();
+        return new(item.Id, "card", item.CardKey!, project.Id, Revision(item.Id, revision, waits, overdue),
+            card.Title, owner, decision.Question, Text(card.CreatedBy),
+            pending ? overdue ? "The decision is overdue." : "The decision is open." : "A choice was recorded.",
+            item.ObservedAt, DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits),
+            pending ? DeskEvidence<string>.Known("The choice and any blocked work remain pending.")
+                : DeskEvidence<string>.Inapplicable(),
+            DeskEvidence<DateTimeOffset?>.Inapplicable(), options, recommendation, actions,
+            DeskEvidence<string>.Unavailable(), [owner], Available(choice))
+        {
+            DueAt = due,
+            DueState = !pending ? "decided" : due is null ? "unscheduled" : overdue ? "overdue" : "scheduled",
+            DecisionKind = "single",
+        };
+    }
+
+    private DecisionDeskDetail? ReadDossier(HttpContext context, DecisionDeskQuery query, ProjectRecord project)
+    {
+        var document = docs.ReadDecisionWorkbench(project, query.SubjectKey);
+        if (document is null || (document.Fingerprint ?? document.Revision) is not { } revision) return null;
+        var workbench = document.Workbench;
+        if (query.OccurrenceId != DossierOccurrence(workbench.Id, query.DecisionId)) return null;
+        var owner = new OperatorEvidenceLink("Dossier",
+            "/api/projects/" + Uri.EscapeDataString(project.Id) + "/workbenches/" + Uri.EscapeDataString(workbench.Id));
+        var points = WorkbenchDecisionPointCounter.Points(document.Html, includeDecided: true);
+        var open = points.Where(candidate => !candidate.Decided).ToArray();
+        var point = points.FirstOrDefault(candidate => candidate.Id == query.DecisionId);
+        if (query.DecisionId is null && open is [var only]) point = only;
+        var decisionId = point?.Id ?? query.DecisionId;
+        var response = workbench.RecordedResponses.LastOrDefault(response => response.DecisionId == decisionId);
+        if (query.DecisionId is not null && point is null && response is null
+            || query.DecisionId is null && workbench.OpenDecisionCount == 0)
+            return null;
+
+        var element = point?.Element;
+        var question = point is null ? FirstText(workbench.Summary) : Question(point);
+
+        var options = point?.Options.Select(option => new DeskOption(option.GetAttribute("data-option-id")!.Trim(),
+            FirstText(option.GetAttribute("data-option-label"), option.TextContent, option.GetAttribute("data-option-id"))!,
+            FirstText(option.GetAttribute("data-option-consequences"), option.QuerySelector(".d")?.TextContent)))
+            .ToArray() ?? [];
+        var recommended = element?.GetAttribute("data-recommended-option-id")?.Trim();
+        var recommendation = options.FirstOrDefault(option => option.Id == recommended) is { } advised
+            ? DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(FirstText(
+                element?.QuerySelector("[data-recommendation-reason], .consequence")?.TextContent, advised.Consequences)), owner))
+            : DeskEvidence<DeskRecommendation>.Unavailable();
+        var receipt = workbench.Decision;
+        var choice = response is not null
+            ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy,
+                ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt)) : null;
+        var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
+        IReadOnlyList<DeskAction> actions = pending && Allows(context, project.Id, IamPermissions.ProjectDocsWrite)
+            ? [new("decide-in-dossier", owner)] : [];
+        var waits = VisibleWaits(context, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
+            .Concat(workbench.ImplementationTaskKeys));
+        return new(query.OccurrenceId, "dossier", workbench.Id, project.Id, revision, workbench.Title, owner,
+            question, Text(workbench.EditedBy), pending ? "The Dossier is waiting for a decision." : "The Dossier records this decision.",
+            workbench.UpdatedAtUtc, DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits),
+            pending ? DeskEvidence<string>.Known("The Dossier remains pending.") : DeskEvidence<string>.Inapplicable(),
+            DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions,
+            DeskEvidence<string>.Unavailable(), [owner], Available(choice))
+        {
+            DecisionId = decisionId,
+            DecisionKind = point?.Kind ?? response?.Kind,
+            DueState = !pending ? "decided" : workbench.ReviewDue ? "review-due" : "pending",
+            DecisionPoints = point is null && open.Length > 0
+                ? open.Select(candidate => new DeskDecisionPoint(candidate.Id,
+                    DossierOccurrence(workbench.Id, candidate.Id), Question(candidate))).ToArray() : null,
+        };
+    }
+
+    private static string? Question(WorkbenchDecisionPoint point) => FirstText(
+        point.Element.QuerySelector("[data-decision-question]")?.TextContent,
+        point.Element.QuerySelector("legend,h1,h2,h3,h4,h5,h6")?.TextContent,
+        point.Element.GetAttribute("data-decision-label"));
+
+    internal static string DossierOccurrence(string id, string? point) => "dossier|" + id + "|" + point;
+
+    private static DateTimeOffset? ParseDate(string? value)
+        => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed : null;
+}

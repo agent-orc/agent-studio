@@ -128,14 +128,14 @@ public sealed class PostMergeRunStore
     {
         lock (_gate)
         {
-            if (run.Commands is null || run.Verdicts is null
-                || run.Commands.Any(string.IsNullOrWhiteSpace))
+            if (run.Commands is null || run.Verdicts is null)
                 return null;
             var state = ReadLocked(projectId);
             if (state.Runs.FirstOrDefault(item => item.Id == run.Id) is { } recorded)
                 return JsonSerializer.Serialize(recorded, Json) == JsonSerializer.Serialize(run, Json) ? state : null;
-            // Preserve exact replay of receipts accepted before distinct-plan validation.
-            if (run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
+            // Historical receipts may predate command evidence validation.
+            if (HasBlankCommandEvidence(run)
+                || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
                 return null;
             var active = state.ActiveRun;
             var custody = ReadCustodyLocked(projectId);
@@ -203,6 +203,10 @@ public sealed class PostMergeRunStore
         }
     }
 
+    internal static bool HasBlankCommandEvidence(PostMergeRunRecord run) =>
+        run.Commands.Any(string.IsNullOrWhiteSpace)
+        || run.Verdicts.Any(verdict => verdict is null || string.IsNullOrWhiteSpace(verdict.Command));
+
     // Receipt integrity belongs at the persistence boundary. Custody and state
     // transitions remain decisions of the orchestration adapter above.
     private static bool ValidCommandCoverage(PostMergeRunRecord active, PostMergeRunRecord run)
@@ -250,20 +254,8 @@ public sealed class PostMergeRunStore
             if (settingsArgument.Replace(escapedQuote, "", StringComparison.Ordinal).Contains('\''))
                 return false;
             var settings = settingsArgument.Replace(escapedQuote, "'", StringComparison.Ordinal);
-            // Windows drive and UNC roots can use either separator, regardless
-            // of the host OS. A backslash in a POSIX path is part of the filename.
-            var uncRoot = settings is ['/' or '\\', '/' or '\\', not ('/' or '\\'), ..];
-            var driveRoot = settings is [var drive, ':', '/' or '\\', ..] && char.IsAsciiLetter(drive);
-            if (uncRoot || driveRoot)
-                settings = settings.Replace('\\', '/');
-            var marker = "/post-merge-" + active.Id + "/shard-";
-            var markerIndex = settings.LastIndexOf(marker, StringComparison.Ordinal);
-            if (markerIndex < 0 || !settings.EndsWith(".runsettings", StringComparison.Ordinal)
-                || !int.TryParse(settings[(markerIndex + marker.Length)..^12], out var index)
-                || index < 0 || index >= count
-                || settings[(markerIndex + marker.Length)..] != index.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".runsettings"
+            if (!TryShardPath(settings, active.Id, count, out var directory, out var index)
                 || !shardIds.Add((original, index))) return false;
-            var directory = settings[..settings.LastIndexOf('/')];
             if (!shardDirectories.TryAdd(original, directory) && shardDirectories[original] != directory)
                 return false;
             coverage[original].Add(verdict);
@@ -287,6 +279,43 @@ public sealed class PostMergeRunStore
                 || (run.Status == "green" ? verdicts.Count != count : verdicts.Count > count)) return false;
         }
         return run.Status != "green" || active.Commands.Count > 0;
+    }
+
+    private static bool TryShardPath(string path, string runId, int count, out string directory, out int index)
+    {
+        directory = "";
+        index = -1;
+        // Both UNC spellings include a host and share before any directories.
+        // A single leading slash is POSIX, where a backslash is literal.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        if (forwardUnc && path.Contains('\\'))
+            return false;
+        var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);
+        var drive = path is [var letter, ':', '/' or '\\', ..] && char.IsAsciiLetter(letter);
+        if (unc || drive) path = path.Replace('\\', '/');
+        else if (!path.StartsWith('/')) return false;
+
+        var rootLength = unc ? 2 : drive ? 3 : 1;
+        var parts = path[rootLength..].Split('/');
+        if (parts.Length < (unc ? 4 : 2) || parts[^2] != "post-merge-" + runId
+            || parts.Any(part => part is "." or ".." || part.Contains('\0'))
+            || (unc || drive) && parts.Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ')
+                || part.AsSpan().ContainsAny("<>:\"|?*")))
+            return false;
+
+        const string prefix = "shard-";
+        const string extension = ".runsettings";
+        var filename = parts[^1];
+        if (filename.Length <= prefix.Length + extension.Length
+            || !filename.StartsWith(prefix, StringComparison.Ordinal)
+            || !filename.EndsWith(extension, StringComparison.Ordinal)
+            || !int.TryParse(filename.AsSpan(prefix.Length, filename.Length - prefix.Length - extension.Length), out index)
+            || index < 0 || index >= count
+            || filename != FormattableString.Invariant($"{prefix}{index}{extension}"))
+            return false;
+
+        directory = path[..path.LastIndexOf('/')];
+        return true;
     }
 
     private static bool ShardCount(string? plan, string suite, out string count)

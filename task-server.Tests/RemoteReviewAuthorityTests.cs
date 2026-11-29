@@ -1732,12 +1732,12 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal("CommandSubjectMismatch", subjectMismatch.FailureClassification);
     }
 
-    // A red baseline can explain a pre-existing failure. Under AGT-4326,
-    // a new assertion also needs exact-test evidence before it can be attributed.
+    // A red baseline can support environment attribution for shared failures.
+    // A candidate-only assertion also needs the exact-test proof from AGT-4326.
     [Theory]
     [InlineData(false, DeliveryFailureDiagnosis.Environment)]
     [InlineData(true, "DiagnosisEvidenceInvalid")]
-    public async Task Baseline_evidence_allows_only_pre_existing_nonzero_test_commands(
+    public async Task Red_baseline_environment_attribution_requires_proof_for_a_candidate_only_failure(
         bool hasNewFailure,
         string expectedClassification)
     {
@@ -2182,17 +2182,17 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     /// <summary>
-    /// AGT-3089 (AGT-3033 shape): a worker that predates the diagnosis contract
-    /// reports ProductFailure with an undiagnosed failed verify command and no
-    /// clean repeat. Normalize rewrites the outcome first, so the store keeps
-    /// the classification Normalize set; a worker that ended with its own
-    /// infrastructure class keeps DiagnosisMissing.
+    /// A legacy product failure without a diagnosis or clean repeat retains
+    /// DiagnosisContractUnsupported. For a stalled review, a candidate-only
+    /// assertion gets an incomplete diagnosis and admission reports the missing
+    /// clean repeat. A shared failure still requires a worker diagnosis.
     /// </summary>
     [Theory]
-    [InlineData("ProductFailure", null, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
-    [InlineData("ReviewInfra", "CommandStalled", "DiagnosisMissing")]
+    [InlineData("ProductFailure", null, true, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
+    [InlineData("ReviewInfra", "CommandStalled", true, "CleanRepeatMissing")]
+    [InlineData("ReviewInfra", "CommandStalled", false, "DiagnosisMissing")]
     public async Task Undiagnosed_failure_without_clean_repeat_is_classified_by_the_worker_outcome(
-        string workerOutcome, string? workerClassification, string expected)
+        string workerOutcome, string? workerClassification, bool hasNewFailure, string expected)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 12, 17, 31, 0, TimeSpan.Zero));
@@ -2221,8 +2221,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 ExitCode = 1,
                 BaselineSha = new string('c', 40),
                 BaselineExitCode = 1,
-                NewFailures = [],
-                PreExistingFailures = ["Product.ExistingFailure"],
+                NewFailures = hasNewFailure ? ["Product.NewFailure"] : [],
+                PreExistingFailures = hasNewFailure ? [] : ["Product.ExistingFailure"],
                 RetryPerformed = true,
             }).ToArray(),
             Verdicts =
@@ -2230,8 +2230,10 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 new ReviewVerdictDto(
                     "build-tests",
                     "block",
-                    "BaselineCompared",
-                    "Step verify-3 exits 1 on both the delivery and the merge base.")
+                    hasNewFailure ? "NewTestFailures" : "BaselineCompared",
+                    hasNewFailure
+                        ? "1 new failure. Step verify-3 also exits 1 on the merge base."
+                        : "Step verify-3 exits 1 on both the delivery and the merge base.")
             ],
         };
 
@@ -2463,6 +2465,13 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,
                 PreviousRecheck = previousRechecked ? "A newly opened workbench uses the active project." : null,
+                FindingClaims =
+                [
+                    new("docs/concept/workbench.json LoadWorkspace", "Preserve the saved configuration on load.",
+                        "Loading an existing workbench drops saved layout settings.", "docs/concept/workbench.json:14"),
+                    new("docs/concept/workbench.json LoadWorkspace", "Preserve the saved configuration on load.",
+                        "Loading a legacy workbench overwrites its configured tools.", "docs/concept/workbench.json:29"),
+                ],
             }],
         };
 
@@ -2471,9 +2480,21 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
 
         Assert.Equal(expectedOutcome, report.Outcome);
         Assert.Equal(expectedClassification, report.FailureClassification);
-        var replay = await store.ReportReviewAsync(claim.Attempt.AttemptId, request, "review-a", default);
-        Assert.Equal(report.Outcome, replay.Outcome);
-        Assert.Equal(report.FailureClassification, replay.FailureClassification);
+        var restarted = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
+        await restarted.InitializeAsync();
+        Assert.Equal(report, await restarted.ReportReviewAsync(
+            claim.Attempt.AttemptId, request, "review-a", default));
+        var subject = await restarted.GetReviewSubjectAsync(claim.Subject!.SubjectId, default);
+        if (expectedOutcome == "ProductFailure")
+        {
+            var open = Assert.IsAssignableFrom<IReadOnlyList<ReviewFindingClaim>>(subject!.OpenFindings);
+            Assert.Equal(2, open.Select(item => item.Id).Distinct().Count());
+            Assert.All(open, item => Assert.True(ReviewFindingIdentity.IsId(item.Id)));
+        }
+        else
+        {
+            Assert.Null(subject!.OpenFindings);
+        }
     }
 
     [Theory]
