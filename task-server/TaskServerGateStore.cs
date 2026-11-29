@@ -324,6 +324,11 @@ public sealed partial class TaskServerStore
                     throw new TaskServerConflictException("gate-capability-required", "Runner is not a gate executor.");
                 hostId = reader.GetString(0);
             }
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct))
+            {
+                response = new GateClaimResponse("empty", Message: "The physical host has no free gate slot.");
+                return;
+            }
             var occupied = Convert.ToInt32(await ScalarAsync(connection, """
                 SELECT count(*) FROM gate_attempts
                  WHERE host_id = $host

@@ -126,7 +126,8 @@ public sealed record WorkPermitAcceptanceDto(
     // the recorded base reason and the ordered rework prompt.
     string? ContinuationBaseReason = null,
     FollowUpDeliveryDto? FollowUp = null,
-    SelectionResult? ModelSelection = null);
+    SelectionResult? ModelSelection = null,
+    int? StatusCommandIntervalSeconds = null);
 
 public sealed record RunReconcileRequest(
     string SchemaVersion,

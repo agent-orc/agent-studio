@@ -13,8 +13,10 @@ public sealed class HostOrchestratorClientTests
     // Claim mapping only carries these timestamps; it never compares them to the clock.
     private static readonly DateTime ContinuationFixtureTime = DateTime.UnixEpoch;
 
-    [Fact]
-    public async Task Permit_is_adopted_and_containment_step_is_reported_after_host_report()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Permit_is_adopted_and_containment_step_is_reported_after_host_report(bool accountAdmission)
     {
         var now = DateTime.UtcNow;
         var task = new TaskDto(
@@ -25,12 +27,21 @@ public sealed class HostOrchestratorClientTests
             now, now.AddMinutes(2), "active");
         var step = new PostStepPlanDto(
             "step-1", run.RunId, "post-worktree-containment", "runner-1", "available");
+        var route = new SelectionRoute("codex", "gpt-5.6-sol", "medium");
         var acceptance = new WorkPermitAcceptanceDto(
             "accepted", "permit-1", run, task, lease, lease.ExpiresAt, [step],
-            MechanicalFreshRoute: new MechanicalFreshRunRoute(
+            MechanicalFreshRoute: accountAdmission ? null : new MechanicalFreshRunRoute(
                 "codex", "gpt-5.6-sol", "medium", "semantic-conflict"),
             ContinuationBaseRef: "refs/heads/result",
-            ContinuationBaseSha: new string('a', 40));
+            ContinuationBaseSha: new string('a', 40),
+            ModelSelection: accountAdmission ? new SelectionResult
+            {
+                Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+                Rule = SelectionRules.Pin, Reason = "Fixture account route.",
+                AccountQuota = new(new("codex", ProviderAccountDigest.Create("codex", "permit-account"), "revision"),
+                    now, now.AddMinutes(10)),
+            } : null,
+            StatusCommandIntervalSeconds: 0);
         var handler = new ContractHandler((request, _) => request.RequestUri!.AbsolutePath switch
         {
             "/api/v1/runners/runner-1/reports" => Json(new HostReportResponse(
@@ -56,8 +67,9 @@ public sealed class HostOrchestratorClientTests
 
         Assert.Equal("run-1", claim.RunId);
         Assert.Equal("lease-1", claim.Lease!.LeaseId);
-        Assert.Equal("gpt-5.6-sol", claim.RunSpec?.Model);
-        Assert.Equal("semantic-conflict", claim.FreshRunReason);
+        Assert.Equal(route.Model, claim.RunSpec?.Model);
+        Assert.Equal(0, claim.RunSpec?.StatusCommandIntervalSeconds);
+        Assert.Equal(accountAdmission ? null : "semantic-conflict", claim.FreshRunReason);
         Assert.Equal("refs/heads/result", claim.ContinuationBaseRef);
         Assert.Equal(new string('a', 40), claim.ContinuationBaseSha);
         Assert.Equal(

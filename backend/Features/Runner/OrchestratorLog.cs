@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Persistence;
 
 namespace AgentStudio.Runner;
 
@@ -48,6 +49,9 @@ public class OrchestratorLog
     /// runtime decision.
     /// </summary>
     public bool Append(string watchPath, OrchestratorLogEntry entry)
+        => Append(watchPath, entry, null);
+
+    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return false;
         try
@@ -55,8 +59,13 @@ public class OrchestratorLog
             var path = ResolvePath(watchPath);
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-            var line = JsonSerializer.Serialize(entry, WriteOpts) + Environment.NewLine;
-            File.AppendAllText(path, line, Encoding.UTF8);
+            if (matchesReceipt is null)
+            {
+                var line = JsonSerializer.Serialize(entry, WriteOpts) + Environment.NewLine;
+                File.AppendAllText(path, line, Encoding.UTF8);
+            }
+            else
+                DurableJsonlProjection.AppendOnce(path, entry, matchesReceipt, WriteOpts, ReadOpts);
             return true;
         }
         catch (Exception ex)
@@ -136,6 +145,9 @@ public record OrchestratorLogEntry
 
     /// <summary>Job that was the subject of this entry, when applicable.</summary>
     public string? JobId { get; init; }
+
+    /// <summary>Identity of a durable action that may be projected again after restart.</summary>
+    public string? ReceiptId { get; init; }
 
     /// <summary>
     /// Agent-message-bus participant that produced this token event, when the

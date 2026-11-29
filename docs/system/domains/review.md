@@ -37,6 +37,27 @@ delivery.
 Version: 2026-11-28
 Status: System-of-record map for Remote Review material, semantic verdicts, and grading.
 
+## Required fast-review tests (AGT-4483)
+
+Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
+For a .NET delivery, the fast review freezes one bounded VSTest command for
+these classes in the declared backend test assembly. Its guard and affected
+filters exclude the cases that command covers. The plan retains the rest of
+an affected filter, including classes with the same short name in another
+namespace. Existing `ReviewBase` trait checks and the standalone engine
+contract remain in the plan. An unavailable delivery diff retains the required
+command. A known documentation-only diff keeps its usual plan.
+
+The runner records the filter, checkout and tree, VSTest report digest, and
+individual case outcomes. Every required class must have an executed case.
+Missing, aborted, empty or mismatched evidence leaves the measurement
+incomplete. A red run uses the same selection on the merge base and in a clean
+candidate repeat. Candidate-only assertions use the existing bounded controls.
+For a theory, the exact method filter selects its rows and the receipts must
+show the same row failing on the candidate and passing on the base. Inherited
+failures retain the integration-branch decision. The integration and deployment
+verification settings continue to govern their existing checks.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
@@ -856,6 +877,15 @@ verdict, it returns the card to Auto Review and requests a fresh review at
 once. A delivery conflict queues the existing integration recovery round,
 which steers the next coding attempt against `develop` and records the round
 on the timeline.
+
+When the target merge used to measure a repaired baseline has unmerged paths,
+the executor stops before running controls on that target. It reports
+`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+report releases the review slot without scheduling another review of that
+delivery. The settlement reconciler or the Engine applies the existing bounded
+integration conflict round with the branch from the frozen review plan and the
+tip from the same merge. The card timeline also renders paths and tip from
+older settled target merge conflicts.
 
 
 ### Review after a merge-only round (AGT-3968)
