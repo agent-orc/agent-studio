@@ -110,7 +110,19 @@ public sealed partial class TaskServerStore
                 mayReadLocators ? record.EvidenceRefs : [],
                 CredentialActionPolicy.For(role, record, status.Status, reminder is not null, runbookHref)));
         }
-        return new(role, now, rows);
+        var notices = new List<CredentialAccountNoticeDto>();
+        foreach (var account in await ReadActiveProviderAccountBindingsAsync(connection, ct))
+        {
+            var status = account switch
+            {
+                { RequiresReconfirmation: true } => "confirmation-required",
+                { Confidence: "owner-confirmed", ObservedAccountDigest: null } => "recheck-unavailable",
+                _ => null,
+            };
+            if (status is not null)
+                notices.Add(new(account.HostId, account.RunnerId, account.Provider, status));
+        }
+        return new(role, now, rows, notices);
     }
 
     private async Task ReconcileCredentialRemindersAsync(SqliteConnection connection, SqliteTransaction transaction,

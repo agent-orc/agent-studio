@@ -117,6 +117,7 @@ public sealed partial class TaskServerStore
                 ("$instance", request.SourceInstanceId), ("$observed", Iso(request.ObservedAt)),
                 ("$payload", JsonSerializer.Serialize(record, CredentialRegistryJson)),
                 ("$updated", Iso(UtcNow)));
+            await ReconcileProviderAccountConfirmationAsync(connection, transaction, record, request.SourceInstanceId, ct);
             await AuditAsync(connection, transaction, actorId, "credential.metadata-observed",
                 "credential", record.CredentialId,
                 JsonSerializer.Serialize(new { record.InstallationId, record.HostId, record.Generation }), ct);

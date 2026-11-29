@@ -663,13 +663,20 @@ Codex account IDs and Claude account UUIDs can identify a quota window across
 hosts. Codex user subjects and Claude emails are aliases and require explicit
 Owner confirmation. An unresolved or legacy client uses the provider-wide
 probe group. If an observed identity is unchanged, refreshing the native
-credential updates the generation and retains the account window. A confirmation
-without an observed digest is tied to its native generation.
+credential updates the generation and retains the account window. If the native
+login still has a generation but exposes no digest, the Owner-confirmed account
+remains bound and the Credentials section reports that the account could not be
+re-checked. Registry evidence identifying another account for the current or
+directly superseding generation clears the confirmation and advances the binding
+revision as part of the registry write. The role uses the provider-wide probe
+group while waiting for the Owner to confirm the account again.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
 when reporting the probe. See the
 [quota reporting API](../../operations/setup/linux-runner-host.md#subscription-quota-reporting).
+A report for an account-scoped lease is rejected if the role's binding has since
+moved to a different quota group.
 
 `GET /api/v1/management/provider-account-bindings` returns the active role
 bindings with their confidence, routing digest, and revision. The Owner
