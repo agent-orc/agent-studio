@@ -132,9 +132,7 @@ public sealed class PersonaSweepCoordinator
             result.AddRange(_scheduling.Sweep(workspace.Id, now, quota.Limits?.ModelTokensPerWeek,
                 activations, triggers, activation =>
                 {
-                    var scoped = projects.Where(p => activation.Scope.Projects.Contains("*")
-                        || activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)
-                        || activation.Scope.Projects.Contains(p.Id, StringComparer.OrdinalIgnoreCase)).ToArray();
+                    var scoped = projects.Where(p => AppliesToProject(activation, p)).ToArray();
                     var eligible = hosts.Where(h => scoped.Length == 0 || h.RunnerProjectPreflights.Count == 0
                         || scoped.Any(p => h.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready")))
                         .ToArray();
@@ -145,23 +143,37 @@ public sealed class PersonaSweepCoordinator
                             && host.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready"));
                     var idle = eligible.Where(h => !readyTasks.Any(t => Serves(h, t))).Select(h => h.Id).ToArray();
                     var ready = idle.Length == 0 && eligible.Any(h => readyTasks.Any(t => Serves(h, t)));
-                    var model = activation.Descriptor.Model.CapabilityClass == "frontier"
-                        ? "claude-opus-5" : "claude-sonnet-4-5";
-                    var route = _selection.Select(new ModelSelectionCall(new SelectionRequest
-                    {
-                        Consumer = SelectionConsumers.Persona,
-                        Project = scoped.FirstOrDefault()?.DisplayName,
-                        IsExplicitPin = true,
-                        Pins = new SelectionPins("claude", model, activation.Descriptor.Model.Thinking),
-                    }, "persona-occurrence", Preview: true));
+                    var route = SelectOccurrenceRoute(_selection, activation, scoped.FirstOrDefault()?.DisplayName);
                     return new PersonaAdmissionFacts(personaQuotaStatus, quota.MeterComplete, idle, ready,
                         _security.HasLivePersonaGrant(workspace.Id, activation.PersonaId),
-                        route.Result.ShouldLaunch);
+                        route is not null);
                 }, zone));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + activation.PersonaId, out _);
         }
         return result;
+    }
+
+    internal static bool AppliesToProject(PersonaActivationV1 activation, ProjectRecord project)
+        => activation.Scope.Projects.Contains("*")
+            || activation.Scope.Projects.Contains(project.DisplayName, StringComparer.OrdinalIgnoreCase)
+            || activation.Scope.Projects.Contains(project.Id, StringComparer.OrdinalIgnoreCase);
+
+    internal static SelectionRoute? SelectOccurrenceRoute(
+        IModelSelectionService selection, PersonaActivationV1 activation, string? project)
+    {
+        var frontier = activation.Descriptor.Model.CapabilityClass == "frontier";
+        var standard = ModelSelectionPolicy.DefaultPersona.Primary!;
+        var result = selection.Select(new ModelSelectionCall(new SelectionRequest
+        {
+            Consumer = SelectionConsumers.Persona,
+            Project = project,
+            IsExplicitPin = frontier,
+            Pins = new SelectionPins(CliTypes.Claude,
+                frontier ? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus) : standard.Model,
+                frontier ? activation.Descriptor.Model.Thinking : standard.Thinking),
+        }, "persona-occurrence", HostAccepts: (cli, _) => cli == CliTypes.Claude, Preview: true)).Result;
+        return result.ShouldLaunch && result.Route.CliType == CliTypes.Claude ? result.Route : null;
     }
 
     private IReadOnlyList<PersonaTrigger> WardenFacts(DateTime now)

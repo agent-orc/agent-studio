@@ -78,7 +78,9 @@ public sealed class ClaudeModelDiscovery
                 _logger.LogInformation(
                     "Claude model discovery uses the registry catalogue: host CLI discovery is disabled in the {Profile} profile",
                     SecurityProfiles.ActiveProfile(_config));
-            return Publish(FallbackCatalog(HostCliDiscovery.NetworkedRegistrySource));
+            // Qualification can propose a route before a host is chosen.
+            // The picker and launch admission use that host's evidence.
+            return FallbackCatalog(HostCliDiscovery.NetworkedRegistrySource, includeVersionGated: true);
         }
 
         if (!forceRefresh)
@@ -308,16 +310,17 @@ public sealed class ClaudeModelDiscovery
         return result;
     }
 
-    public static CliModelCatalog FallbackCatalog(string source = "registry-fallback")
+    public static CliModelCatalog FallbackCatalog(string source = "registry-fallback",
+        bool includeVersionGated = false)
     {
         var models = ModelMetadataRegistry.ForVendor("anthropic")
+            .Where(m => includeVersionGated || m.MinimumCliVersion is null)
             .Select(m => ModelMetadataRegistry.ToCliModelInfo(m, CliTypes.Claude))
             .Where(m => m.Available)
             .ToList();
-        MarkDefault(models);
         return new CliModelCatalog
         {
-            Models = models,
+            Models = Reconcile(models),
             Source = source,
             FetchedAt = DateTime.UtcNow
         };
@@ -329,6 +332,8 @@ public sealed class ClaudeModelDiscovery
         var defaultIndex = models.FindIndex(m => m.Available && string.Equals(m.Id, preferredId, StringComparison.OrdinalIgnoreCase));
         if (defaultIndex < 0)
             defaultIndex = models.FindIndex(m => m.Available && string.Equals(m.Id, defaultId, StringComparison.OrdinalIgnoreCase));
+        if (defaultIndex < 0)
+            defaultIndex = models.FindIndex(m => m.Available && m.Id == ModelIds.ClaudeOpus5);
         if (defaultIndex < 0) defaultIndex = models.FindIndex(m => m.Available);
         for (var i = 0; i < models.Count; i++)
             models[i] = models[i] with { IsDefault = i == defaultIndex };

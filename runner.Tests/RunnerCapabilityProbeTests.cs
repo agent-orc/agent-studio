@@ -232,6 +232,33 @@ public sealed class RunnerCapabilityProbeTests
     }
 
     [Theory]
+    [InlineData("2.1.292", false)]
+    [InlineData("2.1.293-beta.1", false)]
+    [InlineData("2.1.293", true)]
+    public async Task Haiku55_is_probed_only_at_the_claude_cli_floor(string version, bool probeable)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var claude = Path.Combine(temp.Path, "claude");
+        await File.WriteAllTextAsync(claude, $"#!/bin/sh\necho '{version} (Claude Code)'\n");
+        File.SetUnixFileMode(claude, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
+            RunnerName = "runner-test", Hostname = "host-test", BackendName = "test",
+            Role = "coding", WorkDir = temp.Path, BaseBranch = "main",
+            ClaudeCliBin = claude, CodexCliBin = Path.Combine(temp.Path, "missing-codex"),
+        };
+        var candidates = RunnerCapabilityProbe.ModelCandidates(options, [("claude", "claude-haiku-5.5")]);
+        Assert.Equal(probeable, candidates.Contains(("claude", ClaudeCliRelease.Haiku55)));
+        Assert.Contains(("claude", "claude-haiku-4-5"), candidates);
+        Assert.Contains(("claude", "claude-fable-5-2"), candidates);
+        var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: false),
+            item => item.Key == CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55));
+        Assert.Equal(probeable ? "unknown" : "unavailable", capability.Status);
+    }
+
+    [Theory]
     [InlineData(1, "", "HTTP 401 Missing bearer authentication", true)]
     [InlineData(1, "", "login required", true)]
     [InlineData(1, "", "ordinary product failure", false)]

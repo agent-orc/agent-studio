@@ -41,6 +41,11 @@ internal static class RunnerCapabilityProbe
     internal static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
         RunnerOptions options,
         IReadOnlyList<(string Provider, string Model)>? configured = null)
+        => ModelCandidates(options, InspectCli(options.ClaudeCliBin), InspectCli(options.CodexCliBin), configured);
+
+    private static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
+        RunnerOptions options, CliInstallation? claude, CliInstallation? codex,
+        IReadOnlyList<(string Provider, string Model)>? configured = null)
     {
         // The server supplies routed models, including pending review plans.
         // Only a host without configured routes needs the built-in catalogue.
@@ -48,9 +53,12 @@ internal static class RunnerCapabilityProbe
         var routed = (configured ?? RunnerModelAcceptanceProbe.Shared.ConfiguredModels)
                 .Where(route => providers.Contains(route.Provider)
                     && RunnerModelAcceptanceProbe.IsProbeableModelId(route.Model))
+            .Select(route => (route.Provider, Model: route.Provider == CliSelection.ClaudeCli
+                && ClaudeCliRelease.MinimumVersionForModel(route.Model) is not null
+                    ? ExecutionModelIdentity.Normalize(route.Model) : route.Model))
             .Distinct()
             .ToArray();
-        var baseline = routed.Length > 0 ? routed : BuiltInModelCandidates(options);
+        var baseline = routed.Length > 0 ? routed : BuiltInModelCandidates(options, codex);
         // Probe declared siblings and policy equivalents before a rejection.
         // A server-supplied primary list otherwise hides the built-in routes.
         var fallbackCandidates = options.Role == "coding" ? baseline.SelectMany(route => route switch
@@ -65,40 +73,51 @@ internal static class RunnerCapabilityProbe
         }).Where(route => providers.Contains(route.Item1))
             : Enumerable.Empty<(string, string)>();
         baseline = baseline.Concat(fallbackCandidates).Distinct().ToArray();
+        if (claude is not null)
+            baseline = baseline.Concat([
+                (CliSelection.ClaudeCli, "claude-haiku-4-5"),
+                (CliSelection.ClaudeCli, "claude-fable-5-2"),
+            ]).Distinct().ToArray();
         // Include the version-gated models in cached host probes before routing
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
-        var codex = CodingCliBinaries(options).FirstOrDefault(item => item.CliType == CliSelection.CodexCli);
-        var installation = codex.Binary is null ? null : InspectCli(codex.Binary);
-        if (configured is null && installation is not null && CodexModels(installation) is { } catalogue)
+        if (configured is null && codex is not null && CodexModels(codex) is { } catalogue)
             RunnerModelAcceptanceProbe.Shared.NoteCatalogueRefresh(
-                CliSelection.CodexCli, $"{installation.Version}:{string.Join(',', catalogue.Order(StringComparer.Ordinal))}");
-        var offered = CodexCliRelease.VersionGatedModels
-            .Where(model => installation is not null && CodexCliRelease.Offers(model, installation.Version))
+                CliSelection.CodexCli, $"{codex.Version}:{string.Join(',', catalogue.Order(StringComparer.Ordinal))}");
+        if (configured is null && claude is not null)
+            RunnerModelAcceptanceProbe.Shared.NoteCatalogueRefresh(CliSelection.ClaudeCli, claude.Version);
+        var offeredCodex = CodexCliRelease.VersionGatedModels
+            .Where(model => codex is not null && CodexCliRelease.Offers(model, codex.Version))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var offeredClaude = ClaudeCliRelease.VersionGatedModels
+            .Where(model => ClaudeCliRelease.Offers(model, claude?.Version))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return baseline.Where(route => route.Provider != CliSelection.CodexCli
-                || CodexCliRelease.MinimumVersionForModel(route.Model) is null || offered.Contains(route.Model))
-            .Concat(CodexCliRelease.VersionGatedModels.Where(offered.Contains)
+                || CodexCliRelease.MinimumVersionForModel(route.Model) is null || offeredCodex.Contains(route.Model))
+            .Where(route => route.Provider != CliSelection.ClaudeCli
+                || ClaudeCliRelease.MinimumVersionForModel(route.Model) is null || offeredClaude.Contains(route.Model))
+            .Concat(ClaudeCliRelease.VersionGatedModels.Where(offeredClaude.Contains)
+                .Select(model => (CliSelection.ClaudeCli, model)))
+            .Concat(CodexCliRelease.VersionGatedModels.Where(offeredCodex.Contains)
                 .Select(model => (CliSelection.CodexCli, model)))
             .Distinct().ToArray();
     }
 
-    private static IReadOnlyList<(string Provider, string Model)> BuiltInModelCandidates(RunnerOptions options)
+    private static IReadOnlyList<(string Provider, string Model)> BuiltInModelCandidates(
+        RunnerOptions options, CliInstallation? codex)
         => CodingCliBinaries(options).SelectMany(item =>
         {
             if (item.CliType == CliSelection.CodexCli)
             {
-                var installation = InspectCli(item.Binary);
                 string[] routes = [CodexRoutingPolicy.StandardModel, CodexRoutingPolicy.StrongModel,
                     "gpt-6-sol", CodexCliRelease.Gpt61Sol, "gpt-5.6-sol",
                     "gpt-5.5", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna",
                     "gpt-6-astra"];
-                var offered = installation is null ? null : CodexModels(installation);
+                var offered = codex is null ? null : CodexModels(codex);
                 return routes.Where(model => offered is null
                         || offered.Contains(model, StringComparer.OrdinalIgnoreCase))
                     .Select(model => (item.CliType, model));
             }
-            return new[] { "claude-opus-5", "claude-sonnet-5", "claude-opus-5-5",
-                    "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-4-6",
+            return new[] { "claude-opus-5", "claude-sonnet-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-4-6",
                     "claude-sonnet-4-5", "claude-opus-4-8", "claude-opus-4-7",
                     "claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5" }
                 .Select(model => (item.CliType, model));
@@ -575,11 +594,18 @@ internal static class RunnerCapabilityProbe
         RunnerOptions options,
         ProviderAuthProbe providerAuth)
     {
-        foreach (var (cliType, binary) in CodingCliBinaries(options))
+        var installations = CodingCliBinaries(options).Select(item =>
+        {
+            var binaryAvailable = ProviderAuthProbe.ExecutableExists(item.Binary);
+            return (item.CliType, item.Binary, Available: binaryAvailable,
+                Installation: binaryAvailable ? InspectCli(item.Binary) : null);
+        }).ToArray();
+        var candidates = ModelCandidates(options,
+            installations.First(item => item.CliType == CliSelection.ClaudeCli).Installation,
+            installations.First(item => item.CliType == CliSelection.CodexCli).Installation);
+        foreach (var (cliType, binary, binaryAvailable, installation) in installations)
         {
             var auth = providerAuth.Current(binary);
-            var binaryAvailable = ProviderAuthProbe.ExecutableExists(binary);
-            var installation = binaryAvailable ? InspectCli(binary) : null;
             var supportedModels = string.Equals(cliType, CliSelection.CodexCli, StringComparison.OrdinalIgnoreCase)
                 && installation is not null
                 ? CodexModels(installation)
@@ -647,10 +673,22 @@ internal static class RunnerCapabilityProbe
                     StatusSessionActive = auth.StatusSessionActive,
                 });
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(
-                         cliType, ModelCandidates(options)
+                         cliType, candidates
                              .Where(candidate => candidate.Provider == cliType)
                              .Select(candidate => candidate.Model).ToArray()))
                 capabilities.Add(modelCapability);
+            if (cliType == CliSelection.ClaudeCli && installation is not null)
+            {
+                foreach (var model in ClaudeCliRelease.VersionGatedModels)
+                {
+                    var minimum = ClaudeCliRelease.MinimumVersionForModel(model);
+                    if (!InstalledCliVersionPolicy.IsBelow(installation.Version, minimum)) continue;
+                    capabilities.Add(new AdvertisedCapabilityDto(
+                        CapabilityProtocol.ModelAcceptance(cliType, model), "model-acceptance", "unavailable",
+                        Identity: $"{cliType}/{model}",
+                        Detail: $"Claude Code {installation.Version} requires an update to {minimum} or newer for {model}."));
+                }
+            }
             if (cliType == CliSelection.CodexCli && installation is not null)
             {
                 foreach (var model in CodexCliRelease.VersionGatedModels)

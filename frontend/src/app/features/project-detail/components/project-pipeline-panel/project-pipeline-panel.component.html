@@ -87,7 +87,9 @@
                       {{ modelSummary(step) }}
                     </span>
                     @if (step.overridesWorkspace) { <span class="pp__chip pp__chip--muted" [attr.data-testid]="'pipeline-step-workspace-override-' + step.id">overrides workspace</span> }
-                    <app-model-migration-badge [model]="step.effectiveModel" [pending]="!!stepBusy[step.id]" testId="pipeline-step-model-migration" (apply)="onStepAgentCommit(step.id, { cliType: asCliType(step.effectiveCliType) ?? 'claude', model: $event, thinkingLevel: step.effectiveThinkingLevel || null })" />
+                    <app-model-migration-badge [model]="step.effectiveModel" [cliType]="step.effectiveCliType"
+                      [thinkingLevel]="step.effectiveThinkingLevel" [pending]="!!stepBusy[step.id]" testId="pipeline-step-model-migration"
+                      (apply)="onStepAgentCommit(step.id, { cliType: asCliType(step.effectiveCliType) ?? 'claude', model: $event.model, thinkingLevel: $event.thinkingLevel ?? (step.effectiveThinkingLevel || null) })" />
                   }
                   @if (step.usesPrompt) {
                     <button type="button"
@@ -227,7 +229,6 @@
                       <span class="pp__settings-note" role="cell">{{ promptExplanation(step) }}</span>
                     </div>
                   }
-
                   @if (step.supportsMode) {
                     <div class="pp__settings-row"
                          role="row"
@@ -248,7 +249,6 @@
                       <span class="pp__settings-note" role="cell">{{ gateExplanation(step) }}</span>
                     </div>
                   }
-
                   @if (step.supportsCondition) {
                     <div class="pp__settings-row"
                          role="row"

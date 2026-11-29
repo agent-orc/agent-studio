@@ -743,8 +743,9 @@ public static class ModelSelectionPlanner
     /// <summary>Older generations count as their current family for the floor check.</summary>
     private static string FamilyEquivalent(string? value) => value switch
     {
-        "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => "claude-opus-5",
-        "claude-sonnet-4-6" or "claude-sonnet-4-5" => "claude-sonnet-5",
+        "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
+        "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,
+        "claude-haiku-4-5" => ClaudeCliRelease.Haiku55,
         "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",
         _ => value ?? string.Empty,

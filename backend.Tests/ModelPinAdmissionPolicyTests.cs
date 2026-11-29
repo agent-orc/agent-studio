@@ -32,6 +32,19 @@ public sealed class ModelPinAdmissionPolicyTests
         Assert.True(decision.IsAllowed);
     }
 
+    [Theory]
+    [InlineData("2.1.292", true, false)]
+    [InlineData("2.1.293-beta.1", true, false)]
+    [InlineData("2.1.293", false, false)]
+    [InlineData("2.1.293", true, true)]
+    public void Haiku55_requires_the_cli_floor_and_provider_listing(string version, bool listed, bool allowed)
+    {
+        var decision = ModelPinAdmissionPolicy.Evaluate(CliTypes.Claude, "claude-haiku-5.5",
+            explicitlyPinned: true, installedCliVersion: version,
+            supportedModels: listed ? [ModelIds.ClaudeHaiku55] : [ModelIds.ClaudeHaiku45]);
+        Assert.Equal(allowed, decision.IsAllowed);
+    }
+
     [Fact]
     public void Remote_pickup_rejects_Codex_pin_missing_from_advertised_live_catalogue()
     {

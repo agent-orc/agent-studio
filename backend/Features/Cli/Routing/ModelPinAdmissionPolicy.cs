@@ -1,9 +1,9 @@
 namespace AgentStudio.Cli;
 
 /// <summary>
-/// Pure pre-spawn guard for explicitly pinned models. Claude uses the
-/// registry's minimum CLI version while Codex uses both the verified floor
-/// and the installed CLI's live catalogue. Unknown capability evidence fails
+/// Pure pre-spawn guard for explicitly pinned models. Version-gated Claude
+/// models and Codex models use both the CLI floor and live catalogue when
+/// available. Unknown capability evidence fails
 /// open so a probe outage does not turn into a false model rejection; the
 /// post-run observed-model guard is
 /// the second line of defence.
@@ -46,6 +46,11 @@ public static class ModelPinAdmissionPolicy
                     $"model unsupported by installed CLI {installedVersion} " +
                     $"(minimum {metadata.MinimumCliVersion.Trim()})");
             }
+
+            if (metadata.MinimumCliVersion is not null && supportedModels is not null
+                && !ContainsModel(supportedModels, requested, metadata.Id))
+                return ModelPinAdmissionDecision.Reject(
+                    $"model '{requested}' is not offered by this Claude Code provider");
 
             return ModelPinAdmissionDecision.Allowed;
         }

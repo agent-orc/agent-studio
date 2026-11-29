@@ -219,18 +219,25 @@ public sealed partial class TaskServerStore
         if (selected is { ShouldLaunch: false }) return selected.Reason;
         if (selected is not null) { provider = selected.Route.CliType; model = selected.Route.Model; isPrimary = !selected.IsFallback; }
         if (string.IsNullOrWhiteSpace(model)) return null;
-        if (provider == "codex" && CodexCliRelease.MinimumVersionForModel(model) is { } minimum)
+        var minimum = provider switch
+        {
+            "codex" => CodexCliRelease.MinimumVersionForModel(model),
+            "claude" => ClaudeCliRelease.MinimumVersionForModel(model),
+            _ => null,
+        };
+        if (minimum is not null)
         {
             var installed = Convert.ToString(await ScalarAsync(connection, """
                 SELECT capability.version FROM runner_capabilities capability JOIN runners runner
                   ON runner.id = capability.runner_id
                  WHERE capability.runner_id = $runner
                    AND capability.advertised_instance_id = runner.instance_id
-                   AND capability.capability_key = 'cli-execution:codex';
-                """, ct, transaction, ("$runner", runnerId)), CultureInfo.InvariantCulture);
+                   AND capability.capability_key = $cli;
+                """, ct, transaction, ("$runner", runnerId), ("$cli", CapabilityProtocol.CliExecution(provider))),
+                CultureInfo.InvariantCulture);
             if (!string.IsNullOrWhiteSpace(installed)
                 && InstalledCliVersionPolicy.IsBelow(installed, minimum))
-                return $"This CLI version does not offer {model}: codex-cli {installed} " +
+                return $"This CLI version does not offer {model}: {(provider == "codex" ? "codex-cli" : "Claude Code")} {installed} " +
                        $"requires {minimum} or newer.";
         }
         var key = CapabilityProtocol.ModelAcceptance(provider, model);

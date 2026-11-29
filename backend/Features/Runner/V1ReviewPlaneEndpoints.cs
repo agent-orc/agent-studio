@@ -5252,6 +5252,11 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 return Contract.ModelAcceptanceAdmission.Unavailable;
             _capabilityStates.TryGetValue(runnerId, out var state);
             var capabilities = state?.InstanceId == instanceId ? state.Capabilities : [];
+            if (cliType == CliTypes.Claude && Contract.ClaudeCliRelease.MinimumVersionForModel(model) is { } minimum
+                && Contract.InstalledCliVersionPolicy.IsBelow(
+                    capabilities.FirstOrDefault(item => item.Key == Contract.CapabilityProtocol.CliExecution(cliType))?.Version,
+                    minimum))
+                return Contract.ModelAcceptanceAdmission.Unavailable;
             var entry = capabilities.FirstOrDefault(item => item.Key == key);
             return Contract.ModelAcceptanceAdmissionPolicy.Evaluate(model,
                 state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,

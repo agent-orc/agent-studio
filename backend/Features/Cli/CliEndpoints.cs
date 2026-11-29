@@ -67,6 +67,10 @@ public static class CliEndpoints
                 return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
             if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
                 return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
+            if (string.Equals(consumer, "persona", StringComparison.OrdinalIgnoreCase)
+                && (setting.Primary is { } persona && CliTypes.Normalize(persona.Cli) != CliTypes.Claude
+                    || setting.Fallbacks?.Routes.Any(route => CliTypes.Normalize(route.Cli) != CliTypes.Claude) == true))
+                return Results.BadRequest(new { error = "Persona leases require a Claude Code route." });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -105,6 +109,9 @@ public static class CliEndpoints
             if (scoped && refresh == true) return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (string.Equals(cliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
                 return Results.Ok(await CodexExecutionModelCatalogue.GetAsync(configuration, clients, executionHosts, ct));
+            if (string.Equals(cliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+                && !HostCliDiscovery.Allowed(configuration))
+                return Results.Ok(await CodexExecutionModelCatalogue.GetClaudeAsync(configuration, clients, executionHosts, ct));
             if (scoped)
             {
                 // A project member receives a static catalogue. Even a normal

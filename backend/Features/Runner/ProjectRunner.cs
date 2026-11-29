@@ -3848,15 +3848,19 @@ public class ProjectRunner
 
         var probe = cli.TestCliPath();
         IReadOnlyCollection<string>? supportedModels = null;
-        if (string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
+        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+            && ModelMetadataRegistry.Find(model)?.MinimumCliVersion is not null;
+        if (isCodex || isVersionGatedClaude)
         {
             try
             {
                 var catalog = await cli.GetModelCatalogAsync(forceRefresh: false, ct);
-                supportedModels = catalog.Models
-                    .Where(item => item.Available)
-                    .Select(item => item.Id)
-                    .ToArray();
+                if (isCodex || catalog.Source is "cli-pty" or "pty-failed-mem-cache" or "pty-failed-disk-cache")
+                    supportedModels = catalog.Models
+                        .Where(item => item.Available)
+                        .Select(item => item.Id)
+                        .ToArray();
             }
             catch (Exception ex)
             {

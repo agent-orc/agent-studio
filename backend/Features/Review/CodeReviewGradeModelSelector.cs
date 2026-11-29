@@ -18,7 +18,7 @@ public static class CodeReviewGradeModelSelector
     {
         var cli = string.IsNullOrWhiteSpace(configuredCli) ? DefaultCli : configuredCli.Trim();
         var model = string.IsNullOrWhiteSpace(configuredModel)
-            ? (CliTypes.Normalize(cli) == DefaultCli ? DefaultModel : ModelMetadataRegistry.DefaultForCli(cli) ?? DefaultModel)
+            ? ReviewAspectModelPolicy.DefaultModelFor(CliTypes.Normalize(cli))
             : configuredModel.Trim();
         return (model, cli);
     }

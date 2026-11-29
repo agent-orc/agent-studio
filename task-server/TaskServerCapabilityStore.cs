@@ -75,6 +75,8 @@ public sealed partial class TaskServerStore
             var freshUntil = advertisedAt.AddSeconds(request.FreshForSeconds);
             var carriesCredentialObservation = request.SchemaVersion != CapabilityProtocol.LegacySchemaVersion;
             var now = Iso(UtcNow);
+            var claudeVersion = request.Capabilities.FirstOrDefault(capability =>
+                NormalizeCapability(capability.Key) == CapabilityProtocol.CliExecution("claude"))?.Version;
             foreach (var capability in request.Capabilities)
             {
                 ValidateCredentialCapability(request, capability);
@@ -99,6 +101,14 @@ public sealed partial class TaskServerStore
                                        string.Equals(capability.Status, "ready", StringComparison.OrdinalIgnoreCase)
                     ? ModelRefusedDetail
                     : capability.Detail;
+                const string claudeModelPrefix = "model-acceptance:claude:";
+                if (key.StartsWith(claudeModelPrefix, StringComparison.Ordinal)
+                    && ClaudeCliRelease.MinimumVersionForModel(key[claudeModelPrefix.Length..]) is { } minimum
+                    && InstalledCliVersionPolicy.IsBelow(claudeVersion, minimum))
+                {
+                    advertisedStatus = "unavailable";
+                    advertisedDetail = $"Claude Code {claudeVersion} requires an update to {minimum} or newer.";
+                }
                 var tracksProbeHistory = key.StartsWith("provider-auth:", StringComparison.Ordinal);
                 var positiveRecovery = key == ReviewCapabilities.CodexCheckoutRead && advertisedStatus == "ready"
                     && await ScalarAsync(connection, """

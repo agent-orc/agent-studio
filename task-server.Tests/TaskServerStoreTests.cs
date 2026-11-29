@@ -518,30 +518,31 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     }
 
     [Theory]
-    [InlineData("low")]
-    [InlineData("medium")]
-    [InlineData("high")]
-    [InlineData("xhigh")]
-    [InlineData("max")]
-    public async Task Fable52Continuation_KeepsExplicitModelAndEffort(string level)
+    [InlineData("claude-fable-5-2", "low")]
+    [InlineData("claude-fable-5-2", "medium")]
+    [InlineData("claude-fable-5-2", "high")]
+    [InlineData("claude-fable-5-2", "xhigh")]
+    [InlineData("claude-fable-5-2", "max")]
+    [InlineData(ClaudeCliRelease.Haiku55, "low")]
+    public async Task ClaudeContinuation_KeepsExplicitModelAndEffort(string model, string level)
     {
         using var temp = new TempDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var (_, project, task) = await SeedReadyTaskAsync(store);
         var receipt = await store.SubmitContinuationIntentAsync(project.ProjectId, task.TaskId,
-            new ContinuationIntentRequest(1, "fable-continue", task.Version,
-                "Continue the deployment view", "claude-fable-5-2", "claude", level, "continue", "operator"),
+            new ContinuationIntentRequest(1, "claude-continue", task.Version,
+                "Continue the deployment view", model, "claude", level, "continue", "operator"),
             "operator", default);
-        var intent = await store.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "fable-continue", default);
+        var intent = await store.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "claude-continue", default);
         Assert.NotNull(intent);
         Assert.True(receipt.ExplicitSelection);
-        Assert.Equal("claude-fable-5-2", intent.Model);
+        Assert.Equal(model, intent.Model);
         Assert.Equal("claude", intent.CliType);
         Assert.Equal(level, intent.ThinkingLevel);
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
-        var durable = await restarted.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "fable-continue", default);
+        var durable = await restarted.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "claude-continue", default);
         Assert.Equal(intent, durable);
     }
 
@@ -2827,6 +2828,40 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", claim.Status);
         Assert.Equal(task.TaskId, claim.Task?.TaskId);
+    }
+
+    [Theory]
+    [InlineData("2.1.292", "ready", "empty")]
+    [InlineData("2.1.293", "unavailable", "empty")]
+    [InlineData("2.1.293", "ready", "claimed")]
+    public async Task Haiku55_claim_requires_both_the_cli_floor_and_host_acceptance(
+        string version, string status, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("claude", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(ClaudeCliRelease.Haiku55, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var key = CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version),
+                new(key, "model-acceptance", status, CredentialGeneration: "login-1",
+                    CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1),
+            ]), "runner-a", default);
+        var snapshot = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
+        Assert.Equal(expected == "claimed" ? "ready" : "unavailable",
+            Assert.Single(snapshot.Capabilities, item => item.Key == key).AdvertisedStatus);
+
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(expected, claim.Status);
+        if (version == "2.1.292") Assert.Contains("2.1.293", claim.Message);
     }
 
     [Fact]

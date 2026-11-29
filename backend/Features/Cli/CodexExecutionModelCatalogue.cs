@@ -14,6 +14,11 @@ internal static class CodexExecutionModelCatalogue
         V1ReviewExecutorRegistry registry, CancellationToken ct)
         => Build(await ReadHostsAsync(configuration, clients, registry, ct) ?? [], DateTime.UtcNow);
 
+    public static async Task<CliModelCatalog> GetClaudeAsync(
+        IConfiguration configuration, IHttpClientFactory clients,
+        V1ReviewExecutorRegistry registry, CancellationToken ct)
+        => BuildClaude(await ReadHostsAsync(configuration, clients, registry, ct) ?? [], DateTime.UtcNow);
+
     internal static async Task<IReadOnlyList<RunnerCapabilitySnapshotDto>?> ReadHostsAsync(
         IConfiguration configuration, IHttpClientFactory clients, V1ReviewExecutorRegistry registry,
         CancellationToken ct)
@@ -84,6 +89,36 @@ internal static class CodexExecutionModelCatalogue
                     },
                 };
             }).OrderByDescending(model => model.IsDefault).ToList()
+        };
+    }
+
+    internal static CliModelCatalog BuildClaude(IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, DateTime now)
+    {
+        var cliKey = CapabilityProtocol.CliExecution(CliTypes.Claude);
+        var activeHosts = hosts.Where(host => host.Status == "active" && host.LastSeenAt > now.AddMinutes(-3))
+            .Select(host => (Host: host, Cli: host.Capabilities.FirstOrDefault(capability =>
+                capability.Key == cliKey && Ready(capability, now))))
+            .Where(item => item.Cli is not null).ToArray();
+        var accepted = ModelMetadataRegistry.ForVendor("anthropic")
+            .Where(model => activeHosts.Any(item => ClaudeCliRelease.Offers(model.Id, item.Cli!.Version)
+                && item.Host.Capabilities.Any(capability =>
+                    capability.Key == CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model.Id)
+                    && capability.AdvertisedStatus == "ready" && Ready(capability, now))))
+            .Select(model => ModelMetadataRegistry.ToCliModelInfo(model, CliTypes.Claude))
+            .ToArray();
+        var models = ClaudeModelDiscovery.Reconcile(accepted);
+        return new CliModelCatalog
+        {
+            Source = "execution-hosts",
+            FetchedAt = now,
+            Models = models.Select(model => model.Available ? model : model with
+            {
+                AvailabilityNote = ClaudeCliRelease.MinimumVersionForModel(model.Id) is { } minimum
+                    && activeHosts.Length > 0
+                    && activeHosts.All(item => InstalledCliVersionPolicy.IsBelow(item.Cli!.Version, minimum))
+                    ? $"Needs Claude Code {minimum} or newer on an execution host."
+                    : "No active execution host advertises acceptance for this model.",
+            }).ToList(),
         };
     }
 

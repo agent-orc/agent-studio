@@ -187,6 +187,7 @@ public sealed class PersonaOccurrenceService
     private readonly OpsPostureSnapshotStore _opsSnapshots;
     private readonly WeeklyIssueStore _issues;
     private readonly WorkspaceQuotaService _quota;
+    private readonly IModelSelectionService _selection;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -198,7 +199,7 @@ public sealed class PersonaOccurrenceService
         WatcherCaseStore cases, WatcherProposalStore proposals, AgentMessageBusStore bus,
         AccessSecurityStore security, StudioBackupService backups, SecurityPostureService posture,
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
-        IConfiguration configuration)
+        IConfiguration configuration, IModelSelectionService selection)
     {
         _managers = managers;
         _scheduling = scheduling; _activations = activations; _items = items; _reports = reports;
@@ -208,6 +209,7 @@ public sealed class PersonaOccurrenceService
         _security = security;
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
+        _selection = selection;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -304,7 +306,12 @@ public sealed class PersonaOccurrenceService
                     (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout") continue;
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
                 var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
-                var model = activation.Descriptor.Model.CapabilityClass == "frontier" ? "claude-opus-5" : "claude-sonnet-4-5";
+                var project = _projects.List().FirstOrDefault(p => p.WorkspaceId == workspace && !p.Archived
+                    && PersonaSweepCoordinator.AppliesToProject(activation, p));
+                var route = PersonaSweepCoordinator.SelectOccurrenceRoute(_selection, activation, project?.DisplayName);
+                if (route?.Model is not { } model) continue;
+                var effort = ModelMetadataRegistry.ResolveThinkingLevel(route.CliType, model, route.ThinkingLevel)
+                    ?? activation.Descriptor.Model.Thinking;
                 var claimed = _scheduling.Claim(workspace, receipt.Key, hostId, now, digest, model);
                 if (claimed is null) continue;
                 string sessionId;
@@ -344,7 +351,7 @@ public sealed class PersonaOccurrenceService
                     "card-shaped proposals also need draftTitle and draftPrompt. The platform computes importance.\n" + json;
                 return new PersonaLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.PersonaId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
-                    activation.Descriptor.Model.Thinking, investigation ? 900 : 300,
+                    effort, investigation ? 900 : 300,
                     (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000,
                     2_500,
                     Investigation: investigation, SessionId: sessionId,

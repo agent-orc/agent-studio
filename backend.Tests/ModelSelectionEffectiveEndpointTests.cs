@@ -24,6 +24,55 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "model-effective-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Existing_installation_can_configure_persona_without_rewriting_an_explicit_project_route()
+    {
+        Directory.CreateDirectory(_root);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var settings = new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["Security:Profile"] = "local",
+        };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        projects.SetPipelineStep("demo", PipelineTypes.Task, "aspect-code-quality", new()
+        {
+            CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus5, ThinkingLevel = "high", PinMode = "hard",
+        });
+        var legacy = new ModelSelectionPolicy { Migration = new(1, 2, 3, true) };
+        legacy.Consumers.Remove(SelectionConsumers.Persona);
+        var oldOneShot = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, "medium");
+        legacy.Consumers["one-shot"] = new(oldOneShot);
+        var path = Path.Combine(_root, "model-selection-policy.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(legacy, json));
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(settings)));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        const string endpoint = "/api/model-selection/policy";
+        var seeded = await client.GetFromJsonAsync<ModelSelectionPolicy>(endpoint);
+        Assert.Equal(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
+            seeded!.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal(legacy.Migration, seeded.Migration);
+        Assert.Equal(oldOneShot, seeded.Consumers["one-shot"].Primary);
+        Assert.Contains("\"persona\"", File.ReadAllText(path));
+
+        var configured = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high");
+        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/persona",
+            seeded.Consumers[SelectionConsumers.Persona] with { Primary = configured });
+        save.EnsureSuccessStatusCode();
+        var reloaded = new ModelSelectionPolicyStore(config, projects,
+            new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config)).Get();
+        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.Persona].Primary);
+        var step = PipelineTypeSettings.ForType(projects.Get("demo"), PipelineTypes.Task)!.PipelineSteps!["aspect-code-quality"];
+        Assert.Equal(ModelIds.ClaudeOpus5, step.Model);
+        Assert.Equal("high", step.ThinkingLevel);
+        Assert.Equal("hard", step.PinMode);
+    }
+
+    [Fact]
     public async Task Pace_write_validates_audits_and_changes_the_next_claim_plan()
     {
         const string path = "/api/model-selection/policy/pace";
