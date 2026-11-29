@@ -1976,6 +1976,9 @@ export class App implements OnInit, OnDestroy {
       case 'feed':
         this.studioTabState.open({ kind: 'feed' });
         break;
+      case 'decision-desk':
+        this.studioTabState.open({ kind: 'decision-desk' });
+        break;
       case 'chat-history': {
         // Retired tab: the session list lives in the sidebar Chats panel.
         // Open it and put the URL back on the surface the editor shows.

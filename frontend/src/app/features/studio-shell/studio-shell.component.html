@@ -129,7 +129,8 @@
         <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="14"></app-studio-icon>
       </button>
       @if (headerCockpit.shellAccess.operator()) {
-        @defer (on immediate) { <app-attention-control /> }
+        @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
+                                                       (deskRequested)="openDecisionDesk()" /> }
       }
       @if (headerCockpit.shellAccess.operator()) { <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-settings"
               aria-label="Settings" cacTooltip="Workspace settings" (click)="toggleSettings.emit()">
@@ -525,6 +526,13 @@
             }
           }
         }
+        @if (activeTab()?.kind === 'decision-desk') {
+          <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
+                             (openShortcuts)="attentionControl()?.toggle()"
+                             (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
+                             (openLinkedTask)="followDecisionTask($event.task, $event.event)"
+                             (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+        }
         @if (activeTab()?.kind === 'deployment-dashboard') {
           @defer (on idle) {
           <app-workspace-deployment-dashboard
@@ -542,7 +550,7 @@
             }
           } @placeholder { <p>Loading structure…</p> }
         }
-        @if (activeTab() === null || productWithoutProject()) {
+        @if (activeTab() === null || (productWithoutProject() && activeTab()?.kind !== 'decision-desk')) {
           @defer (on immediate) {
             <app-studio-welcome
               [projects]="projectRows()"

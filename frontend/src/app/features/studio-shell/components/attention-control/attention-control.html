@@ -1,6 +1,6 @@
-<button #trigger type="button" class="attention-control__trigger" data-testid="studio-attention-trigger"
-        aria-haspopup="dialog" [class.attention-control__trigger--active]="count() > 0 || !attention.complete()"
-        [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="toggle()">
+<button type="button" class="attention-control__trigger" data-testid="studio-attention-trigger"
+        [attr.aria-current]="deskActive() ? 'page' : null" [class.attention-control__trigger--active]="count() > 0 || !attention.complete()"
+        [attr.aria-label]="accessibleName()" [appTooltip]="triggerLabel()" (click)="deskRequested.emit()">
   <app-studio-icon name="bell" [size]="14" />
   <span class="attention-control__label">Needs you </span>
   <strong class="attention-control__count" data-testid="studio-attention-count">{{ count() }}</strong>
@@ -15,7 +15,7 @@
 </button>
 
 @if (open()) {
-  <app-dialog eyebrow="Operator" title="Needs you" widthTier="lg" testid="studio-attention-list"
+  <app-dialog eyebrow="Operator" title="Attention shortcuts" widthTier="lg" testid="studio-attention-list"
               (closeRequest)="close()" (backdropClick)="close()">
     <div class="attention-list" data-testid="attention-list-body">
       @if (dismissalError()) {

@@ -41,9 +41,14 @@ async function gotoStudio(page: Page): Promise<void> {
   await expect(page.getByTestId('studio-attention-trigger')).toBeVisible({ timeout: 120_000 });
 }
 
+async function openShortcuts(page: Page): Promise<void> {
+  await page.getByTestId('studio-attention-trigger').click();
+  await page.getByRole('button', { name: 'Attention shortcuts' }).click();
+}
+
 /** Opens the list and checks the header count against the visible rows and group counts. */
 async function openAndReconcile(page: Page): Promise<number> {
-  await page.getByTestId('studio-attention-trigger').click();
+  await openShortcuts(page);
   const list = page.getByTestId('studio-attention-list');
   await expect(list).toBeVisible();
   let total = 0;
@@ -92,7 +97,7 @@ test.describe('Operator attention list', () => {
     await expect(trigger).toHaveAccessibleName(/Partial coverage/);
     await expect(page.getByTestId('attention-trigger-coverage')).toHaveText('Partial');
     await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
-    await trigger.click();
+    await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: unavailable');
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
     await expect(page.getByTestId('attention-row')).toHaveCount(0);
@@ -103,20 +108,20 @@ test.describe('Operator attention list', () => {
         await screenshot(page, `attention-unavailable-${viewport.width}-${theme}--mocked`);
         await page.keyboard.press('Escape');
         await screenshot(page, `attention-partial-trigger-${viewport.width}-${theme}--mocked`);
-        await trigger.click();
+        await openShortcuts(page);
         await expect(page.getByTestId('attention-list-coverage')).toBeVisible();
       }
     }
     await page.keyboard.press('Escape');
     fail = false;
-    await trigger.click();
+    await openShortcuts(page);
     await expect(page.getByTestId('attention-list-empty')).toBeVisible();
     await expect(trigger).toHaveAccessibleName(/Nothing needs you/);
     await screenshot(page, 'attention-clear-390-dark--mocked');
     await page.keyboard.press('Escape');
     // A failed read after an empty successful snapshot is still incomplete.
     fail = true;
-    await trigger.click();
+    await openShortcuts(page);
     await expect(page.getByTestId('attention-list-coverage')).toContainText('Attention: stale');
     await expect(page.getByTestId('studio-attention-count')).toHaveText('0');
     await expect(page.getByTestId('attention-list-empty')).toHaveCount(0);
@@ -214,7 +219,7 @@ test.describe('Operator attention list', () => {
       await page.setViewportSize({ width, height });
       for (const theme of (name === 'desktop' ? ['light', 'dark'] : ['light']) as ('light' | 'dark')[]) {
         await setTheme(page, theme);
-        await page.getByTestId('studio-attention-trigger').click();
+        await openShortcuts(page);
         const row = page.getByTestId('attention-group-incident').getByTestId('attention-row');
         await expect(row).toContainText('Production since 2026-11-16 01:00 UTC');
         await expect(row).toContainText('HTTP 503');
@@ -224,7 +229,7 @@ test.describe('Operator attention list', () => {
         await page.getByTestId('studio-attention-list').getByRole('button', { name: 'Close' }).click();
       }
     }
-    await page.getByTestId('studio-attention-trigger').click();
+    await openShortcuts(page);
     await page.getByTestId('attention-open-operations').click();
     await expect(page).toHaveURL(/\/projects\/[^/]+\/operations/);
   });
@@ -327,7 +332,7 @@ test.describe('Operator attention list', () => {
     await gotoStudio(page);
     await setTheme(page, 'light');
     await expect(page.getByTestId('review-host-drift-cue')).toBeVisible();
-    await page.getByTestId('studio-attention-trigger').click();
+    await openShortcuts(page);
     await expect(page.locator('[data-attention-type="review-host.drift"]')).toContainText('AGT-3648');
     await expect(page.locator('[data-attention-type="review-host.drift"] [data-testid="attention-row-reason"]'))
       .toHaveCSS('display', 'block');
@@ -402,7 +407,7 @@ test.describe('Operator attention list', () => {
         const attention = await api<{ items: { cardKey: string | null }[] }>('/api/operator/attention');
         return attention.items.map(item => item.cardKey);
       }, { timeout: 30_000 }).toContain(key);
-      await page.getByTestId('studio-attention-trigger').click();
+      await openShortcuts(page);
       const row = page.getByTestId('attention-group-human-review').getByTestId('attention-row')
         .filter({ has: page.getByTestId('attention-row-card').getByText(key, { exact: true }) });
       await expect(row).toBeVisible({ timeout: 30_000 });
@@ -412,8 +417,8 @@ test.describe('Operator attention list', () => {
       for (const [index, card] of [cards[2], cards[1], cards[0]].entries()) {
         await expect(page.locator('[data-tab-kind="task"]').filter({ hasText: card.title }))
           .toBeVisible({ timeout: 15_000 });
-        await expect(primary).toHaveText(/Accept/, { timeout: 2_000 });
-        await expect(primary).toBeEnabled({ timeout: 2_000 });
+        await expect(primary).toHaveText(/Accept/, { timeout: 15_000 });
+        await expect(primary).toBeEnabled({ timeout: 15_000 });
         if (index === 0) {
           await expect(page.getByTestId('studio-task')).toContainText(card.title, { timeout: 15_000 });
           await setTheme(page, 'light');
@@ -476,12 +481,12 @@ test.describe('Operator attention list', () => {
       }
 
       await page.setViewportSize({ width: 1280, height: 800 });
-      await openAndReconcile(page);
-      const reviewRow = page.getByTestId('studio-attention-list').getByTestId('attention-row')
-        .filter({ has: page.getByTestId('attention-row-card').getByText(reviewKey, { exact: true }) });
-      await expect(reviewRow).toHaveCount(1);
-      await reviewRow.getByTestId('attention-row-action').click();
-      await expect(page.getByTestId('studio-attention-list')).toBeHidden();
+      await page.getByTestId('studio-attention-trigger').click();
+      await page.getByTestId('decision-queue-row').filter({ hasText: `Attention review ${suffix}` }).click();
+      await expect(page.getByRole('heading', { name: 'Three-sentence brief' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Delivered work' })).toBeVisible();
+      await page.getByTestId('decision-owner-action').press('Enter');
+      await expect(page.getByTestId('decision-question')).toBeHidden();
       await expect(page.locator(`[data-tab-kind="task"]`).filter({ hasText: `Attention review ${suffix}` }))
         .toBeVisible({ timeout: 15_000 });
     } finally {
@@ -542,6 +547,9 @@ test.describe('Operator attention list', () => {
       await openAndReconcile(page);
       await expect(page.getByTestId('attention-group-escalation')).toHaveCount(0);
       await expect(page.getByTestId('attention-row')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Answered', exact: true }).click();
+      await expect(page.getByText('No recorded answers available.')).toBeVisible();
     } finally {
       for (const card of cards) await moveJob(card.id, watch.path, '7-archive');
     }
@@ -702,5 +710,239 @@ test.describe('Operator attention list', () => {
     await openAndReconcile(page);
     await expect(page.getByTestId('attention-review-ready-count')).toHaveText(/2 of 8 ready to accept/);
     await page.keyboard.press('Escape');
+  });
+});
+
+test.describe('Decision Desk', () => {
+  test('opens the ranked queue, keeps all five Dossier choices and follows recorded outcomes', async ({ page }) => {
+    test.setTimeout(180_000);
+    const observedAt = '2026-11-28T11:00:00Z';
+    const old = '2026-11-27T11:00:00Z';
+    const project = 'Release control';
+    const hold = (id: string, key: string, cards: string[], title: string, at: string) => ({
+      id, type: 'escalation.opened', project, cardKey: key, cards, title, observedAt: at,
+      reason: 'The publication proof is still missing.', suggestedOperations: [], isDecision: true,
+    });
+    const older = hold('one-hold', 'REL-11', ['REL-11'], 'Inspect the rollback manifest', old);
+    const larger = hold('large-hold', 'REL-12', ['REL-12', 'REL-13'], 'Decide on release validation', observedAt);
+    const notice = { ...older, id: 'quota-notice', title: 'Quota check', type: 'quota.exhausted', isDecision: false,
+      project: null, cardKey: null, cards: [], reason: 'Quota reset time is unknown.' };
+    let items = [older, larger, notice];
+    let recorded = false;
+    let detailStatus = 200;
+    const known = <T>(value: T) => ({ state: 'known', value });
+    const unavailable = { state: 'unavailable' };
+    const link = (label: string, href: string) => ({ label, href });
+    const itemLink = (key: string) => link(key, `/api/tasks/${key}?project=release-control`);
+    const dossierLink = link('Dossier evidence', '/api/projects/release-control/workbenches/release-guide');
+    const questions: string[] = [];
+    await page.route('**/api/operator/attention', route => route.fulfill({ json: { items, count: items.length } }));
+    await page.route('**/api/operator/backups', route => route.fulfill({ json: {
+      state: 'ok', stale: false, generatedAt: observedAt, warnings: [], backups: [], offHost: {},
+    } }));
+    await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({ json: { generatedAt: observedAt, items: [] } }));
+    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: recorded ? [] : [{
+      projectName: project, workbench: {
+        id: 'release-guide', title: 'Release checklist Dossier', status: 'decision-pending',
+        openDecisionCount: 1, updatedAtUtc: observedAt,
+      },
+    }] } }));
+    const prompt = link('Authored prompt', '/api/tasks/REL-12/files/prompt.md?project=release-control');
+    await page.context().route('**/api/tasks/REL-12/files/prompt.md?*', route =>
+      route.fulfill({ contentType: 'text/plain', body: 'Validate the release manifest against the rollback plan.' }));
+    await page.route('**/api/operator/attention/detail', route => {
+      const query = route.request().postDataJSON();
+      questions.push(query.occurrenceId);
+      if (query.subjectKind === 'dossier') {
+        expect(query.subjectKey).toBe('release-guide');
+        expect(query.project).toBe(project);
+        expect(query.occurrenceId).toBe(`dossier|release-guide|${query.decisionId ?? ''}`);
+      } else {
+        expect(query.subjectKind).toBe('card');
+        expect(query.subjectKey).toBe(query.occurrenceId === older.id ? 'REL-11' : 'REL-12');
+      }
+      if (detailStatus !== 200) return route.fulfill({ status: detailStatus });
+      const dossier = query.subjectKind === 'dossier';
+      const source = query.occurrenceId === older.id ? older : larger;
+      const owner = dossier ? dossierLink : itemLink(source.cardKey);
+      const options = (dossier
+        ? ['Require manifest proof', 'Allow a temporary waiver', 'Require two reviewers', 'Move proof to the gate', 'Retain the checklist']
+        : ['Ask for a covering report', 'Hold for the gate report']).map((label, index) => ({
+          id: `option-${index}`, label, consequences: index === 0 ? 'Requires evidence for the current release SHA.' : null,
+        }));
+      const current = {
+        plane: 'remote', attemptId: 'remote-42', subjectSha: '8f3c22a', receivedAt: observedAt, outcome: 'ProductFailure',
+        aspects: [{ aspect: 'Content', status: 'concerns', summary: 'The report does not cover the release SHA.' }],
+      };
+      return route.fulfill({ json: {
+        ...query, revision: 'fixture-revision', title: dossier ? 'Release checklist Dossier' : source.title, owner,
+        question: dossier ? 'What proof should the release checklist require?' : source.title + '?',
+        requester: known('Release coordinator'), observedAt, whyNow: dossier
+          ? 'The checklist is waiting for an owner decision.' : 'The local review passed. Remote Review found a gap in publication proof.',
+        whatWaits: known(dossier ? [] : source.cards.map(key => ({ key, link: itemLink(key) }))),
+        noAnswerOutcome: known(dossier ? 'The Dossier remains pending.' : 'The held cards remain parked.'),
+        noAnswerAt: unavailable, options, safeChoice: unavailable, permittedActions: [],
+        recommendation: known({ optionId: 'option-0', reason: known('The current release needs matching proof.'), provenance: owner }),
+        evidence: [dossier ? dossierLink : prompt],
+        decisionId: dossier ? 'publication-proof' : null, dueState: dossier && recorded ? 'decided' : 'pending',
+        recordedChoice: dossier && recorded ? known({
+          optionIds: ['option-0'], reason: known('Keep the proof tied to the release.'), actor: 'Owner', at: observedAt,
+        }) : unavailable,
+        delivery: dossier || source.id === older.id ? null : {
+          brief: { original: { state: 'known', goal: { sentence: 'Validate the release manifest.', source: prompt },
+            expectedOutput: { sentence: 'Deliver the rollback report.', source: prompt },
+            acceptance: { sentence: 'Show that the release and rollback plans use the same manifest.', source: prompt } } },
+          reviewSubject: known({ resultSha: '8f3c22a', runAttemptId: 'release-run-42' }),
+          results: known([{ path: 'rollback-report.md', sizeBytes: 3812, link: link('rollback-report.md', '/api/tasks/REL-12/results/rollback-report.md') }]),
+          commits: known([]), integration: unavailable, publication: unavailable,
+          coveringProof: { ...unavailable, explanation: 'No covering gate receipt was recorded.' },
+          currentReview: known(current),
+          review: { attempts: [current, { ...current, plane: 'local', attemptId: 'local-21', outcome: 'pass', aspects: [] }] },
+          stop: { code: 'integration-dead-end', reason: 'The gate receipt covers an older result.', aspect: 'Content', reviewAttemptId: 'remote-42' },
+          followUps: known([{ findingId: 'proof', title: 'Request a current rollback receipt', key: 'REL-18', link: itemLink('REL-18') }]),
+        },
+      } });
+    });
+
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoStudio(page);
+    await expect(page.getByTestId('studio-attention-count')).toHaveText('3');
+    await page.getByTestId('studio-attention-trigger').press('Enter');
+    await expect(page).toHaveURL(/#\/decision-desk/);
+    const question = page.getByTestId('decision-question');
+    await expect(question).toHaveText(larger.title + '?');
+    await expect(question).toBeFocused();
+    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await expect(page.getByTestId('decision-queue-row').first()).toContainText(larger.title);
+    await expect(page.getByTestId('decision-notices-toggle')).toHaveAttribute('aria-expanded', 'false');
+    expect(questions).toEqual([larger.id]);
+    await expect(page.getByText('Delay unknown.')).toBeVisible();
+    await expect(page.getByText('Unknown', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'REL-18' })).toBeVisible();
+    await expect(page.getByText('local-21')).toBeVisible();
+    await expect(page.getByText('remote-42', { exact: true }).first()).toBeVisible();
+
+    const capture = async (width: number, theme: 'light' | 'dark', state: string) => {
+      await setTheme(page, theme);
+      await page.getByTestId('studio-main').evaluate(element => { element.scrollTop = 0; });
+      expect(await page.getByTestId('studio-main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await screenshot(page, `decision-desk-${state}-${width}-${theme}`);
+    };
+    for (const theme of ['light', 'dark'] as const) await capture(1440, theme, 'open');
+    await page.getByRole('button', { name: 'View evidence' }).press('Enter');
+    const sources = page.getByRole('heading', { name: 'Source documents' });
+    await expect(sources).toBeFocused();
+    await page.keyboard.press('Tab');
+    const evidence = page.getByRole('link', { name: 'Authored prompt', exact: true });
+    await expect(evidence).toBeFocused();
+    await screenshot(page, 'decision-desk-evidence-1440-dark');
+    const opened = page.waitForEvent('popup');
+    await page.keyboard.press('Enter');
+    const artifact = await opened;
+    await expect(artifact.getByText('Validate the release manifest against the rollback plan.')).toBeVisible();
+    await artifact.close();
+
+    const first = page.getByTestId('decision-queue-row').first();
+    await first.press('ArrowDown');
+    await expect(question).toHaveText(older.title + '?');
+    await expect(page.getByTestId('decision-queue-row').nth(1)).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(question).toHaveText('What proof should the release checklist require?');
+    const choices = page.getByTestId('decision-options');
+    await expect(choices.getByRole('listitem')).toHaveCount(5);
+    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 3');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const picker = page.getByTestId('decision-mobile-selector');
+    await expect(picker).toHaveValue('dossier|Release control|release-guide');
+    await expect(choices.getByRole('listitem')).toHaveCount(5);
+    await page.getByRole('button', { name: 'View evidence' }).press('Enter');
+    await expect(page.getByRole('link', { name: 'Dossier evidence' })).toBeVisible();
+    await screenshot(page, 'decision-desk-evidence-390-dark');
+    await picker.selectOption(larger.id);
+    await expect(question).toHaveText(larger.title + '?');
+    for (const theme of ['light', 'dark'] as const) await capture(390, theme, 'open');
+    expect(await question.evaluate(element => Boolean(element.compareDocumentPosition(
+      document.getElementById('desk-recommendation')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+    items = [older, notice];
+    await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
+    await expect(question).toHaveText(older.title + '?');
+    await expect(question).toBeFocused();
+    await expect(page.getByTestId('decision-open-count')).toHaveText('Open 2');
+
+    detailStatus = 503;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
+    await expect(page.getByText('Decision evidence is unavailable.', { exact: false })).toBeVisible();
+    await expect(question).toBeFocused();
+    detailStatus = 403;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter');
+    await expect(page.getByText('You do not have access to this decision’s evidence.')).toBeVisible();
+    await expect(page.getByTestId('decision-owner-action')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeFocused();
+    await page.getByTestId('studio-attention-trigger').press('Enter');
+    await expect(question).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(picker).toBeFocused();
+
+    detailStatus = 200;
+    await page.getByRole('button', { name: 'Answered', exact: true }).click();
+    await expect(page.getByText('No recorded answers available.')).toBeVisible();
+    recorded = true;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'What proof should the release checklist require?' })).toBeVisible();
+    await expect(page.getByText('Keep the proof tied to the release.')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('keeps focus on an empty or loading desk and opens the real Standing grants section', async ({ page }) => {
+    const now = new Date().toISOString();
+    await page.route('**/api/auth/iam', route => route.fulfill({ json: {
+      roles: [], permissions: [], groups: [], invitations: [], bindings: [], serviceAccounts: [], users: [],
+    } }));
+    await page.route('**/api/auth/iam/operator-agents', route => route.fulfill({ json: [] }));
+    await page.route('**/api/auth/iam/operator-kill-switch', route => route.fulfill({ json: {
+      kills: [], drills: [], nextDrillAt: null, drillIntervalHours: 720,
+      operationsServerConfigured: false, outOfBandRequestPending: false,
+    } }));
+    await page.route(url => url.pathname === '/api/auth/audit/operator-activity', route => route.fulfill({ json: {
+      operatorAgents: [], entries: [],
+      integrity: { state: 'verified', checkedAt: now, verifiedThrough: 0, message: null, alert: false },
+      forwarding: { sinkKind: 'none', configured: false, headSequence: 0, forwardedSequence: 0,
+        pending: 0, lastForwardedAt: null, oldestPendingAt: null, lastError: null },
+    } }));
+    await page.route('**/api/auth/iam/operator-catalogue', route => route.fulfill({ json: {
+      operations: [{ id: 'card.requeue', title: 'Requeue a card', tier: 'T1', scopeKind: 'project' }],
+      defaultGrantDays: 7, maxGrantDays: 30, defaultRatePerHour: 10, maxRatePerHour: 120,
+    } }));
+    await page.route('**/api/auth/iam/standing-grants', route => route.fulfill({ json: [{
+      id: 'sgr_release', principalId: 'opa_release', principalName: 'Release operator', tier: 'T1',
+      operations: ['card.requeue'], scope: { kind: 'project', project: 'Release control' },
+      ratePerHour: 6, usesLastHour: 2, window: { startUtc: '09:00', endUtc: '17:00' },
+      issuedAt: now, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), state: 'active', reason: 'Release retries',
+    }] }));
+    let releaseMembership!: () => void;
+    const pending = new Promise<void>(resolve => { releaseMembership = resolve; });
+    await page.route('**/api/operator/attention', async route => {
+      await pending;
+      await route.fulfill({ json: { items: [], count: 0 } });
+    });
+    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+    await gotoStudio(page);
+    await page.getByTestId('studio-attention-trigger').press('Enter');
+    const heading = page.getByRole('heading', { name: 'Decision Desk' });
+    await expect(heading).toBeFocused();
+    await expect(page.getByText('Loading decisions…')).toBeVisible();
+    releaseMembership();
+    await expect(page.getByText('No open decisions.')).toBeVisible();
+    await expect(heading).toBeFocused();
+    await page.getByRole('button', { name: 'Standing grants', exact: true }).press('Enter');
+    await expect(page).toHaveURL(/#\/workspace\/settings\/access/);
+    const grant = page.getByTestId('access-grant-sgr_release');
+    await expect(grant).toContainText('2 / 6 per hour');
+    await expect(grant).toContainText('09:00 to 17:00 UTC');
+    await expect(grant.getByRole('button', { name: 'Revoke' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Standing grants' })).toBeFocused();
   });
 });

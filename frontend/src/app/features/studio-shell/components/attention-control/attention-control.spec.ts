@@ -71,6 +71,15 @@ describe('AttentionControlComponent', () => {
     });
   }
 
+  it('requests the Decision Desk from the header', async () => {
+    const { fixture } = await setup();
+    const requested = vi.fn();
+    fixture.componentInstance.deskRequested.subscribe(requested);
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!.click();
+    expect(requested).toHaveBeenCalledOnce();
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
+
   it('opens Access for ended elevation without opening a task or project tab', async () => {
     const item: OperatorAttentionItem = { id: 'elevation-ended', type: 'elevation.rate-ended', project: null,
       cardKey: null, cards: [], reason: 'Elevation ended after rate refusals.',
@@ -140,7 +149,7 @@ describe('AttentionControlComponent', () => {
       observedAt: '2026-11-09T08:00:00Z', suggestedOperations: [],
     };
     const { fixture, http, openReferenceOrNotify, openTab } = await setup('ok', 0, [incident]);
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [incident], count: 1 });
     await fixture.whenStable();
     const row = document.querySelector<HTMLElement>('[data-attention-type="environment.incident-open"]')!;
@@ -149,7 +158,7 @@ describe('AttentionControlComponent', () => {
     row.querySelector<HTMLButtonElement>('[data-testid="attention-open-operations"]')!.click();
     expect(openTab).toHaveBeenCalledWith({ kind: 'hub', projectName: 'alpha', section: 'operations' });
 
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [incident], count: 1 });
     await fixture.whenStable();
     document.querySelector<HTMLButtonElement>('[data-testid="attention-row-action"]')!.click();
@@ -168,7 +177,7 @@ describe('AttentionControlComponent', () => {
     const { fixture, http, overlays } = await setup('ok', 0, [drift]);
     expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="review-host-drift-cue"]')?.textContent)
       .toContain('Review host');
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [drift], count: 1 });
     await fixture.whenStable();
     expect(document.querySelector('[data-testid="attention-row"]')?.textContent).toContain('AGT-1');
@@ -181,10 +190,7 @@ describe('AttentionControlComponent', () => {
   it('shows completion readiness for each review card and updates the ready count after a decision', async () => {
     const reviewItems = [items[0], { ...items[0], id: 'h2', cardKey: 'AGT-4', cards: ['AGT-4'] }];
     const { fixture, http } = await setup('ok', 0, reviewItems);
-    const trigger = (fixture.nativeElement as HTMLElement)
-      .querySelector('[data-testid="studio-attention-trigger"]') as HTMLButtonElement;
-
-    trigger.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: reviewItems, count: reviewItems.length });
     const check = http.expectOne('/api/tasks/acceptance-readiness');
     expect(check.request.method).toBe('POST');
@@ -203,8 +209,8 @@ describe('AttentionControlComponent', () => {
     expect(rows()[0].textContent).toContain('The review has no content verdict.');
     expect(rows()[1].textContent).toContain('Ready to accept');
 
-    trigger.click();
-    trigger.click();
+    fixture.componentInstance.toggle();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: reviewItems, count: reviewItems.length });
     http.expectOne('/api/tasks/acceptance-readiness').flush({
       checkedAtUtc: '2026-11-09T09:02:00Z', counts: { ready: 2 }, items: [
@@ -226,7 +232,7 @@ describe('AttentionControlComponent', () => {
     expect(host.querySelector('[data-testid="studio-attention-notice-count"]')?.textContent?.trim()).toBe('1');
     expect(trigger.getAttribute('aria-label')).toBe('Needs you 2 Notices 1, 2 decisions need you');
 
-    (host.querySelector('[data-testid="studio-attention-trigger"]') as HTMLButtonElement).click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
     flushReadiness(http);
     await fixture.whenStable();
@@ -264,7 +270,7 @@ describe('AttentionControlComponent', () => {
     await fixture.whenStable();
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('2');
-    (host.querySelector('[data-testid="studio-attention-trigger"]') as HTMLButtonElement).click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/backups').flush({ state: 'disabled', stale: false,
       generatedAt: '2026-11-09T09:00:00Z', warnings: [], backups: [], offHost: {} });
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
@@ -285,7 +291,7 @@ describe('AttentionControlComponent', () => {
     const { fixture, http, openTab } = await setup('ok', 2);
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('[data-testid="studio-attention-count"]')?.textContent?.trim()).toBe('3');
-    (host.querySelector('[data-testid="studio-attention-trigger"]') as HTMLButtonElement).click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/backups').flush({ state: 'ok', stale: false,
       generatedAt: '2026-11-09T09:00:00Z', warnings: [], backups: [], offHost: {} });
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
@@ -300,10 +306,7 @@ describe('AttentionControlComponent', () => {
 
   it('opens the card of a review row and the hosts surface of a host row', async () => {
     const { fixture, http, openReferenceOrNotify, overlays, openTab } = await setup();
-    const trigger = (fixture.nativeElement as HTMLElement)
-      .querySelector('[data-testid="studio-attention-trigger"]') as HTMLButtonElement;
-
-    trigger.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
     flushReadiness(http);
     await fixture.whenStable();
@@ -312,7 +315,7 @@ describe('AttentionControlComponent', () => {
     expect(openReferenceOrNotify).toHaveBeenCalledWith('AGT-2', { focusDecision: true });
     expect(rows()).toHaveLength(0);
 
-    trigger.click();
+    fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items, count: items.length });
     flushReadiness(http);
     await fixture.whenStable();

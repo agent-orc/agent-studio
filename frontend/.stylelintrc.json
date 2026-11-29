@@ -81,8 +81,9 @@
       }
     },
     {
-      "comment": "RT-7 isolated tests use central colour and spacing tokens.",
-      "files": ["src/app/features/project-detail/components/isolated-tests/*.scss"],
+      "comment": "These views use central colour and spacing tokens.",
+      "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
+                "src/app/features/operator-attention/decision-*/*.scss"],
       "rules": {
         "color-no-hex": true,
         "color-named": "never",
