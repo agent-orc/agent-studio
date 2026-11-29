@@ -79,7 +79,8 @@ internal static class CarWorkerExecution
         string? cleanContextUserHome = null,
         Action<MechanicalContextFallback>? onContextFallback = null,
         Action<ProcessStartInfo>? prepareLinuxProcess = null,
-        Action<int>? onLinuxProcessStarted = null,
+        Action? onLinuxProcessStarted = null,
+        Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
@@ -91,7 +92,7 @@ internal static class CarWorkerExecution
         using var logger = new CarWorkerLogger(Path.Combine(workerDirectory, "car.log"), append);
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
         using var signalRecorder = OperatingSystem.IsLinux()
-            ? new SignalRecordingCliSpawner(extraCliArguments, prepareLinuxProcess, onLinuxProcessStarted)
+            ? new SignalRecordingCliSpawner(extraCliArguments, prepareLinuxProcess, onLinuxProcessStarted, stopLinuxProcess)
             : null;
         var options = BuildCliOptions(spec, cliType) with { Spawner = signalRecorder };
         if (optionsCustomizer is not null) options = optionsCustomizer(options);

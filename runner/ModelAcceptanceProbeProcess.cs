@@ -9,13 +9,12 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
 {
     private const string DirectoryName = ".model-acceptance-probe";
     private const string ProcessMarker = "AGENT_RUNNER_MODEL_PROBE";
-    private const int SigKill = 9;
     private const string DeletedCwd = " (deleted)";
 
     private readonly string _marker;
     private readonly CancellationToken _stop;
     private readonly CancellationTokenRegistration _registration;
-    private int _pid;
+    private bool _started;
 
     private ModelAcceptanceProbeProcess(string roleRoot, CancellationToken stop)
     {
@@ -59,6 +58,7 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
                     worker, (_, _) => { }, stopToken: deadline,
                     prepareLinuxProcess: process is null ? null : process.Prepare,
                     onLinuxProcessStarted: process is null ? null : process.Started,
+                    stopLinuxProcess: process is null ? null : _ => process.Stop(),
                     borrowedCleanContext: context);
                 deadline.ThrowIfCancellationRequested();
                 if (run.TimedOut) throw new TimeoutException();
@@ -73,33 +73,22 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
         start.Environment[ProcessMarker] = _marker;
     }
 
-    private void Started(int pid)
+    private void Started()
     {
-        Volatile.Write(ref _pid, pid);
+        Volatile.Write(ref _started, true);
         if (_stop.IsCancellationRequested) Stop();
     }
 
     private void Stop()
     {
-        var pid = Volatile.Read(ref _pid);
-        if (pid == 0) return;
-        // setsid may not have run yet when cancellation arrives during spawn.
-        if (!ProcessSignalGuard.TrySignalProcessGroup(pid, SigKill, "model-acceptance-probe"))
-            ProcessSignalGuard.TryKillTree(pid, "model-acceptance-probe");
-        ReapMarkedChildren();
+        if (Volatile.Read(ref _started))
+            Reap(null, [], null, marker => marker == _marker, null);
     }
 
     public void Dispose()
     {
         _registration.Dispose();
-        if (Volatile.Read(ref _pid) != 0) ReapMarkedChildren();
-    }
-
-    private void ReapMarkedChildren()
-    {
-        // Also reach helpers which created their own session or changed cwd.
-        // Only the children of this invocation inherit this exact marker.
-        Reap(null, [], null, marker => marker == _marker, _ => { });
+        Stop();
     }
 
     internal static void SweepAbandoned(string? role, Action<string> log)
@@ -115,7 +104,7 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
     internal static void SweepAbandoned(string[] roots, string? role, Action<string> log)
     {
         if (!OperatingSystem.IsLinux()) return;
-        var unit = ReadUnit(Environment.ProcessId);
+        var unit = ReadUnit("/proc/self");
         if (unit is null) return;
         var roleRoots = role is null ? roots : roots.Select(root => Path.Combine(root, role)).ToArray();
         Reap(unit, roleRoots,
@@ -124,47 +113,54 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
     }
 
     private static void Reap(string? unit, string[] roots, string[]? legacyWorkspaces,
-        Func<string, bool> matchesMarker, Action<string> log)
+        Func<string, bool> matchesMarker, Action<string>? log)
     {
-        foreach (var proc in Directory.EnumerateDirectories("/proc"))
+        bool OwnsProcess(string proc)
         {
-            if (!int.TryParse(Path.GetFileName(proc), out var pid) || pid <= 1 || pid == Environment.ProcessId)
-                continue;
             try
             {
-                if (unit is not null && ReadUnit(pid) != unit) continue;
-                using var process = Process.GetProcessById(pid);
-                var started = process.StartTime.ToUniversalTime();
+                if (unit is not null && ReadUnit(proc) != unit) return false;
                 var cwd = roots.Length > 0 ? new DirectoryInfo(Path.Combine(proc, "cwd")).LinkTarget : null;
                 if (cwd?.EndsWith(DeletedCwd, StringComparison.Ordinal) == true)
                     cwd = cwd[..^DeletedCwd.Length];
-                var inProbeFolder = cwd is not null && (roots.Any(root => IsWithin(cwd, root))
-                    || legacyWorkspaces?.Any(root => IsWithin(cwd, root)) == true);
-                if (!inProbeFolder)
-                {
-                    var prefix = ProcessMarker + "=";
-                    var environment = File.ReadAllText(Path.Combine(proc, "environ"));
-                    if (!environment.Split('\0').Any(value =>
-                            value.StartsWith(prefix, StringComparison.Ordinal) && matchesMarker(value[prefix.Length..])))
-                        continue;
-                }
-                if (ProcessSignalGuard.TryKillTree(pid, "model-acceptance-probe-cleanup", started, log))
-                    log($"model acceptance probe cleanup signalled pid={pid}");
+                if (cwd is not null && (roots.Any(root => IsWithin(cwd, root))
+                    || legacyWorkspaces?.Any(root => IsWithin(cwd, root)) == true)) return true;
+
+                const string prefix = ProcessMarker + "=";
+                var environment = File.ReadAllText(Path.Combine(proc, "environ"));
+                return environment.Split('\0').Any(value =>
+                    value.StartsWith(prefix, StringComparison.Ordinal) && matchesMarker(value[prefix.Length..]));
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-                or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 // The process may have exited or belong to another user.
+                return false;
             }
+        }
+
+        // Scan again after signalling parents in case a child forked during the first pass.
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var signalled = false;
+            foreach (var proc in Directory.EnumerateDirectories("/proc"))
+            {
+                if (!int.TryParse(Path.GetFileName(proc), out var pid) || pid <= 1 || pid == Environment.ProcessId)
+                    continue;
+                if (!ProcessSignalGuard.TryKillLinuxProcess(pid, OwnsProcess, "model-acceptance-probe-cleanup", log))
+                    continue;
+                signalled = true;
+                log?.Invoke($"model acceptance probe cleanup signalled pid={pid}");
+            }
+            if (!signalled) break;
         }
     }
 
     private static bool IsWithin(string path, string root)
         => path == root || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
-    private static string? ReadUnit(int pid)
+    private static string? ReadUnit(string proc)
     {
-        var path = File.ReadLines($"/proc/{pid}/cgroup")
+        var path = File.ReadLines(Path.Combine(proc, "cgroup"))
             .FirstOrDefault(line => line.StartsWith("0::", StringComparison.Ordinal))?[3..];
         if (path is null) return null;
         var segments = path.Split('/');

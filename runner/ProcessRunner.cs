@@ -144,7 +144,8 @@ public static class ProcessRunner
         {
             try
             {
-                ProcessSignalGuard.TrySignalProcessGroup(process.Id, 9, "process-runner-group");
+                if (!process.HasExited)
+                    ProcessSignalGuard.TrySignalProcessGroup(process.Id, 9, "process-runner-group");
             }
             catch (InvalidOperationException)
             {
@@ -238,7 +239,8 @@ internal sealed record SignalCapturingInvocation(
 internal sealed class SignalRecordingCliSpawner(
     IReadOnlyList<string>? extraArguments = null,
     Action<ProcessStartInfo>? prepare = null,
-    Action<int>? started = null)
+    Action? started = null,
+    Action<CodingAgentRunner.Model.RunStopReason>? stop = null)
     : CodingAgentRunner.Abstractions.ICliProcessSpawner, IDisposable
 {
     private string? _statusPath;
@@ -255,12 +257,13 @@ internal sealed class SignalRecordingCliSpawner(
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         process.Start();
-        started?.Invoke(process.Id);
+        started?.Invoke();
         return new CodingAgentRunner.Abstractions.CliSpawn(
             process,
             startInfo.RedirectStandardInput ? process.StandardInput.BaseStream : Stream.Null,
             process.StandardOutput,
-            process.StandardError);
+            process.StandardError,
+            stop);
     }
 
     /// <summary>

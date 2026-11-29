@@ -2748,8 +2748,11 @@ The coding and review daemons stop and await model acceptance probes on
 shutdown. The unit's post-stop hook also reaps probe processes after the main
 process exits, including after a forced stop. At startup each daemon sweeps
 the probe workspace and the legacy workspace in its own unit before contacting
-the Task Server. Probe cleanup uses the dedicated probe directories and process
-identity. Detached task workers remain eligible for reattachment.
+the Task Server. Cancellation checks the marker inherited from the current
+probe. The unit sweeps also recognise the dedicated probe directories. On Linux,
+cleanup verifies and signals each process through the same open `/proc` descriptor
+so a recycled PID cannot redirect the signal. Detached task workers remain eligible
+for reattachment.
 
 The runner consults `codex debug models` for the service sign-in before
 starting acceptance requests. The catalogue filters configured routes and

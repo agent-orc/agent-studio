@@ -3842,7 +3842,9 @@
           <td>The unit preserved children with <code>KillMode=process</code>. The daemon could exit before its
             background probe or the CLI wrapper finished cancellation.</td>
           <td>The probe now runs in its own session. Timeout kills its tree and records an inconclusive verdict
-            with a ten-minute expiry. Shutdown awaits teardown, and unit stop and daemon startup sweep abandoned probe processes.</td>
+            with a ten-minute expiry. Shutdown awaits teardown, and unit stop and daemon startup sweep abandoned probe processes.
+            Cancellation and sweeps verify ownership and signal through the same process descriptor, which remains tied to the
+            original process after its PID is recycled.</td>
         </tr>
         <tr id="case-result-summary-format-and-quota">
           <td>2026-11-27 to 2026-11-28</td>

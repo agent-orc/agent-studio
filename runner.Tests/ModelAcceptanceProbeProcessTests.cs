@@ -5,6 +5,8 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
+[Trait("Category", "MachineBound")]
+[Trait("Category", "ReviewFlaky")]
 public sealed class ModelAcceptanceProbeProcessTests
 {
     private const string Model = "fixture-model";
@@ -51,18 +53,67 @@ public sealed class ModelAcceptanceProbeProcessTests
         probe.Configure(fixture.RunAsync, _ => "login");
         var refresh = new ModelAcceptanceProbeRefresh(
             ct => probe.RefreshAsync([("codex", Model)], ct), _ => { }, shutdown.Token);
-        int[] pids;
-        await using (refresh)
+        Process? bystander = null;
+        try
         {
-            refresh.Start();
-            pids = await fixture.WaitForStoppedProcessesAsync();
-            shutdown.Cancel();
-        }
+            int[] pids;
+            await using (refresh)
+            {
+                refresh.Start();
+                pids = await fixture.WaitForStoppedProcessesAsync();
+                bystander = StartStoppedProcess(Path.Combine(fixture.ProbeRoot, "coding", "workspace"));
+                await WaitForAsync(() => IsStopped(bystander.Id));
+                shutdown.Cancel();
+            }
 
-        await AssertEndedAsync(pids);
-        var verdict = Assert.Single(probe.Snapshot("codex", [Model]));
-        Assert.Null(verdict.CredentialObservedAt);
-        Assert.Null(verdict.ExpiresAt);
+            await AssertEndedAsync(pids);
+            Assert.True(IsStopped(bystander.Id));
+            var verdict = Assert.Single(probe.Snapshot("codex", [Model]));
+            Assert.Null(verdict.CredentialObservedAt);
+            Assert.Null(verdict.ExpiresAt);
+        }
+        finally
+        {
+            if (bystander is not null)
+            {
+                using (bystander)
+                    if (!bystander.HasExited) bystander.Kill();
+            }
+        }
+    }
+
+    [SkippableFact]
+    public void A_process_that_exits_during_ownership_check_cannot_be_signalled_by_pid()
+    {
+        PlatformGate.LinuxOnly("the guard pins a Linux process directory");
+        using var child = Process.Start(new ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            ArgumentList = { "-c", "read -r ignored" },
+        })!;
+
+        try
+        {
+            var checkedOwnership = false;
+            var signalled = ProcessSignalGuard.TryKillLinuxProcess(child.Id, proc =>
+            {
+                Assert.StartsWith("/proc/self/fd/", proc);
+                Assert.StartsWith($"{child.Id} (", File.ReadAllText(Path.Combine(proc, "stat")));
+                child.StandardInput.Close();
+                Assert.True(child.WaitForExit(5000));
+                Assert.False(File.Exists(Path.Combine(proc, "stat")));
+                checkedOwnership = true;
+                return true;
+            }, "probe-test");
+
+            Assert.True(checkedOwnership);
+            Assert.False(signalled);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+        }
     }
 
     [SkippableFact]
@@ -135,7 +186,6 @@ public sealed class ModelAcceptanceProbeProcessTests
         private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("model-acceptance-test-");
         private readonly RunnerOptions _options;
         private readonly ProviderAuthProbeContexts _contexts;
-        private readonly List<int> _pids = [];
 
         internal ProbeFixture()
         {
@@ -173,21 +223,21 @@ public sealed class ModelAcceptanceProbeProcessTests
 
         internal async Task<int[]> WaitForStoppedProcessesAsync()
         {
+            var pids = new List<int>();
             foreach (var file in new[] { "cli.pid", "child.pid" })
             {
                 var path = Path.Combine(ProbeRoot, "coding", "workspace", file);
                 var pid = 0;
                 await WaitForAsync(() => File.Exists(path) && int.TryParse(File.ReadAllText(path), out pid));
-                _pids.Add(pid);
                 await WaitForAsync(() => IsStopped(pid));
+                pids.Add(pid);
             }
-            return _pids.ToArray();
+            return pids.ToArray();
         }
 
         public void Dispose()
         {
-            foreach (var pid in _pids.Where(pid => ReadState(pid) is 'T'))
-                ProcessSignalGuard.TryKillTree(pid, "model-acceptance-probe-test");
+            ModelAcceptanceProbeProcess.SweepAbandoned([ProbeRoot], "coding", _ => { });
             _temp.Delete(recursive: true);
         }
     }
