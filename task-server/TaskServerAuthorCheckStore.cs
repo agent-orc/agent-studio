@@ -22,7 +22,7 @@ public sealed class AuthorCheckPilotOptions
     public string Image { get; set; } = "";
     public int HalfCores { get; set; } = 2;
     public int MemoryMiB { get; set; } = 4096;
-    public int TimeoutSeconds { get; set; } = 1200;
+    public int TimeoutSeconds { get; set; } = AuthorCheckProtocol.DefaultExecutionSeconds;
     public string? ProjectDefinitionPath { get; set; }
     public string? ProjectDefinitionSha256 { get; set; }
     public Dictionary<string, AuthorCheckTypedPlan> Plans { get; set; } = new(StringComparer.Ordinal);

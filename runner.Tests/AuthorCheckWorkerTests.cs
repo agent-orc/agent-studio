@@ -26,7 +26,7 @@ public sealed class AuthorCheckWorkerTests
         await using var host = new AuthorCheckCommandHost(client, parent, root.Path, deadline.Token);
         foreach (var (input, error) in new[]
         {
-            (""" "name":"dotnet build" """, "approved check names"),
+            (""" "name":"dotnet build" """, "approved check name"),
             (""" "name":"test","testClass":{"fullyQualifiedName":"A.B|C.D"} """, "one fully qualified test class"),
             (""" "name":"build","environment":{"OTHER":"value"} """, "invalid or unsupported fields"),
         })
@@ -363,7 +363,8 @@ public sealed class AuthorCheckWorkerTests
                         Content = new ByteArrayContent(await File.ReadAllBytesAsync(Path.Combine(capture, "source.bundle"))),
                     };
                 case "renew":
-                    return JsonResponse(lease);
+                    clock.Advance(TimeSpan.FromSeconds(1));
+                    return JsonResponse(lease with { ExpiresAt = clock.GetUtcNow().UtcDateTime.AddSeconds(30) });
                 case "settle":
                     settlement = await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>();
                     return JsonResponse(new AuthorCheckReceipt("ac_check", expectedStatus, snapshot.Tree, work.PlanDigest, snapshot.Bytes));
