@@ -52,20 +52,30 @@ public sealed class IntegrationConflictRecovery
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
 
     internal static bool SaveMechanicalFallbackBase(GitService git, string? repoRoot, string folder,
-        ContinuationBaseRecord result, string? attemptBaseSha, bool requireVerifiedAdvance = false)
+        ContinuationBaseRecord result, bool resolutionReported = false)
     {
-        var pin = ContinuationBaseStore.Read(folder);
-        if (pin is not { RetainUntilIntegrated: true }
-            || string.Equals(result.CommitSha, pin.CommitSha, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(result.CommitSha, attemptBaseSha, StringComparison.OrdinalIgnoreCase))
+        var current = ContinuationBaseStore.Read(folder);
+        var pin = current is { RetainUntilIntegrated: true } ? current : null;
+        if (pin is not null && string.Equals(result.CommitSha, pin.CommitSha, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (pin is null && !resolutionReported)
             return ContinuationBaseStore.SaveAttemptResult(folder, result);
 
-        var verified = repoRoot is not null
-            && git.VerifyDeliveredCommit(repoRoot, result.Ref, result.CommitSha).Status == DeliveryVerificationStatus.Verified
-            && git.IsAncestor(repoRoot, pin.CommitSha, result.CommitSha);
-        return verified
-            ? ContinuationBaseStore.SaveAttemptResult(folder, result, pin)
-            : !requireVerifiedAdvance;
+        // A reattached runner may publish the merge without its preparation
+        // evidence. An unavailable ref or ancestry check cannot rule out a resolution.
+        if (repoRoot is null
+            || git.VerifyDeliveredCommit(repoRoot, result.Ref, result.CommitSha).Status != DeliveryVerificationStatus.Verified)
+            return false;
+        if (pin is not null)
+        {
+            var descendsFromPin = git.TryIsAncestor(repoRoot, pin.CommitSha, result.CommitSha);
+            if (descendsFromPin != true)
+                return descendsFromPin == false && !resolutionReported
+                    && ContinuationBaseStore.Read(folder) == pin;
+            result = result with { Reason = pin.Reason };
+        }
+        return ContinuationBaseStore.TrySaveWhen(folder, current,
+            result with { RetainUntilIntegrated = true }, () => Directory.Exists(folder));
     }
 
     internal MergeIntoIntegrationResult? Replay(RemoteDeliveryIntegrationRequest request)

@@ -484,14 +484,17 @@ public sealed partial class GitWorkspace
     private async Task<bool> IsCommittedConflictResolutionAsync(string head, CancellationToken ct)
     {
         var preparation = ContinuationPreparation;
-        if (preparation is null && _continuationBaseRequired)
+        if (preparation is null)
         {
             try
             {
                 var path = await IntegrationPreparationPathAsync(ct);
-                if (File.Exists(path))
-                    preparation = JsonSerializer.Deserialize<ContinuationMergePreparation>(
-                        await File.ReadAllTextAsync(path, ct), IntegrationPreparationJson);
+                preparation = JsonSerializer.Deserialize<ContinuationMergePreparation>(
+                    await File.ReadAllTextAsync(path, ct), IntegrationPreparationJson);
+            }
+            catch (FileNotFoundException)
+            {
+                // Ordinary worktrees have no integration preparation record.
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {

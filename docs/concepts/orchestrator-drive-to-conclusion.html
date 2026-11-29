@@ -3692,9 +3692,10 @@
           <td>The conflict instructions asked for ordinary delivery verification inside a
             bounded resolution round, including for document-only conflicts.</td>
           <td>The round checks the edited paths and hands the merge to the platform.
-            A fallback publishes an already resolved merge and retries custody if the
-            server cannot verify it for the next claim. Regular review and integration
-            verify the published delivery.</td>
+            A fallback publishes an already resolved merge. The server retries custody
+            if it cannot verify a changed result against the retained pin, even when
+            the reattached runner could not read the preparation record. Regular review
+            and integration verify the published delivery.</td>
         </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>

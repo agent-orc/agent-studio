@@ -701,10 +701,12 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
     [Trait("Category", "MachineBound")]
-    public async Task ConcernPassConflictResumedFallbackFreshClaimRetainsBothDeliveryCommitsAndPreparation(bool resolved)
+    public async Task ConcernPassConflictResumedFallbackFreshClaimRetainsBothDeliveryCommitsAndPreparation(
+        bool resolved, bool corruptPreparationRecord)
     {
         using var fixture = new IntegrationPreparationFixtureTests();
         var (workspace, delivery, target) = await fixture.Fixture(true, concernRound: true);
@@ -737,13 +739,21 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         Assert.Equal(Runner::AgentRunner.ContinuationMergePreparationOutcome.Conflicted, workspace.ContinuationPreparation!.Outcome);
         var salvageRef = "refs/heads/results/unrelated";
         var salvage = target;
+        var resolutionReported = false;
         if (resolved)
         {
             File.WriteAllText(Path.Combine(workspace.RepoPath, "shared.txt"), "delivery\ntarget\n");
-            // Reattach with only the persisted checkout metadata after the worker's timeout.
-            var reattached = fixture.CreateWorkspace(resumed);
+            if (corruptPreparationRecord)
+            {
+                var path = (await IntegrationPreparationFixtureTests.Git(workspace.RepoPath, true,
+                    "rev-parse", "--git-path", "agent-studio-integration-preparation.json")).Output;
+                File.WriteAllText(Path.GetFullPath(path, workspace.RepoPath), "{");
+            }
+            // The reattach path restores the workspace without the original claim's pin.
+            var reattached = fixture.CreateWorkspace(null);
             var teardown = await reattached.TeardownAsync("MechanicalFallback", "fixture-run", default);
-            Assert.True(teardown.IntegrationConflictResolved);
+            resolutionReported = teardown.IntegrationConflictResolved;
+            Assert.Equal(!corruptPreparationRecord, resolutionReported);
             salvage = teardown.ResultSha!;
             salvageRef = teardown.ImmutableResultRef!;
         }
@@ -760,13 +770,13 @@ public sealed class IntegrationRecoveryHandoffTests : IDisposable
         if (resolved)
         {
             Assert.False(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, null, folder,
-                salvagedResult, delivery, requireVerifiedAdvance: true));
+                salvagedResult, resolutionReported));
             Assert.Equal(resumed, ContinuationBaseStore.Read(folder));
         }
         Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
-            salvagedResult, delivery, requireVerifiedAdvance: resolved));
+            salvagedResult, resolutionReported));
         Assert.True(IntegrationConflictRecovery.SaveMechanicalFallbackBase(git, workspace.SharedRepoPath, folder,
-            salvagedResult, delivery, requireVerifiedAdvance: resolved));
+            salvagedResult, resolutionReported));
         var fresh = ContinuationBaseStore.ConsumeForClaim(folder)!;
         Assert.True(fresh.RetainUntilIntegrated);
         Assert.Equal(resolved ? salvage : delivery, fresh.CommitSha);

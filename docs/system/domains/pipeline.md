@@ -5256,8 +5256,9 @@ the conflict receipt. Ordinary salvage bases retain their single-use behavior.
 The completion endpoint persists the fallback base and fresh-session reason before
 handing the lane decision to either authority. A failed write returns 503 while
 the card remains in Progress; an Engine return cannot bypass this custody step.
-When the runner publishes the exact two-parent resolution, a failed server
-verification also returns 503 so that retry can advance the pin to that merge.
+When a fallback reports a changed result and a retained pin exists, the
+server returns 503 if it cannot verify the published ref or determine ancestry.
+This also protects reattached runs whose preparation record is unavailable.
 While a retained integration pin exists, continue-base discovery excludes failed
 runs and envelopes whose result equals their base, so an empty NeedsInput attempt
 cannot displace that delivery. Historical review rows and review-subject sidecars
