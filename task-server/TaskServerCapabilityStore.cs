@@ -102,12 +102,16 @@ public sealed partial class TaskServerStore
                     ? ModelRefusedDetail
                     : capability.Detail;
                 const string claudeModelPrefix = "model-acceptance:claude:";
-                if (key.StartsWith(claudeModelPrefix, StringComparison.Ordinal)
-                    && ClaudeCliRelease.MinimumVersionForModel(key[claudeModelPrefix.Length..]) is { } minimum
-                    && InstalledCliVersionPolicy.IsBelow(claudeVersion, minimum))
+                if (advertisedStatus == "ready" && key.StartsWith(claudeModelPrefix, StringComparison.Ordinal)
+                    && ClaudeCliRelease.MinimumVersionForModel(key[claudeModelPrefix.Length..]) is { } minimum)
                 {
-                    advertisedStatus = "unavailable";
-                    advertisedDetail = $"Claude Code {claudeVersion} requires an update to {minimum} or newer.";
+                    var version = claudeVersion ?? await ReadReadyClaudeVersionAsync(
+                        connection, transaction, request.RunnerId, ct);
+                    if (!InstalledCliVersionPolicy.IsAtLeast(version, minimum))
+                    {
+                        advertisedStatus = "unavailable";
+                        advertisedDetail = $"Model acceptance requires a reported Claude Code version of {minimum} or newer.";
+                    }
                 }
                 var tracksProbeHistory = key.StartsWith("provider-auth:", StringComparison.Ordinal);
                 var positiveRecovery = key == ReviewCapabilities.CodexCheckoutRead && advertisedStatus == "ready"

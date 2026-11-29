@@ -100,10 +100,7 @@ internal static class CodexExecutionModelCatalogue
                 capability.Key == cliKey && Ready(capability, now))))
             .Where(item => item.Cli is not null).ToArray();
         var accepted = ModelMetadataRegistry.ForVendor("anthropic")
-            .Where(model => activeHosts.Any(item => ClaudeCliRelease.Offers(model.Id, item.Cli!.Version)
-                && item.Host.Capabilities.Any(capability =>
-                    capability.Key == CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model.Id)
-                    && capability.AdvertisedStatus == "ready" && Ready(capability, now))))
+            .Where(model => activeHosts.Any(item => AcceptsClaudeModel(item.Host, model.Id, now)))
             .Select(model => ModelMetadataRegistry.ToCliModelInfo(model, CliTypes.Claude))
             .ToArray();
         var models = ClaudeModelDiscovery.Reconcile(accepted);
@@ -120,6 +117,18 @@ internal static class CodexExecutionModelCatalogue
                     : "No active execution host advertises acceptance for this model.",
             }).ToList(),
         };
+    }
+
+    internal static bool AcceptsClaudeModel(RunnerCapabilitySnapshotDto host, string model, DateTime now)
+    {
+        if (host.Status != "active" || host.LastSeenAt <= now.AddMinutes(-3))
+            return false;
+        var cliKey = CapabilityProtocol.CliExecution(CliTypes.Claude);
+        var modelKey = CapabilityProtocol.ModelAcceptance(CliTypes.Claude, model);
+        return host.Capabilities.Any(item => item.Key == cliKey && Ready(item, now)
+                && ClaudeCliRelease.Offers(model, item.Version))
+            && host.Capabilities.Any(item => item.Key == modelKey && item.AdvertisedStatus == "ready"
+                && Ready(item, now));
     }
 
     private static bool Ready(CapabilityHealthDto capability, DateTime now)

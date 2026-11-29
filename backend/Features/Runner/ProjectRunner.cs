@@ -3843,30 +3843,29 @@ public class ProjectRunner
         bool explicitlyPinned,
         CancellationToken ct)
     {
-        if (!explicitlyPinned || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model))
+            return ModelPinAdmissionDecision.Allowed;
+
+        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
+        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+            && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (!explicitlyPinned && !isVersionGatedClaude)
             return ModelPinAdmissionDecision.Allowed;
 
         var probe = cli.TestCliPath();
         IReadOnlyCollection<string>? supportedModels = null;
-        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
-        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
-            && ModelMetadataRegistry.Find(model)?.MinimumCliVersion is not null;
         if (isCodex || isVersionGatedClaude)
         {
             try
             {
                 var catalog = await cli.GetModelCatalogAsync(forceRefresh: false, ct);
-                if (isCodex || catalog.Source is "cli-pty" or "pty-failed-mem-cache" or "pty-failed-disk-cache")
-                    supportedModels = catalog.Models
-                        .Where(item => item.Available)
-                        .Select(item => item.Id)
-                        .ToArray();
+                supportedModels = catalog.Models
+                    .Where(item => item.Available)
+                    .Select(item => item.Id)
+                    .ToArray();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Discovery failures are already visible through the catalogue
-                // source. Fail open here and let post-run observation catch a
-                // provider substitution rather than falsely rejecting a pin.
                 SilentCatch.Note(ex, "ProjectRunner: model catalogue unavailable during pin admission");
             }
         }

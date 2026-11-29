@@ -9,6 +9,7 @@ using AgentStudio.Cli;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Management;
 using AgentStudio.Magazine;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Personas;
 
@@ -31,6 +32,9 @@ public sealed class PersonaSweepCoordinator
     private readonly ILogger<PersonaSweepCoordinator> _logger;
     private readonly IModelSelectionService _selection;
     private readonly WeeklyIssueStore _issues;
+    private readonly IConfiguration _configuration;
+    private readonly IHttpClientFactory _httpClients;
+    private readonly V1ReviewExecutorRegistry _executionHosts;
 
     public PersonaSweepCoordinator(PersonaActivationStore activations, PersonaSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -38,6 +42,7 @@ public sealed class PersonaSweepCoordinator
         TaskScannerService scanner, IModelSelectionService selection,
         WorkspaceSettingsService workspaceSettings, StudioBackupService backups,
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
+        IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
         ILogger<PersonaSweepCoordinator> logger)
     {
         _activations = activations;
@@ -54,6 +59,9 @@ public sealed class PersonaSweepCoordinator
         _backups = backups;
         _audit = audit;
         _issues = issues;
+        _configuration = configuration;
+        _httpClients = httpClients;
+        _executionHosts = executionHosts;
         _logger = logger;
     }
 
@@ -76,8 +84,8 @@ public sealed class PersonaSweepCoordinator
     public PersonaTrigger? PendingManualRun(string workspaceId, string personaId)
         => _manualRuns.TryGetValue(workspaceId + ":" + personaId, out var trigger) ? trigger : null;
 
-    public IReadOnlyList<PersonaOccurrenceReceipt> Sweep(DateTime now,
-        IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations)
+    public async Task<IReadOnlyList<PersonaOccurrenceReceipt>> SweepAsync(DateTime now,
+        IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct)
     {
         var result = new List<PersonaOccurrenceReceipt>();
         var events = _decisions.Read(0, 10_000, _ => true).Events;
@@ -86,6 +94,8 @@ public sealed class PersonaSweepCoordinator
         var hosts = _clients.ListPublished().Where(host => host.Kind == ClientIdentityKind.Service
             && host.RunnerAvailableSlots is > 0 && host.DrainRequestedAt is null
             && host.LastSeenAt is { } seen && now - seen < TimeSpan.FromMinutes(2)).ToArray();
+        var executionHosts = hosts.Length == 0 ? [] :
+            await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct) ?? [];
         foreach (var workspace in _workspaces.List())
         {
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
@@ -133,9 +143,14 @@ public sealed class PersonaSweepCoordinator
                 activations, triggers, activation =>
                 {
                     var scoped = projects.Where(p => AppliesToProject(activation, p)).ToArray();
-                    var eligible = hosts.Where(h => scoped.Length == 0 || h.RunnerProjectPreflights.Count == 0
+                    var scopedHosts = hosts.Where(h => scoped.Length == 0 || h.RunnerProjectPreflights.Count == 0
                         || scoped.Any(p => h.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready")))
                         .ToArray();
+                    var route = SelectOccurrenceRoute(_selection, activation, scoped.FirstOrDefault()?.DisplayName);
+                    var eligible = route?.Model is { } model
+                        ? scopedHosts.Where(h => executionHosts.Any(host => host.RunnerId == h.Id
+                            && CanRunOccurrence(host, model, now))).ToArray()
+                        : [];
                     var readyTasks = tasks.Where(t => t.State == TaskStates.Ready && scoped.Any(p =>
                         p.DisplayName.Equals(t.ProjectName, StringComparison.OrdinalIgnoreCase))).ToArray();
                     bool Serves(ClientIdentity host, TaskInfo task) => host.RunnerProjectPreflights.Count == 0
@@ -143,10 +158,9 @@ public sealed class PersonaSweepCoordinator
                             && host.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready"));
                     var idle = eligible.Where(h => !readyTasks.Any(t => Serves(h, t))).Select(h => h.Id).ToArray();
                     var ready = idle.Length == 0 && eligible.Any(h => readyTasks.Any(t => Serves(h, t)));
-                    var route = SelectOccurrenceRoute(_selection, activation, scoped.FirstOrDefault()?.DisplayName);
                     return new PersonaAdmissionFacts(personaQuotaStatus, quota.MeterComplete, idle, ready,
                         _security.HasLivePersonaGrant(workspace.Id, activation.PersonaId),
-                        route is not null);
+                        route is not null && (scopedHosts.Length == 0 || eligible.Length > 0));
                 }, zone));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + activation.PersonaId, out _);
@@ -158,6 +172,10 @@ public sealed class PersonaSweepCoordinator
         => activation.Scope.Projects.Contains("*")
             || activation.Scope.Projects.Contains(project.DisplayName, StringComparer.OrdinalIgnoreCase)
             || activation.Scope.Projects.Contains(project.Id, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool CanRunOccurrence(RunnerCapabilitySnapshotDto host, string model, DateTime now)
+        => host.HostAdmission.AdmissionState == "open"
+            && CodexExecutionModelCatalogue.AcceptsClaudeModel(host, model, now);
 
     internal static SelectionRoute? SelectOccurrenceRoute(
         IModelSelectionService selection, PersonaActivationV1 activation, string? project)

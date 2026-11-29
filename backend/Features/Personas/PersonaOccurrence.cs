@@ -11,6 +11,8 @@ using AgentStudio.Tasks;
 using AgentStudio.Watcher;
 using AgentStudio.Magazine;
 using AgentStudio.Quota;
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Personas;
 
@@ -39,7 +41,7 @@ public sealed record PersonaLeaseV1(string Key, string ClaimToken, string Worksp
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation = false,
     string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null);
-public sealed record PersonaLeaseClaimRequest(string RunnerId);
+public sealed record PersonaLeaseClaimRequest(string RunnerId, string? InstanceId = null);
 public sealed record PersonaLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -188,6 +190,9 @@ public sealed class PersonaOccurrenceService
     private readonly WeeklyIssueStore _issues;
     private readonly WorkspaceQuotaService _quota;
     private readonly IModelSelectionService _selection;
+    private readonly IConfiguration _configuration;
+    private readonly IHttpClientFactory _httpClients;
+    private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -199,7 +204,8 @@ public sealed class PersonaOccurrenceService
         WatcherCaseStore cases, WatcherProposalStore proposals, AgentMessageBusStore bus,
         AccessSecurityStore security, StudioBackupService backups, SecurityPostureService posture,
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
-        IConfiguration configuration, IModelSelectionService selection)
+        IConfiguration configuration, IModelSelectionService selection,
+        IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts)
     {
         _managers = managers;
         _scheduling = scheduling; _activations = activations; _items = items; _reports = reports;
@@ -210,6 +216,9 @@ public sealed class PersonaOccurrenceService
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
         _selection = selection;
+        _configuration = configuration;
+        _httpClients = httpClients;
+        _executionHosts = executionHosts;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -279,7 +288,7 @@ public sealed class PersonaOccurrenceService
         }
     }
 
-    public PersonaLeaseV1? Claim(string hostId, DateTime now)
+    private PersonaLeaseV1? Claim(RunnerCapabilitySnapshotDto host, DateTime now)
     {
         if (_root is null) return null;
         lock (_gate)
@@ -287,7 +296,7 @@ public sealed class PersonaOccurrenceService
             var workspaces = _workspaces.List().Select(w => w.Id).ToArray();
             foreach (var workspace in workspaces)
             foreach (var receipt in _scheduling.Receipts(workspace).Where(r =>
-                         r.State == PersonaOccurrenceStates.Admitted && r.HostId == hostId)
+                         r.State == PersonaOccurrenceStates.Admitted && r.HostId == host.RunnerId)
                          .OrderBy(r => r.CreatedAtUtc))
             {
                 var activation = _activations.List(workspace).Personas.Select(p => p.Activation)
@@ -298,6 +307,11 @@ public sealed class PersonaOccurrenceService
                     && (activation.Scope.Projects.Contains("*") ||
                         activation.Scope.Projects.Contains(c.ProjectName, StringComparer.OrdinalIgnoreCase))))
                     continue;
+                var project = _projects.List().FirstOrDefault(p => p.WorkspaceId == workspace && !p.Archived
+                    && PersonaSweepCoordinator.AppliesToProject(activation, p));
+                var route = PersonaSweepCoordinator.SelectOccurrenceRoute(_selection, activation, project?.DisplayName);
+                if (route?.Model is not { } model
+                    || !PersonaSweepCoordinator.CanRunOccurrence(host, model, now)) continue;
                 var grounds = BuildGrounds(receipt, activation);
                 var investigation = activation.Descriptor.Kind != "manager"
                     && receipt.TriggerRefs.Contains("investigation", StringComparer.Ordinal)
@@ -306,13 +320,9 @@ public sealed class PersonaOccurrenceService
                     (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout") continue;
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
                 var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
-                var project = _projects.List().FirstOrDefault(p => p.WorkspaceId == workspace && !p.Archived
-                    && PersonaSweepCoordinator.AppliesToProject(activation, p));
-                var route = PersonaSweepCoordinator.SelectOccurrenceRoute(_selection, activation, project?.DisplayName);
-                if (route?.Model is not { } model) continue;
                 var effort = ModelMetadataRegistry.ResolveThinkingLevel(route.CliType, model, route.ThinkingLevel)
                     ?? activation.Descriptor.Model.Thinking;
-                var claimed = _scheduling.Claim(workspace, receipt.Key, hostId, now, digest, model);
+                var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model);
                 if (claimed is null) continue;
                 string sessionId;
                 try
@@ -323,14 +333,14 @@ public sealed class PersonaOccurrenceService
                 }
                 catch (SecurityOperationException ex)
                 {
-                    _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
+                    _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!, false,
                         ex.Code, 0, 0, null);
                     continue;
                 }
                 try { SaveGrounds(claimed.ClaimToken!, grounds); }
                 catch (IOException)
                 {
-                    _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
+                    _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!, false,
                         "grounds-persist-failed", 0, 0, null);
                     continue;
                 }
@@ -366,9 +376,15 @@ public sealed class PersonaOccurrenceService
         }
     }
 
-    public async Task<PersonaLeaseV1?> ClaimAsync(string hostId, DateTime now, CancellationToken ct)
+    public async Task<PersonaLeaseV1?> ClaimAsync(PersonaLeaseClaimRequest request, DateTime now, CancellationToken ct)
     {
-        var lease = Claim(hostId, now);
+        if (!_workspaces.List().Any(workspace => _scheduling.Receipts(workspace.Id).Any(receipt =>
+                receipt.State == PersonaOccurrenceStates.Admitted && receipt.HostId == request.RunnerId
+                && receipt.CreatedAtUtc.AddMinutes(30) > now))) return null;
+        var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct);
+        var host = hosts?.FirstOrDefault(item => item.RunnerId == request.RunnerId
+            && (request.InstanceId is null || item.InstanceId == request.InstanceId));
+        var lease = host is null ? null : Claim(host, now);
         if (lease is not null)
             try { await PublishLifecycleAsync(lease.PersonaId, lease.Key, "started", null, ct); }
             catch (IOException ex) { SilentCatch.Warn(ex, "persona lease lifecycle bus append failed"); }

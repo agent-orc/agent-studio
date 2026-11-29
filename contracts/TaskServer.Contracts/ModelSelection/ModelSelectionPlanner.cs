@@ -736,12 +736,12 @@ public static class ModelSelectionPlanner
         var route = tier.VendorOverrides.Values
             .Append(new ModelRoutingVendorOverride { Model = tier.Model, ThinkingLevel = tier.ThinkingLevel });
         return route.Any(candidate =>
-            string.Equals(FamilyEquivalent(normalizeModelId(candidate.Model)), FamilyEquivalent(model), StringComparison.OrdinalIgnoreCase)
+            string.Equals(NormalizeModelForFloor(normalizeModelId(candidate.Model)), NormalizeModelForFloor(model), StringComparison.OrdinalIgnoreCase)
             && ThinkingAtLeast(thinkingLevel, candidate.ThinkingLevel));
     }
 
     /// <summary>Older generations count as their current family for the floor check.</summary>
-    private static string FamilyEquivalent(string? value) => value switch
+    public static string NormalizeModelForFloor(string? value) => value switch
     {
         "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
         "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,

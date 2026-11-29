@@ -1,12 +1,10 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Cli;
 
 /// <summary>
-/// Pure pre-spawn guard for explicitly pinned models. Version-gated Claude
-/// models and Codex models use both the CLI floor and live catalogue when
-/// available. Unknown capability evidence fails
-/// open so a probe outage does not turn into a false model rejection; the
-/// post-run observed-model guard is
-/// the second line of defence.
+/// Pure pre-spawn guard for pinned models and version-gated Claude routes.
+/// Version-gated Claude routes require a verified CLI floor and provider listing.
 /// </summary>
 public static class ModelPinAdmissionPolicy
 {
@@ -19,13 +17,18 @@ public static class ModelPinAdmissionPolicy
         string? installedCliVersion,
         IReadOnlyCollection<string>? supportedModels = null)
     {
-        if (!explicitlyPinned || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model))
             return ModelPinAdmissionDecision.Allowed;
 
         var cli = CliTypes.Normalize(cliType);
         var requested = model.Trim();
         var metadata = ModelMetadataRegistry.Find(requested);
         var installedVersion = ExtractSemanticVersion(installedCliVersion);
+        var claudeFloor = cli == CliTypes.Claude
+            ? ClaudeCliRelease.MinimumVersionForModel(requested)
+            : null;
+        if (!explicitlyPinned && claudeFloor is null)
+            return ModelPinAdmissionDecision.Allowed;
 
         if (string.Equals(cli, CliTypes.Claude, StringComparison.OrdinalIgnoreCase))
         {
@@ -35,27 +38,22 @@ public static class ModelPinAdmissionPolicy
                     $"model '{requested}' is not registered for the Claude CLI");
             }
 
-            if (!string.IsNullOrWhiteSpace(metadata.MinimumCliVersion)
-                && SemanticCliVersion.TryCompare(
-                    installedVersion,
-                    metadata.MinimumCliVersion,
-                    out var comparison)
-                && comparison < 0)
+            if (claudeFloor is not null && !InstalledCliVersionPolicy.IsAtLeast(installedVersion, claudeFloor))
             {
                 return ModelPinAdmissionDecision.Reject(
-                    $"model unsupported by installed CLI {installedVersion} " +
-                    $"(minimum {metadata.MinimumCliVersion.Trim()})");
+                    $"model unsupported by installed CLI {installedVersion ?? "unknown"} " +
+                    $"(minimum {claudeFloor})");
             }
 
-            if (metadata.MinimumCliVersion is not null && supportedModels is not null
-                && !ContainsModel(supportedModels, requested, metadata.Id))
+            if (claudeFloor is not null
+                && (supportedModels is null || !ContainsModel(supportedModels, requested, metadata.Id)))
                 return ModelPinAdmissionDecision.Reject(
                     $"model '{requested}' is not offered by this Claude Code provider");
 
             return ModelPinAdmissionDecision.Allowed;
         }
 
-        var codexFloor = AgentStudio.TaskServer.Contracts.CodexCliRelease.MinimumVersionForModel(requested)
+        var codexFloor = CodexCliRelease.MinimumVersionForModel(requested)
             ?? (metadata is { Vendor: "openai" } ? metadata.MinimumCliVersion : null);
         if (string.Equals(cli, CliTypes.Codex, StringComparison.OrdinalIgnoreCase)
             && codexFloor is { } floor

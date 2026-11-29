@@ -13,8 +13,11 @@ namespace TaskServer.Tests;
 public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
     private readonly InitializedStoreFixture _fixture = fixture;
-    [Fact]
-    public async Task Capacity_on_one_host_switches_to_sibling_then_cross_provider_equivalent()
+    [Theory]
+    [InlineData(false, "claude-sonnet-5")]
+    [InlineData(true, ClaudeCliRelease.Sonnet55)]
+    public async Task Capacity_on_one_host_switches_to_sibling_then_cross_provider_equivalent(
+        bool acceptsSonnet55, string expectedEquivalent)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 2, 15, 37, 0, TimeSpan.Zero));
@@ -27,6 +30,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             new SetTaskModelRequest("gpt-6-sol", 1), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime);
+        if (acceptsSonnet55) await AcceptSonnet55Async(store, clock.GetUtcNow().UtcDateTime);
 
         async Task CompleteCapacityAsync(ClaimResponse claim, string model, int round)
         {
@@ -56,11 +60,14 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var equivalent = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", equivalent.Status);
         Assert.Equal("claude", equivalent.ModelFallback?.CliType);
-        Assert.Equal("claude-sonnet-5", equivalent.ModelFallback?.To);
+        Assert.Equal(expectedEquivalent, equivalent.ModelFallback?.To);
     }
 
-    [Fact]
-    public async Task Unauthorized_provider_switches_only_claims_on_that_host()
+    [Theory]
+    [InlineData(false, "claude-sonnet-5")]
+    [InlineData(true, ClaudeCliRelease.Sonnet55)]
+    public async Task Unauthorized_provider_switches_only_claims_on_that_host(
+        bool acceptsSonnet55, string expectedEquivalent)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 2, 16, 0, 0, TimeSpan.Zero));
@@ -83,8 +90,9 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime,
             "runner-b", "instance-b");
         var providerKey = CapabilityProtocol.ProviderAuthentication("codex");
+        if (acceptsSonnet55) await AcceptSonnet55Async(store, clock.GetUtcNow().UtcDateTime);
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 2,
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 3,
             [new AdvertisedCapabilityDto(providerKey, "provider-auth", "ready", Signal: "ok")]),
             "runner-a", default);
         await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
@@ -100,7 +108,61 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             "test", default);
         Assert.Equal("claimed", affectedHost.Status);
         Assert.Equal("claude", affectedHost.ModelFallback?.CliType);
-        Assert.Equal("claude-sonnet-5", affectedHost.ModelFallback?.To);
+        Assert.Equal(expectedEquivalent, affectedHost.ModelFallback?.To);
+    }
+
+    private static Task AcceptSonnet55Async(TaskServerStore store, DateTime now)
+        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 2,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Sonnet55),
+                    "model-acceptance", "ready", CredentialGeneration: "login-1",
+                    CredentialObservedAt: now, ProbeSequence: 2),
+            ]), "runner-a", default);
+
+    [Fact]
+    public async Task Haiku55_low_capacity_falls_back_to_accepted_Haiku45_at_low_effort()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("claude", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(ClaudeCliRelease.Haiku55, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var now = clock.GetUtcNow().UtcDateTime;
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 1,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                .. new[] { ClaudeCliRelease.Haiku55, "claude-haiku-4-5" }.Select(model =>
+                    new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", model),
+                        "model-acceptance", "ready", CredentialGeneration: "login-1",
+                        CredentialObservedAt: now, ProbeSequence: 1)),
+            ]), "runner-a", default);
+
+        var request = new ClaimRequest("runner-a", "instance-a");
+        var first = await store.ClaimAsync(request, "test", default);
+        Assert.Equal("claimed", first.Status);
+        var outcome = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(first.Run!.RunId,
+            ExecutionAttemptKind.Coding, StdErr: "Selected model is at capacity. Please try a different model.",
+            ExitCode: 1, EffectiveCliType: "claude", EffectiveModel: ClaudeCliRelease.Haiku55,
+            EffectiveThinkingLevel: "low", ModelCapacityRetryAttempts: ExecutionOutcomeAdapter.MaxModelCapacityRetryAttempts));
+        Assert.Equal(ExecutionOutcomeKind.TransientModelCapacity, outcome.Outcome);
+        await store.CompleteRunAsync(first.Run.RunId, new CompleteRunRequest(
+            "runner-a", "instance-a", first.Lease!.LeaseId, first.Lease.Fence, outcome.Outcome.ToString(),
+            IdempotencyKey: "haiku-capacity", Sequence: 1, OutcomeDecision: outcome,
+            SalvageBranch: "refs/heads/agent-studio/salvage/haiku-capacity",
+            SalvageCommitSha: new string('a', 40)), "test", default);
+
+        var fallback = await store.ClaimAsync(request, "test", default);
+        Assert.Equal("claimed", fallback.Status);
+        Assert.Equal("claude-haiku-4-5", fallback.ModelFallback?.To);
+        Assert.Equal("low", fallback.ModelFallback?.ThinkingLevel);
     }
 
     [Fact]
@@ -2832,10 +2894,12 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
 
     [Theory]
     [InlineData("2.1.292", "ready", "empty")]
+    [InlineData(null, "ready", "empty")]
     [InlineData("2.1.293", "unavailable", "empty")]
+    [InlineData("2.1.293", null, "empty")]
     [InlineData("2.1.293", "ready", "claimed")]
     public async Task Haiku55_claim_requires_both_the_cli_floor_and_host_acceptance(
-        string version, string status, string expected)
+        string? version, string? status, string expected)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
@@ -2848,20 +2912,22 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             new SetTaskModelRequest(ClaudeCliRelease.Haiku55, 1), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         var key = CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55);
+        List<AdvertisedCapabilityDto> capabilities =
+            [new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version)];
+        if (status is not null)
+            capabilities.Add(new(key, "model-acceptance", status, CredentialGeneration: "login-1",
+                CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1));
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
-            [
-                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version),
-                new(key, "model-acceptance", status, CredentialGeneration: "login-1",
-                    CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1),
-            ]), "runner-a", default);
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1, capabilities),
+            "runner-a", default);
         var snapshot = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
-        Assert.Equal(expected == "claimed" ? "ready" : "unavailable",
-            Assert.Single(snapshot.Capabilities, item => item.Key == key).AdvertisedStatus);
+        var evidence = snapshot.Capabilities.FirstOrDefault(item => item.Key == key);
+        Assert.Equal(status is null ? null : expected == "claimed" ? "ready" : "unavailable",
+            evidence?.AdvertisedStatus);
 
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal(expected, claim.Status);
-        if (version == "2.1.292") Assert.Contains("2.1.293", claim.Message);
+        if (version != "2.1.293") Assert.Contains("2.1.293", claim.Message);
     }
 
     [Fact]

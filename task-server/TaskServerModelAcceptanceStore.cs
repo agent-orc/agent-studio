@@ -70,6 +70,10 @@ public sealed partial class TaskServerStore
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
         string provider, string model, bool requireProof, CancellationToken ct)
     {
+        var gatedClaude = provider == "claude" && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (gatedClaude && !ClaudeCliRelease.Offers(model,
+                await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct)))
+            return false;
         if (await ModelCapacityActiveAsync(connection, transaction, runnerId,
                 provider, model, UtcNow, ct)) return false;
         var key = CapabilityProtocol.ModelAcceptance(provider, model);
@@ -88,7 +92,7 @@ public sealed partial class TaskServerStore
                AND capability.advertised_instance_id = runner.instance_id
                AND capability.capability_key LIKE 'model-acceptance:%';
             """, ct, transaction, ("$runner", runnerId)), CultureInfo.InvariantCulture) > 0;
-        if (!protocol) return !requireProof;
+        if (!protocol) return !requireProof && !gatedClaude;
         var status = Convert.ToString(await ScalarAsync(connection, """
             SELECT capability.advertised_status FROM runner_capabilities capability JOIN runners runner
               ON runner.id = capability.runner_id
@@ -100,6 +104,24 @@ public sealed partial class TaskServerStore
             ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture);
         return string.Equals(status, "ready", StringComparison.OrdinalIgnoreCase);
     }
+
+    private async Task<string?> ReadReadyClaudeVersionAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId, CancellationToken ct)
+        => await ScalarAsync(connection, """
+            SELECT c.version FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+             WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
+               AND c.capability_key = $key AND c.fresh_until > $now
+               AND c.advertised_status IN ('ready', 'degraded')
+               AND c.health_state NOT IN ('draining', 'blocked', 'held');
+            """, ct, transaction, ("$runner", runnerId), ("$key", CapabilityProtocol.CliExecution("claude")),
+            ("$now", Iso(UtcNow))) as string;
+
+    private async Task<bool> MeetsClaudeVersionFloorAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId,
+        string provider, string model, CancellationToken ct)
+        => provider != "claude" || ClaudeCliRelease.MinimumVersionForModel(model) is not { } minimum
+            || InstalledCliVersionPolicy.IsAtLeast(
+                await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct), minimum);
 
     private async Task<bool> ProviderUnauthorizedOnHostAsync(
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
@@ -219,13 +241,15 @@ public sealed partial class TaskServerStore
         if (selected is { ShouldLaunch: false }) return selected.Reason;
         if (selected is not null) { provider = selected.Route.CliType; model = selected.Route.Model; isPrimary = !selected.IsFallback; }
         if (string.IsNullOrWhiteSpace(model)) return null;
-        var minimum = provider switch
+        var claudeMinimum = provider == "claude" ? ClaudeCliRelease.MinimumVersionForModel(model) : null;
+        if (claudeMinimum is not null)
         {
-            "codex" => CodexCliRelease.MinimumVersionForModel(model),
-            "claude" => ClaudeCliRelease.MinimumVersionForModel(model),
-            _ => null,
-        };
-        if (minimum is not null)
+            var installed = await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct);
+            if (!InstalledCliVersionPolicy.IsAtLeast(installed, claudeMinimum))
+                return $"This CLI version does not offer {model}: Claude Code {installed ?? "unknown"} " +
+                       $"requires {claudeMinimum} or newer.";
+        }
+        if (provider == "codex" && CodexCliRelease.MinimumVersionForModel(model) is { } minimum)
         {
             var installed = Convert.ToString(await ScalarAsync(connection, """
                 SELECT capability.version FROM runner_capabilities capability JOIN runners runner
@@ -237,7 +261,7 @@ public sealed partial class TaskServerStore
                 CultureInfo.InvariantCulture);
             if (!string.IsNullOrWhiteSpace(installed)
                 && InstalledCliVersionPolicy.IsBelow(installed, minimum))
-                return $"This CLI version does not offer {model}: {(provider == "codex" ? "codex-cli" : "Claude Code")} {installed} " +
+                return $"This CLI version does not offer {model}: codex-cli {installed} " +
                        $"requires {minimum} or newer.";
         }
         var key = CapabilityProtocol.ModelAcceptance(provider, model);
@@ -280,7 +304,7 @@ public sealed partial class TaskServerStore
               JOIN runners target ON target.host_id = marked.host_id
              WHERE target.id = $runner AND rejection.capability_key = $key;
             """, ct, transaction, ("$runner", runnerId), ("$key", key)), CultureInfo.InvariantCulture) > 0;
-        var decision = ModelAcceptanceAdmissionPolicy.Evaluate(model, protocolAdvertised,
+        var decision = ModelAcceptanceAdmissionPolicy.Evaluate(model, claudeMinimum is not null || protocolAdvertised,
             status, freshUntil, rejected, startedAt, now);
         if (decision == ModelAcceptanceAdmission.Legacy && !isPrimary)
             decision = ModelAcceptanceAdmission.Refused;

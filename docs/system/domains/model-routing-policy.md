@@ -51,6 +51,10 @@ set of models. For example, Claude Code's `haiku` alias resolves to
 Haiku 5.5 on the Anthropic API and Haiku 4.5 with several third-party providers.
 Studio stores concrete model IDs. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
+For Codex capacity or authentication fallback, the standalone Task Server
+tries the policy's Anthropic equivalent before its declared Claude sibling.
+Both require host acceptance and must clear the card's correctness floor.
+
 | Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
 |---|---|---|---|---|
 | Opus 5.5 | `2.1.281` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
@@ -88,6 +92,8 @@ claims it only while its current instance has fresh, ready
 `model-acceptance:<cli>:<model>`
 evidence. Claims and completions bind the runner's current instance and the
 claim token. A restarted runner cannot complete a prior instance's claim.
+For version-gated Claude routes, queue submission and claim also check the
+runner's current CLI version against the model's minimum.
 The host runs the provider from an
 isolated temporary directory with read-only model execution and reports bounded
 text and usage. The API container does not need a provider login.
@@ -154,7 +160,11 @@ On the first read of a stored policy, Studio adds the `persona` consumer if
 missing. That write preserves saved consumers, compatibility profiles, migration
 counts and project routes. The balanced persona uses the configured consumer
 or project route for scheduling and launch. Frontier personas use the current
-Opus family and their descriptor effort. Persona leases use Claude Code.
+Opus family and their descriptor effort. Before assigning a persona occurrence,
+Studio checks that the idle runner has fresh Claude Code and model acceptance
+evidence for that route. The claim endpoint checks again before recording the
+lease, so a provider refusal or CLI change between assignment and claim can
+hold the occurrence. New runners include their instance ID in the claim.
 
 `ProjectSettings.ModelSelectionOverrides` can replace the route for a consumer,
 pipeline type, or step. `PUT /api/projects/{projectName}/pipeline-step` continues

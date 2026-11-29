@@ -154,7 +154,7 @@ public sealed class WatcherHostedService : BackgroundService
         if (_personas is not null)
             try
             {
-                var receipts = _personas.Sweep(nowUtc, observations);
+                var receipts = await _personas.SweepAsync(nowUtc, observations, ct);
                 if (_occurrences is not null)
                 {
                     await _occurrences.PublishRefusalsAsync(receipts, nowUtc, ct);
@@ -162,7 +162,8 @@ public sealed class WatcherHostedService : BackgroundService
                     await _occurrences.RecomputeAllOpenAsync(nowUtc, ct);
                 }
             }
-            catch (Exception ex) { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Persona admission sweep failed"); }
 
         if (_modelWatch is not null)
             try { await _modelWatch.SweepAsync(nowUtc, ct); }

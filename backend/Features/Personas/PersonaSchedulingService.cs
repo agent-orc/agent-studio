@@ -373,8 +373,8 @@ public sealed class PersonaSchedulingService
         if (open.Any(r => r.PersonaId == activation.PersonaId)) return "persona-occurrence-open";
         if (open.Count >= maxOpen) return "workspace-occurrences-full";
         if (facts.ReadyCardWaiting) return "ready-card-waiting";
-        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         if (!facts.ModelReady) return "model-route-wait";
+        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         return null;
     }
 

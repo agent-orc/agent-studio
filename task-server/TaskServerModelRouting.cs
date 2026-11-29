@@ -47,7 +47,9 @@ public sealed partial class TaskServerStore
             while (await reader.ReadAsync(ct))
             {
                 var parts = reader.GetString(0).Split(':', 3);
-                if (parts.Length == 3 && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
+                if (parts.Length == 3
+                    && await MeetsClaudeVersionFloorAsync(connection, transaction, runnerId, parts[1], parts[2], ct)
+                    && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
                         parts[1], parts[2], UtcNow, ct))
                     accepted.Add(new(parts[1], parts[2], null));
             }
