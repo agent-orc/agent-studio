@@ -55,7 +55,7 @@ public sealed class HostOrchestratorStoreTests
         Assert.Equal(0, acceptance.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, acceptance.MechanicalDelta?.DeliverySha);
         Assert.Equal("pending-mechanical-continuation", acceptance.MechanicalFreshRoute?.Reason);
-        Assert.Equal("gpt-5.6-terra", acceptance.MechanicalFreshRoute?.Model);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, acceptance.MechanicalFreshRoute?.Model);
         await first.SetStatusCommandIntervalAsync(project.ProjectId, new(60), "test", default);
         var replayStore = Store(temp.Path);
         await replayStore.InitializeAsync();

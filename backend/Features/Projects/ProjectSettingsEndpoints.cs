@@ -474,7 +474,8 @@ public static class ProjectSettingsEndpoints
             string? pipelineType,
             ProjectSettingsService settings,
             TaskScannerService scanner,
-            ProjectRegistry projects) =>
+            ProjectRegistry projects,
+            IConfiguration configuration) =>
         {
             if (!string.IsNullOrWhiteSpace(pipelineType) && !PipelineTypes.IsValid(pipelineType))
                 return Results.BadRequest(new { error = $"Unknown pipeline type '{pipelineType}'" });
@@ -527,17 +528,15 @@ public static class ProjectSettingsEndpoints
 
             object ProjectPipelineStepDto(PipelineStep s, string phase, string? pipelineId = null)
             {
-                var resolved = PipelineStepModelDefaults.Resolve(projectSettings, s);
                 var configured = PipelineStepConfigResolver.Lookup(projectSettings, s.Id);
-                var cliType = configured?.CliType ?? s.CliType ?? PipelineStepModelDefaults.RuntimeDefaultCliFor(s);
-                var thinking = resolved is null
-                    ? null
+                var resolved = PipelineStepModelDefaults.UsesModel(s)
+                    ? PipelineStepModelDefaults.ResolveRoute(projectSettings, s, configuration)
+                    : default;
+                var cliType = resolved.Route.CliType ?? configured?.CliType ?? s.CliType;
+                var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
-                        projectSettings,
-                        s,
-                        cliType,
-                        resolved.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s));
+                        projectSettings, s, cliType, resolved.Route.Model,
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -555,12 +554,12 @@ public static class ProjectSettingsEndpoints
                     stub = s.Stub,
                     deferred = s.Deferred,
                     model = s.Model,
-                    resolvedModel = resolved?.Model,
-                    modelSource = resolved?.Source,
+                    resolvedModel = resolved.Route.Model,
+                    modelSource = resolved.Source,
                     overridesWorkspace = configured is { Model: not null } or { CliType: not null } or { ThinkingLevel: not null }
                         || ProjectSettingsService.HasModelSelectionOverride(projectSettings, type, s.Id),
-                    resolvedThinkingLevel = thinking?.ThinkingLevel,
-                    thinkingLevelSource = thinking?.Source,
+                    resolvedThinkingLevel = resolved.Route.ThinkingLevel,
+                    thinkingLevelSource = thinkingSource,
                     // The core agent run cannot be disabled or model-overridden
                     // here (it uses the task's own CLI + model). Only steps that
                     // the runtime actually resolves through PipelineStepConfigResolver

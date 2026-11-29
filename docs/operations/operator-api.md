@@ -57,11 +57,46 @@ fallback may return). The forecast is a selection preview and writes no
 selection ledger entry. The usage detail's Capacity section renders this list.
 
 The route accepts an operator or viewer token with `project.read`. Card
-fallbacks, waits, and pins are limited to projects it can read. A principal
-without installation-wide `workspace.operate` receives cached quota only,
-with raw CLI samples removed, exactly as on `GET /api/cli/quota`. An
-installation-wide reader gets the same background refresh behavior as that
-quota route. Reading capacity does not change routing.
+fallbacks, waits, and pins are limited to projects it can read. Installation
+quota and host evidence require workspace-wide `workspace.operate`. A
+project-only response has empty quota and host arrays, with generic card
+outcomes and null quota deadlines. Workspace readers get the same background
+quota refresh behavior as `GET /api/cli/quota`.
+
+`pressure.at` is the UTC time of the read. `pressure.hosts[]` groups evidence
+by host, executor and role. It timestamps the resource sample and the slot
+reading independently. It reports effective and occupied slots, reported CPU
+cores, one-minute load per core, RAM, swap use and traffic, CPU I/O wait,
+filesystem free and total bytes and free percent, and observed claim holds.
+Disk admission uses the existing pressure thresholds and hysteresis. Resource
+samples older than 15 minutes are stale. Missing counters are null. A missing
+or invalid disk reading yields `diskLevel: "unknown"`. The workspace inventory
+is `partial` when the configured Task Server host read is unavailable.
+
+`pressure.readyWork[]` and each host's `readyWork[]` name the queue source,
+count and oldest known wait. Coding counts use the Ready lane or the part
+assigned to that host. Review counts are from the shared pending-attempt
+queue. Pull and SSH gate queues have separate sources. Claimed-gate queue
+depth stays unknown where the Task Server exposes no aggregate queue reading.
+A Ready count measures lane membership. Eligibility, claim holds and the
+selection preview provide the context for interpreting that count.
+
+`pressure.quota[]` retains one row per provider, subscription and observed
+window. Failed, stale, unconfirmed and expired readings have null current
+usage and UTC reset. A provider reset label can be present by itself. The
+row gives the configured cap and pace, short-step reserve, effective cap for
+regular work, admission pacing target and recent measured rate from that
+subscription's history. `paceReleaseAt` estimates when this window alone
+would admit work if usage stayed at the current reading. It requires fresh
+usage and a known reset. `lastAdmission` and
+`acceptedFallback` refer to selection ledger receipts attributable to that
+window and account. A receipt without sufficient attribution yields null.
+
+`pressure.codingAdmissions[]` gives each visible Ready card's local selection
+preview. `class` distinguishes `first-launch`, `recovery` and `unclassified`.
+`hardPinned` comes from the effective routing request and applies independently
+of work class. `retryAt` requires current quota evidence for the preview's
+account. Reading capacity leaves the admission policy and claims unchanged.
 
 `GET /api/operator/coding-capacity` (AGT-4053) reads the published board,
 archive-inclusive dependency graph, fresh coding hosts and cached selection
@@ -130,6 +165,70 @@ The named thresholds live in `CodingCapacityProjection`, not settings. Full
 capacity, loss of the published board, or loss of fresh host capacity resets
 the observation; after a process restart the 20-minute observation starts anew.
 The board header renders the selected project or fleet count as one quiet line.
+
+## Attention
+
+`GET /api/operator/attention` returns the current visible occurrences in
+`items`, their total in `count`, and the subtotals in `decisionCount` and
+`noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
+`canDismiss` flag. The Studio header also reads Dossier gates, backup state
+and credential inventory.
+
+Send `POST /api/operator/attention/dismiss` with a group of current IDs and
+a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
+The handler checks run-operation permission for every affected project.
+Installation notices require workspace-wide permission. An operator agent
+session also needs the routine `attention.dismiss` grant. A successful write
+returns 204 and records the actor, reason and occurrences in the control-plane
+audit. A changed or invisible group returns 409. A new occurrence appears
+again, including a recurring host condition after an observed recovery.
+
+### Read one decision
+
+Send `POST /api/operator/attention/detail` with `occurrenceId`,
+`subjectKind`, `subjectKey` and `project`. The project can be its registry ID,
+display name or short code. This is a read-only query, like acceptance
+readiness. It can evaluate the selected delivery's live completion checks.
+The attention list and its counts use their existing path.
+
+| Subject kind | Select the subject |
+| --- | --- |
+| `card` | Use the attention item's `id`, `cardKey` and `project`. A settled native decision can also be read with its last open occurrence ID. |
+| `attention` | Use the attention item's `id` for both keys. Omit `project` for an installation-wide notice. |
+| `dossier` | Use the Workbench ID as `subjectKey` and `dossier\|<workbench-id>\|` as the occurrence ID. A single open point is selected automatically. For several points, use a returned `decisionPoints` entry's `occurrenceId` and supply its `id` as `decisionId`. A caller with the point ID can use `dossier\|<workbench-id>\|<decision-id>` directly. |
+
+The first response includes a `revision`. Supply it on a later read to
+require the same evidence revision. A changed revision returns an empty 412.
+For deliveries, a change to the covering-proof explanation changes the revision.
+Missing, closed, mismatched or out-of-scope occurrences return an empty 404
+after route authorization. Installation-wide attention requires workspace
+scope. Dossiers use the Workbench fingerprint when available. A configured
+wiki branch must already have a published or cached source.
+
+The response includes the owning surface, requester, reason for attention,
+waiting work, no-answer outcome and time, available options, recommendation
+and its provenance, permitted actions, and any recorded choice. Evidence
+values use `known`, `unavailable`, or `inapplicable`. A known empty list is
+distinct from unavailable evidence. A recorded choice with no written reason
+carries an unavailable reason. A due date indicates when a decision is overdue.
+
+For deliveries, the response includes the lane and mode, authored brief
+sentences and links for the goal, expected output and acceptance, plus any
+known brief difference. It includes the Result inventory, attributed commits
+and their file links, publication and covering proof, current review and
+attempt history, readiness or park, timeline and transferred findings. The
+original brief is marked incomplete or unavailable when the authored source
+cannot support all three sentences. An overall result and aspect verdicts
+are independent fields.
+
+Use `delivery.stop` for the completion refusal and its evidence. The
+`run-attempt-missing`, `completion-content-gap` and `integration-dead-end`
+codes identify separate checks. A missing report blocks completion. Covering
+proof carries the authority's explanation and uncovered publication SHA when
+known. The desk includes `accept-with-reason` only for a lineage or content
+gap that the reasoned preview admits and the caller has permission to override.
+Actions link to their existing owning surfaces, where admission runs again.
+The read records no choice and makes no model call.
 
 ## Operator log and card attention
 

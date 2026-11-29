@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using AgentStudio.Areas;
@@ -6,6 +7,8 @@ using AgentStudio.Prompts;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
 using AgentStudio.Pipeline;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Tags;
 
@@ -16,12 +19,18 @@ public sealed record AutoTagResult(string Kind, string Id, string Status, string
     public string[] FacetTags { get; init; } = [];
     public string ThinkingLevel { get; init; } = "low";
     public string? Reason { get; init; }
+    // Preserve the serialized event identity when replaying older pending batches.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InputDigest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EscalationReason { get; init; }
 }
 public sealed record AutoTagReport(string Project, bool Applied, int Eligible, int AlreadyTagged, int Classified,
     Dictionary<string, int> CountsPerArea, List<AutoTagResult> LowConfidence,
     TagGoldenSetReport GoldenSet, List<AutoTagResult> Items)
 {
     public int Failed { get; init; }
+    public string? InventoryError { get; init; }
     public int Deferred { get; init; }
     public int Capped { get; init; }
     public string[] CappedKeys { get; init; } = [];
@@ -33,7 +42,10 @@ public sealed record AutoTagProjectStatus(DateTimeOffset? LastSuccessfulCycle = 
     string? LastError = null, string? BlockingItem = null);
 
 public sealed record AutoTagBackfillJob(string Id, string Project, bool Apply, string Status,
-    DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt = null, string? Error = null);
+    DateTimeOffset CreatedAt, DateTimeOffset? CompletedAt = null, string? Error = null)
+{
+    public string[] AdmittedKeys { get; init; } = [];
+}
 
 public static class AutoTaggingPolicy
 {
@@ -53,17 +65,44 @@ public static class AutoTaggingPolicy
 
 public interface IAutoTagClassifier
 {
-    Task<TagClassificationPrediction> ClassifyAsync(string project, TagMaintenanceItem item,
-        TagMaintenanceSnapshot snapshot, string thinkingLevel, CancellationToken ct);
+    AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+        string thinkingLevel, bool recordPrompt = true);
 }
 
-/// <summary>A separate classification route, never routed through coding task qualification.</summary>
-public sealed record AutoTagRoute(string Cli, string Model);
+public sealed record AutoTagRoute(string Cli, string Model, string? ThinkingLevel = null);
+
+public sealed record AutoTagAttempt(string Fingerprint, AutoTagRoute RequestedRoute,
+    Func<Action<AutoTagRoute>, CancellationToken, Task<AutoTagValidation>> RunAsync)
+{
+    public bool Shortlisted { get; init; }
+    internal int PromptCharacters { get; init; }
+    internal IReadOnlySet<string> AllowedTags { get; init; } = new HashSet<string>();
+}
+
+public sealed record AutoTagValidation(AutoTagOutcome Outcome, TagClassificationPrediction? Prediction = null,
+    OrchestratorTokenUsage? Usage = null)
+{
+    public static AutoTagValidation Accepted(TagClassificationPrediction prediction) =>
+        new(AutoTagOutcome.Accepted, prediction);
+}
+
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<AutoTagOutcome>))]
+public enum AutoTagOutcome
+{
+    TransientFailure,
+    CapacityDeferred,
+    PromptLimit,
+    OutputTokenLimit,
+    TurnLimit,
+    OutputSizeLimit,
+    InvalidClassification,
+    Accepted,
+}
 
 public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePromptService prompts,
     AreaRegistryService areas, ProjectSettingsService settings) : IAutoTagClassifier
 {
-    public const string StepId = AgentStudio.Pipeline.PipelineCatalogue.AutoTagStepId;
+    public const string StepId = PipelineCatalogue.AutoTagStepId;
     public const int MaxPromptCharacters = 16000;
     public const int MaxResponseCharacters = 2048;
     public const int MaxOutputTokens = 512;
@@ -78,39 +117,88 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
             throw new InvalidOperationException("Auto-tag step model is incompatible with its CLI.");
         return new(cli, model);
     }
-    public async Task<TagClassificationPrediction> ClassifyAsync(string project, TagMaintenanceItem item,
-        TagMaintenanceSnapshot snapshot, string thinkingLevel, CancellationToken ct)
+
+    public AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+        string thinkingLevel, bool recordPrompt = true) =>
+        Prepare(project, item, snapshot, thinkingLevel, recordPrompt, fullCatalogue: false);
+
+    internal AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+        string thinkingLevel, bool recordPrompt, bool fullCatalogue)
     {
-        var route = ResolveRoute(settings.Get(project));
-        var registry = areas.EffectiveTags(project);
+        var routePolicy = ResolveRoute(settings.Get(project));
+        var route = routePolicy with { ThinkingLevel = thinkingLevel };
         var areaIds = areas.List(project).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-        var allowed = registry.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-        var input = TagMaintenancePolicy.Encode(new
+        var body = item.Text[..Math.Min(item.Text.Length, 4000)];
+        var full = AutoTagCatalogue.Full(areas.EffectiveTags(project), snapshot);
+        var (shortlist, terms) = AutoTagCatalogue.Match(full, areaIds, item.Title, body);
+        (string Text, Action<PromptCallContext?> Record) Render(AutoTagCatalogue.Projection projection) =>
+            prompts.PrepareRender("auto-tag.md", new Dictionary<string, string?> { ["input"] = projection.Encode(item, body) });
+
+        var baseline = Render(full);
+        var compact = Render(full with { Glossaries = terms });
+        if (compact.Text.Length > MaxPromptCharacters)
+            compact = Render(full with { Glossaries = new(StringComparer.Ordinal) });
+        var search = shortlist == null ? compact : Render(shortlist);
+        var wide = baseline.Text.Length <= MaxPromptCharacters ? baseline : compact;
+        var canShortlist = shortlist != null && search.Text.Length <= MaxPromptCharacters
+            && search.Text.Length < compact.Text.Length;
+        var normal = canShortlist ? search : compact;
+        var shortlisted = !fullCatalogue && thinkingLevel == "low" && canShortlist;
+        var (prompt, record) = fullCatalogue ? baseline : thinkingLevel == "high" ? wide : normal;
+        var allowed = (shortlisted ? shortlist! : full).Registry.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        var receiptDigest = TagMaintenancePolicy.Fingerprint(TagMaintenancePolicy.Encode(new
         {
-            item = new { item.Kind, item.Id, item.Title, body = item.Text[..Math.Min(item.Text.Length, 4000)] },
-            registry = registry.Select(t => new { t.Id, t.Label, t.Description, t.Kind }),
-            glossaries = snapshot.Glossaries.ToDictionary(x => x.Key,
-                x => x.Value.Take(20).Select(t => new { t.Term, t.Definition, t.Synonyms })),
-        });
-        var prompt = prompts.Render("auto-tag.md", new Dictionary<string, string?> { ["input"] = input },
-            new PromptCallContext(project, StepId, route.Model));
-        if (prompt.Length > MaxPromptCharacters)
-            throw new InvalidOperationException("Auto-tag context exceeds the prompt cap.");
-        var cli = oneShots.Get(route.Cli)
-            ?? throw new InvalidOperationException("Auto-tag classification CLI unavailable.");
-        var result = await cli.RunAsync(new(route.Cli, route.Model, prompt)
+            version = 2, project, baseline = baseline.Text,
+            normalPrompt = TagMaintenancePolicy.Fingerprint(normal.Text),
+            escalationPrompt = TagMaintenancePolicy.Fingerprint(wide.Text),
+            areaIds = areaIds.Order(StringComparer.Ordinal), routePolicy,
+            normal = "low", escalation = "high", AutoTaggingPolicy.ConfidenceThreshold,
+            MaxPromptCharacters, MaxResponseCharacters, MaxOutputTokens,
+        }));
+        return new(receiptDigest, route, ClassifyAsync)
         {
-            ThinkingLevel = thinkingLevel, Timeout = TimeSpan.FromMinutes(2),
-            Project = project, JobId = item.Kind == "card" ? item.Id : null,
-            Source = StepId, StepId = StepId,
-            ExtraArgs = route.Cli == CliTypes.Claude ? ["--tools", "", "--max-budget-usd", "0.10"] : [],
-        }, ct);
-        if (!result.Ok) throw new InvalidOperationException(result.Error ?? "Auto-tag classification failed.");
-        if (result.Usage?.OutputTokens > MaxOutputTokens)
-            throw new InvalidOperationException("Auto-tag response exceeds the token cap.");
-        if (result.ParsedText.Length > MaxResponseCharacters)
-            throw new InvalidOperationException("Auto-tag response exceeds the output cap.");
-        return AutoTagCallPolicy.Parse(result.ParsedText, item, allowed, areaIds);
+            Shortlisted = shortlisted, PromptCharacters = prompt.Length, AllowedTags = allowed,
+        };
+
+        async Task<AutoTagValidation> ClassifyAsync(Action<AutoTagRoute> beforeLaunch, CancellationToken ct)
+        {
+            if (prompt.Length > MaxPromptCharacters)
+                return new(AutoTagOutcome.PromptLimit);
+            if (oneShots.Get(route.Cli) == null)
+                return new(AutoTagOutcome.TransientFailure);
+            var result = await oneShots.DispatchAsync(new(route.Cli, route.Model, prompt)
+            {
+                ThinkingLevel = thinkingLevel, Timeout = TimeSpan.FromMinutes(2),
+                Project = project, JobId = item.Kind == "card" ? item.Id : null,
+                Source = StepId, StepId = StepId, ClaudeMaxOutputTokens = MaxOutputTokens,
+                ExtraArgs = route.Cli == CliTypes.Claude ? ["--max-budget-usd", "0.10"] : [],
+            }, ct, effective =>
+            {
+                beforeLaunch(new(effective.CliType, effective.Model, effective.ThinkingLevel));
+                if (recordPrompt) record(new(project, StepId, effective.Model));
+            });
+            if (!result.Ok)
+            {
+                var failure = result.Error switch
+                {
+                    OneShotJobErrors.TurnLimit => AutoTagOutcome.TurnLimit,
+                    OneShotJobErrors.OutputTokenLimit => AutoTagOutcome.OutputTokenLimit,
+                    OneShotJobErrors.OutputByteLimit or OneShotJobErrors.RawOutputByteLimit => AutoTagOutcome.OutputSizeLimit,
+                    _ when result.QuotaDeferred || result.HostWaiting => AutoTagOutcome.CapacityDeferred,
+                    _ => AutoTagOutcome.TransientFailure,
+                };
+                return new(failure, Usage: result.Usage);
+            }
+
+            // ParsedText is the provider's answer channel. Usage includes reasoning
+            // and other provider output and is retained independently.
+            if (result.ParsedText.Length > MaxResponseCharacters)
+                return new(AutoTagOutcome.OutputSizeLimit, Usage: result.Usage);
+            var prediction = AutoTagCallPolicy.Parse(result.ParsedText, item, allowed, areaIds);
+            return prediction == null
+                ? new(AutoTagOutcome.InvalidClassification, Usage: result.Usage)
+                : new(AutoTagOutcome.Accepted, prediction, result.Usage);
+        }
     }
 }
 
@@ -141,21 +229,34 @@ internal static class ProposedGlossaryContext
 
 /// <summary>One project-scoped dry-run/apply coordinator. All writes use the existing tag boundaries.</summary>
 public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAutoTagClassifier classifier,
-    TagGoldenSetEvaluator goldenSets, ProjectSettingsService settings, TaskScannerService scanner,
+    ProjectSettingsService settings, TaskScannerService scanner,
     AreaRegistryService areaRegistry,
     TimelineLog timeline, OrchestratorLog activity, IConfiguration configuration, TimeProvider? clock = null,
-    AutoTagCallBudget? callBudget = null)
+    AutoTagCallBudget? callBudget = null, ILogger<AutoTaggingService>? logger = null,
+    IHostApplicationLifetime? lifetime = null)
 {
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly AutoTagCallBudget budget = callBudget ?? new AutoTagCallBudget(configuration, clock);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, TagGoldenSetReport> _goldenReports = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AutoTagReceiptStore _receipts = new(configuration);
+    private readonly ConcurrentDictionary<(string Project, bool Apply), Lazy<Task<AutoTagReport>>> _backfills = new();
     private readonly ConcurrentDictionary<string, string> _applyingItems = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyList<string> Projects() => workspace.Projects();
     public bool Enabled(string project) => settings.Get(project).AutoTag;
-    public IReadOnlySet<string> DueFailedKeys(string project, IEnumerable<TagMaintenanceItem> items) =>
-        items.Where(item => budget.FailureDue(project, item))
-            .Select(item => item.Kind + ":" + item.Id).ToHashSet(StringComparer.Ordinal);
+    private AutoTagAttempt? TryPrepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+        string thinkingLevel, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            return classifier.Prepare(project, item, snapshot, thinkingLevel);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Auto-tag preparation failed for {Project} {Kind} {Id}", project, item.Kind, item.Id);
+            return null;
+        }
+    }
     private string StatePath(string project)
     {
         if (!Projects().Contains(project)) throw new ArgumentException("Unknown project.");
@@ -353,8 +454,90 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
         return proposal;
     }
 
-    public async Task<AutoTagReport> BackfillAsync(string project, bool apply, CancellationToken ct,
-        IReadOnlySet<string>? onlyKeys = null)
+    private sealed record ObservedInventory(HashSet<string> Seen, HashSet<string> Tracked, HashSet<string> Baselined);
+    private static readonly string[] ItemKinds = ["card", "wiki", "dossier"];
+
+    private static string ItemKey(TagMaintenanceItem item) => item.Kind + ":" + item.Id;
+
+    private IReadOnlySet<string> Observe(string project, IReadOnlyList<TagMaintenanceItem> items,
+        IReadOnlyList<TagMaintenanceUnreadableItem> unreadable)
+    {
+        var path = Path.ChangeExtension(StatePath(project), ".observed.json");
+        var inventory = new ObservedInventory(new(StringComparer.Ordinal), new(StringComparer.Ordinal),
+            new(StringComparer.Ordinal));
+        var changed = false;
+        if (File.Exists(path))
+        {
+            using var previous = JsonDocument.Parse(File.ReadAllText(path));
+            if (previous.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                // The old worker omitted capped keys from its observed inventory.
+                inventory.Seen.UnionWith(previous.RootElement.Deserialize<HashSet<string>>(TagMaintenancePolicy.Json)!);
+                inventory.Baselined.UnionWith(ItemKinds);
+                changed = true;
+            }
+            else
+            {
+                inventory = previous.RootElement.Deserialize<ObservedInventory>(TagMaintenancePolicy.Json)
+                    ?? throw new InvalidOperationException("Auto-tag observed inventory is empty.");
+            }
+        }
+
+        var unavailable = unreadable.Where(item => item.Project == project).Select(item => item.Kind)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var kind in ItemKinds)
+        {
+            // Delay a kind's first baseline while its inventory is unavailable. A restored
+            // checkout must not turn its existing wiki articles or Dossiers into arrivals.
+            if (kind != "card" && (unavailable.Contains("checkout") || unavailable.Contains(kind + "-inventory")))
+                continue;
+            var baseline = inventory.Baselined.Add(kind);
+            changed |= baseline;
+            if (baseline)
+                foreach (var item in unreadable.Where(item => item.Project == project && item.Kind == kind))
+                    inventory.Seen.Add(kind + ":" + item.Id);
+            foreach (var item in items.Where(item => item.Kind == kind))
+            {
+                var key = ItemKey(item);
+                if (!inventory.Seen.Add(key)) continue;
+                changed = true;
+                if (!baseline) inventory.Tracked.Add(key);
+            }
+        }
+        if (changed) new AtomicJsonFileWriter().Write(path, TagMaintenancePolicy.Encode(inventory));
+        return inventory.Tracked;
+    }
+
+    public Task<AutoTagReport> BackfillAsync(string project, bool apply, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var key = (project, apply);
+        // Duplicate callers share the batch and its bound. A disconnected caller
+        // cancels only its wait, while shutdown still cancels the shared batch.
+        var work = _backfills.GetOrAdd(key, _ => new(() =>
+            RunAsync(project, apply, automatic: false, lifetime?.ApplicationStopping ?? CancellationToken.None)));
+        var task = work.Value;
+        _ = task.ContinueWith(completed =>
+        {
+            _ = completed.Exception;
+            _backfills.TryRemove(new(key, work));
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return task.WaitAsync(ct);
+    }
+
+    internal Task<AutoTagReport> ResumeBackfillAsync(AutoTagBackfillJob job, Action<string[]> persistAdmissions,
+        CancellationToken ct) => RunAsync(job.Project, job.Apply, automatic: false, ct,
+            new HashSet<string>(job.AdmittedKeys, StringComparer.Ordinal), persistAdmissions);
+
+    internal async Task<AutoTagReport> ScanAsync(string project, CancellationToken ct)
+    {
+        var report = await RunAsync(project, apply: true, automatic: true, ct);
+        RecordCycle(project, report.InventoryError);
+        return report;
+    }
+
+    private async Task<AutoTagReport> RunAsync(string project, bool apply, bool automatic, CancellationToken ct,
+        HashSet<string>? admittedKeys = null, Action<string[]>? persistAdmissions = null)
     {
         var gate = _gates.GetOrAdd(project, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
@@ -362,23 +545,27 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
         {
             if (apply && HasPendingApply(project)) return CompletePending(project, ct);
             var snapshot = ProposedGlossaryContext.Apply(project, workspace.CaptureForClassification(project));
-            if (!_goldenReports.TryGetValue(project, out var golden))
-            {
-                golden = await goldenSets.EvaluateAsync(project, snapshot, ct);
-                if (golden.Status.StartsWith("evaluated", StringComparison.Ordinal))
-                    _goldenReports[project] = golden;
-            }
-            var tier = golden.SelectedTier == 2 ? "high" : "low";
+            var inventoryError = snapshot.Unreadable.FirstOrDefault()?.Error;
+            if (inventoryError != null)
+                logger?.LogWarning("auto-tag-inventory-partial project={Project} reason={Reason}", project, inventoryError);
+            var projectItems = snapshot.Items.Where(i => i.Project == project).ToList();
+            var tracked = automatic ? Observe(project, projectItems, snapshot.Unreadable) : null;
             var prior = Read(project).ToDictionary(x => (x.Kind, x.Id));
             var nonArchivedCards = scanner.ScanAllJobsWithArchive()
                 .Where(t => t.ProjectName == project && AutoTaggingPolicy.EligibleCard(t))
                 .Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
             bool Eligible(TagMaintenanceItem item) => item.Kind == "card"
                 ? nonArchivedCards.Contains(item.Id) : item.Active;
-            var eligible = snapshot.Items.Where(i => i.Project == project && Eligible(i)).ToList();
+            var eligible = projectItems.Where(Eligible).ToList();
             var candidates = eligible.Where(i => i.Tags.Length == 0
-                && !prior.ContainsKey((i.Kind, i.Id))
-                && (onlyKeys == null || onlyKeys.Contains(i.Kind + ":" + i.Id))).ToList();
+                && (tracked == null || tracked.Contains(ItemKey(i))
+                    || prior.GetValueOrDefault((i.Kind, i.Id))?.InputDigest != null)
+                // Older settled results lack evidence digests. Preserve them across upgrades.
+                && (!prior.TryGetValue((i.Kind, i.Id), out var result) || result.InputDigest != null));
+            var golden = new TagGoldenSetReport
+            {
+                Message = "Golden-set quality is evaluated by tag maintenance.",
+            };
             var results = new List<AutoTagResult>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             var low = new List<AutoTagResult>();
@@ -388,61 +575,123 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             var deferred = 0;
             var capped = 0;
             var cappedKeys = new List<string>();
+            var itemLimit = Math.Clamp(configuration.GetValue("AutoTag:BackfillItemLimit", 60), 1, 1000);
+            admittedKeys ??= new(StringComparer.Ordinal);
+
+            void Cap(TagMaintenanceItem item)
+            {
+                capped++;
+                cappedKeys.Add(ItemKey(item));
+            }
+
+            async Task<(TagClassificationPrediction? Prediction, AutoTagRoute? Route)> ClassifyAsync(
+                TagMaintenanceItem item, AutoTagAttempt? attempt, string? escalationReason)
+            {
+                AutoTagRoute? route = null;
+                var validation = new AutoTagValidation(AutoTagOutcome.TransientFailure);
+                var admitting = false;
+                try
+                {
+                    budget.CheckBackoff(project, item, attempt);
+                    if (attempt != null)
+                    {
+                        try
+                        {
+                            validation = await attempt.RunAsync(effective =>
+                            {
+                                admitting = true;
+                                budget.Admit(project, item, attempt, effective);
+                                if (!automatic && admittedKeys.Add(ItemKey(item)))
+                                    persistAdmissions?.Invoke(admittedKeys.Order(StringComparer.Ordinal).ToArray());
+                                admitting = false;
+                                route = effective;
+                            }, ct);
+                        }
+                        catch (Exception ex) when (!admitting && !ct.IsCancellationRequested)
+                        {
+                            logger?.LogWarning(ex, "Auto-tag dispatch failed for {Project} {Kind} {Id}", project, item.Kind, item.Id);
+                        }
+                    }
+                }
+                catch (AutoTagAdmissionDeniedException ex)
+                {
+                    if (ex.Reason == AutoTagDenial.HourlyCap)
+                        Cap(item);
+                    else deferred++;
+                    return (null, null);
+                }
+                if (route == null) ct.ThrowIfCancellationRequested();
+
+                var effectiveRoute = route ?? attempt?.RequestedRoute;
+                if (validation.Outcome != AutoTagOutcome.Accepted)
+                {
+                    budget.Failed(project, item, attempt, effectiveRoute, validation);
+                    failed++;
+                }
+                logger?.LogInformation(
+                    "auto-tag-validation project={Project} kind={Kind} id={Id} input={Fingerprint} cli={Cli} model={Model} thinking={Thinking} outcome={Outcome} escalation={EscalationReason} inputTokens={InputTokens} outputTokens={OutputTokens} cacheReadTokens={CacheReadTokens} cacheCreationTokens={CacheCreationTokens} reasoningTokens={ReasoningTokens}",
+                    project, item.Kind, item.Id, attempt?.Fingerprint ?? AutoTagCallPolicy.ContentFingerprint(item),
+                    effectiveRoute?.Cli, effectiveRoute?.Model, effectiveRoute?.ThinkingLevel, validation.Outcome, escalationReason,
+                    validation.Usage?.InputTokens,
+                    validation.Usage?.OutputTokens, validation.Usage?.CacheReadTokens,
+                    validation.Usage?.CacheCreationTokens, validation.Usage?.ReasoningTokens);
+                return (validation.Prediction, effectiveRoute);
+            }
+
             foreach (var existing in eligible)
                 foreach (var area in existing.Tags.Where(areas.Contains))
                     counts[area] = counts.GetValueOrDefault(area) + 1;
             foreach (var item in candidates)
             {
                 ct.ThrowIfCancellationRequested();
-                var thinkingLevel = tier;
-                TagClassificationPrediction prediction;
-                try
+                var normal = TryPrepare(project, item, snapshot, "low", ct);
+                var digest = normal?.Fingerprint;
+                if (digest != null && prior.GetValueOrDefault((item.Kind, item.Id))?.InputDigest == digest)
+                    continue;
+
+                var receipt = digest == null ? null : _receipts.Read(project, item, digest);
+                if (receipt?.Settled != true)
                 {
-                    var denial = budget.Admit(project, item);
-                    if (denial != null)
+                    if (!automatic && admittedKeys.Count >= itemLimit && !admittedKeys.Contains(ItemKey(item)))
                     {
-                        if (denial == "hourly-cap")
-                        {
-                            capped++;
-                            cappedKeys.Add(item.Kind + ":" + item.Id);
-                        }
-                        else deferred++;
+                        Cap(item);
                         continue;
                     }
-                    prediction = await classifier.ClassifyAsync(project, item, snapshot, thinkingLevel, ct);
-                    if (prediction.Confidence < AutoTaggingPolicy.ConfidenceThreshold && thinkingLevel == "low")
+                    if (receipt == null)
                     {
-                        thinkingLevel = "high";
-                        denial = budget.Admit(project, item);
-                        if (denial != null)
-                        {
-                            if (denial == "hourly-cap")
-                            {
-                                capped++;
-                                cappedKeys.Add(item.Kind + ":" + item.Id);
-                            }
-                            else deferred++;
-                            continue;
-                        }
-                        prediction = await classifier.ClassifyAsync(project, item, snapshot, thinkingLevel, ct);
+                        var (initial, route) = await ClassifyAsync(item, normal, null);
+                        if (initial == null || route == null || digest == null) continue;
+                        var escalate = initial.Confidence < AutoTaggingPolicy.ConfidenceThreshold;
+                        var reason = !escalate ? null : normal!.Shortlisted
+                            ? "low-confidence-shortlist" : "low-confidence";
+                        receipt = new(initial, route, time.GetUtcNow(), reason, Settled: !escalate);
+                        _receipts.Save(project, item, digest, receipt);
+                    }
+
+                    if (!receipt.Settled)
+                    {
+                        var high = TryPrepare(project, item, snapshot, "high", ct);
+                        // A configuration edit between the two prepares belongs to the next scan.
+                        if (high != null && high.Fingerprint != digest) continue;
+                        var (escalated, route) = await ClassifyAsync(item, high, receipt.EscalationReason);
+                        if (escalated == null || route == null) continue;
+                        receipt = receipt with { Prediction = escalated, Route = route, Settled = true };
+                        _receipts.Save(project, item, digest!, receipt);
                     }
                     budget.Succeeded(project, item);
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception)
-                {
-                    budget.Failed(project, item);
-                    failed++;
-                    continue;
-                }
+                ct.ThrowIfCancellationRequested();
+                var prediction = receipt.Prediction;
                 var accepted = AutoTaggingPolicy.Status(prediction.Confidence) == "tagged";
                 var result = new AutoTagResult(item.Kind, item.Id,
                     accepted ? "tagged" : "tags-proposed", prediction.Tags,
-                    prediction.Confidence, time.GetUtcNow())
+                    prediction.Confidence, receipt.At)
                 {
                     AreaTags = prediction.Tags.Where(areas.Contains).ToArray(),
                     FacetTags = prediction.Tags.Where(tag => !areas.Contains(tag)).ToArray(),
-                    ThinkingLevel = thinkingLevel,
+                    ThinkingLevel = receipt.Route.ThinkingLevel ?? (receipt.EscalationReason == null ? "low" : "high"),
+                    InputDigest = digest,
+                    EscalationReason = receipt.EscalationReason,
                 };
                 results.Add(result);
                 if (!accepted) low.Add(result);
@@ -456,7 +705,12 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             }
             var report = new AutoTagReport(project, apply, eligible.Count,
                 eligible.Count(i => i.Tags.Length > 0), results.Count, counts, low, golden, results)
-            { Failed = failed, Deferred = deferred, Capped = capped, CappedKeys = cappedKeys.ToArray() };
+            {
+                Failed = failed, Deferred = deferred, Capped = capped,
+                CappedKeys = cappedKeys.ToArray(), InventoryError = inventoryError,
+            };
+            if (automatic && changes.Count == 0 && failed == 0 && deferred == 0 && capped == 0)
+                return report;
             if (apply)
             {
                 SavePending(project, new(report, changes));
@@ -478,15 +732,25 @@ public sealed class AutoTagBackfillQueue(AutoTaggingService service, TaskScanner
     private string DirectoryPath => Path.Combine(configuration["TaskRepository"]
         ?? throw new InvalidOperationException("TaskRepository is required for auto-tag jobs."), "auto-tag", "jobs");
 
+    private readonly object _admission = new();
+    private bool _restored;
+
     public AutoTagBackfillJob Enqueue(string project, bool apply)
     {
         if (!service.Projects().Contains(project)) throw new ArgumentException("Unknown project.");
-        if (_jobs.Values.Count(job => job.Status is "queued" or "running") >= 32)
-            throw new InvalidOperationException("The auto-tag backfill queue is full.");
-        var job = new AutoTagBackfillJob(Guid.NewGuid().ToString("N"), project, apply, "queued", DateTimeOffset.UtcNow);
-        Save(job);
-        if (!_queue.Writer.TryWrite(job)) throw new InvalidOperationException("The auto-tag backfill queue is closed.");
-        return job;
+        lock (_admission)
+        {
+            RestoreQueue();
+            var pending = _jobs.Values.Where(job => job.Status is "queued" or "running").ToArray();
+            var duplicate = pending.FirstOrDefault(job => job.Project == project && job.Apply == apply);
+            if (duplicate != null) return duplicate;
+            if (pending.Length >= 32)
+                throw new InvalidOperationException("The auto-tag backfill queue is full.");
+            var job = new AutoTagBackfillJob(Guid.NewGuid().ToString("N"), project, apply, "queued", DateTimeOffset.UtcNow);
+            Save(job);
+            if (!_queue.Writer.TryWrite(job)) throw new InvalidOperationException("The auto-tag backfill queue is closed.");
+            return job;
+        }
     }
 
     public AutoTagBackfillJob? Read(string project, string id)
@@ -501,53 +765,64 @@ public sealed class AutoTagBackfillQueue(AutoTaggingService service, TaskScanner
 
     private void Save(AutoTagBackfillJob job)
     {
-        Directory.CreateDirectory(DirectoryPath);
         var path = Path.Combine(DirectoryPath, job.Id + ".json");
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, TagMaintenancePolicy.Encode(job));
-        File.Move(temp, path, overwrite: true);
+        new AtomicJsonFileWriter().Write(path, TagMaintenancePolicy.Encode(job));
         _jobs[job.Id] = job;
+    }
+
+    // Enqueue can run before the scanner's first publication. Restore under the
+    // same lock so requests can match pending jobs even during startup.
+    private void RestoreQueue()
+    {
+        if (_restored) return;
+        if (Directory.Exists(DirectoryPath))
+        {
+            foreach (var path in Directory.GetFiles(DirectoryPath, "*.json").Order(StringComparer.Ordinal))
+            {
+                try
+                {
+                    var job = JsonSerializer.Deserialize<AutoTagBackfillJob>(File.ReadAllText(path), TagMaintenancePolicy.Json);
+                    if (job == null || job.Status is not ("queued" or "running") || !_jobs.TryAdd(job.Id, job)) continue;
+                    if (!_queue.Writer.TryWrite(job))
+                        throw new InvalidOperationException("The auto-tag backfill queue is closed.");
+                }
+                catch (Exception ex) { logger.LogWarning(ex, "auto-tag-job-read-failed path={Path}", path); }
+            }
+        }
+        _restored = true;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
-        if (Directory.Exists(DirectoryPath))
-        {
-            foreach (var path in Directory.GetFiles(DirectoryPath, "*.json"))
-            {
-                try
-                {
-                    var job = JsonSerializer.Deserialize<AutoTagBackfillJob>(File.ReadAllText(path), TagMaintenancePolicy.Json);
-                    if (job == null) continue;
-                    if (_jobs.ContainsKey(job.Id)) continue;
-                    _jobs[job.Id] = job;
-                    if (job.Status is "queued" or "running") await _queue.Writer.WriteAsync(job, stoppingToken);
-                }
-                catch (Exception ex) { logger.LogWarning(ex, "auto-tag-job-read-failed path={Path}", path); }
-            }
-        }
+        lock (_admission) RestoreQueue();
         await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
         {
+            var running = job with { Status = "running", Error = null };
             try
             {
-                Save(job with { Status = "running", Error = null });
-                await service.BackfillAsync(job.Project, job.Apply, stoppingToken);
-                Save(job with { Status = "completed", CompletedAt = DateTimeOffset.UtcNow, Error = null });
+                Save(running);
+                await service.ResumeBackfillAsync(running, keys =>
+                {
+                    var checkpoint = running with { AdmittedKeys = keys };
+                    Save(checkpoint);
+                    running = checkpoint;
+                }, stoppingToken);
+                Save(running with { Status = "completed", CompletedAt = DateTimeOffset.UtcNow, Error = null });
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
                 logger.LogError(ex, "auto-tag-backfill-failed project={Project} job={Job}", job.Project, job.Id);
-                Save(job with { Status = "failed", CompletedAt = DateTimeOffset.UtcNow, Error = ex.Message });
+                Save(running with { Status = "failed", CompletedAt = DateTimeOffset.UtcNow, Error = ex.Message });
             }
         }
     }
 }
 
 /// <summary>Creation detector. First start records the existing inventory; later scans classify new active items.</summary>
-public sealed class AutoTagCreationWorker(AutoTaggingService service, ITagMaintenanceWorkspace workspace,
-    TaskScannerService scanner, IConfiguration configuration, ILogger<AutoTagCreationWorker> logger) : BackgroundService
+public sealed class AutoTagCreationWorker(AutoTaggingService service,
+    TaskScannerService scanner, ILogger<AutoTagCreationWorker> logger) : BackgroundService
 {
     private readonly SemaphoreSlim _wake = new(0, 1);
     public void Wake()
@@ -579,50 +854,11 @@ public sealed class AutoTagCreationWorker(AutoTaggingService service, ITagMainte
             if (!service.Enabled(project)) continue;
             try
             {
-                if (service.HasPendingApply(project))
-                    await service.BackfillAsync(project, apply: true, ct);
-                // A durable baseline keeps a deployment from silently applying a full backfill.
-                var root = configuration["TaskRepository"];
-                if (string.IsNullOrWhiteSpace(root)) continue;
-                var path = Path.Combine(root, "auto-tag", TagMaintenancePolicy.Fingerprint(project) + ".observed.json");
-                var nonArchivedCards = scanner.ScanAllJobsWithArchive()
-                    .Where(task => task.ProjectName == project && AutoTaggingPolicy.EligibleCard(task))
-                    .Select(task => task.Id).ToHashSet(StringComparer.Ordinal);
-                var snapshot = workspace.CaptureForClassification(project);
-                var items = snapshot.Items
-                    .Where(item => item.Project == project && (item.Kind == "card"
-                        ? nonArchivedCards.Contains(item.Id) : item.Active)).ToList();
-                var inventoryError = snapshot.Unreadable.FirstOrDefault()?.Error;
-                if (inventoryError != null)
-                    logger.LogWarning("auto-tag-inventory-partial project={Project} reason={Reason}", project, inventoryError);
-                var now = items.Select(i => i.Kind + ":" + i.Id).ToHashSet(StringComparer.Ordinal);
-                if (!File.Exists(path))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.WriteAllText(path, TagMaintenancePolicy.Encode(now));
-                    service.RecordCycle(project, inventoryError);
-                    continue;
-                }
-                var previous = JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(path), TagMaintenancePolicy.Json) ?? [];
-                var dueFailures = service.DueFailedKeys(project, items);
-                if (now.Except(previous).Any() || dueFailures.Count > 0)
-                {
-                    var recorded = service.Read(project).Select(result => result.Kind + ":" + result.Id)
-                        .ToHashSet(StringComparer.Ordinal);
-                    var newKeys = now.Except(previous).Concat(dueFailures).Except(recorded)
-                        .ToHashSet(StringComparer.Ordinal);
-                    if (newKeys.Count > 0)
-                    {
-                        var report = await service.BackfillAsync(project, apply: true, ct, newKeys);
-                        classified += report.Classified;
-                        failed += report.Failed;
-                        deferred += report.Deferred;
-                        capped += report.Capped;
-                        now.ExceptWith(report.CappedKeys);
-                    }
-                    File.WriteAllText(path, TagMaintenancePolicy.Encode(now));
-                }
-                service.RecordCycle(project, inventoryError);
+                var report = await service.ScanAsync(project, ct);
+                classified += report.Classified;
+                failed += report.Failed;
+                deferred += report.Deferred;
+                capped += report.Capped;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)

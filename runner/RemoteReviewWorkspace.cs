@@ -557,6 +557,8 @@ public sealed class RemoteReviewWorkspace
                 var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                     ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                     : command.Prompt!;
+                if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
+                    authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
                 var input = ReviewAspectInputBudget.Compose(
                     authored,
                     reviewMaterial ??= await BuildReviewMaterialAsync(
@@ -728,7 +730,7 @@ public sealed class RemoteReviewWorkspace
                 execution.AgentUsage is not null);
             if (modelUnknown || MissingToolchain(execution.Process)
                 || AgentCommandUnavailable(command, execution.Process)
-                || cliRefusal is not null)
+                || cliRefusal is not null || execution.CheckoutReadFailure is not null)
             {
                 commands.Add(await AddCommandEvidenceAsync(
                     command.StepId,
@@ -753,6 +755,12 @@ public sealed class RemoteReviewWorkspace
                     ct,
                     command,
                     execution.AgentUsage, envelope: execution.Envelope));
+                if (execution.CheckoutReadFailure is { } checkoutFailure)
+                    throw await InfrastructureFailureAsync(
+                        ReviewCheckoutReadPolicy.FailureClassification,
+                        $"The reviewer could not read the checkout on host '{_lease.HostId}' " +
+                        $"(Codex read-only sandbox, step '{command.StepId}'): {checkoutFailure}",
+                        commands, artifacts, ct);
                 var lostScope = MissingCandidateScopes().FirstOrDefault(scope =>
                     scope.Reason is "deps-dir-missing" or "install-root-missing");
                 var remover = lostScope is null ? null : candidateDependencyRemovers.GetValueOrDefault(lostScope.Scope);
@@ -1241,9 +1249,10 @@ public sealed class RemoteReviewWorkspace
                     await ChangedPathsAgainstBaselineAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
             }
-            verdicts.Add(ReviewVerdictCitationPolicy.Normalize(
-                verdict,
-                ReviewCommandKinds.IsAgent(command.ExecutionKind)));
+            var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
+            if (isSemantic)
+                verdict = CodeQualityReviewPolicy.Normalize(verdict, command.Prompt);
+            verdicts.Add(ReviewVerdictCitationPolicy.Normalize(verdict, isSemantic));
             if (comparison is null
                 && !ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
@@ -1540,8 +1549,8 @@ public sealed class RemoteReviewWorkspace
                     {
                         command = command with
                         {
-                            Prompt = (command.Prompt ?? string.Empty)
-                                     + $"\n\n## Previous finding to verify\n\nThis aspect raised the previous finding below in review {source.FromAttemptId}. Verify that it is fixed and that the fix introduced no new issue.\n\n- Previous status: {raised.Status}\n- Previous summary: {raised.Summary}\n- Previous evidence: {raised.EvidenceChecked ?? "not recorded"}\n- Previous finding: {raised.Missing ?? "not recorded"}",
+                            Prompt = CodeQualityReviewPolicy.WithPreviousFinding(
+                                command.Prompt, source.FromAttemptId, raised),
                         };
                     }
                     runnable.Add(command);
@@ -4351,12 +4360,14 @@ public sealed class RemoteReviewWorkspace
             var status = string.IsNullOrWhiteSpace(marker.Status)
                 ? result.Success ? "pass" : "block"
                 : marker.Status;
-            var summary = string.IsNullOrWhiteSpace(marker.Summary)
-                ? $"Remote aspect '{command.Aspect}' returned {status}."
-                : marker.Summary;
+            var summary = marker.Summary;
+            if (string.IsNullOrWhiteSpace(summary)
+                && !(CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
+                    && CodeQualityReviewPolicy.UsesProtocol(command.Prompt)))
+                summary = $"Remote aspect '{command.Aspect}' returned {status}.";
             if (!string.IsNullOrWhiteSpace(marker.Detail))
                 summary += $" Detail: {marker.Detail}";
-            return new ReviewVerdictDto(
+            return ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
                 command.Aspect,
                 status,
                 AspectVerdictMarkerParser.ClassificationWithMalformed(
@@ -4367,7 +4378,9 @@ public sealed class RemoteReviewWorkspace
                 marker.Missing)
             {
                 UsesDossierCheckout = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase),
-            };
+                PreviousEvidenceChecked = marker.PreviousEvidenceChecked,
+                PreviousRecheck = marker.PreviousRecheck,
+            }, result.StdOut);
         }
         return new ReviewVerdictDto(
             command.Aspect,
@@ -4865,6 +4878,7 @@ internal sealed record CommandExecution(
     RemoteAgentUsage? AgentUsage = null,
     StallDiagnostics? Stall = null)
 {
+    public string? CheckoutReadFailure { get; init; }
     public PostMergeEnvelopeFingerprint? Envelope { get; init; }
 }
 

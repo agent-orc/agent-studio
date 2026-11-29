@@ -3,6 +3,7 @@ using AgentStudio.Cli;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using System.Text;
+using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
 
 namespace AgentStudio.Tasks;
@@ -118,18 +119,20 @@ public static class LeaseEndpoints
             provider == CliTypes.Codex ? CliTypes.Claude : CliTypes.Codex);
         AgentStudio.TaskServer.Contracts.ProviderModelFallback? policyEquivalent = null;
         if (provider == CliTypes.Codex
-            && model is ModelIds.Gpt6Sol or ModelIds.Gpt56Sol
-            && string.Equals(thinking, "xhigh", StringComparison.OrdinalIgnoreCase)
-            && routing.Policy.Tiers.FirstOrDefault(tier => tier.Id == "sol-xhigh")
+            && (model == ModelIds.Gpt56Sol || CodexRoutingPolicy.IsSupersededSolPreference(model)
+                || CodexRoutingPolicy.IsGpt62(model))
+            && thinking is "high" or "xhigh" or "max" or "ultra"
+            && routing.Policy.Tiers.FirstOrDefault(tier => tier.Id == "sol-high")
                 ?.VendorOverrides.GetValueOrDefault("anthropic") is { } highEquivalent)
             policyEquivalent = new(model!, highEquivalent.Model,
-                continuation ? "The declared same-tier Opus xhigh route after Sol capacity."
+                continuation ? "The declared same-tier Opus route after Sol capacity."
                     : unauthorized ? "provider-unauthorized-policy-equivalent" : "model-capacity-policy-equivalent",
                 CliTypes.Claude, highEquivalent.ThinkingLevel);
         return AgentStudio.TaskServer.Contracts.ProviderRejectionFallbackRoutes.Candidates(
             provider, unauthorized,
             sibling is null ? null : new(model!, sibling.ToModel,
-                continuation ? sibling.Reason : "model-capacity-sibling", provider, thinking),
+                continuation ? sibling.Reason : "model-capacity-sibling", provider,
+                CodexRoutingPolicy.IsGpt62(sibling.ToModel) ? CodexRoutingPolicy.ResolveThinkingLevel(thinking) : thinking),
             equivalent is null ? null : new(model!, equivalent.ToModel,
                 continuation ? "The catalogue equivalent after a provider model refusal."
                     : unauthorized ? "provider-unauthorized-equivalent" : "model-capacity-equivalent",
@@ -1706,6 +1709,7 @@ public static class LeaseEndpoints
                     TriggeredBy = remoteTrigger.TriggeredBy,
                     TriggerReason = remoteTrigger.TriggerReason,
                     TriggerSource = remoteTrigger.TriggerSource,
+                    ReviewFindingIds = remoteTrigger.ReviewFindingIds,
                     Cli = "remote-runner",
                     RunAttemptId = acquire.Lease.AttemptId,
                     DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
@@ -2029,6 +2033,13 @@ public static class LeaseEndpoints
                     ? Results.BadRequest(response)
                     : Results.Conflict(response);
             }
+            // The disposition of an offered delivery survives a replay of its completion.
+            if (settled.Status == AttemptWriteStatus.Duplicate
+                && OlderBriefDeliveryStore.Read(task.FolderPath)?.AttemptId == attemptId)
+                return Results.Ok(new RemoteRunCompletionResponse(
+                    req.TaskKey, reportedOutcome, task.State,
+                    "Older-brief delivery offer already recorded.", RunAttemptId: attemptId));
+
             // Settlement has already committed the attempt's terminal fact, so a plain stop
             // receipt is retired even if a later projection fails. A decision Stop stays
             // pending until its card hold succeeds; a retry after a failed timeline write
@@ -2517,6 +2528,11 @@ public static class LeaseEndpoints
                 details["salvageBranchUrl"] = salvageBranchUrl;
             if (!string.IsNullOrWhiteSpace(req.ResultSha))
                 details["resultSha"] = req.ResultSha;
+            if (req.SessionContinuation?.IntegrationConflictResolved == true)
+                details["integrationConflictResolved"] = "true";
+            if (req.OutcomeDecision?.RawFacts.TimedOut == true
+                && req.OutcomeDecision.Detail != "resume-token-ceiling")
+                details["timedOut"] = "true";
             if (!string.IsNullOrWhiteSpace(req.AttemptChainId))
                 details["attemptChainId"] = req.AttemptChainId;
             if (!string.IsNullOrWhiteSpace(req.SalvageResolution))
@@ -2706,17 +2722,24 @@ public static class LeaseEndpoints
             {
                 // A fenced next run cannot infer its base from the old work
                 // branch. Preserve this delivery as its starting commit unless
-                // a newer queued continuation already selected another base.
+                // a newer queued continuation selected another base. A review
+                // base still present from the finished claim can be advanced.
+                var savedBase = ContinuationBaseStore.Read(task.FolderPath);
+                var canAdvanceBase = savedBase is null
+                    || savedBase is { RetainUntilIntegrated: false }
+                        && ReviewFixRoundBase.IsFixRound(savedBase.Reason)
+                        && savedBase.SavedAtUtc < leasedRun?.Lease?.AcquiredAt;
                 if (outcome is ("done" or "noop")
+                    && unverifiedDelivery is null
                     && !string.IsNullOrWhiteSpace(deliveryBranch)
                     && ReviewSubjectStore.IsValidResultSha(resultSha)
-                    && ContinuationBaseStore.Read(task.FolderPath) is null
-                    && !ContinuationBaseStore.TrySaveWhen(task.FolderPath, null,
+                    && canAdvanceBase
+                    && !ContinuationBaseStore.TrySaveWhen(task.FolderPath, savedBase,
                         new ContinuationBaseRecord(deliveryBranch!, resultSha!,
                             "queued-follow-up-after-live-run", attemptId, DateTime.UtcNow),
                         () => scanner.FindJob(task.Id, task.WatchPath) is
                             { State: TaskStates.Ready, PendingIntent: not null })
-                    && ContinuationBaseStore.Read(task.FolderPath) is null)
+                    && ContinuationBaseStore.Read(task.FolderPath) == savedBase)
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                         title: "Queued continuation base persistence failed",
                         detail: $"Run {attemptId} settled, but its delivery base was not saved. Retry completion.");
@@ -2927,7 +2950,7 @@ public static class LeaseEndpoints
                         attemptId, "health-marked", "model-unavailable",
                         req.OutcomeDecision?.RawFacts.EffectiveCliType ?? task.CliType ?? "codex",
                         providerRejectionModel!,
-                        $"{providerRejectionModel} is unavailable on this host until the next catalogue refresh.");
+                        $"{providerRejectionModel} is unavailable on this host pending fresh model acceptance.");
                     var holdPlan = quotaAdmission.Plan(new QuotaAdmissionRequest(
                         task.CliType, task.Model, task.ThinkingLevel, task.ProjectName, 0,
                         "remote-model-rejection",
@@ -3227,6 +3250,43 @@ public static class LeaseEndpoints
                     RunAttemptId: attemptId));
             }
 
+            // Persist recovery custody before either authority can publish Ready.
+            // Engine completion returns below without running the monolith lane path.
+            var resolutionReported = outcome == "mechanicalfallback"
+                && req.SessionContinuation?.IntegrationConflictResolved == true;
+            var recoveryRef = req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch;
+            var recoverySha = req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha;
+            var hasRecoveryResult = !string.IsNullOrWhiteSpace(recoveryRef)
+                && ReviewSubjectStore.IsValidResultSha(recoverySha);
+            var recoveryBaseSaved = !resolutionReported;
+            if (outcome is "mechanicalfallback" or "transientfailure"
+                && hasRecoveryResult)
+            {
+                var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                var recoveryBase = new ContinuationBaseRecord(
+                    recoveryRef!,
+                    recoverySha!,
+                    outcome == "transientfailure" ? "transient-model-capacity" :
+                        req.SessionContinuation?.FallbackReason ?? "mechanical-fallback",
+                    attemptId, DateTime.UtcNow);
+                recoveryBaseSaved = outcome == "mechanicalfallback"
+                    ? IntegrationConflictRecovery.SaveMechanicalFallbackBase(
+                        git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase,
+                        resolutionReported)
+                    : ContinuationBaseStore.SaveAttemptResult(ready.FolderPath, recoveryBase);
+            }
+            if (!recoveryBaseSaved)
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Continuation base persistence failed",
+                    detail: $"Run {attemptId} settled, but its fresh-attempt base could not be verified or saved. Retry completion.");
+            if (outcome == "mechanicalfallback")
+            {
+                var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                AgentStudio.Runner.SessionContinuationLedgerStore.SaveFreshReason(
+                    ready.FolderPath,
+                    req.SessionContinuation?.FallbackReason ?? "resumed-round-failed");
+            }
+
             var codingMode = MonolithTransitionSwitch.For(configuration, "CodingCompletion");
             var codingModelActive = codingMode == OrchestrationExecutionMode.Engine
                 && configuration.GetValue("Orchestration:DecisionModel:ActiveCodingCompletion", false);
@@ -3373,31 +3433,6 @@ public static class LeaseEndpoints
                         position);
                 }
             }
-            if (outcome is "mechanicalfallback" or "transientfailure"
-                && !string.IsNullOrWhiteSpace(req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch)
-                && ReviewSubjectStore.IsValidResultSha(req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha))
-            {
-                var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
-                if (!AgentStudio.Runner.ContinuationBaseStore.Save(
-                    ready.FolderPath,
-                    new AgentStudio.Runner.ContinuationBaseRecord(
-                        req.ImmutableResultRef ?? req.SalvageRecoveryBranch ?? req.SalvageBranch!,
-                        req.ResultSha ?? req.SalvageRecoveryCommitSha ?? req.SalvageCommitSha!,
-                        outcome == "transientfailure" ? "transient-model-capacity" :
-                            req.SessionContinuation?.FallbackReason ?? "mechanical-fallback",
-                        attemptId, DateTime.UtcNow)))
-                    loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerCompletion").LogWarning(
-                        "transient-continuation-base-save-failed task={TaskKey} attempt={AttemptId}",
-                        req.TaskKey, attemptId);
-            }
-            if (outcome == "mechanicalfallback")
-            {
-                var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
-                AgentStudio.Runner.SessionContinuationLedgerStore.SaveFreshReason(
-                    ready.FolderPath,
-                    req.SessionContinuation?.FallbackReason ?? "resumed-round-failed");
-            }
-
             // The claim guard and this mint share ReviewAttemptTaskLifecycleService's
             // lifecycle lock. The persisted lane transition above therefore closes
             // the former Progress-window race: a poll sees either no attempt or an
@@ -3665,6 +3700,7 @@ public static class LeaseEndpoints
             RunTimeoutSeconds: operatorLimit ?? emergency.Item1,
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
             TaskTitle: task.Title,
+            AllowWebAccess: task.AllowWebAccess,
             StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds);
     }
 
@@ -3931,7 +3967,8 @@ public static class LeaseEndpoints
                 concernRound.RoundKind == RunTriggers.ReviewConcern
                     ? $"Review concern round {concernRound.Used} of {concernRound.Maximum}."
                     : $"Blocking findings from review {concernRound.ReviewAttemptId} require another coding run.",
-                $"review={concernRound.ReviewAttemptId};aspects={string.Join(',', concernRound.AspectIds)}");
+                $"review={concernRound.ReviewAttemptId};aspects={string.Join(',', concernRound.AspectIds)}")
+            { ReviewFindingIds = concernRound.FindingIds };
         }
 
         if (pendingIntent is not null)

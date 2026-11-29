@@ -1,12 +1,12 @@
-using AgentStudio.TaskServer.Contracts;
-
-namespace AgentRunner;
-
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
+
+namespace AgentRunner;
 
 /// <summary>
 /// Runs exactly one task end-to-end on the remote host (RM-5 MVP). The lifecycle:
@@ -112,7 +112,8 @@ public sealed class RemoteTaskRunner
         string? freshRunReason = null,
         IReadOnlyList<string>? requiredCapabilities = null,
         // AGT-3056: "review-fix-round" makes the base required for the worktree.
-        string? continuationBaseReason = null)
+        string? continuationBaseReason = null,
+        string? claimSubjectId = null)
     {
         var isProjectClone = !string.IsNullOrWhiteSpace(projectId);
         if (isProjectClone && string.IsNullOrWhiteSpace(repositoryUrl))
@@ -146,7 +147,9 @@ public sealed class RemoteTaskRunner
             continuationBaseRef: continuationBaseRef,
             continuationBaseSha: continuationBaseSha,
             continuationBaseReason: continuationBaseReason,
-            taskTitle: runSpec?.TaskTitle);
+            taskTitle: runSpec?.TaskTitle,
+            requiresContinuationBase: mechanicalDelta is not null
+                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason));
         var slot = _state.Create(
             taskKey, lease, workspace.RepoPath, runId, leaseInstanceId,
             projectId, repositoryUrl, defaultBranch, taskKind, runSpec);
@@ -155,6 +158,7 @@ public sealed class RemoteTaskRunner
             PreviousSession = previousSession,
             MechanicalDelta = mechanicalDelta,
             FreshRunReason = freshRunReason,
+            ClaimSubjectId = claimSubjectId,
         });
         return await RunPersistedAsync(
             slot,
@@ -575,9 +579,10 @@ public sealed class RemoteTaskRunner
             outputLines = execution.OutputLines;
             var resumedMechanical = _state.LoadAll().FirstOrDefault(candidate =>
                 string.Equals(candidate.AttemptId, slot.AttemptId, StringComparison.Ordinal))?.InputSessionId is not null;
-            var mechanicalFallbackReason = MechanicalRoundFallbackPolicy.Reason(
-                resumedMechanical, outcome.Kind, outcomeDecision.Outcome,
-                outcomeDecision.RawFacts.StdErr);
+            var mechanicalFallbackReason = outcome.Kind == RunOutcomeKind.MechanicalFallback
+                ? outcomeDecision.Detail
+                : MechanicalRoundFallbackPolicy.Reason(
+                    resumedMechanical, outcome.Kind, outcomeDecision.Outcome, outcomeDecision.RawFacts.StdErr);
             if (mechanicalFallbackReason is not null)
             {
                 outcome = new RunOutcome(RunOutcomeKind.MechanicalFallback,
@@ -706,7 +711,7 @@ public sealed class RemoteTaskRunner
             // must finish while this attempt is leased: settling first turns a
             // later upload into a fenced 409 and loses otherwise eligible
             // evidence. Transfer faults remain non-fatal for the code handoff.
-            await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox);
+            await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox, teardown.ResultSha);
 
             if (outbox is not null)
             {
@@ -908,7 +913,7 @@ public sealed class RemoteTaskRunner
                 _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
                 return 4;
             }
-            await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox);
+            await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
             handedBack = true;
             return 1;
         }
@@ -980,7 +985,7 @@ public sealed class RemoteTaskRunner
                 taskKey, outbox?.Authority.RunId ?? lease.AttemptId ?? lease.LeaseId,
                 artifactLimits, outbox);
             artifactManifest = artifactPlan?.Manifest;
-            await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox);
+            await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox, stopTeardown.ResultSha);
             await CompleteAsync(
                 taskKey,
                 lease,
@@ -1122,7 +1127,7 @@ public sealed class RemoteTaskRunner
                         && artifactManifest is not null)
                     {
                         outcomeDecision = WithDurableOutput(outcomeDecision, teardown);
-                        await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox);
+                        await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox, teardown.ResultSha);
                         await CompleteOrReconcileAsync(
                             taskKey,
                             lease,
@@ -1191,6 +1196,45 @@ public sealed class RemoteTaskRunner
             $"{OneLine(exception.InnerException?.Message ?? exception.Message)}; " +
             $"worktree={exception.WorktreePath}; host={host}");
 
+    private async Task VerifyClaimedGitReadAsync(PersistedRunnerSlot slot, GitWorkspace workspace, CancellationToken ct)
+    {
+        var settings = WorkContainerSettings.FromEnvironment(Environment.GetEnvironmentVariable,
+            WorkContainerSettings.HostCores(), HostMemory.Read().TotalBytes,
+            Path.Combine(_options.StateDir, "work-containers"));
+        if (!OperatingSystem.IsLinux() || settings.Mode != WorkContainerMode.Canary
+            || settings.Launcher is not { Length: > 0 } launcher)
+            throw new InvalidOperationException("The Git-read canary requires Linux canary mode and a restricted launcher socket.");
+        var image = RoleImageManifest.TryLoad(settings.ImageManifestPath)?.Resolve("coding")
+            ?? throw new InvalidOperationException("The Git-read canary requires a pinned coding image.");
+        var version = await _client.GetHostAllocationVersionAsync(_options.Hostname, ct);
+        var grant = new WorkContainerGrant(version, _client.AcknowledgedWorkAllocationVersion,
+            WorkContainerShadow.ProvisionalGrantHalfCores);
+        var receipt = await RunClaimedGitReadAsync(slot, workspace.RepositoryUrl, workspace.BaseSha, settings,
+            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct);
+        ct.ThrowIfCancellationRequested();
+        if (receipt.Outcome != "succeeded" || !receipt.ShaVerified || !receipt.CleanupVerified
+            || receipt.SecretDeletionStatus != "container-tmpfs-removed")
+            throw new InvalidOperationException($"Checkout or credential cleanup failed ({receipt.Outcome}, {receipt.SecretDeletionStatus}).");
+    }
+
+    internal Task<WorkContainerReceipt> RunClaimedGitReadAsync(PersistedRunnerSlot slot,
+        string? repositoryUrl, string? exactSha, WorkContainerSettings settings, IWorkContainerRuntime runtime,
+        string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
+        TimeProvider? clock = null)
+    {
+        if (_options.Role != "coding" || slot.Lease.Hostname != _options.Hostname
+            || GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository || exactSha is null)
+            throw new InvalidOperationException("The Git-read canary requires a coding claim, GitHub source and exact commit.");
+        // The checkout canary is a fixed command. The detached coding worker's
+        // existing platform-owned result handoff retains publication authority.
+        var attempt = new WorkContainerAttempt(_options.Hostname, _options.Role, slot.AttemptId,
+            slot.Lease.LeaseId, slot.Lease.FencingToken,
+            slot.Lease.AuthorityEpoch > 0 ? slot.Lease.AuthorityEpoch : slot.Lease.FencingToken,
+            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"]);
+        return new WorkContainerExecutor(runtime, settings, readMemory, clock, _log,
+            _client.CreateClaimGitCredentialSource(slot)).RunAsync(attempt, image, grant, ct);
+    }
+
     private async Task<RemoteExecutionResult> ExecuteAsync(
         PersistedRunnerSlot slot, GitWorkspace workspace, LogShipper shipper,
         DurableRunOutbox? outbox, ArtifactTransferLimitsResponse artifactLimits,
@@ -1251,25 +1295,52 @@ public sealed class RemoteTaskRunner
             throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
         }
         shipper.Add("system", $"[runner] working tree ready on branch '{branch}'");
-        var projectPreparation = await ProjectPreparationExecutor.RunAsync(
-                workspace.RepoPath,
-                workspace.PreparationCachePath,
-                Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-                workspace.BaseSha,
-                message => shipper.Add("system", "[runner] " + message),
-                TimeSpan.FromMinutes(20),
-                stopRun.Token, slot.PreparationCopyId).ConfigureAwait(false);
+        if (string.Equals(_options.WorkContainerGitReadTask, taskKey, StringComparison.OrdinalIgnoreCase))
+        {
+            using var checkoutStop = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, daemonShutdown);
+            try
+            {
+                await VerifyClaimedGitReadAsync(slot, workspace, checkoutStop.Token);
+                shipper.Add("system", $"[runner] container checkout verified for {workspace.BaseSha}");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new RemoteClaimPreparationException("Claimed Git-read canary failed. " + OneLine(ex.Message), ex);
+            }
+        }
+        var mechanicalConflictHandoff = slot.MechanicalDelta is not null
+            || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(slot.FreshRunReason);
+        var conflictPreparation = mechanicalConflictHandoff ? workspace.ContinuationPreparation : null;
+        var needsConflictEdits = conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted;
+        var hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
+            && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
+            && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+        if (!needsConflictEdits && !hasSavedResolution
+            && File.Exists(Path.Combine(workspace.RepoPath, ProjectPreparationPaths.Definition)))
+        {
+            try { RunnerPreparationCopies.Register(_options.WorkDir, slot); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
+            }
+        }
+        var projectPreparation = await RunProjectPreparationAsync(
+            workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+            message => shipper.Add("system", "[runner] " + message), stopRun.Token);
         stopRun.Token.ThrowIfCancellationRequested();
-        if (projectPreparation.Configured && !projectPreparation.Succeeded)
+        if (projectPreparation is { Configured: true, Succeeded: false })
         {
             throw new RemoteClaimPreparationException(
                 $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
                 new InvalidOperationException(projectPreparation.FailureReason ?? "prepare command failed"));
         }
-        shipper.Add("system", projectPreparation.Configured
-            ? $"[runner] project preparation ready; manifest={ProjectPreparationPaths.ManifestFileName}; cacheHit={projectPreparation.CacheHit}"
-            : "[runner] repository has no .agent-studio/project.yml; compatibility preparation remains active");
+        shipper.Add("system", projectPreparation switch
+        {
+            null => "[runner] project preparation skipped for conflict resolution",
+            { Configured: true } => $"[runner] project preparation ready; manifest={ProjectPreparationPaths.ManifestFileName}; cacheHit={projectPreparation.CacheHit}",
+            _ => "[runner] repository has no .agent-studio/project.yml; compatibility preparation remains active",
+        });
         if (outbox is not null)
         {
             outbox.Enqueue(
@@ -1301,6 +1372,7 @@ public sealed class RemoteTaskRunner
 
         var runSpec = slot.RunSpec;
         string prompt;
+        string? mechanicalPrompt = null;
         FollowUpDeliveryDto? acknowledgedFollowUp = null;
             var taskPrompt = await _client.ReadTaskFileAsync(taskKey, "prompt.md", shutdown)
                              ?? throw new InvalidOperationException($"Task '{taskKey}' has no prompt.md to run.");
@@ -1328,6 +1400,7 @@ public sealed class RemoteTaskRunner
         {
             slot = _state.Save(slot with
             {
+                InputSessionId = null,
                 ResumeDecision = "fresh-run",
                 ResumeRejectionReason = slot.FreshRunReason,
             });
@@ -1341,7 +1414,7 @@ public sealed class RemoteTaskRunner
                 _options.Hostname, shutdown);
             if (continuation.SessionId is not null)
             {
-                prompt = continuation.DeltaPrompt!;
+                mechanicalPrompt = continuation.DeltaPrompt!;
                 slot = _state.Save(slot with
                 {
                     InputSessionId = continuation.SessionId,
@@ -1353,6 +1426,7 @@ public sealed class RemoteTaskRunner
             {
                 slot = _state.Save(slot with
                 {
+                    InputSessionId = null,
                     ResumeDecision = "fresh-run",
                     ResumeRejectionReason = continuation.Reason ?? "resume-precondition-failed",
                 });
@@ -1361,9 +1435,24 @@ public sealed class RemoteTaskRunner
                 $"[runner] mechanical-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"} " +
                 $"inputSession={slot.InputSessionId ?? "none"}");
         }
+        if (needsConflictEdits)
+        {
+            // An already queued delta can still contain the former full-build instructions.
+            var scope = "\n\n## Prepared conflict resolution\n"
+                + conflictPreparation!.Instructions + " " + MechanicalRoundDelta.ConflictVerification
+                + " Report the resolution and finish with the task terminal sentinel.";
+            prompt += scope;
+            if (mechanicalPrompt is not null) mechanicalPrompt += scope;
+        }
+        else if (hasSavedResolution)
+        {
+            prompt += "\n\nThe prepared checkout contains the saved conflict resolution and the current integration target. "
+                + "Confirm the preparation record, report the saved resolution, and finish with the task terminal sentinel. "
+                + "Leave builds, tests, lint and live probes to the normal review and integration pipeline.";
+        }
         if (workspace.PushProtectionRecovery is { } pushProtection)
         {
-            prompt += "\n\n## Retained worktree recovery required\n" +
+            var recoveryPrompt = "\n\n## Retained worktree recovery required\n" +
                       $"GitHub push protection rejected {pushProtection.SecretType} at " +
                       $"{pushProtection.Path}:{pushProtection.Line}" +
                       (pushProtection.Commit is null ? "" : $" in commit {pushProtection.Commit}") + ". " +
@@ -1371,6 +1460,8 @@ public sealed class RemoteTaskRunner
                       "unpushed commit history, build fake test credentials at runtime, and rewrite the " +
                       "unpushed commit(s). Verify the offending value is absent from the commits before finishing. " +
                       "Do not discard unrelated task work.\n";
+            prompt += recoveryPrompt;
+            if (mechanicalPrompt is not null) mechanicalPrompt += recoveryPrompt;
             shipper.Add("system", $"[runner] retained worktree recovery: {pushProtection.Summary}");
         }
         var specLine =
@@ -1401,6 +1492,17 @@ public sealed class RemoteTaskRunner
             RunSpec = runSpec,
             Phase = "launching",
         });
+        await using var authorCheck = AuthorCheckCommandHost.Start(
+            _client, outbox?.Authority, slot.ProjectId, workspace.RepoPath, stopRun.Token);
+        var launchEnvironment = projectPreparation?.Environment;
+        if (authorCheck is not null)
+        {
+            var environment = launchEnvironment is null
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string>(launchEnvironment);
+            environment["STUDIO_AUTHOR_CHECK_SOCKET"] = authorCheck.SocketPath;
+            launchEnvironment = environment;
+        }
         DurableAgentProcess process;
         try
         {
@@ -1414,13 +1516,15 @@ public sealed class RemoteTaskRunner
                 resumeSessionId: slot.InputSessionId,
                 cleanContextKey: taskKey,
                 tokenCeiling: slot.InputSessionId is null ? null : MechanicalSessionResumePolicy.TokenCeiling,
-                timeoutSeconds: EffectiveRunTimeoutSeconds(runSpec, slot.InputSessionId is not null),
+                timeoutSeconds: EffectiveRunTimeoutSeconds(runSpec, mechanicalResume: false),
                 tokenBaseline: slot.InputSessionId is null ? null : slot.PreviousSession?.TotalTokens,
+                mechanicalResume: mechanicalPrompt is null ? null : new DetachedMechanicalResume(
+                    mechanicalPrompt, EffectiveRunTimeoutSeconds(runSpec, mechanicalResume: true)!.Value),
                 // The agent runs this repository's own build, test and lint
                 // commands. Without the preparation's cache binding its first
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
-                environment: projectPreparation.Environment,
+                environment: launchEnvironment,
                 log: _log);
         }
         catch (Exception ex)
@@ -1474,6 +1578,20 @@ public sealed class RemoteTaskRunner
             operatorStopRequested: operatorStopRequested);
     }
 
+    internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
+        GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
+        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct)
+    {
+        if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
+            return null;
+
+        return await ProjectPreparationExecutor.RunAsync(
+            workspace.RepoPath,
+            workspace.PreparationCachePath,
+            Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
+            workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId);
+    }
+
     private async Task<RemoteExecutionResult> AwaitDetachedAsync(
         PersistedRunnerSlot slot,
         GitWorkspace workspace,
@@ -1486,6 +1604,7 @@ public sealed class RemoteTaskRunner
     {
         var process = DurableAgentProcess.Attach(slot);
         var activeInvocation = CliSelection.Resolve(_options, slot.RunSpec);
+        var modelGeneration = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(activeInvocation.CliType);
         ProviderAuthProbe.Shared.RecordRunStarted(activeInvocation.FileName);
         var providerRunRecorded = true;
         var sequence = slot.LastOutputSequence;
@@ -1513,6 +1632,15 @@ public sealed class RemoteTaskRunner
                 var observation = DurableAgentProcess.InspectForReattach(slot);
                 if (observation.Result is { } result)
                 {
+                    if (result.ContextFallback == MechanicalContextFallback.FreshSession)
+                    {
+                        slot = slot with
+                        {
+                            InputSessionId = null,
+                            ResumeDecision = "fresh-run",
+                            ResumeRejectionReason = MechanicalSessionContinuation.SessionLostBeforeLaunch,
+                        };
+                    }
                     slot = _state.Save(slot with
                     {
                         Phase = FinalizationRetryPolicy.Phase,
@@ -1534,22 +1662,42 @@ public sealed class RemoteTaskRunner
                             sameSessionResumeAttempts,
                             invocation,
                             slot.ModelCapacityRetryAttempts);
+                    if (result.ContextFallback == MechanicalContextFallback.RequiresFreshClaim)
+                    {
+                        classified = classified with
+                        {
+                            Outcome = new RunOutcome(RunOutcomeKind.MechanicalFallback,
+                                "The planned mechanical session is unavailable. Request a fresh attempt."),
+                            Decision = MechanicalRoundFallbackPolicy.AsTypedDecision(classified.Decision,
+                                MechanicalSessionContinuation.SessionLostBeforeLaunch),
+                        };
+                    }
                     var providerAccess = ProviderAccessClassifier.ClassifyRun(
                         processResult.ExitCode,
                         processResult.StdOut,
                         processResult.StdErr,
                         completedSuccessfully: classified.Decision.Outcome == ExecutionOutcomeKind.SuccessfulCompletion);
+                    var completedGeneration = processResult.ExitCode == 0
+                        ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc) : null;
+                    if (processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
+                        && classified.Decision.Outcome is ExecutionOutcomeKind.SuccessfulCompletion
+                            or ExecutionOutcomeKind.ExplicitAgentBlocker)
+                        RunnerModelAcceptanceProbe.Shared.RecordSuccess(invocation.CliType, invocation.Model, completedGeneration ?? modelGeneration);
+                    var stopped = operatorStopRequested?.Invoke() == true;
+                    var raw = classified.Decision.RawFacts;
+                    var providerFailure = processResult.ExitCode != 0 && !stopped && !raw.OperatorCancelled
+                        && raw.Signal is null && !raw.HostShutdown && !daemonShutdown.IsCancellationRequested;
+                    var usageRetry = providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.RateLimited
+                        ? RunnerModelAcceptanceProbe.Shared.RecordQuota(invocation.CliType, invocation.Model, providerAccess) : (DateTimeOffset?)null;
                     var providerAuth = RecordProviderProcessResult(
                         ProviderAuthProbe.Shared,
                         invocation.FileName,
                         processResult,
                         classified.Decision.RawFacts,
                         evidenceId: slot.RunId ?? slot.AttemptId,
-                        stopDirectiveRecorded: operatorStopRequested?.Invoke() == true,
+                        stopDirectiveRecorded: stopped,
                         daemonShutdownRecorded: daemonShutdown.IsCancellationRequested,
-                        credentialGeneration: processResult.ExitCode == 0
-                            ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc)
-                            : null);
+                        credentialGeneration: completedGeneration, usageRetry: usageRetry);
                     if (providerAccess.Kind == ProviderAccessEvidenceKind.AuthenticationFailure)
                     {
                         var provider = invocation.CliType;
@@ -1586,7 +1734,7 @@ public sealed class RemoteTaskRunner
                             "system",
                             $"[runner] provider-auth state=retrying provider={invocation.CliType}; last-good capability retained");
                     }
-                    else if (providerAccess.Kind == ProviderAccessEvidenceKind.RequestRejected)
+                    else if (providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.RequestRejected)
                     {
                         // A model request refusal proves neither logout nor a
                         // transient auth failure. Leave provider-auth capability
@@ -1598,7 +1746,8 @@ public sealed class RemoteTaskRunner
                         if (!string.IsNullOrWhiteSpace(invocation.Model)
                             && RunnerModelAcceptanceProbe.IsModelRejection(processResult, invocation.Model))
                         {
-                            RunnerModelAcceptanceProbe.Shared.RecordRejection(invocation.CliType, invocation.Model);
+                            RunnerModelAcceptanceProbe.Shared.RecordRejection(invocation.CliType, invocation.Model,
+                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model));
                             var recorded = await _client.PostModelSelectionEventAsync(new
                             {
                                 id = TaskServerClient.NewModelSelectionId(), at = DateTimeOffset.UtcNow,
@@ -1616,7 +1765,7 @@ public sealed class RemoteTaskRunner
                             if (!recorded) _log("model-selection health receipt could not reach Studio after bounded retry");
                         }
                     }
-                    else if (providerAccess.Kind == ProviderAccessEvidenceKind.ModelCapacity
+                    else if (providerFailure && providerAccess.Kind == ProviderAccessEvidenceKind.ModelCapacity
                              && !string.IsNullOrWhiteSpace(invocation.Model))
                     {
                         RunnerModelAcceptanceProbe.Shared.RecordCapacity(
@@ -1979,7 +2128,8 @@ public sealed class RemoteTaskRunner
         RunLeaseInfoDto lease,
         ArtifactTransferPlan? plan,
         LogShipper shipper,
-        DurableRunOutbox? outbox)
+        DurableRunOutbox? outbox,
+        string? resultSha)
     {
         if (plan is null) return;
         var issues = plan.Skipped.ToList();
@@ -2069,7 +2219,8 @@ public sealed class RemoteTaskRunner
                 Fence: lease.FencingToken,
                 AuthorityEpoch: lease.AuthorityEpoch,
                 IdempotencyKey: $"artifact-finalize:{lease.AttemptId}:{plan.Manifest.Digest}",
-                FinalizeResult: true), CancellationToken.None);
+                FinalizeResult: true,
+                ResultSha: resultSha), CancellationToken.None);
             _log($"artifact result-document finalization task={taskKey} ResultDocumentStatus={finalization?.ResultDocumentStatus ?? "missing"}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -2643,8 +2794,11 @@ public sealed class RemoteTaskRunner
         string taskKey,
         RunLeaseInfoDto lease,
         WorktreeSalvageException ex,
-        DurableRunOutbox? outbox = null)
+        DurableRunOutbox? outbox = null,
+        ExecutionOutcomeDecision? executionDecision = null)
     {
+        // Keep the worker deadline evidence even if Git could not secure the worktree.
+        var timeoutDecision = executionDecision?.RawFacts.TimedOut == true ? executionDecision : null;
         if (RunnerDiskWriteFailure.IsDiskFull(ex))
         {
             var reason = $"Infrastructure disk full on {_options.Hostname}; worktree retained at {ex.WorktreePath}.";
@@ -2655,7 +2809,8 @@ public sealed class RemoteTaskRunner
                     taskKey, lease.LeaseId, lease.FencingToken, _options.RunnerId,
                     RunOutcomeKind.EnvironmentFailure.ToString(), reason, _options.RunnerName,
                     AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch,
-                    IdempotencyKey: $"completion:{lease.AttemptId}:host-disk-full"), CancellationToken.None);
+                    IdempotencyKey: $"completion:{lease.AttemptId}:host-disk-full",
+                    OutcomeDecision: timeoutDecision), CancellationToken.None);
             }
             catch (Exception reportError)
             {
@@ -2696,6 +2851,7 @@ public sealed class RemoteTaskRunner
                         RunOutcomeKind.Blocked.ToString(),
                         BuildUnsecuredWorktreeReason(ex),
                         null,
+                        OutcomeDecision: timeoutDecision,
                         GateItems: [gate]),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
                 await ReplayBeforeAsync(outbox, completion.Sequence, CancellationToken.None);
@@ -2716,7 +2872,8 @@ public sealed class RemoteTaskRunner
                 AttemptId: lease.AttemptId,
                 AuthorityEpoch: lease.AuthorityEpoch,
                 IdempotencyKey: $"completion:{lease.AttemptId}:worktree-blocked",
-                GateItems: [gate]), CancellationToken.None);
+                GateItems: [gate],
+                OutcomeDecision: timeoutDecision), CancellationToken.None);
         }
         catch (Exception reportEx)
         {
@@ -2903,7 +3060,8 @@ public sealed class RemoteTaskRunner
         string? evidenceId = null,
         bool stopDirectiveRecorded = false,
         bool daemonShutdownRecorded = false,
-        string? credentialGeneration = null)
+        string? credentialGeneration = null,
+        DateTimeOffset? usageRetry = null)
         => providerAuth.RecordProcessResult(
             cliBinary,
             result,
@@ -2911,7 +3069,7 @@ public sealed class RemoteTaskRunner
             operatorStopped: facts.OperatorCancelled || stopDirectiveRecorded,
             signal: facts.Signal,
             hostShutdown: facts.HostShutdown || daemonShutdownRecorded,
-            credentialGeneration: credentialGeneration);
+            credentialGeneration: credentialGeneration, usageRetry: usageRetry);
 
     internal static string ProviderAuthenticationFailureReason(ProviderAccessEvidence evidence)
         => $"Unauthorized provider response: {ProviderAuthProbe.Excerpt(evidence.Detail)}";

@@ -2197,9 +2197,33 @@ public class TaskMutationService
         }, new TaskReferences { DependsOn = [sourceKey], FollowUpOf = [sourceKey] });
     }
 
+    internal string? ResolveCreationCli(CreateTaskRequest req)
+    {
+        if (!string.IsNullOrWhiteSpace(req.CliType)) return CliTypes.Normalize(req.CliType);
+        var owner = _clients.Find(req.OwnerClientId ?? DefaultClientIdentity.Id);
+        if (CliTypes.IsValid(owner?.DefaultCliType)) return CliTypes.Normalize(owner!.DefaultCliType);
+        // Concept promotion resolves an unset route against the project's defaults.
+        return TaskModes.IsConcept(req.Mode)
+            || string.Equals(req.Agent, AgentTypes.Human, StringComparison.OrdinalIgnoreCase)
+            ? null : CliTypes.Codex;
+    }
+
+    internal (string? Model, string? ThinkingLevel) ResolveCreationClientRoute(CreateTaskRequest req, string? cli)
+    {
+        var owner = _clients.Find(req.OwnerClientId ?? DefaultClientIdentity.Id);
+        return owner?.DefaultModel is { } model && ModelMetadataRegistry.IsCompatibleWithCli(cli, model)
+            && (string.IsNullOrWhiteSpace(owner.DefaultCliType)
+                || string.Equals(cli, owner.DefaultCliType, StringComparison.OrdinalIgnoreCase))
+            ? (model, owner.DefaultThinkingLevel)
+            : (null, null);
+    }
+
     public string? CreateJob(CreateTaskRequest req) => CreateJob(req, initialReferences: null);
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences)
+    internal string? CreateInstallationResearch(CreateTaskRequest req) =>
+        CreateJob(req, initialReferences: null, authenticatedPersona: true);
+
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences, bool authenticatedPersona = false)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2223,6 +2247,8 @@ public class TaskMutationService
             : watchPaths.FirstOrDefault(w => WatchPathComparison.PathsEqual(w.Path, requestedPath));
 
         if (entry == null) return null;
+        if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || TimelineActors.IsPersona(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;
 
         var acceptanceScope = TaskAcceptanceScopes.Normalize(req.AcceptanceScope);
@@ -2321,7 +2347,8 @@ public class TaskMutationService
                 // existing card, never let EnsureUniqueJobId add a suffix.
                 if ((req.CreationSource?.StartsWith("concept-promotion:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("decision-apply:", StringComparison.Ordinal) == true
-                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true)
+                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
+                        || authenticatedPersona)
                     && used.Contains(baseSlug))
                     return null;
                 var foreign = jobs
@@ -2394,11 +2421,7 @@ public class TaskMutationService
         // This prevents the old "agent: human, cliType: null, model: null"
         // triple that was misleading on the card and in the dataset.
         var ownerIdentity = _clients.Find(ownerClientId);
-        var effectiveCliType = !string.IsNullOrWhiteSpace(req.CliType)
-            ? CliTypes.Normalize(req.CliType)
-            : (ownerIdentity?.DefaultCliType is { } dc && CliTypes.IsValid(dc)
-                ? CliTypes.Normalize(dc)
-                : null);
+        var effectiveCliType = ResolveCreationCli(req);
         var effectiveModel = !string.IsNullOrWhiteSpace(req.Model)
             ? req.Model.Trim()
             : ownerIdentity?.DefaultModel;
@@ -2488,11 +2511,22 @@ public class TaskMutationService
 
         using (TaskSwitchTrace.Span("mutation.write"))
         {
-            File.WriteAllText(Path.Combine(jobDir, "task.json"),
-                JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true }));
-
-            if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
-                File.WriteAllText(Path.Combine(jobDir, "prompt.md"), req.PromptMarkdown);
+            var metadataPath = Path.Combine(jobDir, "task.json");
+            var metadata = JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true });
+            var promptPath = Path.Combine(jobDir, "prompt.md");
+            if (authenticatedPersona)
+            {
+                // The scanner only recognizes a card once its metadata is
+                // visible. Make that the commit point for a complete draft.
+                File.WriteAllText(promptPath, req.PromptMarkdown!);
+                (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
+            }
+            else
+            {
+                File.WriteAllText(metadataPath, metadata);
+                if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
+                    File.WriteAllText(promptPath, req.PromptMarkdown);
+            }
         }
 
         var location = TaskStorageLayout.Location(storageNumber, storageId);
@@ -2506,7 +2540,8 @@ public class TaskMutationService
         _timeline?.Append(
             jobDir,
             TimelineEventKinds.PromptCreated,
-            string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
+            authenticatedPersona ? req.CreatedBy!
+                : string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
                 ? TimelineActors.Orchestrator
                 : TimelineActors.ForAutomatedCreator(req.CreatedBy)
                     ?? (string.IsNullOrWhiteSpace(req.Agent) ? TimelineActors.System : TimelineActors.Human(ownerClientId)),

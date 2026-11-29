@@ -368,7 +368,7 @@ public sealed class IntegrationAgentRoundService
         if (!ContinuationBaseStore.Save(job.FolderPath, new ContinuationBaseRecord(
                 subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
                 AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
-                subject.RunAttemptId, DateTime.UtcNow)))
+                subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
             return Task.FromResult(Failed("The integration recovery delivery base could not be persisted; no round was charged."));
         var supersession = _mutations.SupersedeCurrentDeliveryOnFolder(
             job.FolderPath,
@@ -396,7 +396,7 @@ public sealed class IntegrationAgentRoundService
             subject.ResultSha,
             conflictedFiles,
             prompt,
-            IntegrationContinuationPrompt.VerificationScope.Trim()));
+            AgentStudio.TaskServer.Contracts.MechanicalRoundDelta.ConflictVerification));
 
         var position = _states.PromoteToReadyTop(
             job.Id, job.WatchPath,
@@ -516,7 +516,7 @@ public sealed class IntegrationAgentRoundService
                 if (!ContinuationBaseStore.Save(repair.FolderPath, new ContinuationBaseRecord(
                         subject.ImmutableResultRef ?? subject.ResultRef!, subject.ResultSha,
                         AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
-                        subject.RunAttemptId, DateTime.UtcNow)))
+                        subject.RunAttemptId, DateTime.UtcNow, RetainUntilIntegrated: true)))
                     throw new IOException("The integration repair base could not be pinned.");
                 if (_states.PromoteToReadyTop(repair.Id, repair.WatchPath,
                         expectedSourceState: TaskStates.Backlog) <= 0)
@@ -621,7 +621,8 @@ public sealed class IntegrationAgentRoundService
             conflictedFiles: conflictedFiles, runnerMergesIntegration: true,
             integrationTip: result.PreviousIntegrationSha,
             involvedCards: involvedCards,
-            evidence: context is null ? null : $"Delivery base: {context.BaseSha}.\n{context.Changes}");
+            evidence: context is null ? null : $"Delivery base: {context.BaseSha}.\n{context.Changes}",
+            focusConflictResolution: true);
     }
 
     private static IntegrationAgentRoundStartResult Failed(

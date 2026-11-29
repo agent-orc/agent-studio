@@ -2,8 +2,12 @@
 
 Verify the change in this run with focused checks. The review gates run the whole test projects after delivery.
 
+From the task worktree, run supported checks through `scripts/agent-check.sh` when the worktree provides it and the host can run it. Use `build`, `test <class-or-filter> --project <alias>`, `guards`, and `frontend-lint` for the corresponding checks below. Pass selected paths to `frontend-specs` or `frontend-e2e` when applicable. For checks the wrapper does not support, or worktrees or hosts without a usable wrapper, follow the project's verification commands with the same scope.
+
+Run each check once and wait for it to finish in the same tool call. Use the wrapper's exit code and summary. It gives the path to the full log under the run results directory. If the summary leaves a failure unresolved, search that log for the error code or failing test and read the surrounding lines. Do not poll or dump the full log.
+
 1. Build the solution, or the projects you changed plus the test projects that item 3 runs.
-2. Run the test classes that cover the change, plus every new or changed test, with a class filter (for example `dotnet test <project> --no-build --filter "FullyQualifiedName~<TestClass>"`).
+2. Run the test classes that cover the change, plus every new or changed test, with a class filter. For a direct .NET check use `dotnet test <project> --no-build --filter "FullyQualifiedName~<TestClass>"`.
 3. Run the guard tests on every .NET test project of the repository, not only the ones you changed: each dotnet `commands.test` entry with `--filter "{{guard_filter}}"`. A guard in one test project can police code and tests of the others, and the gate runs this filter on every entry. The guard run takes seconds.
 4. Run the project's lint commands.
 5. Do not run an unfiltered `commands.test` entry, a whole test project, or a coverage run in this run.
@@ -16,5 +20,7 @@ While you test:
 
 - Do not rebuild an output assembly that one of your own test processes is still using.
 - Before you restart a test run or end the turn, check with `ps` that your own background test processes are gone.
-- Read the complete list of failed tests, for example with `grep -E '^\s+Failed '`, not only the tail of the output.
+- If the summary omits failed tests, get the complete list from the finished log with `rg '^\s+Failed ' <log-path>`.
 - In your final reply, name the test filters and lint commands you ran.
+
+Before delivery, apply the code quality checklist below and fix any blockers you find. For each applicable check, record a brief outcome and its citation in your existing delivery evidence, such as `results/status.md` when used, or in your final reply. Reuse focused test results and diff citations within the verification scope above.

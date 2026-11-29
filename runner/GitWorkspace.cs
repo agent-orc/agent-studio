@@ -29,6 +29,7 @@ public sealed partial class GitWorkspace
     private readonly string? _continuationBaseSha;
     private readonly string? _continuationBaseReason;
     private readonly bool _continuationBaseRequired;
+    private readonly bool _requiresFreshContinuationPreparation;
     private string? _preparedIntegrationBranch;
     private string? _startedHead;
     private readonly string? _restoredBaseSha;
@@ -37,6 +38,11 @@ public sealed partial class GitWorkspace
     private PushProtectionCause? _pushProtectionRecovery;
 
     private const int MaxSalvagePublishAttempts = 3;
+    private const string IntegrationPreparationFileName = "agent-studio-integration-preparation.json";
+    private static readonly JsonSerializerOptions IntegrationPreparationJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
     /// <summary>The bounded wait between transient remote push failures.</summary>
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
     internal Action<string>? PushRetryRecorded { get; set; }
@@ -55,7 +61,8 @@ public sealed partial class GitWorkspace
         string? continuationBaseRef = null,
         string? continuationBaseSha = null,
         string? continuationBaseReason = null,
-        string? taskTitle = null)
+        string? taskTitle = null,
+        bool requiresContinuationBase = false)
     {
         _options = options;
         _log = log;
@@ -94,7 +101,9 @@ public sealed partial class GitWorkspace
             ? null
             : continuationBaseSha.Trim();
         var continuationComplete = continuationBranch is not null && continuationSha is not null;
+        _requiresFreshContinuationPreparation = requiresContinuationBase;
         _continuationBaseRequired = continuationBranch is not null || continuationSha is not null
+            || requiresContinuationBase
             || ContinuationBaseReasons.IsReviewFixRound(continuationBaseReason);
         _continuationBaseRef = _continuationBaseRequired ? continuationBranch : null;
         _continuationBaseSha = continuationComplete ? continuationSha : null;
@@ -329,12 +338,12 @@ public sealed partial class GitWorkspace
                     await QuarantineBrokenWorktreeAsync(ct);
                 else
                 {
-                    if (await TryResumePushProtectionAsync(ct))
+                    if (!_requiresFreshContinuationPreparation && await TryResumePushProtectionAsync(ct))
                     {
                         _log($"push-protection-recovery-ready path={RepoPath} cause={_pushProtectionRecovery!.Summary}");
                         return _workBranch;
                     }
-                    if (await TryResumeRetainedWorktreeAsync(ct))
+                    if (!_requiresFreshContinuationPreparation && await TryResumeRetainedWorktreeAsync(ct))
                         return _workBranch;
                     var retained = HasFencedGeneration
                         ? await SecureAndRemoveAsync(
@@ -458,14 +467,47 @@ public sealed partial class GitWorkspace
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
         var preparation = new ContinuationMergePreparation(outcome, deliverySha, integrationSha, head, files, error);
         ContinuationPreparation = preparation;
-        var path = (await Git(["rev-parse", "--git-path", "agent-studio-integration-preparation.json"], RepoPath, ct)).StdOut.Trim();
-        await File.WriteAllTextAsync(Path.GetFullPath(path, RepoPath),
-            JsonSerializer.Serialize(preparation, new JsonSerializerOptions(JsonSerializerDefaults.Web)
-            { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }), ct);
+        await File.WriteAllTextAsync(await IntegrationPreparationPathAsync(ct),
+            JsonSerializer.Serialize(preparation, IntegrationPreparationJson), ct);
         _log($"worktree-continuation-preparation outcome={outcome} deliverySha={deliverySha} integrationSha={integrationSha} headSha={head} files={JsonSerializer.Serialize(files)}");
         if (!preparation.Runnable)
             throw new ContinuationMergePreparationException(preparation);
         return preparation;
+    }
+
+    private async Task<string> IntegrationPreparationPathAsync(CancellationToken ct)
+    {
+        var result = await Git(["rev-parse", "--git-path", IntegrationPreparationFileName], RepoPath, ct);
+        return Path.GetFullPath(result.StdOut.Trim(), RepoPath);
+    }
+
+    private async Task<bool> IsCommittedConflictResolutionAsync(string head, CancellationToken ct)
+    {
+        var preparation = ContinuationPreparation;
+        if (preparation is null)
+        {
+            try
+            {
+                var path = await IntegrationPreparationPathAsync(ct);
+                preparation = JsonSerializer.Deserialize<ContinuationMergePreparation>(
+                    await File.ReadAllTextAsync(path, ct), IntegrationPreparationJson);
+            }
+            catch (FileNotFoundException)
+            {
+                // Ordinary worktrees have no integration preparation record.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _log($"worktree-conflict-evidence-unavailable path={RepoPath} error={OneLine(ex.Message)}");
+            }
+        }
+
+        if (preparation?.Outcome != ContinuationMergePreparationOutcome.Conflicted)
+            return false;
+
+        var parents = await Git(["rev-list", "--parents", "-n", "1", head], RepoPath, ct);
+        return string.Equals(parents.StdOut.Trim(),
+            $"{head} {preparation.DeliverySha} {preparation.IntegrationSha}", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -1109,6 +1151,7 @@ public sealed partial class GitWorkspace
             await RestoreLegacyRepositoryReportsAsync(ct);
 
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        var resolvedConflict = await IsCommittedConflictResolutionAsync(head, ct);
         var salvageBranch = quarantine
             ? QuarantineBranch(head, sourceRunAttemptId)
             : FencedSalvageBranch(head) ?? _workBranch;
@@ -1212,7 +1255,8 @@ public sealed partial class GitWorkspace
                 Reconciliation: reconciliation,
                 ImmutableResultRef: immutableResultRef,
                 DeliveryProof: deliveryProof,
-                ResultRefFailure: immutableResultFailure)
+                ResultRefFailure: immutableResultFailure,
+                IntegrationConflictResolved: resolvedConflict && deliveryProof?.CommitSha == head)
             : new WorktreeTeardownResult(
                 false,
                 null,
@@ -1772,7 +1816,8 @@ public sealed record WorktreeTeardownResult(
     SalvageReconciliationResult? Reconciliation = null,
     string? ImmutableResultRef = null,
     RemoteDeliveryProof? DeliveryProof = null,
-    string? ResultRefFailure = null)
+    string? ResultRefFailure = null,
+    bool IntegrationConflictResolved = false)
 {
     public static WorktreeTeardownResult NoWork { get; } = new(false, null, null, null, null);
     public static WorktreeTeardownResult NoResult { get; } = new(false, null, null, null, null);

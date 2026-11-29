@@ -30,8 +30,20 @@ internal sealed record DetachedJobSpec(
     IReadOnlyDictionary<string, string>? Environment = null,
     long? TokenCeiling = null,
     long? TokenBaseline = null,
+    DetachedMechanicalResume? MechanicalResume = null,
+    bool CodexImageEnabled = false,
+    bool CodexWebEnabled = false,
     int StatusCommandIntervalSeconds = 0,
     string? StatusGuardDirectory = null);
+
+internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
+
+internal enum MechanicalContextFallback
+{
+    None,
+    FreshSession,
+    RequiresFreshClaim,
+}
 
 internal sealed record DetachedJobLogLine(long Sequence, DateTime Timestamp, string Stream, string Text);
 
@@ -43,6 +55,7 @@ internal sealed record DetachedJobResult(
     DateTime CompletedAtUtc,
     bool LaunchFailed = false,
     int? Signal = null,
+    MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
     AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null);
 
 internal sealed record DetachedJobProcessObservation(
@@ -114,6 +127,7 @@ internal sealed class DurableAgentProcess
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
         long? tokenBaseline = null,
+        DetachedMechanicalResume? mechanicalResume = null,
         string? statusGuardDirectory = null)
     {
         Directory.CreateDirectory(workerDirectory);
@@ -130,7 +144,8 @@ internal sealed class DurableAgentProcess
             environment,
             tokenCeiling,
             timeoutSeconds,
-            tokenBaseline) with
+            tokenBaseline,
+            mechanicalResume) with
         {
             StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
         };
@@ -210,7 +225,8 @@ internal sealed class DurableAgentProcess
         IReadOnlyDictionary<string, string>? environment = null,
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
-        long? tokenBaseline = null)
+        long? tokenBaseline = null,
+        DetachedMechanicalResume? mechanicalResume = null)
     {
         var invocation = CliSelection.Resolve(options, runSpec);
         return new DetachedJobSpec(
@@ -232,9 +248,15 @@ internal sealed class DurableAgentProcess
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase),
             TokenCeiling: tokenCeiling,
             TokenBaseline: tokenBaseline,
+            MechanicalResume: mechanicalResume,
+            CodexImageEnabled: IncludesTask(options.CodexImageTasks, cleanContextKey),
+            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey),
             StatusCommandIntervalSeconds: runSpec?.StatusCommandIntervalSeconds
                 ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds);
     }
+
+    private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
+        => taskKeys.Contains("*") || (taskKey is not null && taskKeys.Contains(taskKey));
 
     /// <summary>
     /// The preparation cache binding a worker was started with, or null when the
@@ -492,10 +514,12 @@ internal sealed class DurableAgentProcess
         ProcessResult processResult;
         bool timedOut;
         bool launchFailed;
+        var contextFallback = MechanicalContextFallback.None;
         try
         {
             (processResult, timedOut, launchFailed) = await CarWorkerExecution.RunAsync(
-                spec, directory, Append, statusGuard: guard);
+                spec, directory, Append, unattendedCoding: true,
+                onContextFallback: fallback => contextFallback = fallback, statusGuard: guard);
         }
         catch (Exception ex)
         {
@@ -519,6 +543,7 @@ internal sealed class DurableAgentProcess
             DateTime.UtcNow,
             launchFailed,
             processResult.Signal,
+            contextFallback,
             guard?.ReadSummary(Append));
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;

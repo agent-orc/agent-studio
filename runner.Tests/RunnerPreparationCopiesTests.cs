@@ -25,6 +25,7 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
     private string Prepare(PersistedRunnerSlot slot, int size, int days = 0)
     {
         var path = RunnerPreparationCopies.RootFor(_work, slot)!;
+        RunnerPreparationCopies.Register(_work, slot);
         Directory.CreateDirectory(path);
         File.WriteAllBytes(Path.Combine(path, "package"), new byte[size]);
         Directory.SetLastWriteTimeUtc(path, AttemptTime.AddDays(-days));
@@ -167,33 +168,53 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         Assert.False(Directory.Exists(path));
     }
 
-    private string LinkRunsDirectory(PersistedRunnerSlot slot)
+    private string LinkRunsDirectory(PersistedRunnerSlot slot, string? targetPath = null)
     {
         var copy = RunnerPreparationCopies.RootFor(_work, slot)!;
         var runs = Directory.GetParent(copy)!;
         runs.Parent!.Create();
-        var target = Directory.CreateDirectory(Path.Combine(_work, "relocated")).FullName;
+        var target = Directory.CreateDirectory(targetPath ?? Path.Combine(_work, "relocated")).FullName;
         Directory.CreateSymbolicLink(runs.FullName, target);
         return Path.Combine(target, Path.GetFileName(copy));
     }
 
     [SkippableTheory]
-    [InlineData("cwd", false)]
-    [InlineData("fd", false)]
-    [InlineData("argument", false)]
-    [InlineData("cwd", true)]
-    [InlineData("fd", true)]
-    [InlineData("argument", true)]
+    [InlineData("cwd", false, false)]
+    [InlineData("fd", false, false)]
+    [InlineData("argument", false, false)]
+    [InlineData("environment", false, false)]
+    [InlineData("cwd", true, false)]
+    [InlineData("fd", true, false)]
+    [InlineData("argument", true, false)]
+    [InlineData("environment", true, false)]
+    [InlineData("argument", true, true)]
+    [InlineData("environment", true, true)]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     [Trait("Category", "MachineBound")]
-    public async Task Terminal_release_preserves_child_references_without_cache_environment(string reference, bool linkRuns)
+    [Trait("Category", "ReviewFlaky")]
+    public async Task Terminal_release_and_sweep_preserve_child_references_through_symlinks(
+        string reference, bool linkRuns, bool exitsCopy)
     {
         PlatformGate.LinuxOnly("inspects a live child's procfs links");
         var slot = Claim();
         var workAlias = Directory.CreateSymbolicLink(Path.Combine(_work, "alias"), ".").FullName;
         var path = RunnerPreparationCopies.RootFor(workAlias, slot)!;
         var childPath = linkRuns ? LinkRunsDirectory(slot) : path;
+        if (reference is "argument" or "environment")
+        {
+            var childWork = linkRuns ? _work
+                : Directory.CreateSymbolicLink(Path.Combine(_work, "child-alias"), "alias").FullName;
+            childPath = RunnerPreparationCopies.RootFor(childWork, slot)!;
+        }
         Prepare(slot, 21);
+        if (exitsCopy)
+        {
+            var outside = Directory.CreateDirectory(Path.Combine(_work, "outside")).FullName;
+            File.WriteAllText(Path.Combine(outside, "package"), "outside the copy");
+            var exit = Directory.CreateSymbolicLink(Path.Combine(childPath, "exit"), outside).FullName;
+            childPath = reference == "argument" ? exit
+                : Directory.CreateSymbolicLink(Path.Combine(_work, "child-binding"), exit).FullName;
+        }
         _state.Delete(slot);
         var start = new ProcessStartInfo("/bin/sh")
         {
@@ -212,6 +233,7 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         };
         start.ArgumentList.Add($"set -eu; read -r root; {bind}; echo ready; read -r done");
         if (reference == "argument") start.ArgumentList.Add(Path.Combine(childPath, "package"));
+        if (reference == "environment") start.Environment["NPM_CONFIG_CACHE"] = Path.Combine(childPath, "npm", "cache");
         using var child = Process.Start(start)!;
         try
         {
@@ -219,19 +241,77 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
             Assert.Equal("ready", await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)));
             RunnerPreparationCopies.Release(workAlias, slot, _ => { });
             Assert.True(File.Exists(Path.Combine(path, "package")));
-            if (!linkRuns)
-                Assert.Equal(21, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 0, true, _ => { }));
+            Assert.Equal(21, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 0, true, _ => { }));
+            Assert.True(File.Exists(Path.Combine(path, "package")));
         }
         finally
         {
             child.StandardInput.Close();
             await child.WaitForExitAsync();
         }
-        if (linkRuns)
-            RunnerPreparationCopies.Release(workAlias, slot, _ => { });
-        else
-            Assert.Equal(0, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 100, false, _ => { }));
+        Assert.Equal(0, RunnerPreparationCopies.Sweep(workAlias, _state.LoadAll, 100, false, _ => { }));
         Assert.False(Directory.Exists(path));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Startup_counts_a_shared_runs_target_once_and_preserves_unowned_directories()
+    {
+        PlatformGate.LinuxOnly("uses symlinked preparation directories");
+        var slot = Claim();
+        var physical = LinkRunsDirectory(slot);
+        var path = Directory.CreateDirectory(physical).FullName;
+        File.WriteAllBytes(Path.Combine(path, "package"), new byte[21]);
+        _state.Save(slot with { PreparationCopyId = null });
+        File.WriteAllText(Path.Combine(slot.WorkerDirectory, "spec.json"), JsonSerializer.Serialize(new
+        {
+            environment = new Dictionary<string, string> { ["NUGET_PACKAGES"] = Path.Combine(physical, "nuget") }
+        }));
+        var other = Claim("other-card", "other-project");
+        var otherRuns = Directory.GetParent(RunnerPreparationCopies.RootFor(_work, other)!)!;
+        otherRuns.Parent!.Create();
+        Directory.CreateSymbolicLink(otherRuns.FullName, Path.GetDirectoryName(physical)!);
+        var orphan = Claim("orphan");
+        var orphanPath = Prepare(orphan, 12);
+        _state.Delete(orphan);
+        var unrelatedGuid = Directory.CreateDirectory(Path.Combine(otherRuns.FullName, Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(unrelatedGuid, "package"), "unrelated data");
+        var neighbor = Directory.CreateDirectory(Path.Combine(otherRuns.FullName, "unrelated")).FullName;
+        var linkedCopy = Path.Combine(otherRuns.FullName, Guid.NewGuid().ToString("N"));
+        Directory.CreateSymbolicLink(linkedCopy, neighbor);
+        var foreignWork = Path.Combine(_work, "foreign-runner");
+        var foreign = Claim("foreign");
+        _state.Delete(foreign);
+        var foreignPath = RunnerPreparationCopies.RootFor(foreignWork, foreign)!;
+        var foreignRuns = Directory.GetParent(foreignPath)!;
+        foreignRuns.Parent!.Create();
+        Directory.CreateSymbolicLink(foreignRuns.FullName, Path.GetDirectoryName(physical)!);
+        RunnerPreparationCopies.Register(foreignWork, foreign);
+        File.WriteAllText(Path.Combine(foreignPath, "package"), "another runner's data");
+
+        Assert.Equal(21, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 0, true, _ => { }));
+        Assert.True(File.Exists(Path.Combine(path, "package")));
+        Assert.False(Directory.Exists(orphanPath));
+        Assert.Equal("unrelated data", File.ReadAllText(Path.Combine(unrelatedGuid, "package")));
+        Assert.True(Directory.Exists(neighbor));
+        Assert.True(Directory.Exists(linkedCopy));
+        Assert.Equal("another runner's data", File.ReadAllText(Path.Combine(foreignPath, "package")));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Sweep_releases_a_legacy_deferred_copy_in_a_linked_store_below_the_limit()
+    {
+        PlatformGate.LinuxOnly("uses a relocated preparation store");
+        var slot = Claim();
+        var copy = LinkRunsDirectory(slot);
+        Directory.CreateDirectory(copy);
+        File.WriteAllText(Path.Combine(copy, ".release-pending"), "");
+        File.WriteAllBytes(Path.Combine(copy, "package"), new byte[21]);
+        _state.Delete(slot);
+
+        Assert.Equal(0, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, false, _ => { }));
+        Assert.False(Directory.Exists(copy));
     }
 
     [SkippableFact]
@@ -362,6 +442,75 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
                 () => Task.FromResult(0), _ => { });
         Assert.Equal(0, RunnerPreparationCopies.Sweep(_work, _state.LoadAll,
             limit, false, _ => { }));
+    }
+
+    [Fact]
+    public async Task Legacy_pilot_sweeps_stale_unbound_runs_and_keeps_published_entries()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var pilot = Path.Combine(_work, "user-data", "cache", "agent-studio-m1-pilot");
+        foreach (var name in new[] { "entries", ".locks" })
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(pilot, name)).FullName, "keep"), "keep");
+        string Seed(int size, int ageHours)
+        {
+            var root = Directory.CreateDirectory(Path.Combine(pilot, ".runs", Guid.NewGuid().ToString("N"))).FullName;
+            File.WriteAllBytes(Path.Combine(root, "payload"), new byte[size]);
+            Directory.SetLastWriteTimeUtc(root, AttemptTime.AddHours(-ageHours));
+            return root;
+        }
+
+        var orphan = Seed(1024, 48);
+        var bound = Seed(2048, 48);
+        var recent = Seed(4096, 1);
+        var start = new ProcessStartInfo("/bin/sleep", "120") { UseShellExecute = false };
+        start.Environment["NUGET_PACKAGES"] = bound;
+        using var child = Process.Start(start)!;
+        long Sweep() => RunnerPreparationCopies.Sweep(_work, _state.LoadAll, long.MaxValue,
+            false, _ => { }, pilot, AttemptTime);
+        try
+        {
+            Assert.Equal(6144, Sweep());
+            Assert.False(Directory.Exists(orphan));
+            Assert.True(Directory.Exists(bound));
+        }
+        finally
+        {
+            child.Kill();
+            await child.WaitForExitAsync();
+        }
+
+        Assert.Equal(4096, Sweep());
+        Assert.False(Directory.Exists(bound));
+        Assert.True(Directory.Exists(recent));
+        Assert.True(File.Exists(Path.Combine(pilot, "entries", "keep")));
+        Assert.True(File.Exists(Path.Combine(pilot, ".locks", "keep")));
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Legacy_pilot_retention_applies_when_a_project_links_to_its_runs_store(bool startup)
+    {
+        PlatformGate.LinuxOnly("uses a symlink to the legacy pilot store");
+        var pilot = Path.Combine(_work, "user-data", "cache", "agent-studio-m1-pilot");
+        var reserved = Claim();
+        var legacyRuns = Path.Combine(pilot, ProjectPreparationCacheSweep.RunsDirectoryName);
+        LinkRunsDirectory(reserved, legacyRuns);
+        var reservedPath = Prepare(reserved, 20, days: 2);
+        var recent = Claim("recent");
+        var recentPath = Prepare(recent, 30);
+        _state.Delete(recent);
+
+        var orphan = Directory.CreateDirectory(Path.Combine(legacyRuns, Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllBytes(Path.Combine(orphan, "payload"), new byte[40]);
+        Directory.SetLastWriteTimeUtc(orphan, AttemptTime.AddDays(-2));
+
+        Assert.Equal(50, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, long.MaxValue,
+            startup, _ => { }, pilot, AttemptTime));
+        Assert.False(Directory.Exists(orphan));
+        Assert.True(Directory.Exists(reservedPath));
+        Assert.True(Directory.Exists(recentPath));
     }
 
     [Fact]

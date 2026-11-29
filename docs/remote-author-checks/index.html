@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remote author checks</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+  </style>
+  <style>
+    #pilot-operation + p + ol code, #pilot-api + p + table code { overflow-wrap: anywhere; }
+    #pilot-operation + p + ol pre { overflow-x: auto; }
+    .flow { display: grid; gap: 0; }
+    .flow .variant { text-align: center; }
+    .flow > svg { display: block; margin: 0 auto; color: var(--article-link); }
+    .flow > svg path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <p class="kicker">Dossier</p>
+    <h1>Remote author checks</h1>
+    <p class="lede">A coding session on the crowded server can send a named build or test to KORI, wait without a model call, and receive feedback on the exact unfinished source it submitted.</p>
+    <div class="meta"><span><b>Source card</b> AGT-4428</span><span><b>Evidence date</b> <time datetime="2026-11-28">28 November 2026</time></span><span><b>Phase</b> Decision ready</span></div>
+  </header>
+  <nav aria-label="Contents">
+    <p><a href="#owner" lang="de">Kurzfassung</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a> · <a href="#pilot-operation">Pilot operation</a> · <a href="#pilot-api">Pilot API</a></p>
+  </nav>
+
+  <section id="owner" lang="de">
+    <h2>Kurzfassung</h2>
+    <p>Eine Coding-Sitzung bleibt auf dem Server. Für einen Lösungsbuild kann sie ihren aktuellen Arbeitsstand an den Task-Server übergeben. KORI führt den Build bei freier Kapazität in einem frischen Arbeitscontainer aus. Die Sitzung blockiert bis zum Ergebnis, ohne das Modell zum Warten aufzurufen. Sie erhält den Namen der Prüfung, den Ausgang, die ersten Fehler und einen Verweis auf das vollständige Protokoll auf der Karte.</p>
+    <ul>
+      <li><b>Arbeitsstand.</b> Ein befristetes Git-Bundle enthält die ausgewählten Änderungen, auch vor dem ersten Commit. Der Host erhält Zugriff auf genau dieses Paket. Für die Pilotphase empfehle ich keinen Push zum Git-Anbieter.</li>
+      <li><b>Kapazität.</b> Eine eigene Prüfart verwendet die vorhandene Vergabe mit Lease und Fence. Reviews und Gates haben Vorrang. Ein Pilotplatz auf KORI, eine offene Anfrage je Karte, höchstens zwei neue Ausführungen je Karte und Stunde und vier insgesamt pro Pilotstunde begrenzen die Belastung.</li>
+      <li><b>Auswahl.</b> Der Agent wählt die benannte Prüfung. Kurze Builds eines Projekts und einzelne Testdateien bleiben standardmäßig lokal. Eine gemessene Laufzeit und die aktuelle Auslastung entscheiden später mit, ob sich die Verlagerung eines Lösungsbuilds oder einer Testsuite lohnt.</li>
+      <li><b>Vertrauen.</b> Das Ergebnis dient der laufenden Sitzung. Das Review prüft die spätere Lieferung eigenständig. Ein Gate prüft weiterhin seinen eigenen Integrationsstand.</li>
+      <li><b>Messung.</b> Die 12,0 Befehlsstunden der Review-Hosts zeigen, dass KORI solche Arbeit ausführt. Wie viel Serverlast sich einsparen lässt, ermitteln wir mit einem vergleichbaren lokalen Lauf und einem Lauf auf KORI. Für drei Lösungsbuilds sind zusammen 40,6 Minuten Laufzeit belegt. Für die gesamte Nacht lässt sich aus den vorhandenen Daten keine belastbare Aussage zur CPU-Ersparnis ableiten.</li>
+    </ul>
+    <p>Ich empfehle, zunächst einen Lösungsbuild von genau einer Sitzung auf KORI nachzuweisen und die Funktion außerhalb dieses Piloten ausgeschaltet zu lassen. Wenn später ganze Coding-Versuche auf geeigneten Hosts in frischen Containern laufen, entfällt die feste Route Server–KORI. Der gleiche Prüfbefehl kann dann lokal im Versuch laufen oder eine schwere Prüfung an einen anderen geeigneten Host abgeben. Der Task-Server und der öffentliche Webserver behalten ihre Sonderrolle.</p>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <table>
+      <thead><tr><th scope="col">State transfer</th><th scope="col">Cost and custody</th></tr></thead>
+      <tbody>
+        <tr><td>Pushed check ref</td><td>A platform writer publishes a create-only ref such as <code>refs/agent-studio/checks/&lt;attempt&gt;/&lt;fence&gt;/&lt;check&gt;</code>, and a shared mirror can fetch only the delta. This relies on provider ref support and read scope. A durable job must reconcile deletion by ref and expected SHA. Copies in provider retention and clones can outlive ref deletion.</td></tr>
+        <tr><td>Lease-scoped bundle</td><td>A bounded artifact travels through the Task Server. A Git bundle with an explicit base prerequisite keeps warm transfers small. The executor needs that exact base or a permitted self-contained bundle. The server has custody of bytes, expiry and read scope.</td></tr>
+        <tr><td>Delivery hand-off</td><td>The existing result hand-off gives the platform an immutable SHA and a durable receipt. Its completion and recovery semantics are tied to delivered work. Reusing its Git snapshot helpers saves work. Reusing its terminal receipt would confuse rehearsal with delivery.</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <thead><tr><th scope="col">Execution plane</th><th scope="col">Reuse and boundary</th></tr></thead>
+      <tbody>
+        <tr><td>Review attempt without aspects</td><td>Closest to existing project verification, source materialization and KORI runtime. Current review claims apply delivery provenance, principal separation and review settlement. An author check would need a distinct authority and result path even if it shares the command executor.</td></tr>
+        <tr><td>Gate subject</td><td>Claimed gates already carry exact subjects and run commands without a model. Gate demand must always win. The installed SSH bridge and its slot accounting also make gate placement a poor pilot dependency.</td></tr>
+        <tr><td>Post-work claim mechanics</td><td>Existing post work supplies a leased claim, fenced reporting, host admission and a bounded container executor. Its current subject represents an auto-review lane entry. Add an author-check kind through the shared mechanics with its own parent attempt and terminal receipt. Keep it outside lane reconciliation and backend takeover.</td></tr>
+      </tbody>
+    </table>
+    <p>Moving the whole coding attempt to KORI would also move its subprocesses, but needs coding eligibility, repository publication rights and provider access there. Proceed with that placement work independently. A local-only blocking check still saves waiting calls and provides the baseline for remote routing.</p>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <p>Use AGT-4381 as the front door and AGT-4382 for blocking wait behavior. Begin with one opted-in Agent Studio coding session on <code>agent-runner-01</code>, one named solution build, and one KORI check slot. Reuse the post-work claim and bounded execution mechanics and extract only the applicable project-plan and materialization helpers from review. Keep the check receipt advisory.</p>
+    </div>
+    <figure>
+      <div class="flow">
+        <article class="variant"><h3>Coding session</h3><p>Submit an exact snapshot. Wait for the receipt.</p></article>
+        <svg width="28" height="24" viewBox="0 0 28 24" aria-hidden="true"><path d="M8 0v22m-4-4 4 4 4-4M20 24V2m-4 4 4-4 4 4"/></svg>
+        <article class="variant"><h3>Task Server</h3><p>Validate the parent fence, register the bundle, admit and settle the check.</p></article>
+        <svg width="28" height="24" viewBox="0 0 28 24" aria-hidden="true"><path d="M8 0v22m-4-4 4 4 4-4M20 24V2m-4 4 4-4 4 4"/></svg>
+        <article class="variant"><h3>KORI host</h3><p>Claim with spare capacity, prove the source, run in a fresh container and upload the log.</p></article>
+      </div>
+      <figcaption>Proposed request and result path. KORI pulls the check and reports it through the Task Server. Source access and reporting use the existing host identity with check-scoped authority.</figcaption>
+    </figure>
+
+    <h3 id="snapshot">Snapshot and custody</h3>
+    <p>The platform runner captures tracked working-tree contents, additions named by the session, deletions and executable bits in a temporary index. Include staged changes as they exist in the working tree at capture time. Exclude ignored outputs, credentials, machine-local files and undeclared untracked files. Reject a capture with unresolved conflicts, changing inputs, unsupported submodule or LFS changes, or an unavailable prerequisite. Return the captured tree digest and what was excluded so the author knows which state the check covered. Capture under the active coding lease, recheck it on registration and commit to the artifact store before making the check claimable. Keep the snapshot SHA separate from the delivery SHA. The coding index, branch and worktree stay intact.</p>
+    <p>Start with a 64 MiB compressed input ceiling, a 256 MiB materialized delta ceiling and a 10-minute pre-claim artifact-registration expiry. These are pilot bounds to verify. Use actual expanded bytes and object quotas during import. Verify repository ID, prerequisite, artifact hash, snapshot SHA and tree digest in an isolated import before any preparation. A host may use a provisioned read-only base already authorized for that project. Give the worker process only the materialized snapshot and the approved dependency sources. Assign the check capability to one existing KORI host registration through server-side policy. The host adapter authenticates to the Task Server outside the container. Existing review enrollment alone does not grant access to author snapshots. The host adapter redeems a short-lived read grant tied to the live check lease and project. Keep provider homes, task and repository credentials, writable shared caches, other attempts and the container socket outside the workload. A checkout of unfinished code can execute build hooks, so package cache sharing is limited to verified inputs and egress to approved dependency sources.</p>
+    <p>Drop the runner's temporary local Git ref after upload acknowledgement or on the next sweep after interruption. The bundle uses a private import namespace on the receiver. Delete the bundle and that namespace on terminal cleanup, with a one-hour hard ceiling from admission and a retrying sweeper for crash recovery. A trusted base cache can survive. If a remote-ref option is selected later, fence creation and deletion, purge by exact expected SHA after terminal receipt or expiry, and track orphan refs. Short-lived refs do not guarantee deletion of Git objects from the provider. Keep the card log under normal artifact retention with card access checks.</p>
+
+    <h3 id="admission">Admission and authority</h3>
+    <p>The Task Server authenticates the submitting attempt and checks project policy. Allocate one child check ID with its own lease ID, executor identity, authority epoch and fence. The active parent fence remains necessary for renewing, reading inputs and committing a child receipt. Cancel on parent settlement, replacement or cancellation. On lost authority, stop the process tree and release admission. Refuse stale reports and never rerun automatically after an ambiguous loss in the pilot. A caller reconnects by check ID. A soft wait interruption does not start another run. After ambiguous lease loss, even an explicit retry of the same key waits for confirmed process cleanup or the workload's enforced hard deadline.</p>
+    <p>Admit a host only when its project grant, author-check capability, pinned toolchain, disk and host budget are current and it has a free slot. Keep one KORI slot, with an initial envelope of up to four cores and 8 GiB subject to the real host grant. Charge it against the physical KORI host across its role adapters. A queued eligible review or gate gets first claim on spare capacity. Include active and queued SSH-bridge gates via the gate coordinator while the bridge is in use. If those facts or the physical host budget are stale or unknown, remote check admission stays closed. An admitted check runs within its bounded grant. Further claims wait when protected work arrives. Keep a protected gate/review reserve so a newly arriving protected item can start; no preemption in the pilot.</p>
+    <p>Within checks, serve the oldest eligible request first. Reserve quota atomically with enqueue after deduplication. Allow one queued or running check per card, two new check IDs per card and four across the pilot project in a rolling hour, counting canceled and failed submissions once admitted. Cache reads and same-ID reconnects spend no execution quota. Rate-limit submissions and staged uploads separately; one staged upload per live attempt. If the queue has no grant within 90 seconds, return <code>unavailable</code> and explain the cause. Never launch a second copy as fallback. A forced remote call ends with the result or an explicit infrastructure status. In automatic mode, a human or agent can knowingly start local after remote unavailability.</p>
+
+    <h3 id="contract">Check contract</h3>
+    <table>
+      <thead><tr><th scope="col">Input or output</th><th scope="col">Contract</th></tr></thead>
+      <tbody>
+        <tr><td>Named plan</td><td>Resolve a check name, including its ordered preparation/build/test/lint steps as applicable, from a server-approved revision of the project's AGT-4381 check plan. Pin the plan digest and image digest. An unfinished edit to the plan can be tested locally and becomes eligible for remote use once approved. Reject caller-supplied executable names, command strings or environment overrides.</td></tr>
+        <tr><td>Filter</td><td>Accept at most one normalized, fully qualified test class on named test checks with a supported adapter. Translate it into structured arguments with an exact class matcher and reject expressions, flag injection and zero matched tests. Include the filter in the receipt.</td></tr>
+        <tr><td>Timeout</td><td>Separate the 90-second queue budget from the execution budget. Default to 10 minutes including source materialization and preparation. Allow a named plan to lower that limit. Start timeout measurement at claim and kill the whole workload on expiry. Include completed steps and partial log status.</td></tr>
+        <tr><td>Result</td><td>Return <code>passed</code>, <code>failed</code>, <code>timed-out</code>, <code>canceled</code> or <code>unavailable</code> with the observed host outcome, checks and step exits, elapsed and queue times, first actionable diagnostic lines, and a stable card-relative log path such as <code>results/agent-check/&lt;check-id&gt;/full.log</code>. Limit console summary to 20 lines and bound line length. Stream combined stdout and stderr to the card artifact under the current fences. Track redaction and overflow explicitly, including any quarantined or missing bytes. Store the full retained stream in compressed or segmented artifacts within card limits. If it cannot be retained within the configured ceiling, report the log as incomplete and identify the limit in the receipt.</td></tr>
+        <tr><td>Result reuse</td><td>Within a card and live parent fence, key on repository and tree digests, project-plan digest, normalized filter, effective timeout and pinned execution profile including tooling, dependency inputs and resource class. Use a transactional key to coalesce concurrent requests while pending and for five minutes after a valid pass or command failure. Return the same receipt and log ID. Give infrastructure failures explicit status and no successful cache entry. Expiry or a materially changed key permits a new request within quota.</td></tr>
+      </tbody>
+    </table>
+    <p>Keep a single wait in the command host. Lease renewals, result retrieval and any transport reconnect run in that host, independent of model turns. On return, show the checked tree digest so changes made since submission cannot be confused with the snapshot.</p>
+
+    <h3 id="routing">Local and remote routing</h3>
+    <p>The agent chooses the check by intent. Keep one-project incremental builds and single-file tests local by default, and allow an explicit mode override on eligible checks within policy. Class filters are useful for expensive setup or known slow classes. On the pilot, an explicit remote mode is the only trigger. Later, automatic routing applies to named solution builds and broad suites when destination admission is open and estimated local p50 is at least two minutes and greater than measured remote p90 including transfer, queue and setup by at least 30 seconds. Use recent samples for the same check, toolchain and load band. With insufficient samples, use local and collect timings. Never infer consent to upload arbitrary shell commands.</p>
+
+    <h3 id="trust">Trust and placement</h3>
+    <p>The check receipt carries its advisory purpose, parent attempt, exact source and plan identity. It cannot change the card lane, grade, approve, integrate, satisfy review verification, populate review verification reuse, or alter a gate. Keep verification provenance and caches for those authorities separate. Review performs its own verification on the delivered subject under its established principal and evidence rules. Gate policy independently decides verification for the integration subject.</p>
+    <p>In the target architecture, any eligible host can pull any work kind against one host budget. The Task Server and public web server retain their installation roles and reserved capacity. The author-check API, plan, snapshot identity, advisory receipt, deduplication and model-free wait still apply. Local execution inside the coding container is the usual shortcut when it already has suitable capacity. Cross-host checks still help with a heavy suite, hardware unavailable on the current host, or contention. The fixed server-to-KORI route, manual reserve split and role-specific long-lived pilot infrastructure can retire as host-wide grants and fresh containers cover every attempt. Warm images and read-only dependency caches can outlive an attempt without keeping work containers alive.</p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <h3 id="measurements">Installation and measurement windows</h3>
+    <ul>
+      <li><b>Server, 28 November.</b> The operator placement page reports 14 active coding slots on the 12-core server alongside the Task Server. CPU was at 100% in the observation, with median Linux load 143 over the preceding twelve hours. A solution build reported at one to two minutes in isolation reached 21 minutes under contention. Load includes runnable and uninterruptibly waiting tasks. It cannot be converted to cores or subtracted as a utilization percentage.</li>
+      <li><b>KORI, 28 November.</b> The 24-core, 49 GB VM ran three review containers and an SSH-bridge gate container. The 3% CPU at 11:50 UTC is a snapshot. The 16% average spans eight days. Neither gives a spare-capacity time series for the review night. The operator's 27 November night tally reports 909 build, test and lint invocations in 105 review rounds over roughly eleven hours. Their cumulative command wall time is 12.0 hours, or 6.9 minutes per round and 1.09 concurrent command equivalents across the interval. CPU consumption and burst concurrency may be very different, since commands can overlap and use multiple cores.</li>
+      <li><b>Coding traces.</b> AGT-4375's baseline from 27 November at 21:52 UTC through 28 November at 09:12 UTC includes 127 starts on 58 coding cards and 19,774 model responses. The strict eleven-hour cut ends at 08:52 UTC. Its 5,516 wait-only responses for the wider baseline are a measure of model activity. AGT-4383 links all 127 starts to Codex records and measures output and replayed context. Those published aggregates have no total build/test wall time, host CPU accounting, transferable-state sizes or remote queue trace.</li>
+    </ul>
+    <h3>Offload estimate</h3>
+    <p><b>Coding-side timing extract.</b> I linked the 127 starts to the retained Codex turns with AGT-4375 response signatures and AGT-4383's matching method. In the strict eleven-hour window, I counted 106 literal shell calls with one recognized, unfiltered <code>dotnet build</code> targeting an explicit solution. The same scan found 26 project builds and one project test. Three matched solution-build outputs from three cards had a single MSBuild <code>Time Elapsed</code> line, totaling 40.6 minutes, with the longest at 17.7 minutes. Those three are examples of local build wall time that could move if their snapshots and plans were eligible. I excluded shell polling gaps, compound cases with multiple matching commands, calls that hid commands in scripts or variables, and other tooling. The extract has no defensible test-time total and cannot establish how many invocations used an identical tree or how much CPU they used.</p>
+    <p>A planning scenario uses one eligible check on each of 58 coding cards as its offered volume. At 25% and 50% take-up, rounded to 15 and 29 distinct accepted checks, the 6.9-minute review-round proxy implies about 1.7 or 3.3 hours of KORI command wall time across eleven hours. A 21-minute crowded build moved to a six-to-seven-minute execution could save the author about 12.5 to 15 minutes after up to 90 seconds in queue, before transfer and cold setup. A one-to-two-minute local build with the same remote execution time would add delay. One slot can supply at most eleven wall-clock hours in that window and four new checks per hour imply a separate ceiling of 44 submissions. Gate/review priority and actual arrival bursts can reduce either scenario. Review command time is an imperfect proxy for a named build or test, and a card can request zero or several different checks.</p>
+    <p>For the server, every accepted remote run replaces a local command only if the author would otherwise run it locally. The directional effect is fewer runnable build and test processes during those checks, with less contention on the Task Server. At an assumed six local minutes per replaced check, the 15- and 29-check scenarios displace 1.5 and 2.9 hours of local command wall time. If their average instead matched the three timed solution builds at 13.5 minutes, the figures would be 3.4 and 6.5 hours. Three retained timings are too few to use as a fleet average. As a separate sensitivity example, if 29 checks each avoid six minutes locally while consuming two CPU cores on average, the displaced demand is 5.8 core-hours. Across eleven hours that is 0.53 cores, or 4.4% of the server's 12-core capacity on average. Both the six minutes and two cores are assumptions. Saturation may keep CPU near 100% while queueing improves. Moving a local process that mostly waits removes much less CPU demand. No numerical prediction for load 143, throughput, lead-time distribution or token savings from offload follows from these figures. Blocking wait saves polling calls even when execution stays local.</p>
+    <p>For transfer, sample a warm delta of 5 MiB and a log of 1 MiB per request. At 29 requests that is 174 MiB of logical payload, or about 348 MiB across both upload and download legs if the caller also downloads each full log. At 100 Mbit/s effective on each leg, moving the input twice has a serialization floor of 0.84 seconds per check. At the 64 MiB cap the floor is about 10.7 seconds. Those examples exclude hashing, materialization, dependency traffic and request latency. Time in queue ranges from immediate admission to the 90-second deadline for an accepted request. A KORI reserve can make the wait end as unavailable. The sources cannot establish the bundle distribution, cold-start latency, queue percentiles or per-card cost.</p>
+    <h3 id="pilot-evidence">Pilot measurements</h3>
+    <p>For one named build, compare the same source tree, plan, image/toolchain and comparable cache state locally and on KORI. Record build exit, parent and check identities, both durations and CPU-seconds, actual input/output bytes, staging and materialization, image/cache status, admission wait and first-error parity. Verify one worker execution for duplicate calls, a live viewer-accessible card log, zero model calls during the block, no extra local build and no review/gate mutation. In the next pilot window, report counts of replaced local runs, deduplicated calls, refusals and timeouts. Compare p50 and p90 end-to-end time by check and load band, server runnable queue and CPU pressure, Task Server latency, and review/gate time to claim during equivalent load. Pause the pilot if a check consumes the protected reserve or accepts stale authority. Widen routing only with measured end-to-end improvement and protected work still inside its existing latency budget.</p>
+    <h3 id="provenance">Sources</h3>
+    <ul>
+      <li>Operator evidence, 28 November 2026. <cite>Placement of work today</cite> at <code>/home/agent/operator-evidence/research/placement-of-work-today.md</code>, <cite>Arbeit auf jedem Host</cite> at <code>/home/agent/operator-evidence/pages/arbeit-auf-jedem-host.html</code>, and the night tally in <cite>Modellaufrufe in der Pipeline</cite> at <code>/home/agent/operator-evidence/pages/modellaufrufe-pipeline.html</code>.</li>
+      <li>AGT-4375 <code>results/calls.csv</code> and <code>results/measurements.json</code> provide the linked model-call baseline. AGT-4383 <code>results/measurements.json</code> and <code>results/analyze.py</code> provide the transcript classification and link method. AGT-4381 and AGT-4382 identify the intended command and wait contracts. Verify their delivered interfaces during implementation.</li>
+      <li>Repository mechanisms at the task checkout. <a href="../../runner/RemoteReviewWorkspace.cs">Review snapshot and command workspace</a>, <a href="../../runner/PostWorkDaemon.cs">post-work executor</a>, <a href="../../task-server/TaskServerPostWorkStore.cs">post-work authority and host admission</a>, <a href="../../task-server/TaskServerReviewStore.cs">review authority</a>, and <a href="../../backend/Features/Pipeline/RemoteGateTransport.cs">SSH gate transport</a>.</li>
+      <li>System references. <a href="../dynamic-placement/index.html">Dynamic placement</a>, <a href="../fluid-capacity/index.html">Fluid capacity</a>, <a href="../system/contracts/orchestration-decisions.md">Orchestration decision contract</a>, and <a href="../operations/git/commit-push-doctrine.md">Platform Git doctrine</a>.</li>
+    </ul>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p lang="de">Für jede Entscheidung steht die Empfehlung im deutschsprachigen Hinweis. Diese Optionen gelten bei der Umsetzung, solange keine abweichende Auswahl festgehalten ist. Der Pilot startet nur für den freigegebenen Versuch. Im übrigen Betrieb bleibt die Fernausführung ausgeschaltet.</p>
+    <div class="decision" data-decision-id="AC-D1" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D1 · Snapshot transfer</h3>
+      <p>How should the unfinished source reach the execution host?</p>
+      <ul><li data-option-id="A">A. Publish a fenced, expiring check ref</li><li data-option-id="B">B. Send a lease-scoped Git bundle (recommended)</li><li data-option-id="C">C. Extend the delivery hand-off</li></ul>
+      <p lang="de"><b>Empfehlung.</b> B. Der Task-Server gibt genau das unveränderliche Paket für die laufende Ausführung frei. Im Pilot entsteht kein Ref beim Git-Anbieter.</p>
+    </div>
+    <div class="decision" data-decision-id="AC-D2" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D2 · Execution plane</h3>
+      <p>Which claim mechanism should carry author checks?</p>
+      <ul><li data-option-id="A">A. Specialize a review attempt without aspects</li><li data-option-id="B">B. Use the claimed gate plane</li><li data-option-id="C">C. Add an author-check kind using post-work claim mechanics (recommended)</li></ul>
+      <p lang="de"><b>Empfehlung.</b> C. Die Prüfart übernimmt Lease, Fence und Container-Ausführung. Ihre Ergebnisse greifen nicht in die Kartenübergänge von Post Work ein.</p>
+    </div>
+    <div class="decision" data-decision-id="AC-D3" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D3 · Protected capacity</h3>
+      <p>How much capacity should the pilot use?</p>
+      <ul><li data-option-id="A">A. One KORI slot with review and gate priority, a reserve and hard request limits (recommended)</li><li data-option-id="B">B. A fixed independent check pool</li><li data-option-id="C">C. Equal admission priority with reviews and gates</li></ul>
+      <p lang="de"><b>Empfehlung.</b> A. Ein KORI-Platz, eine offene Prüfung pro Karte, zwei neue Ausführungen pro Karte und Stunde, vier pro Pilotstunde. Reviews und Gates haben Vorrang.</p>
+    </div>
+    <div class="decision" data-decision-id="AC-D4" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D4 · Check contract</h3>
+      <p>Which inputs and results should the check accept?</p>
+      <ul><li data-option-id="A">A. Approved named checks, one exact test class and five-minute receipt reuse (recommended)</li><li data-option-id="B">B. Free-form command and output</li><li data-option-id="C">C. Full plan only, without filters or reuse</li></ul>
+      <p lang="de"><b>Empfehlung.</b> A. Freigegebene Prüfnamen und bei Bedarf eine Testklasse. Bis zu 20 Zeilen im Befehl, das vollständige Protokoll auf der Karte und fünf Minuten Wiederverwendung für denselben Stand.</p>
+    </div>
+    <div class="decision" data-decision-id="AC-D5" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D5 · Routing policy</h3>
+      <p>Who should decide where the check runs?</p>
+      <ul><li data-option-id="A">A. Explicit remote selection in the pilot, measured routing after the pilot (recommended)</li><li data-option-id="B">B. Manual selection indefinitely</li><li data-option-id="C">C. Send all named checks to the least loaded eligible host</li></ul>
+      <p lang="de"><b>Empfehlung.</b> A. Der Pilot verlagert nur ausdrücklich ausgewählte Prüfungen. Einzelne Projekte und Testdateien bleiben standardmäßig lokal. Danach entscheidet der gemessene Zeitvorteil bei freier Kapazität.</p>
+    </div>
+    <div class="decision" data-decision-id="AC-D6" data-decision-kind="single" data-decision-status="pending">
+      <h3>AC-D6 · Result authority</h3>
+      <p>Should a check receipt count toward release verification?</p>
+      <ul><li data-option-id="A">A. Author feedback with independent review and gate evidence (recommended)</li><li data-option-id="B">B. Reuse a matching pass as review verification</li></ul>
+      <p lang="de"><b>Empfehlung.</b> A. Die Sitzung nutzt das Ergebnis als Hinweis. Review und Gate behalten ihre eigene Prüfung und Beweiskette.</p>
+    </div>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>The manifest enforces the order below. The first slice crosses the runner, Task Server and host boundaries to prove one complete build. Once it is delivered, command-plan changes and execution lifecycle hardening can run independently in their respective areas. Routing waits for both. The fleet migration remains in Dynamic placement.</p>
+    <ol>
+      <li><b>pilot.</b> One coding session, one solution build, one KORI container, one card receipt.</li>
+      <li><b>plan.</b> Named suite support, exact class filters and compact diagnostics in the command and plan layer. Depends on <code>pilot</code>.</li>
+      <li><b>authority.</b> Durable limits, result reuse, revocation and admission across KORI adapters in the Task Server and host. Depends on <code>pilot</code>.</li>
+      <li><b>routing.</b> Measure the pilot and use those measurements for opt-in automatic routing. Depends on <code>plan</code> and <code>authority</code>.</li>
+    </ol>
+    <h3 id="pilot-operation">Pilot operation</h3>
+    <p>Implemented choices are <strong>AC-D1 B</strong> (lease-scoped Git bundle), <strong>AC-D2 C</strong> (dedicated author check on post-work claims), <strong>AC-D3 A</strong> (one KORI slot, protected reserve and limits), <strong>AC-D4 A</strong> (approved named build and five-minute receipt reuse for this slice), <strong>AC-D5 A</strong> (explicit remote selection in the pilot) and <strong>AC-D6 A</strong> (advisory receipt). Exact class selection and general plan support belong to the plan slice. Measured routing follows the pilot.</p>
+    <ol>
+      <li>
+        <p><strong>Deploy with the pilot off.</strong> After integration, follow the normal server-first deploy in the <a href="../operations/setup/networked-deploy.md">networked deploy runbook</a> for the Task Server, Studio gate coordinator, source coding runner and KORI post-work adapter. Use the installation's operator access for settings, audit and host observation. Keep <code>TaskServer:AuthorCheck:Enabled</code> at its default <code>false</code>. Use the Task Server service's reloadable <code>appsettings.json</code> in its configured content root (normally <code>/var/lib/agent-orchestrator</code> for the systemd service). Put the settings below in the nested <code>TaskServer</code> / <code>AuthorCheck</code> JSON section. Environment overrides such as <code>TaskServer__AuthorCheck__Enabled</code> take precedence and require service restart. Clear any such overrides before the proof so the operator can enable and disable through JSON while the parent stays live.</p>
+      </li>
+      <li>
+        <p><strong>Prepare KORI and the gate coordinator.</strong> In the KORI post-work service environment, use the existing <code>RUNNER_ROLE=post</code> (generic default <code>coding</code>). Set <code>RUNNER_AUTHOR_CHECK_BASE</code> (unset by default) to an absolute path to a provisioned read-only bare Git repository containing the approved prerequisite. Set <code>RUNNER_POST_WORK_IMAGE</code> (unset by default) to the prewarmed <code>name@sha256:&lt;digest&gt;</code> with the .NET SDK and offline packages at <code>/opt/author-check/feed</code>. Use <code>RUNNER_POST_WORK_EXECUTOR=container</code> (Linux default) and the approved <code>RUNNER_POST_WORK_CONTAINER_RUNTIME</code> (default <code>podman</code>). The pilot enforces network isolation on the container. Through Execution Hosts, confirm the post-work registration has the <code>author-check</code> capability and advertises Linux, container execution, the project ID and the same toolchain pin. Grant that physical host the project and enough current allocation for the check plus one free protected slot after admission. Verify at least 8 GiB free on the post-work state volume and leave the review and gate queues active under normal priority.</p>
+        <p>In the Studio gate coordinator service configuration, set <code>RemoteAuthorCheck:ExecutorHostId</code> (unset) to that physical KORI host ID and <code>RemoteAuthorCheck:BridgeHost</code> (unset) to the effective <code>RemoteGate:SshHost</code> destination when the bridge is active. Leave the bridge setting unset when no SSH bridge is configured. In service environment syntax use <code>RemoteAuthorCheck__ExecutorHostId</code> and <code>RemoteAuthorCheck__BridgeHost</code>. Apply through normal service configuration before starting the session. Use the existing standalone Task Server connection and orchestration-write principal. Set the pilot host and principal IDs while disabled, then enable only after the exact parent attempt is known. Additional gate routes prevent this pilot from receiving protected-work facts. Wait for successful protected-work publications after enabling. Admission requires facts less than 25 seconds old and no queued protected work.</p>
+      </li>
+      <li>
+        <p><strong>Select exactly one live coding attempt.</strong> Before starting the attempt, set <code>RUNNER_AUTHOR_CHECK_PROJECT</code> (unset) to the approved project ID in the <code>agent-runner-01</code> coding service environment and apply it through normal service configuration. Leave the default of unset for <code>RUNNER_AUTHOR_CHECK_ATTEMPT</code>. It is an alternate runner-side selector that requires the exact attempt ID before the command host starts. The project setting exposes the command transport on that runner; server authorization still selects one attempt. Start a coding card for the approved repository on <code>agent-runner-01</code> through normal admission. From the card's active run or the operator's Task Server run view, capture the running attempt's <code>RunId</code> (the <code>run_…</code> ID), project ID and registered repository ID. Confirm the active coding lease and host before setting <code>Enabled</code> to <code>true</code> for that exact run. A replacement attempt has a different ID and needs separate authorization.</p>
+        <table>
+          <thead><tr><th scope="col">Task Server key under <code>TaskServer:AuthorCheck</code></th><th scope="col">Default</th><th scope="col">Pilot value</th></tr></thead>
+          <tbody>
+            <tr><td><code>Enabled</code></td><td><code>false</code></td><td><code>true</code> for the proof only</td></tr>
+            <tr><td><code>ProjectId</code></td><td>empty</td><td>Approved project ID</td></tr>
+            <tr><td><code>RepositoryId</code></td><td>empty</td><td>Registered repository ID for that project</td></tr>
+            <tr><td><code>RunId</code></td><td>empty</td><td>Exact active coding attempt ID</td></tr>
+            <tr><td><code>SourceHostId</code></td><td><code>agent-runner-01</code></td><td>Leave at the default</td></tr>
+            <tr><td><code>ExecutorHostId</code></td><td>empty</td><td>Physical KORI host ID used by the coordinator</td></tr>
+            <tr><td><code>ExecutorId</code></td><td>empty</td><td>KORI post-work runner registration ID</td></tr>
+            <tr><td><code>ProtectedWorkPrincipalId</code></td><td>empty</td><td>Principal ID used by the coordinator's Task Server client</td></tr>
+            <tr><td><code>Base</code></td><td>empty</td><td>Full lowercase 40-character prerequisite commit SHA present in both the source checkout and KORI's read-only base</td></tr>
+            <tr><td><code>Solution</code></td><td>empty</td><td>Approved repository-relative <code>.sln</code> path, <code>agent-taskboard.sln</code> for Agent Studio</td></tr>
+            <tr><td><code>Image</code></td><td>empty</td><td>Exact KORI prewarmed image pin</td></tr>
+            <tr><td><code>HalfCores</code></td><td><code>2</code></td><td>1 core by default, valid range 1 to 8 half-cores</td></tr>
+            <tr><td><code>MemoryMiB</code></td><td><code>4096</code></td><td>4 GiB by default, valid range 512 to 8192 MiB</td></tr>
+            <tr><td><code>TimeoutSeconds</code></td><td><code>1200</code></td><td>Effective pilot build-container default, valid range 1 to 1200 seconds. Set <code>600</code> for a ten-minute container cap.</td></tr>
+          </tbody>
+        </table>
+      </li>
+      <li>
+        <p><strong>Capture a green dirty-tree run and replay.</strong> In the selected worktree add a temporary target inside the tracked <code>Directory.Build.targets</code> root element. Use <code>&lt;Target Name="AuthorCheckPilotProof" BeforeTargets="Build" Condition="'$(MSBuildProjectName)' == 'TaskServer'"&gt;&lt;Message Importance="high" Text="AGT-4456 GREEN BUNDLE PROOF" /&gt;&lt;/Target&gt;</code>. Keep it unstaged and uncommitted. Save <code>git rev-parse HEAD</code>, <code>git diff -- Directory.Build.targets</code> and <code>git diff --cached</code> as evidence. Baseline the card lane, review and gate records, and delivery ref and SHA (if any) using the card and operator views. From the worktree root the exact invocation is <code>scripts/agent-check-remote build --remote</code>. For deliberate untracked additions, pass one <code>--add PATH</code> per file. This proof uses a tracked file. For the concurrent replay proof, run the following in one blocking tool script instead, keeping the tree fixed until both calls return. Under Codex use the AGT-4382 wait loop in <a href="../../AGENTS.md#verification">AGENTS.md</a> and keep all terminal reads inside that tool script.</p>
+        <pre><code>pilot_request_id="$(cat /proc/sys/kernel/random/uuid)"
+date -u +%FT%T.%NZ
+scripts/agent-check-remote build --remote --request-id "$pilot_request_id" &amp;
+pilot_first_pid=$!
+scripts/agent-check-remote build --remote --request-id "$pilot_request_id" &amp;
+pilot_second_pid=$!
+pilot_first_exit=0
+pilot_second_exit=0
+wait "$pilot_first_pid" || pilot_first_exit=$?
+wait "$pilot_second_pid" || pilot_second_exit=$?
+date -u +%FT%T.%NZ
+printf 'Replay exits: %s %s\n' "$pilot_first_exit" "$pilot_second_exit"
+test "$pilot_first_exit" -eq 0 &amp;&amp; test "$pilot_second_exit" -eq 0</code></pre>
+        <p>Expect both calls to return the same check ID, tree and retained log, with receipt status <code>passed</code>, build exit <code>0</code>, and the authorized KORI host ID. In the run's card artifacts open <code>results/agent-check/&lt;check-id&gt;/full.log</code> and look for the green marker and a successful build. Match the receipt tree to the tree in the <code>author-check.enqueued</code> audit entry. Record that entry's snapshot commit, prerequisite, bundle SHA-256 and bytes. Under the operator's existing Management access, read <code>GET /api/v1/management/audit</code> and filter by the check ID. Expect one <code>author-check.claimed</code> entry with a child attempt ID and fence, one KORI build container start for that child, and one <code>author-check.settled</code> entry with the receipt. The receiver verifies the pinned commit and tree before it starts the container. For a dropped command connection, use <code>scripts/agent-check-remote build --remote --request-id UUID --reconnect</code> with the printed UUID to retrieve the original receipt.</p>
+      </li>
+      <li>
+        <p><strong>Capture a red build on a different dirty tree.</strong> Replace the green target's <code>Message</code> element with <code>&lt;Error Code="AC4456" Text="AGT-4456 RED BUNDLE PROOF" /&gt;</code>. Save the new diff. Run <code>scripts/agent-check-remote build --remote</code> once in the same live attempt, again recording UTC start and end around the blocking command. Expect a new check ID and tree, receipt status <code>failed</code>, a nonzero build exit (normally <code>1</code>) and the authorized KORI host ID. The command exits <code>1</code> for <code>failed</code>. The card log contains <code>AC4456</code> and the red marker. An infrastructure status or timeout does not count as the red build. Each completed build prints at most 20 summary lines per invocation and reports its retained log bytes, omitted bytes and redaction status. Compare the lane, review, gate and delivery-ref evidence with the baseline before the parent proceeds to ordinary delivery.</p>
+      </li>
+      <li>
+        <p><strong>Record timings, model calls and cleanup.</strong> For each check, save the console summary and audit receipt. Record bundle bytes from <code>inputBytes</code>. Use authorized request timing on the existing server ingress or runner HTTP telemetry for <code>POST /api/v1/author-checks/submit</code> (upload) and <code>POST /api/v1/author-checks/attempts/&lt;attempt-id&gt;/source</code> (download). Arrange timing capture before launching the commands. Record elapsed time through body completion for each leg and distinguish repeated uploads in the replay. If only HTTP request durations are available, label them as including server handling. Capture metadata only. Record <code>queueMs</code> and <code>elapsedMs</code> from the receipt. The latter covers KORI fetch, verification and execution through result capture. Include cleanup and settlement separately in the end-to-end command time. Record the build's reported <code>Time Elapsed</code> from the card log separately, and correlate the container start and exit events as the KORI workload interval. For default Podman, read the post-work account’s runtime event history with <code>podman events --stream=false --since "$pilot_start_utc" --until "$pilot_end_utc" --filter "container=pw-$pilot_attempt_id-$pilot_fence-author-check-build"</code>. Substitute the UTC times and claim values. Retain runtime events for the pilot window. Verify a single start per child and use KORI runtime evidence for the approved image, network isolation and credential-free workload. Compare the blocked interval against the selected session's timestamped model-request telemetry or provider request trace. Count requests started after the launching tool call and before its result. The count must be <strong>zero</strong>. Keep the correlated interval and count as evidence.</p>
+        <p>Once each receipt is terminal and the Task Server's ten-second sweeper has removed staging, perform these read-only checks. On KORI, use the post-work service account and configured runtime. Substitute the child ID and fence from the claim audit and the resolved post-work service state directory. It is set through <code>RUNNER_STATE_DIR</code> or <code>--state-dir</code> and otherwise defaults to <code>.runner-state</code> under the runner work directory.</p>
+        <pre><code>podman ps -aq --filter "label=agent-studio.post-work.attempt=$pilot_attempt_id"
+test ! -e "$pilot_post_state/post-work/$pilot_attempt_id-$pilot_fence"
+test ! -e "$pilot_post_state/post-work/$pilot_attempt_id-$pilot_fence.settlement.json"
+test ! -e "$pilot_post_state/post-work/$pilot_attempt_id-$pilot_fence.settlement.json.tmp"
+test ! -e "$pilot_post_state/post-work/$pilot_attempt_id-$pilot_fence.settlement.json.reserve"</code></pre>
+        <p>Expect no container IDs and a successful absence test. On the Task Server substitute the configured store root (<code>STORE_PATH</code> on the systemd deployment, normally <code>/var/lib/agent-orchestrator</code>) and the check ID.</p>
+        <pre><code>test ! -e "$pilot_store/author-check-source/$pilot_check_id.bundle"</code></pre>
+        <p>Expect success and confirm the card log still opens. On the source runner confirm the worktree and staging index retain the expected dirty diff and that no check ref or delivery ref was created by the pilot.</p>
+      </li>
+      <li>
+        <p><strong>Disable and drain.</strong> Set <code>TaskServer:AuthorCheck:Enabled</code> back to <code>false</code> in the same operator-owned JSON. Leave the KORI post adapter up to finish containment. A queued or unsettled check becomes <code>canceled</code>; the live child loses renewal and source access. Confirm cleanup and no live pilot grant in host and Task Server observations before removing the pilot-specific runner or coordinator settings. If cleanup cannot be confirmed, the Task Server holds the slot through the enforced workload deadline (up to 25 minutes from claim). Verify resource absence separately before recording cleanup as proven. Remove the temporary proof target from the source worktree before normal delivery.</p>
+      </li>
+    </ol>
+    <h3 id="pilot-api">Pilot Task Server API</h3>
+    <p>Routes below are under <code>/api/v1</code> and use <code>POST</code> unless marked otherwise. The source command host, KORI adapter and Studio coordinator call them using their existing service credentials and include <code>X-Task-Protocol-Version</code> with a supported Task Server protocol version. Bodies and responses use camel-case JSON except for the binary bundle upload and download. Successful responses use HTTP 200. Operators use the blocking command and existing audit and artifact views during the proof. Keep credentials, grants, bundle bytes and settlement bodies out of telemetry.</p>
+    <table>
+      <thead><tr><th scope="col">Route</th><th scope="col">Principal and scope</th><th scope="col">Request and response</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><code>/author-checks/profile</code></th><td>Bound source runner, <code>runs:write</code></td><td>Parent authority. Returns the approved profile with <code>repositoryId</code>, prerequisite <code>base</code>, <code>solution</code>, pinned <code>image</code>, <code>timeoutSeconds</code>, <code>halfCores</code> and <code>memoryMiB</code>.</td></tr>
+        <tr><th scope="row"><code>/author-checks/submit</code></th><td>Bound source runner, <code>runs:write</code></td><td>The body is the raw bundle. Set <code>Content-Length</code> to the snapshot's declared <code>bytes</code> (at most 64 MiB). Header <code>X-Author-Check</code> is Base64-encoded UTF-8 JSON (header at most 4,096 characters) with <code>parent</code>, UUID <code>requestId</code>, <code>name</code> set to <code>build</code> and <code>snapshot</code> (<code>base</code>, <code>commit</code>, <code>tree</code>, <code>sha256</code>, <code>bytes</code>). The server checks the parent before reading bytes and again at registration. Returns a receipt. The same request ID and metadata replay the same check; changed metadata under that ID is a conflict.</td></tr>
+        <tr><th scope="row"><code>/author-checks/{id}/receipt</code></th><td>Bound source runner, <code>runs:write</code></td><td>Parent authority. The path takes a check ID or the request UUID formatted as 32 hex digits without hyphens. Returns the current receipt for that parent. Use this after a disconnect.</td></tr>
+        <tr><th scope="row"><code>GET /hosts/{hostId}/runtime-capacity</code></th><td>Bound KORI runner, <code>tasks:read</code> for its own host</td><td>Returns the host capacity settings. The adapter reads <code>allocationVersion</code> (or <code>version</code> when no allocation version is set) before polling for a claim.</td></tr>
+        <tr><th scope="row"><code>/post-work/claims</code></th><td>Bound KORI runner, both <code>tasks:read</code> and <code>reviews:claim</code> for the claim itself, independent of the capacity lookup</td><td>Existing claim request with <code>executorId</code>, <code>instanceId</code>, <code>requestedTtlSeconds</code> and <code>runtimeCapacityAppliedVersion</code>. The pilot adds <code>acceptAuthorCheck</code>, <code>authorCheckImage</code> and <code>authorCheckDiskFreeBytes</code> for the staging filesystem. A claim with <code>status</code> of <code>claimed</code> and <code>subject.cohortPhase</code> of <code>author-check</code> carries <code>lease</code>, <code>sourceGrant</code> and <code>authorCheck</code> (<code>snapshot</code>, <code>profile</code>, <code>planDigest</code>, <code>deadlineUtc</code>).</td></tr>
+        <tr><th scope="row"><code>/post-work/attempts/{attemptId}/renew</code></th><td>Bound KORI runner, both <code>tasks:read</code> and <code>reviews:write</code> for renewal itself, independent of the capacity lookup</td><td>Child <code>authority</code> and <code>requestedTtlSeconds</code>. Returns the renewed child lease. The pilot uses 30-second leases within a 25-minute workload ceiling and rechecks the live parent and executor grant.</td></tr>
+        <tr><th scope="row"><code>/author-checks/attempts/{attemptId}/source</code></th><td>Bound KORI runner, <code>reviews:write</code></td><td>Child <code>authority</code> and <code>grant</code> (the claim's <code>sourceGrant</code>). Returns the verified registered bundle bytes as <code>application/octet-stream</code>. The worker verifies the digest and Git identities before execution.</td></tr>
+        <tr><th scope="row"><code>/author-checks/attempts/{attemptId}/settle</code></th><td>Bound KORI runner, <code>reviews:write</code></td><td>Child <code>authority</code>, <code>status</code> (<code>passed</code>, <code>failed</code>, <code>timed-out</code> or <code>unavailable</code>), <code>exitCode</code>, <code>elapsedMs</code>, Base64 <code>log</code> (up to 4 MiB decoded), <code>omittedLogBytes</code> and <code>logRedacted</code>. With both fences current, commits the card log and receipt together and returns the receipt. The worker checkpoints the completed report locally, then confirms cleanup before submitting the report. Before starting the build, the worker reserves local space for a fallback checkpoint. If the normal write fails, the worker saves the report in that reservation. After a failed rename, the fully written temporary checkpoint remains recoverable. After settlement or confirmed containment, the adapter resumes polling even if a checkpoint path remains obstructed.</td></tr>
+        <tr><th scope="row"><code>/author-checks/attempts/{attemptId}/contained</code></th><td>Bound KORI runner, <code>reviews:write</code></td><td>Child authority as the body. After confirmed cleanup, closes an interrupted claim and releases admission even when the parent is stale or the pilot was disabled. An already closed claim is safe to acknowledge again. Returns JSON <code>true</code>.</td></tr>
+        <tr><th scope="row"><code>/author-checks/protected-work</code></th><td>Configured non-runner coordinator principal, <code>orchestration:write</code></td><td><code>hostId</code>, <code>active</code> (0 to 256) and <code>queued</code> (nonnegative). The server timestamps facts for the approved KORI host. Returns JSON <code>true</code>.</td></tr>
+      </tbody>
+    </table>
+    <p>Parent authority fields are <code>runId</code>, <code>runnerId</code>, <code>instanceId</code>, <code>leaseId</code> and <code>fence</code>. Child authority fields are <code>executorId</code>, <code>instanceId</code>, <code>leaseId</code>, <code>fence</code> and <code>authorityEpoch</code>. Receipts carry <code>checkId</code>, <code>status</code>, <code>tree</code>, <code>planDigest</code> and <code>inputBytes</code>. Completed results also carry host, exit, timing and retained-log metadata. <code>queued</code> and <code>running</code> are pending. <code>passed</code>, <code>failed</code>, <code>timed-out</code>, <code>canceled</code> and <code>unavailable</code> are terminal. Use the response's structured error <code>code</code> to distinguish denials (403), missing resources (404), authority or policy conflicts (409), invalid input (400) and oversized uploads (413). Pilot input throttling returns <code>author-check-rate-limit</code> with HTTP 409. A settlement conflict after a dropped response can mean the original settlement committed. Read the source-side receipt to establish the outcome.</p>
+    <h3 id="pilot-fixtures">Pilot evidence</h3>
+    <ul>
+      <li><code>AuthorCheckGitTests</code> exercises real local Git capture and verified import. It proves dirty working bytes win over staged bytes, exclusions and deletions are respected, refs and index are preserved, and a wrong digest is rejected without materializing source.</li>
+      <li><code>AuthorCheckWorkerTests</code> uses a separate Linux staging mount, real Git materialization, a fixture runtime and a scripted Task Server connection. It checks the reported staging disk, cleanup before settlement, replay of the original exit and log after checkpoint write, checkpoint rename, cleanup and settlement failures, one build invocation across recovery, and resumed polling with the checkpoint obstruction still present.</li>
+      <li><code>AuthorCheckAuthorityTests</code> exercises the Task Server store with a bounded fixture payload. It proves stale parent rejection before body reads, wrong digest rejection, one claim under replay, blocked admission for missing or queued protected demand, source grant and settlement fencing, red diagnostics and artifact persistence, matching receipt reuse, opt-out fencing, source cleanup and no database review, gate, lane or delivery-SHA mutation.</li>
+      <li>The deployed operator run provides the actual dirty green and red builds, KORI execution count and isolation, transfer and build timings, zero model requests during the wait, live container and staging reclamation, and the remote delivery-ref comparison.</li>
+    </ul>
+    <h3 id="named-check-plans">Named author-check plans</h3>
+    <p>The plan slice implements <strong>AC-D4 A</strong> and <strong>AC-D6 A</strong>. In the opted-in pilot, the Task Server can approve the project's <code>.agent-studio/project.yml</code> for author checks. Set <code>TaskServer:AuthorCheck:ProjectDefinitionPath</code> to an absolute path to an operator-controlled copy of the approved revision and set <code>ProjectDefinitionSha256</code> in the same section to its lowercase SHA-256. Both settings default to unset, which keeps the solution-build profile. The plan resolver verifies the copy against the pin. An edit in the coding checkout can change the source under test. Changes to the command plan require a new approval and digest.</p>
+    <p>Prepare the pinned image with the tools and offline inputs needed by the approved steps. The runner sets the NuGet source to <code>/opt/author-check/feed</code>, seeds the writable npm cache from <code>/opt/author-check/npm-cache</code> when present, and uses <code>/opt/author-check/corepack</code> and <code>/opt/author-check/browsers</code> for prewarmed Corepack packages and Playwright browsers. Named checks use the same isolated container and protected-capacity admission as the pilot. A named check needs an executor that advertises plan support.</p>
+    <pre><code>scripts/agent-check.sh prepare --remote
+scripts/agent-check.sh build --remote
+scripts/agent-check.sh test --remote
+scripts/agent-check.sh test --remote --test-class AgentRunner.Tests.AuthorCheckGitTests --timeout-seconds 300
+scripts/agent-check.sh lint --remote</code></pre>
+    <p><code>prepare</code> runs the project preparation script. <code>build</code> and <code>lint</code> run preparation followed by the approved commands for that name. <code>test</code> runs preparation, the declared build steps and then the selected test steps. The exact class adapter supports the single-target VSTest <code>dotnet test &lt;project&gt;.csproj --no-build</code> form with the optional <code>--filter Category!=MachineBound</code> baseline. It discovers exact fully qualified methods for one case-sensitive class and verifies that the selected run produced tests. A class selection runs only the supported test adapters. The named execution budget starts at claim and defaults to 600 seconds or the lower configured limit. <code>--timeout-seconds</code> can shorten that budget. The 90-second queue budget is separate.</p>
+    <p>The pilot submission's optional <code>selection</code> carries <code>planDigest</code>, <code>profileDigest</code>, optional <code>testClass</code> with a <code>fullyQualifiedName</code>, and optional <code>timeoutSeconds</code>. Named claims include the resolved plan and named receipts report the effective timeout, class and observed step exits. <code>results/agent-check/&lt;check-id&gt;/full.log</code> remains the stable card artifact path. The same source tree, plan, profile, class and effective timeout can reuse a valid result for five minutes within the live parent fence. Pass and failure receipts are advisory. Review and gate retain independent evidence.</p>
+    <p><code>AuthorCheckAuthorityTests</code> covers server-side validation before upload, separate reuse identities and advisory settlement. <code>AuthorCheckWorkerTests</code> covers ordered steps, real VSTest discovery and execution through a fixture runtime, missing classes, and timeouts. The command-wrapper self-tests cover explicit remote dispatch, the typed socket input, diagnostic limits and stable log paths.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+</body>
+</html>

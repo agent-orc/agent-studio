@@ -1491,12 +1491,17 @@ decide the route family; the binding decides which work inside it.
   gate. Studio, board, workspace and management reads are not runner reads.
 - **Repository tokens.** `POST /api/v1/runners/{runnerId}/repository-credentials`
   mints GitHub App tokens only for the repositories of bound projects; a
-  credential without projects receives none.
+  credential without projects receives none. In the networked monolith,
+  **Coding – read and push** adds `repository.write` and **Review only – read**
+  adds `repository.read`. An enrollment API request without scopes grants
+  neither. A signed-in runner with neither scope gets `403 repository-access-required`.
 - **Lifetime.** A new runner credential expires 30 days after issue
   (`TaskServer:RunnerCredentialLifetimeDays`, `Security:RunnerCredentialLifetimeDays`).
   Rotation keeps the existing overlap: the new credential starts its own 30
   days and the previous one stays valid until its overlap deadline (Task
-  Server) or until the Owner revokes it (monolith). Every authenticated answer
+  Server) or until it expires or the Owner revokes it (monolith). In the
+  monolith the Owner can issue a replacement in Settings > Access > Runners.
+  Every authenticated answer
   to an expiring runner credential carries `X-Principal-Credential-Expires-At`,
   and the host logs a warning once a day in its last 7 days. Settings > Access
   and the credential inventory mark a credential as expiring within 14 days. A
@@ -2114,6 +2119,27 @@ changes no access grants. Federation, the issuer and automatic target rotation
 remain later slices. See the [host setup guide](../setup/linux-runner-host.md#credential-inventory-and-rotation-plans-wi-1)
 and [secret provider](secret-provider.md#credential-inventory-metadata-wi-1).
 
+### Studio-enrolled runner credential renewal (AGT-4431)
+
+In the networked Studio deployment, the Studio access store serves runner,
+review and gate roles enrolled through Settings > Access. It opens automatic
+renewal in the final third of each expiring credential's lifetime. The host
+stages a private successor before sending its verifier with the current
+bearer. The previous credential ends when the successor first authenticates,
+or at its original expiry if the successor never proves. A repeated renewal
+using a superseded credential is refused and audited as
+`runner.credential-renewal-replay`. Revoking either generation ends its
+chain. Revoking the runner ends all credentials for that identity.
+
+Healthy automatic renewal suppresses expiry reminders. Access and the
+credential inventory report current expiry, last renewal, the next window,
+failures and refused reuse. Standalone Task Server principals use their
+management rotation workflow. Studio Owners can change the per-runner policy
+in Access or through the
+[per-runner renewal API](../setup/networked-task-server.md#per-runner-renewal-api).
+See the [host enrollment guide](../setup/networked-task-server.md#automatic-credential-renewal)
+for the installation switch, rollout and recovery after missed expiry.
+
 <!-- append-only:security-overview:end -->
 
 ## Operator batch confirmation (ES-8)
@@ -2148,6 +2174,9 @@ class, batch id, device thumbprint, reason and result. Class hourly limits count
 Rejected or expired batches execute nothing; confirmation cannot be replayed.
 After an interruption Studio does not replay a confirmed batch; inspect each
 recorded item result and its card timeline before submitting again.
+If the confirmation audit fails after the decision is saved, Studio executes no
+items and reports the batch as confirmed with interrupted items skipped. The
+saved decision remains single use, including after the audit sink recovers.
 Studio persists each move result before appending its batch audit entries.
 An audit append failure is logged as an error and does not change an executed
 item to skipped or stop the remaining items. Inspect the card timeline and

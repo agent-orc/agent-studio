@@ -257,9 +257,18 @@ public sealed class DecisionGroundsCollector(
     public static DecisionModelRouteV1 Route(IConfiguration configuration)
     {
         var section = configuration.GetSection("Orchestration:DecisionModel");
-        return new(section["Cli"] ?? "codex", section["Model"] ?? "gpt-6-sol",
-            section["ThinkingLevel"] ?? "medium", DecisionModelCustody.RunnerHostJob,
-            Blank(section["AlternateCli"]), Blank(section["AlternateModel"]), Blank(section["AlternateThinkingLevel"]));
+        var cli = Blank(section["Cli"]) ?? CliTypes.Codex;
+        var model = Blank(section["Model"]) ?? ModelMetadataRegistry.DefaultForCli(cli) ?? CodexRoutingPolicy.StandardModel;
+        var alternateCli = Blank(section["AlternateCli"]);
+        var alternateModel = Blank(section["AlternateModel"]);
+        var alternateEffort = Blank(section["AlternateThinkingLevel"]);
+        if (alternateEffort is null && alternateModel is not null
+            && CliTypes.Normalize(alternateCli ?? cli) == CliTypes.Codex)
+            alternateEffort = CodexRoutingPolicy.StandardThinkingLevel;
+        var thinking = Blank(section["ThinkingLevel"])
+            ?? (CliTypes.Normalize(cli) == CliTypes.Codex ? CodexRoutingPolicy.StandardThinkingLevel : null);
+        return new(cli, model, ModelMetadataRegistry.ResolveThinkingLevel(cli, model, thinking),
+            DecisionModelCustody.RunnerHostJob, alternateCli, alternateModel, alternateEffort);
     }
 
     internal static RunLedgerRowV1 LedgerRow(TaskTokenCall call)

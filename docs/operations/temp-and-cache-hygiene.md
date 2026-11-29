@@ -383,13 +383,22 @@ The same `HostStorageRetention` pass owns abandoned instance directories under
 resolved by `LocalStateRoot`; a directory named `instances` elsewhere does not
 authorize deletion. Links from the identity through the configured local state
 root disable instance cleanup. Rejected roots are logged before any sibling
-enumeration. Inspection and deletion use pinned directories: Linux opens every
-ancestor with `openat(O_NOFOLLOW | O_DIRECTORY)` and removes entries with
-`unlinkat` relative to the inspected parent descriptor; Windows directory
-handles deny rename until their children have been inspected and removed.
-Replacing a checked path with a link cannot redirect deletion. Platforms without
-this safe directory implementation skip instance cleanup and log
-`reason=unavailable-instance-anchor`.
+enumeration. Linux opens every ancestor with `openat(O_NOFOLLOW | O_DIRECTORY)`.
+Before unlinking a child or origin file, cleanup moves it to a staging directory
+beside the inspected instance. The kernel serializes this cross-directory claim
+with other moves between parents on the same filesystem. A dedicated Linux
+thread uses [Landlock](https://kernel.org/doc/html/v6.15/userspace-api/landlock.html)
+rules layered over the pinned ancestors. The kernel denies a claim if the source
+has moved outside the authorized hierarchy. Cleanup verifies original locations,
+checks the identity of claimed directories, and checks the claimed metadata's
+age before unlinking. An interrupted claim or failed restoration can leave a
+`.retention-<token>` directory. The same age and content checks apply to that
+directory on the next retention pass.
+Windows directory handles deny rename until their children have been inspected
+and removed. Platforms without the safe directory implementation skip instance
+cleanup and log `reason=unavailable-instance-anchor`. Linux kernels without
+enabled Landlock ABI 2 support (or with too few available policy layers for the root)
+retain instances and log `reason=unavailable-deletion-confinement`.
 `InstanceRetentionDays` is 14 days.
 It always keeps the current identity, every instance with a batch manifest,
 pending evidence, a persisted push reservation, or any unknown file. Only

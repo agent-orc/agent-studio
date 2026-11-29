@@ -42,7 +42,10 @@ restoring npm, NuGet and Playwright from the project's published entries. The co
 survives daemon handoff and same-attempt resume. Terminal cleanup releases it on
 success, failure, cancellation and lease loss. On Linux, terminal cleanup and eviction check surviving
 processes for cache bindings, path arguments, working directories, open files,
-executables and file mappings inside the copy. When a child still uses a copy
+executables and file mappings inside the copy. Bindings and arguments can refer
+to a copy through symlinked paths, including paths that pass through the copy
+before a symlink leads elsewhere and cache subdirectories the child has yet to
+create. When a child still uses a copy
 selected for release, the runner marks it for the five-minute sweep. This also
 covers copies first discovered at startup or under pressure. The sweep retries
 below the size limit once the last reference clears. A new round receives a fresh copy.
@@ -52,9 +55,39 @@ The coding daemon sweeps unreferenced copies at startup. Every five minutes it
 measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
-absolute ceiling. Live copies can exceed the target. Host filesystem telemetry
-reports the measured total as `ownedBytes["preparation copies"]`. A disk hold
-names free space and the preparation footprint in the card and Operations.
+absolute ceiling. The sweep resolves a symlinked work directory and visits each
+shared `.runs` target once. For a relocated store, the runner records ownership
+before populating a copy and scopes the marker to its resolved work directory.
+The sweep also recognizes copies named by a current slot and deferred-release
+markers from older runners. A GUID directory name alone gives no ownership
+evidence in a relocated store. Live copies can exceed the target. Host filesystem
+telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
+hold names free space and the preparation footprint in the card and Operations.
+
+## Clean context storage
+
+The coding daemon's startup and five-minute storage sweep inventories task
+homes under the host's clean-context root. The Task Server returns only matching
+hashes for completed or archived cards the runner has run through the
+[runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
+Idle homes expire
+after two days, allowing an overnight continuation and a working-day delay.
+The sweep preserves reserved slots and checks Linux process bindings and worker
+launch locks before moving a home out of circulation. The detached worker
+checks the session under its clean-home lease before applying the compact
+resume prompt and resume limits. If eviction wins before that check, it starts
+a fresh session from the durable worktree with the full card prompt and normal
+run limits, and the runner records the fresh session in the continuation ledger.
+The host storage report
+shows the number of homes and their logical file size even on healthy disks.
+Provider auth and model probes reuse their provider's dedicated home. Each
+invocation releases its lease when it finishes, allowing later sweeps to reclaim
+expired task homes that share its lock stripe.
+
+The same sweep checks the M1 pilot preparation cache in the user data directory.
+It reclaims unbound per-run copies after the existing 24-hour orphan window and
+includes their bytes in the preparation-copy footprint. Published entries and
+preparation locks remain available to the cache.
 
 ## Dispatch overlap admission, DS-0 and AGT-4037
 
@@ -164,6 +197,23 @@ used by the existing post-merge state read. Hosts without that route wait.
 An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
 
+The installation [Cost controller model watch](../../global-personas/index.html#implementation)
+uses the same occurrence ledger for six-hour, fact-only observations. The
+Owner activates it through `POST /api/personas/installation/model-watch/activate`
+with a fresh single-use step-up. `GET /api/personas/installation/model-watch/`
+is the Owner's receipt surface. It includes coverage, proposals and a link key
+for the corresponding installation Magazine article. The stop operation revokes
+the instance grant. Workspace Cost controllers keep their existing activation
+and cadence.
+
+The first scheduled observation freezes the route baseline. Subsequent receipts
+use the live resolver in preview mode and retain configured consumer, project
+and step routes alongside stored pins and sampled generated cards. Fleet
+advertisements, CLI release lookups and the historical price catalogue have
+separate coverage. The receipt records proposal-only authority and explicitly
+reports gaps in provider prices, qualification and canary evidence. No worker
+lease or route mutation is issued from this observation path.
+
 Review host load per core divides the host load average by the host CPU count.
 The review role's cgroup quota is a separate capacity limit and is never used
 as the denominator for host load. A known load or slot-capacity hold keeps a
@@ -174,14 +224,113 @@ requests span at least 60 seconds. The capability detail retains the failure
 count, and the route advertises structured `since`, `httpStatus`, and `request`
 fields beside it. A successful request resets the sequence.
 
+## Owner runbook for the installation model watch
+
+1. After the normal rollout, sign in to the target Studio as the installation
+   Owner. Complete any intended manual routing changes before the first
+   scheduled observation. Activation uses the installation API. The Cost
+   controller control in a workspace Team applies to that workspace.
+2. Open the browser developer console on the signed-in Studio tab. Run the
+   setup block below, then run the activation block in the same console.
+   The confirmation asks for a fresh authenticator code to authorize the
+   installation Cost controller in shadow. If you just used a code to sign
+   in, wait for the next code. The step-up is valid for five minutes and
+   activation consumes it once. A successful activation returns
+   `state: "shadow"` and an activation revision.
+
+   ```js
+   const modelWatchPath = '/api/personas/installation/model-watch';
+   async function modelWatchRequest(path, body = {}) {
+     const cookie = document.cookie.split('; ').find(
+       value => /^(?:__Host-)?agentstudio-csrf=/.test(value)
+     );
+     if (!cookie) throw new Error('Open the signed-in Studio tab first.');
+     const response = await fetch(path, {
+       method: 'POST',
+       headers: {
+         'Content-Type': 'application/json',
+         'X-CSRF-Token': decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1))
+       },
+       body: JSON.stringify(body)
+     });
+     if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+     return response.status === 204 ? undefined : response.json();
+   }
+   ```
+
+   ```js
+   {
+     const code = window.prompt('Enter your current authenticator code to activate the installation Cost controller in shadow.');
+     if (code?.trim()) {
+       await modelWatchRequest('/api/auth/step-up', { code: code.trim() });
+       console.log(await modelWatchRequest(modelWatchPath + '/activate'));
+     }
+   }
+   ```
+
+3. Open `/api/personas/installation/model-watch` on the same Studio origin
+   to read the Owner receipt. Check `authority` is `shadow` and use
+   `nextDueUtc` for the next six-hour UTC boundary. Refresh after Watcher
+   has processed that boundary. Before the first real occurrence, the
+   baseline, actual source and host coverage, stale routes, findings and
+   publication slug are unknown. The first occurrence freezes the observed
+   route baseline and shows coverage and gaps in `latest.modelWatch`.
+   Check `goals` for the targets and any measured value or trend. Limited
+   evidence can still leave those fields null after the first occurrence.
+4. Read the proposed dispositions in `latest.modelWatch.findings`.
+   Drafts admitted to the proposal store appear in the receipt's
+   `proposals` list, subject to the proposal allowance. In Studio's
+   top-level **Magazine**, open **Installation model watch**. Match the
+   receipt's `magazineSlug` to the article at
+   `/api/magazine/installation/<magazineSlug>`. The article summarizes
+   coverage and findings and records zero settings changes.
+5. To switch it off, run
+   `await modelWatchRequest(modelWatchPath + '/stop')` in the signed-in
+   Owner console. Rerun the setup block first if you opened a new tab.
+   Stop requires the Owner session and takes effect without a fresh
+   step-up. Refresh the receipt and check for `authority: "inactive"`
+   and a null `nextDueUtc`. Existing evidence remains readable.
+
+The remaining work belongs to the following cards or slices.
+
+- **AGT-4293 (OP-06)** owns shared intervention admission. A later GP-1
+  follow-up uses it for the named, time-boxed live grant after seven
+  prospective qualifying days, with revisioned compare-and-set, readback
+  and restore for the eligible installation default.
+- **AGT-4296 (OP-09)** owns project review-route mutation and its
+  experiment. A later GP-1 follow-up owns the designated installation
+  research/new-card canary, its bounded write/readback/restore and, after
+  any authorized live change, verification of the first five eligible new
+  attempts within 24 hours.
+- **AGT-4421 (GP-2)** owns budgeted research cards for meaningful findings.
+  The later global-personas work owns installation persona admission and
+  reservation through the qualified GPT-6.2 Sol `medium` invocation path.
+- A **later GP-1 source follow-up** owns official provider price feeds.
+  The current receipt labels the gap and uses the historical catalogue.
+
+### Installation Quality lead controls
+
+The installation Owner reads Quality lead receipts with
+`GET /api/personas/installation/duties/integration-tests`. Use the
+signed-in console helper above with a fresh step-up to send
+`POST /api/personas/installation/duties/integration-tests/activate`.
+
+To stop the duty, run
+`await modelWatchRequest('/api/personas/installation/duties/integration-tests/stop')`.
+This `POST` requires the installation Owner session and CSRF token. A
+fresh step-up is unnecessary. The status read then shows
+`state: "inactive"` and a null `nextRunUtc`. Prior receipts and existing
+research drafts remain available. The integration gate continues to own
+integration decisions.
+
 ## Dynamic placement host agent, DP-S2
 
 Selected working decision: dynamic placement D2 option A, one supervised host
 agent per physical machine with coding and review adapters. The AGT-3019 D5
 option A allocation remains the single host budget; this slice consumes the
 DP-S1 shadow admission contract and does not activate a new placement policy.
-The host agent starts with both roles disabled. A role is enabled only after
-its old daemon has acknowledged a claim barrier, every persisted attempt has
+The host agent starts with its roles disabled. Coding and review are enabled
+after their old daemon has acknowledged a claim barrier, every persisted attempt has
 reached a fenced terminal or cleanup state, and that daemon process has exited.
 The role adapter runs the existing `RemoteRunnerDaemon` or
 `RemoteReviewDaemon` in a child process with its original runner identity,
@@ -195,6 +344,31 @@ or protocol mismatch holds that adapter until a host-agent restart. See the
 for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
 cgroup executor.
+
+### Gate adapter
+
+The optional `gate` block starts the existing `RemoteGateDaemon` in its own
+child process after `host-agent enable-role <config> gate`. It uses a separate
+gate runner ID and state directory on the same physical host and Task Server
+as the coding and review adapters. The installation owner issues a one-time
+gate join token. The credential is bound to the gate role and its host's
+project policy. The gate daemon uses the same capability registry as the other
+roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
+`gate:source-bundle`.
+
+On Linux the supervisor compares the device and inode of state directories to
+detect bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path.
+
+The host inventory projects both durable gate claims, including the post-merge
+lane. A role drain closes new admission after any request already in flight,
+lets leased work and cleanup finish, then disables the role after the child
+exits with a matching zero-attempt acknowledgement. Use the
+[gate enrollment and canary runbook](../../operations/remote-hosts.md#enrol-a-gate-adapter-and-run-a-merge-canary)
+to try one project's merge gate under `RemoteGate:Transport=canary` and return
+to the bridge. The bridge remains the default. Existing claimed workers with
+a coding or review credential must follow the
+[credential upgrade steps](../../operations/remote-hosts.md#upgrade-an-existing-claimed-gate-worker).
 
 ## Dynamic placement work container executor, DP-S3
 
@@ -236,8 +410,15 @@ worker. `canary` enables `agent-host work-container run`. Detached coding and
 review workers keep the process executor until provider attempt tokens exist. DP-S5 adds an opt-in coding canary:
 the host obtains a one-use Task Server exchange capability after a live claim,
 injects a one-repository read token through runtime stdin into the container's
-private tmpfs, and revokes it on teardown. The Git helper accepts only the
-claimed GitHub repository path. Windows has an encrypted-volume and ACL file
+private tmpfs, and revokes it on teardown. AGT-4448 adds an explicit,
+single-task daemon checkout canary. The broker checks the credential-free
+GitHub HTTPS origin against the project's registered repository. Under the
+live coding lease, the container fetches the prepared input SHA directly into
+its private checkout. The daemon records the SHA, issuance ID, successful
+credential refreshes and deletion. The canary runs a fixed checkout command.
+The coding worker and its platform-owned result handoff stay on the existing
+execution path. The Git helper accepts only the claimed GitHub repository path.
+Windows has an encrypted-volume and ACL file
 adapter; no production placement changes are enabled by this slice. Provider
 account sharing remains closed until separate refresh-boundary probes pass.
 See the
@@ -424,7 +605,19 @@ built-in catalogue is used only when the server supplies no route. Each verdict 
 the local credential generation and advertised as `model-acceptance:<provider>:<model>`.
 When a CLI authenticates through a store without readable generation metadata,
 the probe uses the daemon session as its generation and rechecks accepted models
-every 6 hours. Inconclusive verdicts retry after 10 minutes. The daemon starts
+every 6 hours. Inconclusive verdicts retry after 10 minutes. A launch refusal
+without an explicit account restriction expires after 15 minutes, the same
+backoff as temporary model capacity. A successful request for the same model
+and login replaces the refusal. Explicit account restrictions survive until a
+credential or catalogue change, or successful use of the model.
+
+An explicit usage-window refusal holds the provider login until reset, including
+when earlier requests are still running.
+When the refusal omits its deadline, the runner uses the exhausted window in
+the subscription reading, then a ten-minute retry if neither supplies a time.
+The quota lease shares fresh readings with other polling daemons on that
+subscription. A changed reset time or lower used share releases the quota
+wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
@@ -446,6 +639,10 @@ fallback does not hold the card once quota admission can use its primary route.
 The claim hold matches the route handed to the runner: a required mechanical
 route, an operator-selected continuation, a provider-refusal sibling, or the
 stored primary. A refused primary does not hide a card using another route.
+Coding advertisements reconcile recorded Ready-card model waits even when
+slots are full. The board dates a dispatch wait from the first matching
+refusal. The operator decision feed groups recorded waits for a configured
+model on the only coding host into one item with the held-card count.
 
 The deploy contract for backend features that require an agent-host release is
 [`runner-release-requirements.json`](../../../contracts/TaskServer.Contracts/runner-release-requirements.json).
@@ -492,6 +689,39 @@ header and on each card; see
 
 Prelaunch infrastructure faults use the per-card fingerprint budget described
 in the [Execution hosts runbook](../../operations/remote-hosts.md#prelaunch-infrastructure-failures).
+
+## Native provider account bindings (AGT-4401)
+
+The standalone Task Server records one binding per registered runner role and
+provider. The quota claim carries the observed account digest and the native
+credential generation from the existing runner credential monitor. Task Server
+supplies the host and verifies the registration instance. A matching active
+native credential registry record must have the same host, source instance,
+provider, and generation. A conflicting digest in that evidence leaves the
+binding unresolved.
+
+Codex account IDs and Claude account UUIDs can identify a quota window across
+hosts. Codex user subjects and Claude emails are aliases and require explicit
+Owner confirmation. An unresolved or legacy client uses the provider-wide
+probe group. If an observed identity is unchanged, refreshing the native
+credential updates the generation and retains the account window. A confirmation
+without an observed digest is tied to its native generation.
+
+The quota claim response exposes the canonical `subscriptionKey` used for
+grouping. The runner sends the original claim request's `subscriptionKey`
+when reporting the probe. See the
+[quota reporting API](../../operations/setup/linux-runner-host.md#subscription-quota-reporting).
+
+`GET /api/v1/management/provider-account-bindings` returns the active role
+bindings with their confidence, routing digest, and revision. The Owner
+confirms an unresolved observation through
+`PUT /api/v1/management/provider-account-bindings/{runnerId}/{provider}` with
+`revision` from that record and an approved canonical `accountDigest`.
+Use the same canonical digest for every role that uses the same account.
+Confirmation requires a current native generation, a human Owner session, and
+a fresh single-use second-factor step-up. If the revision changed, read the
+current observation before confirming. Binding responses contain digests and
+metadata only. Native credentials stay in their respective role homes.
 
 ## Entry Points
 
@@ -1027,9 +1257,12 @@ unreported claim expires with its lease and is queued again.
   the covering test classes plus new or changed tests, run the guard tests with
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
-  `commands.test` entries and coverage runs stay with the gates. Concept,
-  planning and research framing omit it. Failure continuation
-  briefs (`TaskFailureContinuationService`) carry the reason of the current
+  `commands.test` entries and coverage runs stay with the gates. Managed coding
+  runs use `scripts/agent-check.sh` for supported worktree checks. The command
+  returns a bounded summary with the full log path for targeted diagnostics.
+  Project commands cover unsupported checks and hosts or worktrees without
+  a usable wrapper. Concept, planning and research framing omit it. Failure
+  continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
   attempt's failed `post-build-test-gate` step, bounded to 2 KB, even when a
   later escalation step is the selected failure, and
   `IntegrationContinuationPrompt` asks the agent to fix that failure first:
@@ -1321,8 +1554,18 @@ unreported claim expires with its lease and is queued again.
   AGT-2985 the slot used the lease id, so Stable 0.9.3 rejected every
   production completion with continuation evidence. The legacy-plane contract
   test (`backend.Tests/LegacyRunnerCompletionContractTests.cs`) and the
-  deployment scenario's legacy-plane step keep that path under a gate. A resumed round stops at 300 seconds or the
-  1,211,213-token observation threshold. Semantic conflicts and invalid
+  deployment scenario's legacy-plane step keep that path under a gate. A resumed round stops at 300 charged seconds or the
+  1,211,213-token observation threshold. On a worker with cgroup v2 CPU pressure
+  accounting, charged duration excludes that worker group's `cpu.pressure` full
+  stall intervals. It includes provider, I/O and tool waits. Logs name the measure
+  and report wall seconds and excluded CPU wait. Without that counter, the log
+  explicitly records the existing wall-clock fallback. A pressure-observation fault
+  switches subsequent intervals to wall-clock charging without resetting the budget.
+  Diagnostic write failures cannot expire the watchdog or stop the live CLI.
+  Lower card limits and caller cancellation still apply. A claim carrying a
+  mechanical recovery delta or a mechanical fallback reason requires a pinned
+  base. The runner prepares the exact ref and SHA with the current integration
+  tip before starting the CLI. Semantic conflicts and invalid
   sessions return to Ready for a policy-qualified fresh claim. The original
   task prompt is never resent on the resume path.
   Both automatic integration recovery (`IntegrationAgentRoundService`, including
@@ -1344,6 +1587,11 @@ unreported claim expires with its lease and is queued again.
   fenced session entry, and returns the task to Ready. The next claim reads
   that reason, qualifies its fresh route before execution, and carries the
   recorded result ref and SHA as its continuation base when available.
+  Prepared mechanical conflicts skip project preparation and run a Git
+  check of the edited paths. The runner publishes through its existing
+  fenced teardown on normal exit or timeout. A fresh mechanical attempt
+  that picks up the exact saved resolution and has no remaining conflict
+  reports that resolution and hands the checkout back for delivery.
 - Review fix rounds (AGT-3056, AGT-W65 D17 A) continue on the delivery the
   review graded. The review-plane finding round, the `fix-rounds` sweep and
   an operator continue after a `ProductFailure` record the reviewed fenced

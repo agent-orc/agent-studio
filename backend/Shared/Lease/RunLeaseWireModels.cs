@@ -209,6 +209,7 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
+    bool AllowWebAccess = false,
     int? StatusCommandIntervalSeconds = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>

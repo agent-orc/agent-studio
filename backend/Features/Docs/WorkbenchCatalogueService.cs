@@ -102,14 +102,15 @@ public sealed class WorkbenchCatalogueService
     internal WorkbenchCatalogue ListFromSource(
         string projectName,
         WikiSourceContext source,
-        bool includeHistory = false)
+        bool includeHistory = false,
+        bool repair = true)
     {
         var root = source.BaseDir;
 
         var project = ResolveProject(projectName);
-        if (project != null && source.Info.Writable) EnsureCanonicalKeys(root, project);
+        if (repair && project != null && source.Info.Writable) EnsureCanonicalKeys(root, project);
 
-        var items = DiscoverCanonical(root, project, source.Info.Writable, projectName, source.Info);
+        var items = DiscoverCanonical(root, project, repair && source.Info.Writable, projectName, source.Info);
         foreach (var duplicate in items
                      .Where(item => item.Valid)
                      .GroupBy(item => item.Id, StringComparer.Ordinal)
@@ -161,7 +162,7 @@ public sealed class WorkbenchCatalogueService
                 legacy.SourceTaskKeys));
         }
 
-        if (source.Info.Writable && _taskMutations != null)
+        if (repair && source.Info.Writable && _taskMutations != null)
             DossierCardsService.Backfill(projectName, items, _scanner, _taskMutations);
 
         return WithLinkedTaskKeys(FilterCatalogue(
@@ -278,6 +279,17 @@ public sealed class WorkbenchCatalogueService
         return ReadFromSource(projectName, id, source);
     }
 
+    internal WorkbenchDocument? ReadForDecisionDesk(ProjectRecord project, string id,
+        WikiContentSnapshot? published)
+    {
+        if (!SafeId(id)) return null;
+        var source = ProjectWikiSourceResolver.Resolve(project.Id, _scanner, _registry, _git, _publication,
+            materializeSnapshot: false) ?? published?.Source;
+        if (source is null) return null;
+        var catalogue = ListFromSource(project.DisplayName, source, includeHistory: true, repair: false);
+        return ReadFromSource(project.DisplayName, id, source, catalogue, readWorkingTreeStatus: false);
+    }
+
     /// <summary>
     /// Reads a Workbench from the exact source already published by the Wiki
     /// cache. Supplying the cached catalogue keeps list validation and document
@@ -287,7 +299,8 @@ public sealed class WorkbenchCatalogueService
         string projectName,
         string id,
         WikiSourceContext source,
-        WorkbenchCatalogue? catalogue = null)
+        WorkbenchCatalogue? catalogue = null,
+        bool readWorkingTreeStatus = true)
     {
         if (!SafeId(id)) return null;
         var root = source.BaseDir;
@@ -312,10 +325,10 @@ public sealed class WorkbenchCatalogueService
         var provenancePaths = new List<string> { item.EntryPath };
         if (descriptorPath != null)
             provenancePaths.Add(Path.GetRelativePath(root, descriptorPath).Replace('\\', '/'));
-        var status = source.Info.Writable ? _git.GetStatusForRepoRoot(root) : null;
+        var status = readWorkingTreeStatus && source.Info.Writable ? _git.GetStatusForRepoRoot(root) : null;
         var workingTreeModified = status?.IsRepo == true && status.Files.Any(change =>
             provenancePaths.Any(path => ChangeTouchesPath(change.Path, path)));
-        var revision = source.Info.Writable
+        var revision = readWorkingTreeStatus && source.Info.Writable
             ? status?.IsRepo == true && status.Error == null && !workingTreeModified
                 ? _git.GetHeadShaCached(root)
                 : null

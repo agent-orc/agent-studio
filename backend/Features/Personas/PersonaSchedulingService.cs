@@ -36,6 +36,8 @@ public sealed record PersonaOccurrenceReceipt(
     public string PriceStatus { get; init; } = "unknown";
     public int ActivationRevision { get; init; }
     public DateTime? FirstTriggerAtUtc { get; init; }
+    public ModelWatchObservation? ModelWatch { get; init; }
+    public InstallationDutySnapshot? InstallationDuty { get; init; }
     public IReadOnlyDictionary<string, int> FactFloors { get; init; } = new Dictionary<string, int>();
 }
 
@@ -77,6 +79,74 @@ public sealed class PersonaSchedulingService
     public IReadOnlyList<PersonaOccurrenceReceipt> Receipts(string workspaceId)
     {
         lock (_gate) return [.. Load(workspaceId).Receipts];
+    }
+
+    internal PersonaOccurrenceReceipt RecordModelWatch(PersonaActivationV1 activation, DateTime periodEnd,
+        DateTime observedAt, ModelWatchObservation observation)
+    {
+        const string scope = InstallationModelWatch.ScopeId;
+        var key = Key(scope, activation.PersonaId, periodEnd,
+            $"{activation.DescriptorRevision}:{activation.ActivationRevision}");
+        lock (_gate)
+        {
+            var state = Load(scope);
+            var existing = state.Receipts.FirstOrDefault(receipt => receipt.Key == key);
+            if (existing is not null) return existing;
+            var receipt = new PersonaOccurrenceReceipt(key, scope, activation.PersonaId,
+                InstallationModelWatch.RoleId, activation.DescriptorRevision, periodEnd, observedAt,
+                PersonaOccurrenceStates.Completed, "fact-only", ["model-watch.cadence"], null)
+            {
+                ActivationRevision = activation.ActivationRevision,
+                DescriptorDigest = activation.DescriptorDigest,
+                FinishedAtUtc = observedAt,
+                CostUsd = 0,
+                PriceStatus = "not-metered",
+                ModelWatch = observation,
+            };
+            Save(scope, state with { Receipts = [.. state.Receipts, receipt] });
+            return receipt;
+        }
+    }
+
+    internal PersonaOccurrenceReceipt RecordInstallationDuty(PersonaActivationV1 activation, DateTime observedAt,
+        InstallationDutySnapshot snapshot)
+    {
+        const string scope = InstallationModelWatch.ScopeId;
+        var key = Key(scope, activation.PersonaId, snapshot.Period.CutoffUtc,
+            $"{activation.DescriptorRevision}:{activation.ActivationRevision}:{snapshot.Duty}:{snapshot.Trigger}");
+        lock (_gate)
+        {
+            var state = Load(scope);
+            var existing = state.Receipts.FirstOrDefault(receipt => receipt.Key == key);
+            if (existing is not null) return existing;
+            var row = new PersonaOccurrenceReceipt(key, scope, activation.PersonaId,
+                activation.RoleId ?? activation.PersonaId, activation.DescriptorRevision,
+                snapshot.Period.CutoffUtc, observedAt, PersonaOccurrenceStates.Completed, "fact-only", [snapshot.Trigger], null)
+            {
+                ActivationRevision = activation.ActivationRevision,
+                DescriptorDigest = activation.DescriptorDigest,
+                FinishedAtUtc = observedAt,
+                CostUsd = 0,
+                PriceStatus = "not-metered",
+                InstallationDuty = snapshot,
+            };
+            Save(scope, state with { Receipts = [.. state.Receipts, row] });
+            return row;
+        }
+    }
+
+    internal void RecordInstallationResearch(string key, InstallationResearch research)
+    {
+        const string scope = InstallationModelWatch.ScopeId;
+        lock (_gate)
+        {
+            var state = Load(scope);
+            var current = state.Receipts.Single(row => row.Key == key);
+            var duty = current.InstallationDuty!;
+            var actions = duty.Research.Where(row => row.Id != research.Id).Append(research).ToArray();
+            var updated = current with { InstallationDuty = duty with { Research = actions } };
+            Save(scope, state with { Receipts = state.Receipts.Select(row => row.Key == key ? updated : row).ToArray() });
+        }
     }
 
     /// <summary>The project token ledger reads completed receipt usage as consumer persona:&lt;id&gt;.</summary>

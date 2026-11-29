@@ -12,6 +12,10 @@ public sealed class PostMergeRunStore
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _root;
     private readonly object _gate = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _claims = new();
+
+    // Serialize route writes with lease changes, including asynchronous gate placement.
+    internal SemaphoreSlim ClaimLock(string projectId) => _claims.GetOrAdd(projectId, _ => new(1));
 
     private readonly Dictionary<string, (DateTime WriteTime, long Length, PostMergeAcceptanceEvidence Evidence)> _acceptance = [];
 
@@ -21,6 +25,8 @@ public sealed class PostMergeRunStore
     }
 
     internal string Root => _root;
+
+    internal event Action<string>? GreenRecorded;
 
     public PostMergeProjectState SetDevelopDisposition(string projectId, string developState, string? lineStop,
         string? inconclusiveRunId = null)
@@ -72,8 +78,40 @@ public sealed class PostMergeRunStore
             var state = ReadLocked(projectId);
             if (state.PendingWindow?.ObservedAtUtc > observation.ObservedAtUtc
                 || state.ActiveRun?.TipSha == observation.TipSha) return;
-            WriteLocked(projectId, state with { PendingWindow = observation });
+            var verification = new PostMergeVerification(observation.TipSha, "window")
+                .IncludeNightly(state.NightlyRequiredTipSha);
+            WriteLocked(projectId, state with { PendingWindow = observation,
+                NightlyRequiredTipSha = verification.NightlyTipSha });
         }
+    }
+
+    internal PostMergeProjectState RequireVerification(string projectId, PostMergeVerification requested)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            return WriteNightlyRequirementLocked(projectId, state,
+                requested.IncludeNightly(state.NightlyRequiredTipSha).NightlyTipSha);
+        }
+    }
+
+    internal PostMergeProjectState PreserveGateVerification(string projectId, GateSubject? subject, string? requestedTip = null)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            // Recover the requirement for a gate queued before nightly debt was persisted.
+            var missing = PostMergeVerification.MissingNightlyFromGate(state, subject, requestedTip);
+            return missing is null ? state : WriteNightlyRequirementLocked(projectId, state, missing);
+        }
+    }
+
+    private PostMergeProjectState WriteNightlyRequirementLocked(string projectId, PostMergeProjectState state, string? tip)
+    {
+        if (tip == state.NightlyRequiredTipSha) return state;
+        state = state with { NightlyRequiredTipSha = tip };
+        WriteLocked(projectId, state);
+        return state;
     }
 
     public void EndGateRun(string projectId, string id, DateTimeOffset now, string reason)
@@ -93,7 +131,18 @@ public sealed class PostMergeRunStore
 
     public void SetGateSubject(string projectId, string? subjectId)
     {
-        lock (_gate) WriteLocked(projectId, ReadLocked(projectId) with { GateSubjectId = subjectId });
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId) with { GateSubjectId = subjectId },
+            replaceGateCreation: true);
+    }
+
+    internal CreateGateSubjectRequest? ReadGateCreation(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.GateCreation;
+    }
+
+    internal void BeginGateCreation(string projectId, CreateGateSubjectRequest request)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), gateCreation: request, replaceGateCreation: true);
     }
 
     public void CloseWindow(string projectId, string reason, DateTimeOffset now, string? expectedTip = null)
@@ -122,15 +171,18 @@ public sealed class PostMergeRunStore
     public PostMergeProjectState? Record(string projectId, PostMergeRunRecord run,
         string? owner = null, long fence = 0, DateTimeOffset? observedAt = null)
     {
+        PostMergeProjectState state;
         lock (_gate)
         {
-            if (run.Commands is null || run.Verdicts is null
-                || run.Commands.Any(string.IsNullOrWhiteSpace)
-                || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
+            if (run.Commands is null || run.Verdicts is null)
                 return null;
-            var state = ReadLocked(projectId);
+            state = ReadLocked(projectId);
             if (state.Runs.FirstOrDefault(item => item.Id == run.Id) is { } recorded)
                 return JsonSerializer.Serialize(recorded, Json) == JsonSerializer.Serialize(run, Json) ? state : null;
+            // Historical receipts may predate command evidence validation.
+            if (HasBlankCommandEvidence(run)
+                || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
+                return null;
             var active = state.ActiveRun;
             var custody = ReadCustodyLocked(projectId);
             var now = observedAt ?? run.StartedAtUtc;
@@ -183,6 +235,9 @@ public sealed class PostMergeRunStore
                     LastGreenSha = run.Status == "green" ? run.TipSha : state.LastGreenSha,
                     LastWindowTipSha = MonolithTransitionAdapter.PostMergeCustodyAdvancesWindow(run.Status, run.Kind)
                         ? run.TipSha : state.LastWindowTipSha,
+                    NightlyRequiredTipSha = state.NightlyRequiredTipSha is { } requiredTip
+                        && new PostMergeVerification(requiredTip, "nightly").IsMeasuredBy(run)
+                            ? null : state.NightlyRequiredTipSha,
                     ActiveRun = null,
                     FlakyHistory = [.. (state.FlakyHistory ?? [])
                         .Where(item => item.AtUtc >= run.FinishedAtUtc.Value.AddDays(-14)),
@@ -193,9 +248,14 @@ public sealed class PostMergeRunStore
             }
             else return null;
             WriteLocked(projectId, state, custody, replaceCustody: true);
-            return state;
         }
+        if (run.Status == "green") GreenRecorded?.Invoke(projectId);
+        return state;
     }
+
+    internal static bool HasBlankCommandEvidence(PostMergeRunRecord run) =>
+        run.Commands.Any(string.IsNullOrWhiteSpace)
+        || run.Verdicts.Any(verdict => verdict is null || string.IsNullOrWhiteSpace(verdict.Command));
 
     // Receipt integrity belongs at the persistence boundary. Custody and state
     // transitions remain decisions of the orchestration adapter above.
@@ -206,6 +266,7 @@ public sealed class PostMergeRunStore
             _ => new List<PostMergeCommandVerdict>(), StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var shardIds = new HashSet<(string Command, int Index)>();
+        var shardDirectories = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var verdict in run.Verdicts)
         {
             if (verdict is null || string.IsNullOrWhiteSpace(verdict.Command) || !seen.Add(verdict.Command))
@@ -242,13 +303,11 @@ public sealed class PostMergeRunStore
             const string escapedQuote = "'\\''";
             if (settingsArgument.Replace(escapedQuote, "", StringComparison.Ordinal).Contains('\''))
                 return false;
-            var settings = settingsArgument.Replace(escapedQuote, "'", StringComparison.Ordinal).Replace('\\', '/');
-            var marker = "/post-merge-" + active.Id + "/shard-";
-            var markerIndex = settings.LastIndexOf(marker, StringComparison.Ordinal);
-            if (markerIndex < 0 || !settings.EndsWith(".runsettings", StringComparison.Ordinal)
-                || !int.TryParse(settings[(markerIndex + marker.Length)..^12], out var index)
-                || index < 0 || index >= count
+            var settings = settingsArgument.Replace(escapedQuote, "'", StringComparison.Ordinal);
+            if (!TryShardPath(settings, active.Id, count, out var directory, out var index)
                 || !shardIds.Add((original, index))) return false;
+            if (!shardDirectories.TryAdd(original, directory) && shardDirectories[original] != directory)
+                return false;
             coverage[original].Add(verdict);
         }
         foreach (var (command, verdicts) in coverage)
@@ -268,12 +327,45 @@ public sealed class PostMergeRunStore
                 || !ShardCount(run.Envelope?.ShardPlan, suite, out var completed)
                 || !int.TryParse(completed, out var count)
                 || (run.Status == "green" ? verdicts.Count != count : verdicts.Count > count)) return false;
-            // Paths are shard identities, even if a command uses different separators.
-            var paths = verdicts.Select(verdict => verdict.Command.Replace('\\', '/')).ToArray();
-            if (paths.Select(path => path[..path.LastIndexOf('/')]).Distinct(StringComparer.Ordinal).Count() != 1)
-                return false;
         }
         return run.Status != "green" || active.Commands.Count > 0;
+    }
+
+    private static bool TryShardPath(string path, string runId, int count, out string directory, out int index)
+    {
+        directory = "";
+        index = -1;
+        // Both UNC spellings include a host and share before any directories.
+        // A single leading slash is POSIX, where a backslash is literal.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        if (forwardUnc && path.Contains('\\'))
+            return false;
+        var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);
+        var drive = path is [var letter, ':', '/' or '\\', ..] && char.IsAsciiLetter(letter);
+        if (unc || drive) path = path.Replace('\\', '/');
+        else if (!path.StartsWith('/')) return false;
+
+        var rootLength = unc ? 2 : drive ? 3 : 1;
+        var parts = path[rootLength..].Split('/');
+        if (parts.Length < (unc ? 4 : 2) || parts[^2] != "post-merge-" + runId
+            || parts.Any(part => part is "." or ".." || part.Contains('\0'))
+            || (unc || drive) && parts.Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ')
+                || part.AsSpan().ContainsAny("<>:\"|?*")))
+            return false;
+
+        const string prefix = "shard-";
+        const string extension = ".runsettings";
+        var filename = parts[^1];
+        if (filename.Length <= prefix.Length + extension.Length
+            || !filename.StartsWith(prefix, StringComparison.Ordinal)
+            || !filename.EndsWith(extension, StringComparison.Ordinal)
+            || !int.TryParse(filename.AsSpan(prefix.Length, filename.Length - prefix.Length - extension.Length), out index)
+            || index < 0 || index >= count
+            || filename != FormattableString.Invariant($"{prefix}{index}{extension}"))
+            return false;
+
+        directory = path[..path.LastIndexOf('/')];
+        return true;
     }
 
     private static bool ShardCount(string? plan, string suite, out string count)
@@ -310,8 +402,18 @@ public sealed class PostMergeRunStore
         lock (_gate) return ReadCustodyLocked(projectId);
     }
 
+    internal PostMergeWindowGrant? ReadGrant(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.Grant;
+    }
+
+    internal void WriteGrant(string projectId, PostMergeWindowGrant? grant)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), grant: grant, replaceGrant: true);
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -342,14 +444,19 @@ public sealed class PostMergeRunStore
             ?? throw new IOException($"Post-merge state for {projectId} is empty.");
 
     private void WriteLocked(string projectId, PostMergeProjectState state,
-        PostMergeCustody? custody = null, bool replaceCustody = false)
+        PostMergeCustody? custody = null, bool replaceCustody = false,
+        PostMergeWindowGrant? grant = null, bool replaceGrant = false,
+        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var document = JsonSerializer.SerializeToNode(state, Json)!;
         var previous = ReadMetadata(path);
+        document["grant"] = JsonSerializer.SerializeToNode(replaceGrant ? grant : previous?.Grant, Json);
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
+        if ((replaceGateCreation ? gateCreation : previous?.GateCreation) is { } creation)
+            document["gateCreation"] = JsonSerializer.SerializeToNode(creation, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
             var since = previous?.PendingWindow is { AdmissionReason.Length: > 0 } prior && prior.TipSha == pending.TipSha
@@ -377,3 +484,5 @@ internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastRe
     string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version);
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
+
+internal sealed record PostMergeWindowGrant(string RunnerId, string InstanceId, string HostId, PostMergeGrant Lease);
