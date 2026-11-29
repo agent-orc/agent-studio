@@ -1732,16 +1732,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal("CommandSubjectMismatch", subjectMismatch.FailureClassification);
     }
 
-    // AGT-2819: a test command that is red on the merge base too no longer
-    // settles as a silent Pass. It settles as the integration branch's own
-    // defect, and only a failure name the merge base did not have is charged to
-    // the card.
+    // A red baseline can support environment attribution for shared failures.
+    // A candidate-only assertion also needs the exact-test proof from AGT-4326.
     [Theory]
-    [InlineData(false, "ReviewInfra")]
-    [InlineData(true, "ReviewInfra")]
-    public async Task Baseline_evidence_allows_only_pre_existing_nonzero_test_commands(
+    [InlineData(false, DeliveryFailureDiagnosis.Environment)]
+    [InlineData(true, "DiagnosisEvidenceInvalid")]
+    public async Task Red_baseline_environment_attribution_requires_proof_for_a_candidate_only_failure(
         bool hasNewFailure,
-        string expectedOutcome)
+        string expectedClassification)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
@@ -1796,8 +1794,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             "review-a",
             default);
 
-        Assert.Equal(expectedOutcome, report.Outcome);
-        Assert.Equal(DeliveryFailureDiagnosis.Environment, report.FailureClassification);
+        Assert.Equal("ReviewInfra", report.Outcome);
+        Assert.Equal(expectedClassification, report.FailureClassification);
     }
 
     /// <summary>
@@ -2184,15 +2182,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     /// <summary>
-    /// AGT-3089 (AGT-3033 shape): a worker that predates the diagnosis contract
-    /// reports ProductFailure with an undiagnosed failed verify command and no
-    /// clean repeat. Normalize rewrites the outcome first, so the store keeps
-    /// the classification Normalize set; a worker that ended with its own
-    /// infrastructure class keeps DiagnosisMissing.
+    /// A legacy product failure without a diagnosis or clean repeat retains
+    /// DiagnosisContractUnsupported. For a stalled review, the candidate-only
+    /// assertion gets an incomplete diagnosis and admission reports the missing
+    /// clean repeat.
     /// </summary>
     [Theory]
     [InlineData("ProductFailure", null, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
-    [InlineData("ReviewInfra", "CommandStalled", "DiagnosisMissing")]
+    [InlineData("ReviewInfra", "CommandStalled", "CleanRepeatMissing")]
     public async Task Undiagnosed_failure_without_clean_repeat_is_classified_by_the_worker_outcome(
         string workerOutcome, string? workerClassification, string expected)
     {
