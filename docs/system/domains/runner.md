@@ -1216,9 +1216,12 @@ unreported claim expires with its lease and is queued again.
   the covering test classes plus new or changed tests, run the guard tests with
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
-  `commands.test` entries and coverage runs stay with the gates. Concept,
-  planning and research framing omit it. Failure continuation
-  briefs (`TaskFailureContinuationService`) carry the reason of the current
+  `commands.test` entries and coverage runs stay with the gates. Managed coding
+  runs use `scripts/agent-check.sh` for supported worktree checks. The command
+  returns a bounded summary with the full log path for targeted diagnostics.
+  Project commands cover unsupported checks and hosts or worktrees without
+  a usable wrapper. Concept, planning and research framing omit it. Failure
+  continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
   attempt's failed `post-build-test-gate` step, bounded to 2 KB, even when a
   later escalation step is the selected failure, and
   `IntegrationContinuationPrompt` asks the agent to fix that failure first:
@@ -1543,6 +1546,11 @@ unreported claim expires with its lease and is queued again.
   fenced session entry, and returns the task to Ready. The next claim reads
   that reason, qualifies its fresh route before execution, and carries the
   recorded result ref and SHA as its continuation base when available.
+  Prepared mechanical conflicts skip project preparation and run a Git
+  check of the edited paths. The runner publishes through its existing
+  fenced teardown on normal exit or timeout. A fresh mechanical attempt
+  that picks up the exact saved resolution and has no remaining conflict
+  reports that resolution and hands the checkout back for delivery.
 - Review fix rounds (AGT-3056, AGT-W65 D17 A) continue on the delivery the
   review graded. The review-plane finding round, the `fix-rounds` sweep and
   an operator continue after a `ProductFailure` record the reviewed fenced

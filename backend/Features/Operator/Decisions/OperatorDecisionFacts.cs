@@ -59,8 +59,7 @@ public static class OperatorDecisionFacts
                 && DecisionStatuses.IsOpen(decision.Status)
                 && task.State is not (TaskStates.Completed or TaskStates.Archive))
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.DecisionCardOpened,
-                    Key(OperatorDecisionTypes.DecisionCardOpened, task.ProjectName, card,
-                        decision.History.Count.ToString(CultureInfo.InvariantCulture)),
+                    DecisionCardOccurrence(task, decision.History.Count),
                     task.ProjectName, card,
                     FirstText(decision.Question) ?? $"Decision card {card} is open.",
                     Utc(task.CreatedAt), evidence, Title: task.Title));
@@ -225,6 +224,10 @@ public static class OperatorDecisionFacts
 
     public static string CardKey(TaskInfo task)
         => FirstText(task.Key, task.TaskKey) ?? task.Id;
+
+    internal static string DecisionCardOccurrence(TaskInfo task, int historyCount)
+        => Key(OperatorDecisionTypes.DecisionCardOpened, task.ProjectName, CardKey(task),
+            historyCount.ToString(CultureInfo.InvariantCulture));
 
     private static string ReviewReason(TaskInfo task)
     {

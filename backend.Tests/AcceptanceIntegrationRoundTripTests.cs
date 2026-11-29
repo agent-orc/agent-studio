@@ -264,7 +264,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             IntegrationAgentRoundService.AttributionAmbiguousReason,
             queued.PendingIntent?.SavedReason);
         Assert.Contains("direct merge", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("shared.txt", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var recoveryRound = Assert.Single(
@@ -303,7 +304,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var queued = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Equal(TaskStates.Ready, queued.State);
         Assert.Equal(ContinueModes.Steer, queued.PendingIntent?.Mode);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("do not squash, split, drop, or combine", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var queuedLedger = deps.Timeline.ReadAll(queued.FolderPath);

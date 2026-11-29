@@ -601,7 +601,7 @@ Ubuntu LTS. Install the runtime the runner and the agent CLIs need:
 sudo apt-get update && sudo apt-get install -y git curl build-essential
 # dotnet 10 SDK (or runtime) and node 22 via the usual channels, then:
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -635,7 +635,7 @@ target after applying the file.
 ### CLI version policy and managed updates
 
 The Task Server release owns pinned targets for Codex CLI and Claude Code. The
-defaults for this release are Codex CLI `0.166.0` and Claude Code `2.1.305`.
+defaults for this release are Codex CLI `0.172.0` and Claude Code `2.1.332`.
 Each Coding and Review daemon reports the installed version, resolved path, and
 check timestamp through the same capability probe. Execution Hosts shows the
 age of that observation. A yellow **Update due** chip means the installed
@@ -652,7 +652,7 @@ versions. The helper installs into an immutable staging prefix and probes both
 CLIs for version, login status, and model visibility before switching the
 current symlink. A failed install or probe leaves the previous prefix active.
 The Task Server records request, terminal outcome, and a deduplicated drift
-alarm after 24 hours below target.
+alarm after more than one hour below target.
 
 Direct root SSH is an emergency fallback only. It was used during the
 2026-09-12 incident before the managed action existed. First drain the host in
@@ -660,7 +660,7 @@ Execution Hosts and verify that Coding and Review both show zero active slots.
 Then, from a root-owned SSH session, run exactly the release-pinned helper:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
 sudo systemctl status agent-runner.service agent-runner-review.service --no-pager
 sudo journalctl -t agent-runner-deploy -n 20 --no-pager
 ```
@@ -671,7 +671,7 @@ assets first. If that is impossible during an incident, the historical root-SSH
 fallback is the following pinned global install:
 
 ```bash
-sudo npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305
+sudo npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332
 sudo -u agent-runner codex --version
 sudo -u agent-runner claude --version
 sudo systemctl restart agent-runner.service agent-runner-review.service
@@ -1154,6 +1154,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 |---|---|---|---|
 | `RUNNER_SERVER_URL` | `--server` | `http://127.0.0.1:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
+| `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
 | `RUNNER_NAME` | `--runner-name` | `agent-runner-01` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
@@ -1968,40 +1969,56 @@ stale once the checkout's HEAD moves past it.
 
 ### Post-merge develop checks
 
-The coding Runner automatically polls registered projects using the `fast` or
-`balanced` testing strategy (`testing.mode` = `post-merge`). No project environment
-file or timer is needed. The project registry supplies the repository URL, and
-its integration branch setting supplies the branch. The default strategy is
-`fast`; `strict` (`pre-merge`) projects are excluded. Model review aspects still
-run before integration in every strategy. See the
+Coding roles ask Studio for eligible projects using the `fast` or `balanced`
+testing strategy. Studio applies the Runner credential's project binding and
+the Task Server host project policy when present. The project registry supplies
+the repository URL and integration branch. Model review aspects still run
+before integration in every strategy. See the
 [testing strategy overview](../../system/domains/pipeline.md#testing-strategy-agt-3965).
 
-The host uses its existing Runner service credential, registered client identity,
-and TLS settings. When
-`RUNNER_SERVER_URL` addresses Task Server directly, set the existing
-`RUNNER_POST_MERGE_STATE_URL` to Studio. Dedicated checkouts live below
-`RUNNER_STATE_DIR/post-merge/<project-id>`; each poll updates the registered
-origin and fetches the configured branch. The host restores tracked changes left
-by previous test commands in its owned clone; cached and untracked build outputs
-remain available. Manual checkouts retain their dirty-tree refusal. No card
-checkout is used. Repository
-access uses the service account's existing Git credential setup.
+To trial a second machine with coding work only, set
+`RUNNER_POST_MERGE_ENABLED=false` in that machine's coding role environment
+file. For the supervised host agent, use the environment file configured for
+its coding role. The systemd coding role normally reads
+`/etc/agent-runner/runner-coding.env` or `/etc/agent-runner/runner.env`, as listed
+in the role table above. Apply the setting with the role's normal drain and
+restart procedure. Settings → Environment shows **After-merge work** on the
+coding role, with **Excluded** after the new role advertises. The default is
+**Enabled**. During rollout, deploy Studio first and upgrade the participating
+runners to the claim protocol. Older coding daemons cannot claim windows.
 
-Every minute, the host observes all eligible projects, including while another
-project's suite is executing. A locked active checkout is observed through a
-separate Git ref (`refs/agent-studio/post-merge-observed`) using
-`--no-write-fetch-head`; neither the tested worktree nor
-its pinned `FETCH_HEAD` changes. Its one sequential post-merge executor also counts
-as occupied admission for other queued projects. The host discovers local sibling
-state roots and reuses `COVERAGE_RUN_STATE_DIRS` when already configured, so coding,
-review and gate claims keep their existing admission effect. Window sizing comes from the project's look-ahead minutes and maximum batch
-size. A connected gate executor advertising `gate:post-merge` takes due merge
-windows and nightly runs through the claimable gate transport. Without one, the
-run host executes a merge window once the oldest pending integration reaches the
-project's `windowMinutes`, despite occupied coding slots or host load. Only the
-nightly fallback still waits for free coding capacity. Observation and fetching
-continue while tests wait. `/api/develop-states` includes
-`pendingWindow` with the fetched tip, opening and observation timestamps,
+A coding host probes the configured integration branch with its service
+account's Git credentials. Failed access produces one log line per outage for
+that repository and branch. The host backs off the probe and can resume
+automatically after access is restored. Studio grants only one eligible coding
+host custody of a project's window at a time, subject to open host admission.
+When a post-merge gate is connected, a busy coding host can receive a
+placement-only grant to observe the window and queue it on the gate. Local
+execution requires a grant issued with free coding capacity. During a local
+suite the runner keeps polling other eligible projects with separate
+placement-only grants. It records their windows and can queue due work on a
+connected gate. A role drain ends new claims and lets the owner finish and
+release its current grant. Another eligible host can then claim the project.
+After a process loss, the grant expires and the existing exact-tip receipt
+recovery rules apply. See the
+[after-merge API contract](../../system/contracts/post-merge-api.md).
+
+The host uses its existing Runner service credential, registered client
+identity and TLS settings. When `RUNNER_SERVER_URL` addresses Task Server
+directly, set `RUNNER_POST_MERGE_STATE_URL` to Studio. Dedicated checkouts live
+below `RUNNER_STATE_DIR/post-merge/<project-id>`. A grant holder can continue
+observing a moving branch through a separate Git ref while its suite tests a
+pinned tip. The host discovers local sibling state roots and reuses
+`COVERAGE_RUN_STATE_DIRS` when configured.
+
+A connected gate executor advertising `gate:post-merge` takes due windows
+and nightly runs through the existing gate claims. The coding grant holder is
+the fallback when there is no connected gate executor. Window sizing comes
+from the project's look-ahead minutes and maximum batch size. Project
+**Operations** lists the recorded host on each run, including the active run.
+Older receipts can show **Unknown** for host.
+`/api/develop-states` includes `pendingWindow` with the fetched tip, opening
+and observation timestamps,
 window minutes, admission reason, and `starved`. Operations shows an alert when
 admission kept a changed branch waiting longer than its window. An admitted
 window clears its pending observation. These facts do not change a test verdict
@@ -2014,8 +2031,8 @@ window already made the tip green. Release suite policy is separate. Test runs
 remain sequential within the host scheduler; all windows precede nightly work.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
-The server's existing exact-tip run fencing prevents competing hosts or legacy
-timers from executing the same project concurrently.
+The server's existing exact-tip run fencing prevents competing executors from
+running the same project concurrently.
 Commands use the [shared test envelope](#shared-test-command-envelope-rt-6),
 including the coding daemon's `TEST_ENVELOPE_CORES` setting. An undelegated host
 records an unavailable cgroup in the receipt and continues execution; it does
@@ -2023,7 +2040,13 @@ not wait for delegation before admitting a window or nightly run.
 
 #### Retiring hand-installed timers
 
-Existing system units, environment files and dedicated clones continue to work.
+The stock `agent-post-merge-*` timers call the standalone `agent-host
+post-merge-run` command. That command sends a Runner bearer from
+`POST_MERGE_TOKEN_FILE`. Studio rejects its writes because the command lacks
+both a window grant and the client identity required for trusted local manual
+writes. Use the enabled coding role to schedule after-merge work. It can place
+the work on a connected gate executor.
+
 After deploying the updated coding Runner, verify a host-owned window receipt
 and its checkout path in the Runner log. Then disable the legacy timers, wait
 for any already-running services to finish, and remove only their project files:
@@ -2045,36 +2068,15 @@ no process uses it. Do not remove shared unit templates while other projects
 still use them. Neither migration nor this feature updates a live installation
 by itself.
 
-#### Optional manual fallback without a fixed user name
-
-The repository templates are user units. Run these commands as the actual host
-service account; `%h` resolves its home, regardless of its user name. Existing
-system-installed copies are unchanged until explicitly replaced. Do not copy
-these user templates into `/etc/systemd/system` without a `User=` override.
-
-```bash
-install -d -m 0700 "$HOME/.config/agent-studio" "$HOME/.config/systemd/user"
-install -m 0600 deploy/systemd/agent-post-merge.env.example \
-  "$HOME/.config/agent-studio/post-merge-agent-studio.env"
-install -m 0644 deploy/systemd/agent-post-merge-{window,nightly}@.{service,timer} \
-  "$HOME/.config/systemd/user/"
-# Edit the environment file with absolute checkout, credential and state paths.
-# Create a dedicated clone owned by this account first.
-systemctl --user daemon-reload
-systemctl --user enable --now agent-post-merge-window@agent-studio.timer \
-  agent-post-merge-nightly@agent-studio.timer
-```
-
-User timers need a persistent user manager (for example, an administrator can
-enable lingering for the service account). Manual nightly timers retain their
-02:15 and 04:15 local-time attempts. The worker posts receipts to
-`/api/runner/post-merge/projects/{project}/runs`; it never mutates card folders.
+For user-installed copies, disable the timers with `systemctl --user` as the
+account that installed them. The
+[after-merge API contract](../../system/contracts/post-merge-api.md#window-updates-and-run-history)
+describes the authorization conditions for trusted local manual writes.
 
 Every project on testing strategy `fast` (the default since AGT-3965) or
 `balanced` needs T3 runs: those strategies integrate before the tests run, and
-T3 is develop's only check. `GET /api/runner/post-merge/projects` lists exactly
-these projects, so the coding daemon's host scheduler picks them up without
-timers; this manual pair is only the fallback. A project whose develop
+T3 is develop's only check. `GET /api/runner/post-merge/projects` lists the
+eligible projects in the coding daemon's scope. A project whose develop
 moved without a receipt for six hours shows "Post-merge runs missing" on its
 settings page and Operations view and a `post-merge.missing` item in Needs
 you until a receipt arrives. A project that cannot get T3 runs yet chooses
@@ -3849,10 +3851,10 @@ A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
 with its diagnostic. Codex routes that may inspect the delivery checkout
 require the proof. This includes concept-fit, which reads the full Dossier
-even when the prompt includes excerpts. A planned material-only aspect
-can declare `requiresCheckoutReads: false`. Existing plans default to
-requiring proof for their Codex aspects. Model fallback still observes the
-configured model and review correctness rules.
+even when the prompt includes excerpts, and any other aspect that explicitly
+declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
+when the probe fails. Checkout-reading aspects can fall back to an eligible
+provider such as Claude within the configured model and review correctness rules.
 
 If a review command reports a bubblewrap permission error, the executor
 repeats this probe before reporting the host as unable to read the checkout.
@@ -3861,27 +3863,91 @@ include the same error text.
 
 [OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
 describes nested Linux sandbox requirements. Use the nested sandbox option.
-For Docker on AppArmor hosts, adapt the [review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
-to the service names in the host's review Compose project. The override
-uses a named, enforced AppArmor profile and a file-backed seccomp profile
-specific to those services. Derive these from the host runtime's existing
-profiles. Permit unprivileged user namespaces and the nested mount, namespace
-and loopback setup bubblewrap needs. On AppArmor systems where the probe
-reports `Failed RTM_NEWADDR`, check the kernel audit log for the capability
-denied in the child user namespace. Scope any allowance for `net_admin` to
-that namespace and the review sandbox profile. On native Linux review services
-apply the equivalent confined executable/profile policy for the Codex helper.
-Keep the engine's other syscall restrictions and the review container's
-existing non-root user, mounts, network restrictions and capability drops.
-Codex's inner sandbox continues to enforce read-only filesystem access and
-restricted command networking. Keep the host and other services on their
-existing profiles.
+For Docker on AppArmor hosts, derive a pair of profiles for the exact engine
+version and review image. Test with a disposable copy of the review service,
+using the same service UID, capability drops, mounts and network settings,
+with no task-server or provider credentials. Use the harmless probe above
+as its command. Record the base profile versions and the final diffs so they
+can be reviewed and regenerated on engine or image upgrades.
 
-Apply the override through the review host's Compose configuration after
-draining claims. Render the effective Compose configuration and rerun the
-probe in the recreated service before returning it to review duty. Restart
-the daemon to pick up a repaired sandbox. A failed probe keeps checkout-reading
-Codex review off the host while another eligible host or provider can serve it.
+1. **Copy the current profiles.** Record the engine version with
+   `docker version --format '{{.Server.Version}}'` and identify the service's
+   settings with `docker inspect --format '{{json .HostConfig.SecurityOpt}}' <container>`.
+   Start from those profile sources. For Docker defaults, use the AppArmor
+   template and seccomp JSON shipped with that engine release. For versions
+   that vendor [Moby profiles](https://github.com/moby/profiles), use the
+   revision pinned by the engine source. Render the AppArmor template with
+   the engine's host-specific substitutions. For AppArmor ABI 3.0 on
+   Ubuntu, the rendered header includes `abi <abi/3.0>,` and
+   `#include <tunables/global>`, with `#include <abstractions/base>` inside
+   the profile. Use the daemon's AppArmor label for its signal peer. Set
+   the profile name and self-peer references to `studio-review-codex`.
+   Keep the daemon's profile and defaults in place.
+   [Docker AppArmor documentation](https://docs.docker.com/engine/security/apparmor/).
+2. **Derive the AppArmor changes from the probe's audit records.** Start the
+   disposable service with the copied profiles in enforce mode. After each
+   probe, check `sudo journalctl -k --since '5 minutes ago' -g 'apparmor="DENIED"'`
+   for records naming the test profile and the probe process. Where the ABI
+   supports user namespace mediation and the denial is for namespace
+   creation, add `userns,` to the copied profile. The Docker default has
+   an explicit `deny mount,` rule. If it blocks bubblewrap, replace that
+   blanket deny in the copy with allow rules limited to the mount operations,
+   filesystem types, flags and paths in the probe's denials. Unlisted mounts
+   remain denied. For example, for an audited proc mount at `/newroot/proc/`,
+   use `mount fstype=proc -> /newroot/proc/,`. Use the actual path and
+   options from your audit records. Reload the copy after each edit with
+   `sudo apparmor_parser -r /etc/apparmor.d/studio-review-codex`.
+3. **Derive the seccomp changes from the failed syscalls.** In the disposable
+   service, trace the probe with
+   `strace -f -e trace=clone,clone3,unshare,setns,mount,umount2,pivot_root`
+   prefixed to the Codex command. Correlate failures with kernel audit
+   records and the baseline seccomp rules. An `EPERM` alone can also come
+   from AppArmor or a kernel capability check. For a confirmed seccomp
+   denial, add a `SCMP_ACT_ALLOW` entry for that syscall and the observed
+   scalar flags. For example, if `unshare(CLONE_NEWUSER)` is denied by the
+   baseline, append the entry below to its `syscalls` array. Preserve its
+   default action, other entries, architecture checks and the `clone3`
+   fallback to `clone` where present. Limit mount operations by path in
+   AppArmor, since seccomp cannot match pathname arguments.
+   [Docker seccomp documentation](https://docs.docker.com/engine/security/seccomp/).
+
+```json
+{
+  "names": ["unshare"],
+  "action": "SCMP_ACT_ALLOW",
+  "args": [{"index": 0, "value": 268435456, "op": "SCMP_CMP_EQ"}]
+}
+```
+
+For `Failed RTM_NEWADDR`, check whether the audit log shows a denial of
+`net_admin` during bubblewrap's loopback setup. Where the review profile
+itself denies that capability, check whether it has an explicit
+`deny capability net_admin,` rule. To allow the operation in the review
+profile, remove that deny and add `capability net_admin,` only if the
+profile has no existing capability allowance. AppArmor permits the use of
+the capability, while the kernel grants it in the child user namespace,
+which must own the new network namespace. Keep `NET_ADMIN` and `SYS_ADMIN`
+out of the outer container's capabilities. If an inherited
+filter or host policy still prohibits the nested sandbox, keep checkout-reading
+reviews routed to an eligible host or provider. For native Linux review
+services, apply the same audit-driven approach to the service's executable
+profile and keep the service's other isolation settings in place.
+
+Load the tested profile on the review host and have the operator merge the
+[review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+into the review service after draining claims. Use the actual service name
+as the key under `services` in the override. Replace any earlier AppArmor
+and seccomp entries for this service and retain its other security options. Set
+`REVIEW_CODEX_APPARMOR_PROFILE=studio-review-codex` and
+`REVIEW_CODEX_SECCOMP_PROFILE` to the absolute path of the derived JSON file
+on the machine running Compose. Render the effective config with
+`docker compose config` using both Compose files. Recreate the review service,
+verify the named profile is in enforce mode with `sudo aa-status`, and rerun
+the probe under the service UID before returning the host to review duty.
+The daemon advertises the repaired capability on startup. Codex continues to
+enforce read-only filesystem access and restricted command networking inside
+the container, which retains its outer AppArmor and seccomp profiles,
+non-root user, mounts, network restrictions and capability drops.
 
 ### Review image rollout retention
 

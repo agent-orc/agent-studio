@@ -6,6 +6,13 @@ Project and workspace model totals use the same `ModelUsageFold` bucket. `Pipeli
 
 The fixed receipts and bus fixture in [`TokenUsageCharacterizationTests`](../../../backend.Tests/TokenUsageCharacterizationTests.cs) locks project, workspace, pipeline, ad-hoc, and timeline numbers across the refactor. [`TokenPricingOwnershipTests`](../../../backend.Tests/Architecture/TokenPricingOwnershipTests.cs) guards the sole TokenEconomy owner and the injected pricing path.
 
+The runner token summary refresh publishes the shared cache from the complete
+watched project list for an unrestricted reader. Scoped readers receive a live
+total for their visible projects. The cached endpoint returns HTTP 204 to scoped
+readers and when a complete snapshot for the current watched project list is
+unavailable. An upgrade starts with a cache miss until the first complete
+refresh writes a snapshot with a recorded project scope.
+
 ## Model Calls
 
 Token Usage also contains a project-scoped Model Calls explorer for response

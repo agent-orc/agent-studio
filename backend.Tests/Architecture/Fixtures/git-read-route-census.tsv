@@ -311,6 +311,7 @@
 /api/projects/{projectName}/token-usage/analysis/cards/{jobId}	free	-	-	-
 /api/projects/{projectName}/token-usage/expensive	free	-	-	-
 /api/projects/{projectName}/token-usage/heatmap	free	-	-	-
+/api/projects/{projectName}/token-usage/integration-conflict-rounds	free	-	-	-
 /api/projects/{projectName}/token-usage/job/{jobId}	free	-	-	-
 /api/projects/{projectName}/token-usage/pipeline-cost	free	-	-	-
 /api/projects/{projectName}/token-usage/review-observations	free	-	-	-
@@ -347,6 +348,10 @@
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
+/api/projects/{project}/operator-cases/	free	-	-	-
+/api/projects/{project}/operator-cases/export	free	-	-	-
+/api/projects/{project}/operator-cases/{caseId:guid}	free	-	-	-
+/api/projects/{project}/post-merge-runs	free	-	-	-
 /api/projects/{project}/publish-status	reachable	frozen	Publishing	Publishing background projection
 /api/projects/{project}/publish/{targetId}/panel	reachable	frozen	Publishing	Publishing background projection
 /api/projects/{project}/publish/{targetId}/run	reachable	gap	Publishing	Publishing background projection

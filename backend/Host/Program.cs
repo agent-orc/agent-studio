@@ -513,6 +513,9 @@ builder.Services.AddSingleton<AgentStudio.GitHubApp.ICredentialLifecycleNotifier
 builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.CredentialLifecycleMonitor(
     Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "credential-lifecycle.json"),
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AgentStudio.GitHubApp.ICredentialLifecycleNotifier>()));
+builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.GitHubOperationReceiptStore(
+    Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "github-operation-receipts.json"),
+    sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<AgentStudio.GitHubApp.CredentialInventoryService>();
 builder.Services.AddHostedService<AgentStudio.GitHubApp.CredentialLifecycleHostedService>();
 builder.Services.AddSingleton<AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness>();
@@ -558,9 +561,12 @@ builder.Services.AddSingleton<CliOutputLogMaintenanceService>();
 // not yet load-bearing for the existing lane-folder code paths (F45c).
 builder.Services.AddSingleton<AgentStudio.Registry.WorkspaceRegistry>();
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectRegistry>();
-builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Registry.IProvisioningCredentialSource,
-    AgentStudio.Registry.HostProvisioningCredentialSource>();
+    AgentStudio.Registry.SecretProvisioningCredentialSource>();
+builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryAppCoverage,
+    AgentStudio.Registry.ProjectRepositoryAppCoverage>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryCheckout,
     AgentStudio.Registry.GitProjectRepositoryCheckout>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryProvisioner,
@@ -1570,6 +1576,9 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
+builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
+    () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
 builder.Services.AddSingleton(sp => new OperatorDecisionLog(
@@ -1649,6 +1658,7 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
     (project, cardId) => sp.GetRequiredService<EnvironmentHealthService>().CardKey(project, cardId)));
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
+builder.Services.AddSingleton<DecisionDeskReadModel>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());
@@ -2026,7 +2036,8 @@ app.Use(async (context, next) =>
 // An explicitly selected standalone Task Server owns task data. Legacy task
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
-// stay on the Studio receipt plane. The operator-intent POST moves cards
+// stay on the Studio receipt plane. Case routes proxy after project authorization.
+// The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
 {
@@ -2041,7 +2052,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             || segments is ["api", "workspaces", _, "decision-rules", ..];
         if (context.Request.Path.StartsWithSegments("/api")
             && !context.Request.Path.StartsWithSegments("/api/v1")
-            && !studioDecisionPath)
+            && !studioDecisionPath
+            && context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new { code = "route-not-on-task-server" });

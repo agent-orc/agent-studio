@@ -120,6 +120,15 @@ public static class TaskServerPlaneProxy
 
     private static async Task ForwardAsync(HttpContext context)
     {
+        // Case requests must pass the project and reviewer checks on the Studio case routes.
+        if (context.Request.Path.StartsWithSegments(AgentStudio.TaskServer.OperatorCaseEndpoints.TaskServerPrefix, out var casePath)
+            && casePath.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, var segment, ..]
+            && Uri.UnescapeDataString(segment).Equals(AgentStudio.TaskServer.OperatorCaseEndpoints.Segment, StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
         var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
         var actingRole = ActingRole(context, configuration);
         // A bearer is always forwarded as its own principal, even alongside a

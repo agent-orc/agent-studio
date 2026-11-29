@@ -71,12 +71,19 @@ Assertion fingerprints require the exact test heading, a complete diagnostic
 block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
-stack source locations are normalized. Missing locations or ambiguous output
-remain incomplete evidence. Report grading requires retained controls before
+stack source locations are normalized. Passing and skipped sibling output stays
+outside the selected diagnostic, including indented summary text and stack
+frames inside captured output. A detached stack after that output can still
+make the diagnostic ambiguous, including after a blank separator, another test
+result or a run summary. Missing locations and ambiguous output remain
+incomplete evidence.
+Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
-scope. A clean repeat that passed keeps its existing disposition.
+scope. Grading uses the original candidate failure set when it is available.
+A failure first seen in the clean repeat cannot supply an original assertion.
+A clean repeat that passed keeps its existing disposition.
 
 When a deterministic command is red on a stale merge base and the fetched target
 has advanced, the review host measures the command on a clean target checkout.
@@ -370,15 +377,17 @@ and its verdict is reported as `deep-review` beside the aspect verdicts.
 The run-completion timeline names the receipt, and report projection records a
 `post-deep-review-decision` pipeline row before the deep-review verdict row.
 
-The engine policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
+The shared policy in `orchestration-decisions/DeepReviewPolicy.cs` selects from
 the card's Token Economy correctness floor, changed paths and line count, prior
 blocks, gate failures, delivered rounds, and quota admission. It defaults to
-`gpt-6-sol` at `medium`; P0, critical correctness floors, and touched security
+`gpt-6.2-sol` at `medium`. P0, critical correctness floors, and touched security
 or auth feature code, attempt authority, transition decisions, or deep-review
-policy require `xhigh`. Unknown diff size is recorded in the receipt without
-selecting review. Available quota never raises the effort. A capped route can suppress
+policy use the owner-approved `gpt-6.2-sol` at `high` route. Unknown diff size
+is recorded in the receipt without selecting review. Available quota never
+raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
-quota. The plan refuses a quota fallback that would replace its frozen route.
+quota. Ordinary quota fallback defers to the frozen route. An explicit operator
+fallback switch follows the existing admission policy.
 Quota-deferred attempts have a short claim cooldown so other queued reviews can run.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
@@ -824,10 +833,9 @@ sections, operator directions, recommendations for open
 decisions, and implementation-card source data. A contradiction is a blocking
 finding. The project pipeline-step setting `aspect-concept-fit` resolves its
 enabled state, prompt override, CLI, model, and thinking level like other
-aspects. Its default route is the bounded support aspect route from
-`PipelineStepModelDefaults`. A Dossier-only plan whose `concept-fit` is
-disabled carries the completion-only command, so the subject stays admissible
-and settles `Inconclusive` for the missing aspect.
+aspects. Its Codex default is `gpt-6.2-sol` at `medium`. If `concept-fit` is
+disabled, a Dossier-only plan carries the completion-only command so the
+subject stays admissible and settles `Inconclusive` for the missing aspect.
 
 The concept ReviewSubject stores the SHA-256 of the complete `prompt.md` in
 both its requirements identity and frozen review plan. Its frozen plan also

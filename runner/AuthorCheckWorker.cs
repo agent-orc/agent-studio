@@ -10,6 +10,8 @@ internal sealed class AuthorCheckWorker(
     TaskServerClient client, PostWorkHostOptions options, string baseRepository, TimeProvider? clock = null)
 {
     private static readonly PostWorkStep Build = new("author-check-build", "dotnet", [], 1200);
+    // JSON stores the bounded log as Base64. Leave room for the settlement metadata.
+    private const int SettlementReservationBytes = AuthorCheckProtocol.LogLimit * 2;
 
     public static bool Configured
         => OperatingSystem.IsLinux() && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RUNNER_AUTHOR_CHECK_BASE"));
@@ -48,6 +50,7 @@ internal sealed class AuthorCheckWorker(
         var output = new AuthorCheckOutput();
         string status;
         int? exit = null;
+        FileStream? recovery = null;
         try
         {
             try
@@ -58,6 +61,10 @@ internal sealed class AuthorCheckWorker(
                 var bundle = Path.Combine(directory, "source.bundle");
                 await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, lost.Token);
                 await AuthorCheckGit.VerifyAndMaterializeAsync(baseRepository, directory, work.Snapshot, lost.Token);
+                // Reserve an independent checkpoint before starting a build we must be able to report.
+                recovery = new FileStream(SettlementPath(directory) + ".reserve", SettlementOptions(
+                    FileMode.CreateNew, SettlementReservationBytes));
+                recovery.Flush(flushToDisk: true);
                 // Refresh authority after import, immediately before a command can start.
                 var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), lost.Token);
                 SetLocalDeadline(renewed.ExpiresAt);
@@ -69,7 +76,7 @@ internal sealed class AuthorCheckWorker(
                 await RecoverAsync(lease, directory, CancellationToken.None);
                 return;
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                 or TaskServerException or HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
             {
                 output.Add(Encoding.UTF8.GetBytes(ex is InvalidDataException ? ex.Message + "\n" : "Author-check infrastructure failed.\n"));
@@ -78,7 +85,7 @@ internal sealed class AuthorCheckWorker(
 
             var (log, omitted, redacted) = output.Complete();
             var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted);
-            var saved = await TrySaveSettlementAsync(directory, report);
+            var saved = await TrySaveSettlementAsync(directory, report, recovery);
             while (!await CleanupAsync(lease, directory, CancellationToken.None))
                 await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
 
@@ -87,7 +94,7 @@ internal sealed class AuthorCheckWorker(
                 // Cleanup can free space on the checkpoint volume. Keep the report in
                 // memory and send it even if the volume still cannot accept a write.
                 if (!saved)
-                    saved = await TrySaveSettlementAsync(directory, report);
+                    saved = await TrySaveSettlementAsync(directory, report, recovery);
                 try
                 {
                     await FinishAsync(lease, directory, report, lost.Token);
@@ -101,6 +108,7 @@ internal sealed class AuthorCheckWorker(
         }
         finally
         {
+            recovery?.Dispose();
             await stopRenewal.CancelAsync();
             try { await renew; }
             catch (OperationCanceledException) when (stopRenewal.IsCancellationRequested) { }
@@ -156,17 +164,26 @@ internal sealed class AuthorCheckWorker(
 
     private static string SettlementPath(string directory) => directory + ".settlement.json";
 
-    private static async Task<bool> TrySaveSettlementAsync(string directory, AuthorCheckSettlement report)
+    private static FileStreamOptions SettlementOptions(FileMode mode, int preallocationSize = 0)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = mode, Access = FileAccess.Write, BufferSize = 0, PreallocationSize = preallocationSize,
+        };
+        if (OperatingSystem.IsLinux())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return options;
+    }
+
+    private static async Task<bool> TrySaveSettlementAsync(string directory, AuthorCheckSettlement report,
+        FileStream? recovery)
     {
         var path = SettlementPath(directory);
         var temporary = path + ".tmp";
-        var streamOptions = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
-        if (OperatingSystem.IsLinux())
-            streamOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         var staged = false;
         try
         {
-            await using (var file = new FileStream(temporary, streamOptions))
+            await using (var file = new FileStream(temporary, SettlementOptions(FileMode.Create)))
             {
                 await JsonSerializer.SerializeAsync(file, report);
                 file.Flush(flushToDisk: true);
@@ -177,31 +194,45 @@ internal sealed class AuthorCheckWorker(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A fully written temporary file remains a recovery source if rename fails.
-            return staged;
+            // A fully written temporary file remains recoverable after a failed rename.
+            if (staged || recovery is null) return staged;
+            Trace.TraceWarning("Author-check checkpoint write failed; using reserved storage: {0}", ex.GetType().Name);
+        }
+
+        try
+        {
+            recovery.Position = 0;
+            await JsonSerializer.SerializeAsync(recovery, report);
+            recovery.Flush(flushToDisk: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Author-check reserved checkpoint write failed: {0}", ex.GetType().Name);
+            return false;
         }
     }
 
     private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(string directory, CancellationToken ct)
     {
         var path = SettlementPath(directory);
-        if (File.Exists(path))
+        // A populated reservation holds the report when the normal path failed.
+        foreach (var candidate in new[] { path + ".reserve", path, path + ".tmp" })
         {
-            await using var file = File.OpenRead(path);
-            return await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct)
-                ?? throw new InvalidDataException("The saved author-check report is empty.");
+            if (Directory.Exists(candidate)) continue;
+            try
+            {
+                await using var file = File.OpenRead(candidate);
+                if (file.Length == 0) continue;
+                if (await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct) is { } report)
+                    return report;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+            {
+                // An interrupted write can leave an incomplete candidate.
+            }
         }
-
-        try
-        {
-            await using var temporary = File.OpenRead(path + ".tmp");
-            return await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(temporary, cancellationToken: ct);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
-        {
-            // A crash or write failure can leave an incomplete temporary report.
-            return null;
-        }
+        return null;
     }
 
     private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
@@ -228,8 +259,17 @@ internal sealed class AuthorCheckWorker(
 
     private static void DeleteSettlement(string directory)
     {
-        File.Delete(SettlementPath(directory));
-        File.Delete(SettlementPath(directory) + ".tmp");
+        var path = SettlementPath(directory);
+        foreach (var candidate in new[] { path, path + ".tmp", path + ".reserve" })
+        {
+            if (Directory.Exists(candidate)) continue;
+            try { File.Delete(candidate); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Settlement or containment already reached the authority.
+                Trace.TraceWarning("Author-check checkpoint cleanup failed for {0}: {1}", candidate, ex.GetType().Name);
+            }
+        }
     }
 
     private async Task<bool> CleanupAsync(PostWorkLease lease, string directory, CancellationToken ct)
