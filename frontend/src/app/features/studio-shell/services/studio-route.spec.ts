@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StudioTab } from '../studio-shell.types';
 import {
+  magazineHref,
   parseStudioRoute,
   navigateStudioRoute,
   replaceStudioRouteQuery,
@@ -103,6 +104,48 @@ describe('Studio route contract', () => {
     for (const [tab, reference, expected] of cases) {
       expect(studioRouteForTab(tab, reference)).toBe(expected);
     }
+  });
+
+  it('round-trips Magazine lists, heads and historical revisions', () => {
+    const cases = [
+      [{ scope: 'installation' }, '#/magazine/installation'],
+      [{ scope: 'workspace:demo', slug: 'release-notes' }, '#/magazine/workspace%3Ademo/release-notes'],
+      [{ scope: 'project:PROJ-002', slug: 'release-notes', revision: 1 }, '#/magazine/project%3APROJ-002/release-notes/1'],
+      [{ scope: 'project:PROJ-002', slug: 'release-notes', fromProjectHub: true }, '#/magazine/project%3APROJ-002/release-notes?from=project-hub'],
+      [{ scope: 'project:PROJ-002', slug: 'release-notes', revision: 1, fromProjectHub: true }, '#/magazine/project%3APROJ-002/release-notes/1?from=project-hub'],
+      [{ scope: 'workspace:café & QA', slug: 'release/?#%', revision: 17 }, '#/magazine/workspace%3Acaf%C3%A9%20%26%20QA/release%2F%3F%23%25/17'],
+    ] as const;
+    for (const [location, href] of cases) {
+      const tab = { kind: 'magazine', label: 'Example', ...location } as const;
+      expect(magazineHref(location)).toBe(href);
+      expect(magazineHref(location, '#/feed&filters=x')).toBe(href + '&filters=x');
+      expect(studioRouteForTab(tab)).toBe(href.slice(1));
+      expect(parseStudioRoute(href + '&filters=x')).toEqual({ kind: 'magazine', ...location });
+    }
+  });
+
+  it('ignores the Project Hub return option outside project articles', () => {
+    expect(parseStudioRoute('#/magazine/project%3APROJ-002?from=project-hub'))
+      .toEqual({ kind: 'magazine', scope: 'project:PROJ-002' });
+    expect(parseStudioRoute('#/magazine/workspace%3Ademo/brief/1?from=project-hub'))
+      .toEqual({ kind: 'magazine', scope: 'workspace:demo', slug: 'brief', revision: 1 });
+  });
+
+  it('rejects malformed Magazine addresses without treating them as head links', () => {
+    for (const path of ['/magazine', '/magazine//news', '/magazine/installation//1',
+      '/magazine/installation/%ZZ', '/magazine/installation/%2E%2E', '/magazine/%2E%2E/news',
+      ...['', '0', '-1', '1.5', '1e2', '01', '2147483648', '1/extra'].map(revision => `/magazine/installation/news/${revision}`)]) {
+      expect(parseStudioRoute('#' + path), path).toBeNull();
+    }
+  });
+
+  it('adds history entries between a Magazine head and a pinned revision', () => {
+    history.replaceState(null, '', '/#/magazine/installation/brief');
+    const push = vi.spyOn(history, 'pushState');
+    navigateStudioRoute('/magazine/installation/brief/1');
+    navigateStudioRoute('/magazine/installation/brief/1');
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(location.hash).toBe('#/magazine/installation/brief/1');
   });
 
   it('preserves route-local query on the same surface', () => {

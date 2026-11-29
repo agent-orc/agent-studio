@@ -319,6 +319,123 @@ public sealed class ReportContentReviewTests : IDisposable
         Assert.Contains("older file(s) not listed.", prompt);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Model_watch_delivery_replay_sends_the_report_and_supporting_files_without_status(bool useOverride)
+    {
+        var (task, _) = RemoteResearchCard();
+        var results = Path.Combine(task.FolderPath, "results");
+        // AGT-4378 runner copy supplies the measured sizes. The deliverables list
+        // was reported on the card but is absent from that copy, so use a fixture size.
+        var files = new (string Name, int Bytes, string Text)[]
+        {
+            ("article.md", 2523, "# Magazine article\n\nWhat changed in model routing."),
+            ("article.json", 2627, """{"title":"Magazine metadata","summary":"New routing defaults"}"""),
+            ("cards.json", 10205, """
+                [{"title":"Align routing defaults"},{"title":"Update CLI pins"},{"title":"Record thinking effort"},
+                 {"title":"Simplify the inventory"},{"title":"Update model prices"},{"title":"Document fallback models"}]
+                """),
+            ("deliverables.md", 240, "Delivery index: the report, six proposals, and two Magazine artifacts."),
+            ("report.html", 105844, """
+                <html><body><h1>Model inventory</h1><p>Current installed CLI versions.</p>
+                """ + new string('x', 65_000) + """
+                <nav><a href="#thinking">Thinking ladder index</a></nav>
+                <h4 id="thinking">Thinking ladders by model</h4></body></html>
+                """),
+        };
+        foreach (var file in files)
+            File.WriteAllText(Path.Combine(results, file.Name), file.Text.PadRight(file.Bytes));
+
+        var result = await Service("pass", useOverride ? "Review this delivery for requirement fit." : null)
+            .RunAsync(task, task.ProjectName, CancellationToken.None);
+
+        Assert.True(result.Ran, result.Reason);
+        var prompt = Assert.Single(_calls).Prompt;
+        if (useOverride) Assert.StartsWith("Review this delivery for requirement fit.", prompt);
+        foreach (var file in files)
+            Assert.Contains($"- results/{file.Name} ({file.Bytes} bytes)", prompt);
+        foreach (var file in files.Where(file => file.Name != "report.html"))
+            Assert.Contains(file.Text, prompt);
+        Assert.Contains("Current installed CLI versions.", prompt);
+        Assert.Contains("Report headings:\n- Model inventory\n- Thinking ladders by model", prompt);
+        Assert.Contains("Report contents links:\n- Thinking ladder index", prompt);
+        Assert.False(File.Exists(Path.Combine(results, "status.md")));
+    }
+
+    [Theory]
+    [InlineData(TaskModes.Research)]
+    [InlineData(TaskModes.Planning)]
+    public async Task Unreadable_delivery_records_a_technical_failure_without_a_model_call(string mode)
+    {
+        var (task, _) = RemoteResearchCard();
+        task = task with { Mode = mode };
+        var results = Path.Combine(task.FolderPath, "results");
+        File.Delete(Path.Combine(results, "report.html"));
+        File.WriteAllText(Path.Combine(task.FolderPath, "status.md"), "Runner status is not delivery evidence.");
+        File.WriteAllText(Path.Combine(results, "empty.md"), "");
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var result = await Service("pass", pipeline: pipeline).RunAsync(task, task.ProjectName, CancellationToken.None);
+
+        Assert.False(result.Ran);
+        Assert.True(result.DeliveryUnreadable);
+        Assert.Null(result.Status);
+        Assert.Contains("Could not read the delivery", result.Reason);
+        Assert.Empty(_calls);
+        Assert.False(File.Exists(Path.Combine(task.FolderPath, "aspect-requirement-fit.json")));
+        var step = Assert.Single(pipeline.Read(task.FolderPath)!.Steps,
+            step => step.StepId == PipelineCatalogue.RequirementFitStepId);
+        Assert.Equal(PipelineStepStatus.Failed, step.Status);
+        Assert.Equal("delivery-unreadable", step.Verdict);
+        Assert.Equal(StepCostBasis.Deterministic, step.CostBasis);
+        Assert.Null(step.Model);
+    }
+
+    [Theory]
+    [InlineData(TaskModes.Research, "report.html")]
+    [InlineData(TaskModes.Planning, "chart.html")]
+    public async Task Chart_only_html_is_readable_delivery_evidence(string mode, string filename)
+    {
+        var (task, _) = RemoteResearchCard();
+        task = task with { Mode = mode };
+        var results = Path.Combine(task.FolderPath, "results");
+        File.Delete(Path.Combine(results, "report.html"));
+        const string chart = """
+            <!doctype html><html><body><canvas aria-label="Lease renewal chart"></canvas>
+            <script>document.querySelector('canvas').getContext('2d').fillRect(0, 0, 30, 10);</script>
+            </body></html>
+            """;
+        File.WriteAllText(Path.Combine(results, filename), chart);
+
+        var result = await Service("pass").RunAsync(task, task.ProjectName, CancellationToken.None);
+
+        Assert.True(result.Ran, result.Reason);
+        Assert.False(result.DeliveryUnreadable);
+        var prompt = Assert.Single(_calls).Prompt;
+        Assert.Contains($"- results/{filename} ({chart.Length} bytes)", prompt);
+        Assert.Contains($"No visible text was extracted from results/{filename}.", prompt);
+        Assert.DoesNotContain("fillRect", prompt);
+    }
+
+    [Fact]
+    public async Task One_unreadable_result_does_not_discard_the_other_artifacts()
+    {
+        var (task, _) = RemoteResearchCard();
+        var results = Path.Combine(task.FolderPath, "results");
+        File.WriteAllText(Path.Combine(results, "article.md"), "Readable Magazine article.");
+        using var locked = File.Open(Path.Combine(results, "locked.md"), FileMode.Create, FileAccess.Write, FileShare.None);
+        locked.WriteByte(65);
+        locked.Flush();
+
+        var result = await Service("pass").RunAsync(task, task.ProjectName, CancellationToken.None);
+
+        Assert.True(result.Ran, result.Reason);
+        var prompt = Assert.Single(_calls).Prompt;
+        Assert.Contains("Could not read results/locked.md.", prompt);
+        Assert.Contains("- results/article.md (26 bytes)", prompt);
+        Assert.Contains("Readable Magazine article.", prompt);
+    }
+
     [Fact]
     public void Long_report_is_read_past_the_old_clip_and_names_the_sections_it_cut()
     {
@@ -357,11 +474,13 @@ public sealed class ReportContentReviewTests : IDisposable
         }, run);
     }
 
-    private ReportContentReviewService Service(string status)
+    private ReportContentReviewService Service(string status, string? promptOverride = null,
+        PipelineExecutionLog? pipeline = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ReviewDecisionOrchestrator:Cli"] = "claude",
+            ["TaskRepository"] = _root,
         }).Build();
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance)
@@ -376,6 +495,10 @@ public sealed class ReportContentReviewTests : IDisposable
                 + "evidence_checked=results/report.html; missing="
                 + (status == "pass" ? "none" : "the renewal failure mode") + "]]\n[[TASK_DONE]]");
         };
-        return new ReportContentReviewService(aspects, config, authority: _authority);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        if (promptOverride is not null)
+            settings.SetPipelineStep("PROJ-FIXTURE", PipelineTypes.Planning, PipelineCatalogue.RequirementFitStepId,
+                new PipelineStepSetting { Prompt = promptOverride });
+        return new ReportContentReviewService(aspects, config, settings, _authority, pipelineLog: pipeline);
     }
 }

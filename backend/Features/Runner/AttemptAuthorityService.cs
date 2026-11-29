@@ -2195,6 +2195,14 @@ public sealed partial class AttemptAuthorityService
     public AttemptWriteResult ReplanPendingReview(
         string attemptId,
         AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
+        => ReplanPendingReview(attemptId, plan, observed: null);
+
+    internal AttemptWriteResult ReplanPendingReview(
+        ReviewAttemptDto observed, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
+        => ReplanPendingReview(observed.AttemptId, plan, observed);
+
+    private AttemptWriteResult ReplanPendingReview(
+        string attemptId, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan, ReviewAttemptDto? observed)
     {
         ArgumentNullException.ThrowIfNull(plan);
         lock (_gate)
@@ -2208,6 +2216,11 @@ public sealed partial class AttemptAuthorityService
                     attemptId,
                     "ReviewAttempt is no longer queued; a claimed attempt keeps its frozen plan.",
                     ReviewAttempt: ToDto(review));
+            if (observed is not null && (!IsCurrentReview(review) || !IsReviewedDeliveryCurrentLocked(review)
+                || review.LastFence != observed.LastFence || review.AuthorityEpoch != observed.AuthorityEpoch
+                || !ReferenceEquals(review.Subject.Plan, observed.Subject.Plan)))
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, attemptId,
+                    "ReviewAttempt changed since capability inventory was observed.", ReviewAttempt: ToDto(review));
 
             try
             {

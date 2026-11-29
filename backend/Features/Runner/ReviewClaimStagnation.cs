@@ -3,6 +3,14 @@ using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Runner;
 
+/// <summary>The latest empty claim answer for a registered executor instance.</summary>
+public sealed record ReviewClaimEmptyObservation(
+    string ExecutorId,
+    string InstanceId,
+    string Reason,
+    string? AdmissionReason,
+    DateTime ObservedAt);
+
 /// <summary>
 /// Claim-side facts of the canonical review queue (AGT-2987). Read from
 /// attempt authority only, so coding activity and the legacy post-processing

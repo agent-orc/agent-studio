@@ -1,0 +1,63 @@
+using AgentStudio.Pipeline;
+using AgentStudio.Review;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Operator;
+
+internal sealed record DecisionDeskQuery(
+    string OccurrenceId, string SubjectKind, string SubjectKey, string? Project, string? Revision = null,
+    string? DecisionId = null);
+
+internal sealed record DeskEvidence<T>(string State, T? Value = default, string? Explanation = null)
+{
+    public static DeskEvidence<T> Known(T value) => new("known", value);
+    public static DeskEvidence<T> Unavailable(string? explanation = null) => new("unavailable", default, explanation);
+    public static DeskEvidence<T> Inapplicable() => new("inapplicable");
+}
+
+internal sealed record DeskBriefLine(string? Sentence, OperatorEvidenceLink? Source);
+internal sealed record DeskBrief(string State, DeskBriefLine Goal, DeskBriefLine ExpectedOutput, DeskBriefLine Acceptance);
+internal sealed record DeskBriefEvidence(
+    string? CurrentVersion, string? DeliveryVersion, string? ReviewVersion, DeskBrief Original, DeskBrief? Current,
+    OperatorEvidenceLink? Difference);
+internal sealed record DeskOption(string Id, string Label, string? Consequences = null,
+    string? Effort = null, string? Risk = null);
+internal sealed record DeskDecisionPoint(string Id, string OccurrenceId, string? Question);
+internal sealed record DeskRecommendation(string OptionId, DeskEvidence<string> Reason, OperatorEvidenceLink Provenance);
+internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<string> Reason, string? Actor, DateTimeOffset? At);
+internal sealed record DeskAction(string Id, OperatorEvidenceLink Owner, bool RequiresReason = false);
+internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link);
+internal sealed record DeskFollowUp(string FindingId, string Title, string Key, OperatorEvidenceLink? Link);
+internal sealed record DeskResult(string Path, long SizeBytes, OperatorEvidenceLink Link);
+internal sealed record DeskCommit(TaskCommitInfo Commit, OperatorEvidenceLink Files);
+internal sealed record DeskStop(string Code, string Reason, string? Aspect,
+    string? RunAttemptId, string? ReviewAttemptId, DateTime? ReviewedAtUtc, OperatorEvidenceLink? Report,
+    string? MissingReport, string? UncoveredPublication);
+internal sealed record DeskDelivery(
+    string Lane, string? Mode, string CardRevision, DeskBriefEvidence Brief,
+    DeskEvidence<ReviewSubjectRecord> ReviewSubject,
+    DeskEvidence<IReadOnlyList<DeskResult>> Results,
+    DeskEvidence<IReadOnlyList<DeskCommit>> Commits,
+    DeskEvidence<TaskDeliveryClaimAnswer> Publication,
+    DeskEvidence<TaskIntegrationStatus> Integration,
+    DeskEvidence<TaskIntegrationVerification> CoveringProof,
+    DeskEvidence<ReviewAttempt> CurrentReview, ReviewProjectionView Review,
+    CompletionContentFacts? Content, AcceptanceReadinessItem? Readiness, DeskStop? Stop,
+    ParkedBlockerStatus? Park, DeskEvidence<IReadOnlyList<TimelineEvent>> Timeline,
+    DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps);
+
+internal sealed record DecisionDeskDetail(
+    string OccurrenceId, string SubjectKind, string SubjectKey, string? Project, string Revision,
+    string Title, OperatorEvidenceLink Owner, string? Question, DeskEvidence<string> Requester, string WhyNow,
+    DateTime? ObservedAt, DeskEvidence<IReadOnlyList<DeskWait>> WhatWaits, DeskEvidence<string> NoAnswerOutcome,
+    DeskEvidence<DateTimeOffset?> NoAnswerAt, IReadOnlyList<DeskOption> Options, DeskEvidence<DeskRecommendation> Recommendation,
+    IReadOnlyList<DeskAction> PermittedActions, DeskEvidence<string> SafeChoice, IReadOnlyList<OperatorEvidenceLink> Evidence,
+    DeskEvidence<DeskChoice> RecordedChoice)
+{
+    public string? DecisionId { get; init; }
+    public string? DecisionKind { get; init; }
+    public string? DueState { get; init; }
+    public DateTimeOffset? DueAt { get; init; }
+    public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }
+    public DeskDelivery? Delivery { get; init; }
+}

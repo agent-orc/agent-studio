@@ -32,7 +32,9 @@ internal sealed record DetachedJobSpec(
     long? TokenBaseline = null,
     DetachedMechanicalResume? MechanicalResume = null,
     bool CodexImageEnabled = false,
-    bool CodexWebEnabled = false);
+    bool CodexWebEnabled = false,
+    int StatusCommandIntervalSeconds = 0,
+    string? StatusGuardDirectory = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -53,7 +55,8 @@ internal sealed record DetachedJobResult(
     DateTime CompletedAtUtc,
     bool LaunchFailed = false,
     int? Signal = null,
-    MechanicalContextFallback ContextFallback = MechanicalContextFallback.None);
+    MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
+    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -124,7 +127,8 @@ internal sealed class DurableAgentProcess
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
         long? tokenBaseline = null,
-        DetachedMechanicalResume? mechanicalResume = null)
+        DetachedMechanicalResume? mechanicalResume = null,
+        string? statusGuardDirectory = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -141,7 +145,10 @@ internal sealed class DurableAgentProcess
             tokenCeiling,
             timeoutSeconds,
             tokenBaseline,
-            mechanicalResume);
+            mechanicalResume) with
+        {
+            StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
+        };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
         WorkContainers.WorkContainerShadow.Record(workerDirectory, "coding", options.StateDir, log);
@@ -243,7 +250,9 @@ internal sealed class DurableAgentProcess
             TokenBaseline: tokenBaseline,
             MechanicalResume: mechanicalResume,
             CodexImageEnabled: IncludesTask(options.CodexImageTasks, cleanContextKey),
-            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey));
+            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey),
+            StatusCommandIntervalSeconds: runSpec?.StatusCommandIntervalSeconds
+                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds);
     }
 
     private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
@@ -256,11 +265,14 @@ internal sealed class DurableAgentProcess
     /// the whole run.
     /// </summary>
     internal static IReadOnlyDictionary<string, string>? TryReadEnvironment(string workerDirectory)
+        => TryReadSpec(workerDirectory)?.Environment;
+
+    internal static DetachedJobSpec? TryReadSpec(string workerDirectory)
     {
         try
         {
             var path = Path.Combine(workerDirectory, "spec.json");
-            return File.Exists(path) ? ReadSpec(path).Environment : null;
+            return File.Exists(path) ? ReadSpec(path) : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
         {
@@ -498,6 +510,7 @@ internal sealed class DurableAgentProcess
             lock (logGate) logWriter.WriteLine(json);
         }
 
+        var guard = StatusCommandGuard.Prepare(spec, spec.CliType ?? CliSelection.ClaudeCli, Append);
         ProcessResult processResult;
         bool timedOut;
         bool launchFailed;
@@ -506,7 +519,7 @@ internal sealed class DurableAgentProcess
         {
             (processResult, timedOut, launchFailed) = await CarWorkerExecution.RunAsync(
                 spec, directory, Append, unattendedCoding: true,
-                onContextFallback: fallback => contextFallback = fallback);
+                onContextFallback: fallback => contextFallback = fallback, statusGuard: guard);
         }
         catch (Exception ex)
         {
@@ -530,7 +543,8 @@ internal sealed class DurableAgentProcess
             DateTime.UtcNow,
             launchFailed,
             processResult.Signal,
-            contextFallback);
+            contextFallback,
+            guard?.ReadSummary(Append));
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

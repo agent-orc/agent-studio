@@ -1,8 +1,12 @@
 import { Injectable, inject } from '@angular/core';
-import { Observable, ReplaySubject, of } from 'rxjs';
-import { tap } from 'rxjs/operators';
+import { defer, Observable, of, shareReplay, tap } from 'rxjs';
 import { TaskService } from '../../../services/task.service';
 import type { RunFilesResponse, RunDiffResponse } from '../../run-timeline';
+
+interface ReadCache<T> {
+  values: Map<string, { value: T; at: number }>;
+  inFlight: Map<string, Observable<T>>;
+}
 
 /**
  * In-memory cache for the SHA-range answers behind the run git viewer:
@@ -34,33 +38,12 @@ export class RunGitCacheService {
   private static readonly TTL_MS = 60_000;
   private static readonly LIMIT = 128;
 
-  private readonly files = new Map<string, { value: RunFilesResponse; at: number }>();
-  private readonly diffs = new Map<string, { value: RunDiffResponse; at: number }>();
-  private readonly filesInFlight = new Map<string, ReplaySubject<RunFilesResponse>>();
-  private readonly diffsInFlight = new Map<string, ReplaySubject<RunDiffResponse>>();
+  private readonly files: ReadCache<RunFilesResponse> = { values: new Map(), inFlight: new Map() };
+  private readonly diffs: ReadCache<RunDiffResponse> = { values: new Map(), inFlight: new Map() };
 
   getFiles(jobId: string, runIndex: number, watchPath: string): Observable<RunFilesResponse> {
-    const key = `${watchPath}::${jobId}::${runIndex}`;
-    const cached = this.takeFiles(key);
-    if (cached) return of(cached);
-    const pending = this.filesInFlight.get(key);
-    if (pending) return pending.asObservable();
-    const subject = new ReplaySubject<RunFilesResponse>(1);
-    this.filesInFlight.set(key, subject);
-    return this.jobService.getRunFiles(jobId, runIndex, watchPath).pipe(
-      tap({
-        next: (res) => {
-          this.storeFiles(key, res);
-          subject.next(res);
-          subject.complete();
-          this.filesInFlight.delete(key);
-        },
-        error: () => {
-          subject.complete();
-          this.filesInFlight.delete(key);
-        },
-      }),
-    );
+    const key = this.taskPrefix(jobId, watchPath) + runIndex;
+    return this.read(this.files, key, () => this.jobService.getRunFiles(jobId, runIndex, watchPath));
   }
 
   getDiff(
@@ -69,76 +52,60 @@ export class RunGitCacheService {
     path: string,
     watchPath: string,
   ): Observable<RunDiffResponse> {
-    const key = `${watchPath}::${jobId}::${runIndex}::${path}`;
-    const cached = this.takeDiff(key);
-    if (cached) return of(cached);
-    const pending = this.diffsInFlight.get(key);
-    if (pending) return pending.asObservable();
-    const subject = new ReplaySubject<RunDiffResponse>(1);
-    this.diffsInFlight.set(key, subject);
-    return this.jobService.getRunDiff(jobId, runIndex, path, watchPath).pipe(
-      tap({
-        next: (res) => {
-          this.storeDiff(key, res);
-          subject.next(res);
-          subject.complete();
-          this.diffsInFlight.delete(key);
-        },
-        error: () => {
-          subject.complete();
-          this.diffsInFlight.delete(key);
-        },
-      }),
-    );
+    const key = `${this.taskPrefix(jobId, watchPath)}${runIndex}:${path}`;
+    return this.read(this.diffs, key, () => this.jobService.getRunDiff(jobId, runIndex, path, watchPath));
   }
 
-  /** Drop every cached entry whose key starts with this job. */
+  /** Drop completed values and detach pending reads for this task. */
   invalidate(jobId: string, watchPath: string): void {
-    const prefix = `${watchPath}::${jobId}::`;
-    for (const k of [...this.files.keys()]) if (k.startsWith(prefix)) this.files.delete(k);
-    for (const k of [...this.diffs.keys()]) if (k.startsWith(prefix)) this.diffs.delete(k);
+    const prefix = this.taskPrefix(jobId, watchPath);
+    for (const cache of [this.files, this.diffs]) {
+      for (const key of cache.values.keys()) if (key.startsWith(prefix)) cache.values.delete(key);
+      for (const key of cache.inFlight.keys()) if (key.startsWith(prefix)) cache.inFlight.delete(key);
+    }
   }
 
   clear(): void {
-    this.files.clear();
-    this.diffs.clear();
-  }
-
-  private takeFiles(key: string): RunFilesResponse | null {
-    const entry = this.files.get(key);
-    if (!entry) return null;
-    if (Date.now() - entry.at >= RunGitCacheService.TTL_MS) {
-      this.files.delete(key);
-      return null;
-    }
-    return entry.value;
-  }
-
-  private takeDiff(key: string): RunDiffResponse | null {
-    const entry = this.diffs.get(key);
-    if (!entry) return null;
-    if (Date.now() - entry.at >= RunGitCacheService.TTL_MS) {
-      this.diffs.delete(key);
-      return null;
-    }
-    return entry.value;
-  }
-
-  private storeFiles(key: string, value: RunFilesResponse): void {
-    this.files.set(key, { value, at: Date.now() });
-    while (this.files.size > RunGitCacheService.LIMIT) {
-      const oldest = this.files.keys().next();
-      if (oldest.done) break;
-      this.files.delete(oldest.value);
+    for (const cache of [this.files, this.diffs]) {
+      cache.values.clear();
+      cache.inFlight.clear();
     }
   }
 
-  private storeDiff(key: string, value: RunDiffResponse): void {
-    this.diffs.set(key, { value, at: Date.now() });
-    while (this.diffs.size > RunGitCacheService.LIMIT) {
-      const oldest = this.diffs.keys().next();
-      if (oldest.done) break;
-      this.diffs.delete(oldest.value);
-    }
+  private taskPrefix(jobId: string, watchPath: string): string {
+    return `${JSON.stringify([watchPath, jobId])}:`;
+  }
+
+  private read<T>(cache: ReadCache<T>, key: string, fetch: () => Observable<T>): Observable<T> {
+    return defer(() => {
+      const cached = cache.values.get(key);
+      if (cached && Date.now() - cached.at < RunGitCacheService.TTL_MS) return of(cached.value);
+      cache.values.delete(key);
+      const pending = cache.inFlight.get(key);
+      if (pending) return pending;
+
+      const release = () => {
+        if (cache.inFlight.get(key) === shared) cache.inFlight.delete(key);
+      };
+      const shared = defer(fetch).pipe(
+        tap({
+          next: (value) => {
+            if (cache.inFlight.get(key) !== shared) return;
+            cache.values.set(key, { value, at: Date.now() });
+            if (cache.values.size > RunGitCacheService.LIMIT) {
+              const oldest = cache.values.keys().next();
+              if (!oldest.done) cache.values.delete(oldest.value);
+            }
+          },
+          // Release before notifying subscribers, since an error handler can retry immediately.
+          error: release,
+          complete: release,
+          unsubscribe: release,
+        }),
+        shareReplay({ bufferSize: 1, refCount: true }),
+      );
+      cache.inFlight.set(key, shared);
+      return shared;
+    });
   }
 }

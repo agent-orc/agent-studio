@@ -363,7 +363,8 @@ public sealed class RemoteReviewDaemon
                             _options,
                             gitPushReady: false,
                             connectivity: connectivity.Snapshot,
-                            codexReviewSandbox: codexReviewSandbox),
+                            codexReviewSandbox: codexReviewSandbox,
+                            repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                         RunnerCapabilityProbe.Telemetry(
                             TakeTelemetry(force: true),
                             planeBudget,
