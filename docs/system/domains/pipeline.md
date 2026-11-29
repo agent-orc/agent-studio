@@ -188,16 +188,23 @@ not establish that card finding.
 
 ### Shared affected-suite selection (AGT-4031)
 
-Activation is staged across deployments. This card ships the parser, schema
-and gate behavior while keeping this repository's `.agent-studio/project.yml`
-unchanged, so the deployed gate host can validate its own upgrade. A missing
-`testSelection` keeps the legacy gate planners; the shared selector and
-post-merge window fail closed to the full inventory. Unknown fields remain
-errors. After deploying the new readers to gate hosts, an operator follow-up
-adds the map and documentation command. The tested activation candidate is
-[`testdata/project-test-selection.project.yml`](../../../testdata/project-test-selection.project.yml);
-its map is guarded against the tracked source inventory even before activation.
-The rules below describe behavior once a project opts in.
+AGT-4031 shipped the parser, schema and gate behavior as the first rollout
+step. Before enabling this repository's
+[`testdata/project-test-selection.project.yml`](../../../testdata/project-test-selection.project.yml)
+candidate, record the release version or source SHA and a successful read of
+the same candidate for every serving runner, review and gate reader. Include
+the reader that plans review and gate commands and the worker that reads the
+definition for post-merge execution. A checkout test verifies source behavior.
+An offline probe of a deployed artifact verifies that artifact's reader.
+Activation requires matching the probed artifacts to the serving roles.
+
+If any serving reader rejects the candidate or its version and acceptance
+are unverified, keep the live `.agent-studio/project.yml` on the legacy plan.
+An absent map keeps the legacy gate planners and full post-merge selection.
+Unknown fields remain validation errors. After verifying the deployed readers,
+add only the map and the `docs-check` command and routine suite to the live
+definition. The inventory guard checks the candidate against the live
+definition and tracked source folders before activation.
 
 The repository-owned `testSelection` rows in `.agent-studio/project.yml` are
 shared by review build/tests, batch gates, integration gates and affected
@@ -211,8 +218,9 @@ its requirements. A `suites: ['*']` row selects the full declared inventory.
 - `docs/` and the listed root documentation files select `docs-check`, the
   existing public-documentation check. They start no .NET build or test and
   do not run the broad repository preparation script.
-- `backend/` selects backend build checks and backend tests. Runner and Task
-  Server rows include the other declared test projects that depend on them.
+- Backend changes select backend build checks and backend tests. Engine
+  changes select the engine and backend routine suites. Runner and Task Server
+  changes also select the engine suite, whose cutover tests exercise both.
 - Shared contracts, repository build configuration, project definition and
   project graph changes select everything. MSBuild `.props`, `.targets`,
   `.proj` and `.csproj` inputs and `.sln`, `.slnx` and `.slnf` solution inputs
@@ -296,10 +304,11 @@ batch that needs other suites.
 `dailySummary.selectionEfficiency` exposes `before` (legacy selector) and
 `after` (`project-test-selection`) cohorts with runs, distinct cards, total gate
 minutes and minutes per card. Batch retries add minutes without adding a card
-again; cache hits add no host execution. Compare dated daily summaries across
-deployment. An empty cohort has null minutes per card. These are observed
-cohorts, not a controlled estimate; no historical runtime data is reconstructed
-or timing improvement claimed without measured ledger rows.
+again. Cache hits add no host execution. After activation, compare the same
+gate stages in dated pre-activation and post-activation summaries. Check
+receipt coverage for selected, attempted, selected-but-unstarted and omitted
+suites alongside gate minutes per card. An empty cohort has null minutes per
+card. Use observed ledger rows and receipts for the comparison.
 
 ### Gate run ledger (AGT-3500)
 
