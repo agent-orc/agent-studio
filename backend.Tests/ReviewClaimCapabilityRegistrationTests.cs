@@ -105,8 +105,11 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         var plan = new Contract.ReviewPlanDto(
             [new Contract.ReviewCommandDto("aspect-code-quality", "code-quality", "claude", [],
                 ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
-                CliType: "claude", Model: "claude-opus-5-5", ThinkingLevel: "high")],
-            ["code-quality"]);
+                CliType: "claude", Model: "claude-opus-5-5", ThinkingLevel: "high"),
+             new Contract.ReviewCommandDto("aspect-requirement-fit", "requirement-fit", "codex", [],
+                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                CliType: "codex", Model: ModelIds.Gpt6Sol, ThinkingLevel: "high")],
+            ["code-quality", "requirement-fit"]);
         CreatePendingReviewAttempt(authority, "AGT-2", new string('2', 40), plan);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["DeepReview:Mode"] = "active" }).Build();
@@ -120,9 +123,14 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
             }]);
 
         Assert.Contains(new Contract.ConfiguredModelRouteDto("claude", "claude-opus-5-5"), routes);
-        Assert.Contains(new Contract.ConfiguredModelRouteDto("codex", "gpt-6-sol"), routes);
+        Assert.Contains(new Contract.ConfiguredModelRouteDto("codex", ModelIds.Gpt62Sol), routes);
+        Assert.Contains(new Contract.ConfiguredModelRouteDto("codex", ModelIds.Gpt6Sol), routes);
         Assert.Contains(new Contract.ConfiguredModelRouteDto("codex", "gpt-6.3-sol"), routes);
         Assert.True(routes.Count <= 4);
+
+        var defaultRoutes = V1ReviewPlaneEndpoints.ReviewConfiguredModelRoutes(
+            [], new ConfigurationBuilder().Build());
+        Assert.Equal(new Contract.ConfiguredModelRouteDto("codex", ModelIds.Gpt62Sol), Assert.Single(defaultRoutes));
     }
 
     // ---- (d) contract: registration is a superset of every emitted key ------

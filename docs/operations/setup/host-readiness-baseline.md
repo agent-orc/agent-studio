@@ -1,6 +1,6 @@
 # Host readiness and capacity baseline
 
-`scripts/host-readiness-baseline.py` produces one JSON export from saved metadata. It runs offline with Python 3 and writes to standard output. It reads only the capture file named on the command line. Run from the repository root.
+`scripts/host-readiness-baseline.py` produces one JSON export from saved metadata. It runs offline with Python 3.10 or later and writes to standard output. It reads only the capture file named on the command line. Run from the repository root.
 
 ```sh
 python3 scripts/host-readiness-baseline.py capture.json > host-readiness-baseline.json
@@ -60,6 +60,8 @@ The same role-profile row can carry numeric `workerCpuQuotaPercent`, `workerMemo
 
 Use the same source SHA, toolchain, dependency and output cache conditions, build command and concurrency on each profile. Put build and queue durations in milliseconds. Each phase can carry `phase`, `status`, `queuedAt`, `startedAt`, `finishedAt`, `queueDurationMs`, `executionDurationMs` and `durationSource`. Keep production task ages, local fixture wait and integration queue stages labeled with their own clocks and definitions.
 
-An authorized deployment baseline pairs those builds with contemporaneous coding, review and gate queue observations, parent and leaf CPU quota and throttling, memory and I/O pressure, and the active slot counts. Capture source release, role identity and reserve settings from the deployed profile. Use equivalent cache states and record the sample population. A local one-slot build measures that worktree queue. It cannot establish two-host capacity or provider headroom.
+An offline comparison can use two isolated source checkouts with independent build outputs, warmed identically. Give each checkout a distinct profile and use `isolated-worktree` for both. Submit the same number of local jobs to each one-slot queue and record enqueue, start and finish times. Those samples measure local build time and fixture queue wait.
+
+An authorized deployment baseline pairs those builds with contemporaneous coding, review and gate queue observations, parent and leaf CPU quota and throttling, memory and I/O pressure, and the active slot counts. Capture source release, role identity and reserve settings from the deployed profile. Use equivalent cache states and record the sample population. Two local checkout profiles on one machine leave deployed capacity and provider headroom unmeasured.
 
 Owner authorization and an approved provider budget are required before a live canary. The exporter does not contact a service, issue claims, alter project pins, probe provider credentials or mutate Git.

@@ -389,7 +389,7 @@ public sealed class ReviewDecisionOrchestratorMachineBlockerTests : IDisposable
             _config, NullLogger<ReviewDecisionOrchestrator>.Instance, timeline: _timeline, timeProvider: _time,
             attemptAuthority: authority, blockerExecutors: executors, blockerHttpClients: httpClients);
         result.MachineBlockerIntegrationReader = _ => new TaskIntegrationStatus { Status = integration, IntegrationBranch = "develop" };
-        result.CliRunner = (_, _, _, _, _) => { _modelCalls++; return Task.FromResult("unused"); };
+        result.CliRunner = (_, _) => { _modelCalls++; return Task.FromResult("unused"); };
         return result;
     }
 

@@ -1,17 +1,19 @@
 namespace AgentStudio.Pipeline;
 
-/// <summary>Resolves the Codex route for the follow-up drafting step.</summary>
+/// <summary>Selects the follow-up task synthesis defaults.</summary>
 public static class TaskSpawnerModelSelector
 {
-    public const string DefaultCli = CliTypes.Codex;
-    public const string DefaultModel = ModelIds.Gpt62Sol;
-    public const string DefaultThinkingLevel = "medium";
+    public const string DefaultCli = PipelineStepModelDefaults.DefaultCli;
+    public const string DefaultModel = PipelineStepModelDefaults.QualityModel;
+    public const string DefaultThinkingLevel = PipelineStepModelDefaults.QualityThinkingLevel;
 
     public static (string Model, string Cli, string ThinkingLevel) Resolve(
         string? configuredModel, string? configuredCli, string? configuredThinkingLevel)
     {
-        var model = string.IsNullOrWhiteSpace(configuredModel) ? DefaultModel : configuredModel.Trim();
         var cli = string.IsNullOrWhiteSpace(configuredCli) ? DefaultCli : configuredCli.Trim();
+        var model = string.IsNullOrWhiteSpace(configuredModel)
+            ? (CliTypes.Normalize(cli) == DefaultCli ? DefaultModel : ModelMetadataRegistry.DefaultForCli(cli) ?? DefaultModel)
+            : configuredModel.Trim();
         var thinking = string.IsNullOrWhiteSpace(configuredThinkingLevel)
             ? DefaultThinkingLevel
             : configuredThinkingLevel.Trim();

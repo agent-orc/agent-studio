@@ -44,7 +44,6 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
             ["WatchPaths:0:Name"] = Project,
             ["WatchPaths:0:Path"] = watch,
             ["WatchPaths:0:RootPath"] = watch,
-            ["TagMaintenance:GoldenSetPath"] = Path.Combine(_root, "no-golden-set.json"),
         }).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, _config);
         _scanner = new TaskScannerService(_config, NullLogger<TaskScannerService>.Instance, summary);
@@ -66,7 +65,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
             catalogue, new WorkbenchTagService(catalogue, areas, git), _docs, registry, repositoryMutations);
         _workspace.Writer = _persistence.Write;
         _service = new AutoTaggingService(_workspace, _classifier,
-            new TagGoldenSetEvaluator(new FakeGoldenClassifier(), _config), _settings, _scanner,
+            _settings, _scanner,
             areas,
             new TimelineLog(NullLogger<TimelineLog>.Instance),
             new OrchestratorLog(NullLogger<OrchestratorLog>.Instance), _config, _clock);
@@ -334,6 +333,130 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         Assert.Equal("tagged", Assert.Single(_service.Read(Project)).Status);
     }
 
+    [Theory]
+    [InlineData("low", true)]
+    [InlineData("high", true)]
+    [InlineData("low", false)]
+    public async Task PreLaunchFailureIsRecordedAndBackfillContinues(string failingTier, bool duringPreparation)
+    {
+        AddCard("broken");
+        AddCard("healthy");
+        _classifier.Confidence["broken"] = 0.4;
+        _classifier.ThrowFor = (id, tier, preparing) =>
+            id == "broken" && tier == failingTier && preparing == duringPreparation;
+
+        var report = await _service.BackfillAsync(Project, apply: true, CancellationToken.None);
+
+        Assert.Equal(1, report.Failed);
+        Assert.Equal("healthy", Assert.Single(report.Items).Id);
+        Assert.DoesNotContain(("broken", failingTier), _classifier.Calls);
+        var state = System.Text.Json.JsonSerializer.Deserialize<AutoTagCallState>(
+            File.ReadAllText(Path.Combine(_root, "auto-tag", "call-state.json")), TagMaintenancePolicy.Json);
+        var failure = Assert.Single(state!.Failures).Value;
+        Assert.Equal(AutoTagOutcome.TransientFailure, failure.Outcome);
+        Assert.Empty(state.Quarantines);
+        Assert.Equal(_classifier.Calls.Count, state.Calls.Count);
+
+        _classifier.ThrowFor = null;
+        var restarted = NewService();
+        var retry = await restarted.BackfillAsync(Project, apply: true, CancellationToken.None);
+        Assert.Equal(1, retry.Deferred);
+        Assert.DoesNotContain(("broken", failingTier), _classifier.Calls);
+
+        _clock.Advance(TimeSpan.FromDays(1));
+        var recovered = await restarted.BackfillAsync(Project, apply: true, CancellationToken.None);
+        Assert.Equal("broken", Assert.Single(recovered.Items).Id);
+    }
+
+    [Fact]
+    public async Task FailedWakePreviewDoesNotKeepFreshItemsFromBeingTagged()
+    {
+        var worker = NewWorker();
+        await worker.ScanOnceAsync(CancellationToken.None);
+        AddCard("quarantined");
+        _classifier.Failure = AutoTagOutcome.OutputTokenLimit;
+        await worker.ScanOnceAsync(CancellationToken.None);
+        _classifier.Failure = null;
+        _classifier.ThrowFor = (id, _, preparing) => id == "quarantined" && preparing;
+        AddCard("fresh");
+
+        await worker.ScanOnceAsync(CancellationToken.None);
+
+        Assert.Equal("fresh", Assert.Single(_service.Read(Project)).Id);
+        Assert.Single(_classifier.Calls.Where(call => call.Id == "quarantined"));
+    }
+
+    [Theory]
+    [InlineData(AutoTagOutcome.OutputTokenLimit)]
+    [InlineData(AutoTagOutcome.OutputSizeLimit)]
+    [InlineData(AutoTagOutcome.InvalidClassification)]
+    public async Task DeterministicFailureSurvivesScansAndBackfillRestart(AutoTagOutcome outcome)
+    {
+        var worker = NewWorker();
+        await worker.ScanOnceAsync(CancellationToken.None);
+        AddCard("quarantined");
+        _classifier.Failure = outcome;
+
+        await worker.ScanOnceAsync(CancellationToken.None);
+        _clock.Advance(TimeSpan.FromDays(2));
+        worker.Wake();
+        await worker.ScanOnceAsync(CancellationToken.None);
+        await worker.ScanOnceAsync(CancellationToken.None);
+
+        var restarted = NewService();
+        var report = await restarted.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Single(_classifier.Calls);
+        Assert.Equal(1, report.Deferred);
+        var state = System.Text.Json.JsonSerializer.Deserialize<AutoTagCallState>(
+            File.ReadAllText(Path.Combine(_root, "auto-tag", "call-state.json")), TagMaintenancePolicy.Json);
+        var failure = Assert.Single(state!.Quarantines).Value;
+        Assert.Equal(outcome, failure.Outcome);
+        Assert.Equal(512, failure.Usage?.OutputTokens);
+        Assert.Equal(400, failure.Usage?.ReasoningTokens);
+
+        // Another effective route may run. Returning to the first route still uses its quarantine.
+        _classifier.Fallback = new("codex", "mini", "low");
+        await restarted.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(2, _classifier.Calls.Count);
+        _classifier.Fallback = null;
+        await restarted.BackfillAsync(Project, apply: true, CancellationToken.None);
+        Assert.Equal(2, _classifier.Calls.Count);
+
+        _classifier.Failure = null;
+        _workspace.Items[0] = _workspace.Items[0] with { Text = "Changed classification input." };
+        await worker.ScanOnceAsync(CancellationToken.None);
+        Assert.Equal(3, _classifier.Calls.Count);
+        Assert.Equal("tagged", Assert.Single(_service.Read(Project)).Status);
+    }
+
+    [Fact]
+    public async Task LegacyFailureWithoutAnOutcomeRetainsItsBackoff()
+    {
+        AddCard("legacy");
+        var dir = Path.Combine(_root, "auto-tag");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "call-state.json"), TagMaintenancePolicy.Encode(new
+        {
+            calls = Array.Empty<DateTimeOffset>(),
+            failures = new Dictionary<string, object>
+            {
+                [Project + ":card:legacy"] = new
+                {
+                    fingerprint = AutoTagCallPolicy.ContentFingerprint(Assert.Single(_workspace.Items)),
+                    at = _clock.GetUtcNow(),
+                },
+            },
+        }));
+
+        var deferred = await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(1, deferred.Deferred);
+        Assert.Empty(_classifier.Calls);
+
+        _clock.Advance(TimeSpan.FromDays(1));
+        await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Single(_classifier.Calls);
+    }
+
     [Fact]
     public async Task ChangedCardContentClearsFailureBackoff()
     {
@@ -371,12 +494,181 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         Assert.Equal(2, _service.Read(Project).Count);
     }
 
+    [Theory]
+    [InlineData("card")]
+    [InlineData("wiki")]
+    [InlineData("dossier")]
+    public async Task RescanAndPreviewReuseSettledEvidenceButEditsReopenIt(string kind)
+    {
+        var worker = NewWorker();
+        await worker.ScanOnceAsync(CancellationToken.None);
+        var id = kind == "wiki" ? "receipt.md" : "receipt";
+        if (kind == "card") AddCard(id);
+        else if (kind == "wiki") AddWiki(id);
+        else AddDossier(id);
+        _classifier.Confidence[id] = 0.4;
+
+        var preview = await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal("low-confidence", Assert.Single(preview.Items).EscalationReason);
+        Assert.Equal(new[] { (id, "low"), (id, "high") }, _classifier.Calls);
+
+        await new AutoTagCreationWorker(NewService(), _scanner, NullLogger<AutoTagCreationWorker>.Instance)
+            .ScanOnceAsync(CancellationToken.None);
+        worker.Wake();
+        worker.Wake();
+        await worker.ScanOnceAsync(CancellationToken.None);
+        Assert.Equal(2, _classifier.Calls.Count);
+        Assert.Equal("tags-proposed", Assert.Single(_service.Read(Project)).Status);
+
+        if (kind == "card")
+        {
+            var states = new TaskStateMachine(_scanner, NullLogger<TaskStateMachine>.Instance);
+            Assert.Equal(MoveJobStatus.Success, states.MoveJob(id, TaskStates.Ready, Watch()).Status);
+            await worker.ScanOnceAsync(CancellationToken.None);
+            Assert.Equal(2, _classifier.Calls.Count);
+        }
+
+        _classifier.Confidence[id] = 0.95;
+        _workspace.Items[0] = _workspace.Items[0] with { Text = "Changed effective classification evidence" };
+        await worker.ScanOnceAsync(CancellationToken.None);
+        Assert.Equal((id, "low"), _classifier.Calls[2]);
+        Assert.Equal(3, _classifier.Calls.Count);
+        Assert.NotEqual(preview.Items[0].InputDigest, Assert.Single(_service.Read(Project)).InputDigest);
+    }
+
+    [Fact]
+    public async Task LegacyObservedFailuresStayInExplicitBackfillInventory()
+    {
+        AddCard("historical");
+        var dir = Path.Combine(_root, "auto-tag");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, TagMaintenancePolicy.Fingerprint(Project) + ".observed.json"),
+            TagMaintenancePolicy.Encode(new[] { "card:historical" }));
+        _classifier.Fail = true;
+        await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Single(_classifier.Calls);
+        _classifier.Fail = false;
+        _clock.Advance(TimeSpan.FromDays(2));
+
+        await NewWorker().ScanOnceAsync(CancellationToken.None);
+        Assert.Single(_classifier.Calls);
+        await NewService().BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(2, _classifier.Calls.Count);
+    }
+
+    [Fact]
+    public async Task FirstReadableWikiAndDossierInventoriesBecomeBaselines()
+    {
+        _workspace.Unreadable.Add(new(Project, "checkout", "", "Unavailable repository"));
+        var worker = NewWorker();
+        await worker.ScanOnceAsync(CancellationToken.None);
+
+        _workspace.Unreadable.Clear();
+        AddWiki("historical.md");
+        AddDossier("historical");
+        AddCard("new-card");
+        await worker.ScanOnceAsync(CancellationToken.None);
+        Assert.Equal(("new-card", "low"), Assert.Single(_classifier.Calls));
+
+        var backfill = await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(new[] { "dossier", "wiki" }, backfill.Items.Select(item => item.Kind).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task ConcurrentBackfillRequestsShareOneBoundedBatch()
+    {
+        _config["AutoTag:BackfillItemLimit"] = "1";
+        AddCard("first");
+        AddCard("second");
+        var launch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _classifier.BeforeReply = () =>
+        {
+            launch.TrySetResult();
+            return release.Task;
+        };
+
+        var first = _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await launch.Task.WaitAsync(timeout.Token);
+            var duplicate = _service.BackfillAsync(Project, apply: false, timeout.Token);
+            release.TrySetResult();
+            Assert.Same(await first.WaitAsync(timeout.Token), await duplicate);
+        }
+        finally { release.TrySetResult(); }
+        Assert.Single(_classifier.Calls);
+    }
+
+    [Fact]
+    public async Task ResumedBackfillKeepsItsExistingAdmissionScope()
+    {
+        _config["AutoTag:BackfillItemLimit"] = "1";
+        AddCard("first");
+        await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        AddCard("second");
+
+        var job = new AutoTagBackfillJob("resumed", Project, false, "running", _clock.GetUtcNow())
+        {
+            AdmittedKeys = ["card:first"],
+        };
+        var report = await NewService().ResumeBackfillAsync(job, _ => throw new UnreachableException(),
+            CancellationToken.None);
+        Assert.Equal("first", Assert.Single(report.Items).Id);
+        Assert.Equal(["card:second"], report.CappedKeys);
+        Assert.Single(_classifier.Calls);
+    }
+
+    [Fact]
+    public async Task CappedEscalationResumesWithoutRepeatingNormalCall()
+    {
+        _config["AutoTag:HourlyCallLimit"] = "1";
+        AddCard("uncertain");
+        _classifier.Confidence["uncertain"] = 0.4;
+
+        var capped = await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(["card:uncertain"], capped.CappedKeys);
+        Assert.Equal(("uncertain", "low"), Assert.Single(_classifier.Calls));
+
+        _clock.Advance(TimeSpan.FromHours(1));
+        var applied = await NewService().BackfillAsync(Project, apply: true, CancellationToken.None);
+        Assert.Equal("low-confidence", Assert.Single(applied.Items).EscalationReason);
+        Assert.Equal(new[] { ("uncertain", "low"), ("uncertain", "high") }, _classifier.Calls);
+    }
+
+    [Fact]
+    public async Task BoundedDryRunsAdvancePastReusableReceipts()
+    {
+        _config["AutoTag:BackfillItemLimit"] = "1";
+        AddCard("first");
+        AddCard("second");
+
+        var first = await _service.BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(["card:second"], first.CappedKeys);
+        Assert.Single(_classifier.Calls);
+        var second = await NewService().BackfillAsync(Project, apply: false, CancellationToken.None);
+        Assert.Equal(2, second.Classified);
+        Assert.Equal(2, _classifier.Calls.Count);
+
+        _workspace.BeforeWrite = () =>
+        {
+            _workspace.BeforeWrite = null;
+            Assert.True(_mutations.SetJobTags("first", ["security"], Watch()));
+            _workspace.Items[0] = _workspace.Items[0] with { Tags = ["security"] };
+        };
+        var applied = await NewService().BackfillAsync(Project, apply: true, CancellationToken.None);
+        Assert.Equal(["card:first"], applied.SkippedConflicts);
+        Assert.Equal(2, _classifier.Calls.Count);
+    }
+
     [Fact]
     public async Task BackfillQueueResumesAQueuedJobAfterRestart()
     {
         var first = NewQueue();
         var queued = first.Enqueue(Project, apply: false);
         var resumed = NewQueue();
+        Assert.Equal(queued.Id, resumed.Enqueue(Project, apply: false).Id);
         await resumed.StartAsync(CancellationToken.None);
         try
         {
@@ -599,7 +891,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         _workspace.BeforeWrite = null;
         Directory.Delete(blocked);
         var resumed = NewService();
-        var worker = new AutoTagCreationWorker(resumed, _workspace, _scanner, _config,
+        var worker = new AutoTagCreationWorker(resumed, _scanner,
             NullLogger<AutoTagCreationWorker>.Instance);
         _settings.SetAutoTag(Project, false);
         await worker.ScanOnceAsync(CancellationToken.None);
@@ -702,7 +994,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
     }
 
     private AutoTaggingService NewService() => new(_workspace, _classifier,
-        new TagGoldenSetEvaluator(new FakeGoldenClassifier(), _config), _settings, _scanner,
+        _settings, _scanner,
         new AreaRegistryService(new TagRegistryService(NullLogger<TagRegistryService>.Instance, _config), _settings),
         new TimelineLog(NullLogger<TimelineLog>.Instance),
         new OrchestratorLog(NullLogger<OrchestratorLog>.Instance), _config, _clock);
@@ -753,7 +1045,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         }
     }
 
-    private AutoTagCreationWorker NewWorker() => new(_service, _workspace, _scanner, _config,
+    private AutoTagCreationWorker NewWorker() => new(_service, _scanner,
         NullLogger<AutoTagCreationWorker>.Instance);
     private AutoTagBackfillQueue NewQueue() => new(_service, _scanner, _config,
         NullLogger<AutoTagBackfillQueue>.Instance);
@@ -786,6 +1078,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
     private sealed class FakeWorkspace : ITagMaintenanceWorkspace
     {
         public List<TagMaintenanceItem> Items { get; } = [];
+        public List<TagMaintenanceUnreadableItem> Unreadable { get; } = [];
         public List<TagMaintenanceChange> Writes { get; } = [];
         public bool RejectWrites { get; set; }
         public Action? BeforeWrite { get; set; }
@@ -793,7 +1086,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         public Func<TagMaintenanceChange, string?, bool> Writer { get; set; } = null!;
         public IReadOnlyList<string> Projects() => [Project];
         public TagMaintenanceSnapshot Capture(string project) => new([], ["execution-and-runner"],
-            new() { ["execution-and-runner"] = [] }, Items.ToList());
+            new() { ["execution-and-runner"] = [] }, Items.ToList(), Unreadable.ToList());
         public string CreateCard(string project, TagMaintenanceDecision decision) => throw new NotSupportedException();
         public string Read(TagMaintenanceChange change) => TagMaintenancePolicy.Encode(
             Items.Single(i => i.Kind == change.Kind && i.Id == change.Id).Tags);
@@ -815,25 +1108,38 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         public bool Fail { get; set; }
         public Dictionary<string, double> Confidence { get; } = new(StringComparer.Ordinal);
         public List<(string Id, string Thinking)> Calls { get; } = [];
-        public Task<TagClassificationPrediction> ClassifyAsync(string project, TagMaintenanceItem item,
-            TagMaintenanceSnapshot snapshot, string thinkingLevel, CancellationToken ct)
+        public AutoTagOutcome? Failure { get; set; }
+        public AutoTagRoute Route { get; set; } = new("claude", "haiku");
+        public AutoTagRoute? Fallback { get; set; }
+        public Func<string, string, bool, bool>? ThrowFor { get; set; }
+        public Func<Task>? BeforeReply { get; set; }
+
+        public AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
+            string thinkingLevel, bool recordPrompt = true)
         {
-            Calls.Add((item.Id, thinkingLevel));
-            if (Fail) throw new InvalidOperationException("Injected classification failure.");
-            return Task.FromResult(new TagClassificationPrediction
+            if (ThrowFor?.Invoke(item.Id, thinkingLevel, true) == true)
+                throw new InvalidOperationException("Classification preparation failed.");
+            var route = Route with { ThinkingLevel = thinkingLevel };
+            var fingerprint = TagMaintenancePolicy.Fingerprint(TagMaintenancePolicy.Encode(new
             {
-                Kind = item.Kind, Id = item.Id, Tags = ["execution-and-runner"],
-                Confidence = Confidence.GetValueOrDefault(item.Id, 0.95),
+                item.Title, Body = item.Text[..Math.Min(item.Text.Length, 4000)], Route,
+            }));
+            return new(fingerprint, route, async (beforeLaunch, _) =>
+            {
+                if (ThrowFor?.Invoke(item.Id, thinkingLevel, false) == true)
+                    throw new InvalidOperationException("Classification dispatch failed before admission.");
+                beforeLaunch(Fallback ?? route);
+                Calls.Add((item.Id, thinkingLevel));
+                if (BeforeReply != null) await BeforeReply();
+                if (Fail || Failure != null)
+                    return new(Failure ?? AutoTagOutcome.TransientFailure,
+                        Usage: new() { OutputTokens = 512, ReasoningTokens = 400 });
+                return AutoTagValidation.Accepted(new()
+                {
+                    Kind = item.Kind, Id = item.Id, Tags = ["execution-and-runner"],
+                    Confidence = Confidence.GetValueOrDefault(item.Id, 0.95),
+                });
             });
         }
-    }
-
-    private sealed class FakeGoldenClassifier : ITagGoldenSetClassifier
-    {
-        public string Model => "test";
-        public Task<IReadOnlyList<TagClassificationPrediction>> ClassifyAsync(string project,
-            IReadOnlyList<TagGoldenSetItem> items, TagMaintenanceSnapshot context,
-            string thinkingLevel, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TagClassificationPrediction>>([]);
     }
 }

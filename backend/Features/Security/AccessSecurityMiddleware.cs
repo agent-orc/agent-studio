@@ -1406,7 +1406,8 @@ public sealed class AccessSecurityMiddleware
             return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
         if (path.Equals("/api/runner/post-merge/projects", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase))
-            return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
+            return HttpMethods.IsGet(method) || path.EndsWith("/claim", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Claim
+                : path.EndsWith("/grant", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Lease : RunnerScopes.Completion;
         return GateRunnerScope(method, path);
     }
 
@@ -1640,6 +1641,10 @@ public sealed class AccessSecurityMiddleware
             // so the query is part of the task address and is mandatory.
             return ProjectRouteAddress.Addressed(request.Query["project"].FirstOrDefault());
         }
+        if (path.StartsWith("/api/v1/projects/", StringComparison.OrdinalIgnoreCase)
+            && path.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, _, _, var ledgerProject, var ledgerRoute, _]
+            && ledgerRoute.Equals("model-calls", StringComparison.OrdinalIgnoreCase))
+            return ProjectRouteAddress.Addressed(Uri.UnescapeDataString(ledgerProject));
         if (path.StartsWith("/api/projects/", StringComparison.OrdinalIgnoreCase))
         {
             var segment = path["/api/projects/".Length..].Split('/', 2)[0];

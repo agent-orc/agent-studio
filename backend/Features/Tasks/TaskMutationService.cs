@@ -2179,7 +2179,9 @@ public class TaskMutationService
         if (!string.IsNullOrWhiteSpace(req.CliType)) return CliTypes.Normalize(req.CliType);
         var owner = _clients.Find(req.OwnerClientId ?? DefaultClientIdentity.Id);
         if (CliTypes.IsValid(owner?.DefaultCliType)) return CliTypes.Normalize(owner!.DefaultCliType);
-        return string.Equals(req.Agent, AgentTypes.Human, StringComparison.OrdinalIgnoreCase)
+        // Concept promotion resolves an unset route against the project's defaults.
+        return TaskModes.IsConcept(req.Mode)
+            || string.Equals(req.Agent, AgentTypes.Human, StringComparison.OrdinalIgnoreCase)
             ? null : CliTypes.Codex;
     }
 

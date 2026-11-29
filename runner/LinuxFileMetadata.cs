@@ -17,4 +17,7 @@ internal struct LinuxFileMetadata
 
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
     internal static extern int Read(int descriptor, string path, int flags, uint mask, out LinuxFileMetadata metadata);
+
+    [DllImport("libc", EntryPoint = "readlinkat", SetLastError = true)]
+    internal static extern nint ReadLink(int descriptor, string path, byte[] buffer, nuint size);
 }

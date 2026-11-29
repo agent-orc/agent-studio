@@ -28,7 +28,7 @@ namespace AgentStudio.Runner;
 /// question (reissuing the task back to 3-progress with the orchestrator's
 /// reply) or escalate to the user with a clear reason. A configurable
 /// review-decision CLI call (<c>ReviewDecisionOrchestrator:Cli</c> /
-/// <c>ReviewDecisionOrchestrator:Model</c>, Codex with <c>gpt-5.4-mini</c>
+/// <c>ReviewDecisionOrchestrator:Model</c>, GPT-6.2 Sol at medium
 /// by default) handles unresolved questions and is expected to respond with
 /// a single <c>[[ORCHESTRATOR_DECISION]]</c> sentinel. DONE reviews use
 /// independently routed aspect reviewers followed by deterministic gates and
@@ -185,9 +185,8 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
 
     /// <summary>
     /// CLI runner injection point. Tests substitute a deterministic stub.
-    /// Args: cliBinary, model, prompt, timeout, ct → captured stdout/stderr.
     /// </summary>
-    public Func<string, string, string, TimeSpan, CancellationToken, Task<string>> CliRunner { get; set; }
+    public Func<CliOneShotRequest, CancellationToken, Task<string>> CliRunner { get; set; }
 
     internal Func<int, TimeSpan> BuildTestGateRetryBackoff { get; set; }
         = PostProcessingOutcomeTaxonomy.RetryBackoff;
@@ -371,40 +370,60 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         // deterministic seam for tests that construct this service without DI.
     }
 
-    private async Task<string> RunViaOneShotAsync(
-        string cli,
-        string model,
-        string prompt,
-        TimeSpan timeout,
-        TaskInfo task,
-        string project,
-        CancellationToken ct)
+    private async Task<(string Response, StepModelUsage Usage, string Cli)> RunReviewDecisionAsync(
+        string prompt, TaskInfo task, string project, CancellationToken ct)
     {
-        var cliType = NormalizeReviewCliType(cli);
-        var oneShot = _oneShotRegistry?.Get(cliType);
-        if (oneShot == null) return await CliRunner(cli, model, prompt, timeout, ct);
-
-        var result = await oneShot.RunAsync(new AgentStudio.Cli.CliOneShotRequest(
-            CliType: cliType,
-            Model: model,
-            Prompt: prompt)
+        var settings = PipelineTypeSettings.ForTask(_projectSettings?.Get(project), task);
+        var step = PipelineCatalogue.FindStep(PipelineCatalogue.OrchestratorDecisionStepId)!;
+        var (route, source) = PipelineStepModelDefaults.ResolveRoute(settings, step, _configuration);
+        const string usageSource = AgentStudio.Shared.AdHocUsageSources.ReviewDecision;
+        var request = new CliOneShotRequest(route.CliType, route.Model, prompt)
         {
-            Timeout = timeout,
-            Source = AgentStudio.Shared.AdHocUsageSources.ReviewDecision,
+            Timeout = TimeSpan.FromSeconds(120),
+            ThinkingLevel = route.ThinkingLevel,
+            Source = usageSource,
             RecordUsage = false,
             Project = project,
             JobId = task.Id,
             JobFolderPath = task.FolderPath,
-            StepId = AgentStudio.Pipeline.PipelineCatalogue.OrchestratorDecisionStepId,
-        }, ct);
-
-        if (!result.Ok)
+            StepId = step.Id,
+        };
+        var sw = AgentStudio.AdHoc.AdHocClaudeInvoker.StartTiming();
+        var oneShot = _oneShotRegistry?.Get(route.CliType);
+        string response;
+        OrchestratorTokenUsage? callUsage;
+        var ok = true;
+        if (oneShot is null)
         {
-            _logger.LogWarning(
-                "Review-decision CLI call failed: exit={ExitCode} duration={Duration}ms error={Error}",
-                result.ExitCode, result.Duration.TotalMilliseconds, result.Error);
+            var rawResponse = await CliRunner(request, ct);
+            (response, callUsage) = AgentStudio.AdHoc.AdHocClaudeInvoker.ParseOrFallback(rawResponse, route.Model);
         }
-        return AgentStudio.Cli.CliOneShotCompatibility.ToClaudeResultEnvelope(result, model);
+        else
+        {
+            var result = await oneShot.RunAsync(request, ct);
+            ok = result.Ok;
+            if (!ok)
+            {
+                _logger.LogWarning(
+                    "Review-decision CLI call failed: exit={ExitCode} duration={Duration}ms error={Error}",
+                    result.ExitCode, result.Duration.TotalMilliseconds, result.Error);
+            }
+            response = result.ParsedText;
+            callUsage = (result.Usage ?? new OrchestratorTokenUsage()) with
+            {
+                Model = result.EffectiveModel ?? result.Usage?.Model ?? route.Model,
+                ThinkingLevel = result.EffectiveThinkingLevel ?? result.Usage?.ThinkingLevel ?? route.ThinkingLevel,
+                CliType = result.EffectiveCliType ?? result.Usage?.CliType ?? route.CliType,
+            };
+        }
+
+        sw.Stop();
+        var cli = callUsage?.CliType ?? route.CliType;
+        AgentStudio.AdHoc.AdHocClaudeInvoker.Record(
+            _usage, usageSource, route.Model, callUsage, sw.ElapsedMilliseconds,
+            ok, cliType: cli, project: project, jobId: task.Id, thinkingLevel: route.ThinkingLevel);
+        RecordRateLimitedCall();
+        return (response, StepModelUsage.From(callUsage, route.Model, route.ThinkingLevel, source), cli);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -504,13 +523,12 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
     {
         var maxPerHour = _configuration.GetValue("ReviewDecisionOrchestrator:CallsPerHour", DefaultCallsPerHour);
         var cliBinary = _configuration.GetValue("ReviewDecisionOrchestrator:Cli", CliTypes.Codex);
-        var model = _configuration.GetValue(
-            "ReviewDecisionOrchestrator:Model", ModelFamilyResolver.Resolve(ModelFamilies.GptMini));
-        var aspectModel = _configuration.GetValue("ReviewDecisionOrchestrator:AspectModel", model);
+        var aspectModel = ReviewAspectModelPolicy.ResolveHost(_configuration).Model;
         // AGT-2820: the budget is derived from the toolchain and the routed
         // model, not from one flat number that starved every strong model.
         var aspectTimeoutSeconds = ReviewAspectTimeoutPolicy
-            .Derive(cliBinary, aspectModel, thinkingLevel: null, materialCharacters: 0, _configuration)
+            .Derive(cliBinary, aspectModel, thinkingLevel: NormalizeReviewCliType(cliBinary) == CliTypes.Codex
+                ? ReviewAspectModelPolicy.DefaultThinkingLevel : null, materialCharacters: 0, _configuration)
             .Seconds;
         var maxParallelReviews = ParallelSlotPolicy.ClampMax(
             _configuration.GetValue("ReviewDecisionOrchestrator:MaxParallelReviews", DefaultMaxParallelReviews));
@@ -622,7 +640,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                             // deterministic sentinel-demanding reissue only
                             // if the model is unavailable or malformed.
                             await ProcessNoCompletionSignalAsync(
-                                workspace, entry, pending, cliBinary, model,
+                                workspace, entry, pending,
                                 maxPerHour, ConfiguredMaxReissues(entry.Name), ct);
                             _statusSnapshot.RecordReissue();
                             continue;
@@ -635,7 +653,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                             continue;
                         }
 
-                        await ProcessNeedsInputAsync(workspace, entry, pending, cliBinary, model, ct);
+                        await ProcessNeedsInputAsync(workspace, entry, pending, ct);
                     }
                     catch (Exception ex)
                     {
@@ -757,13 +775,12 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             return PostProcessingCardResult.Blocked("review-decision-orchestrator-disabled");
 
         var cliBinary = _configuration.GetValue("ReviewDecisionOrchestrator:Cli", CliTypes.Codex);
-        var model = _configuration.GetValue(
-            "ReviewDecisionOrchestrator:Model", ModelFamilyResolver.Resolve(ModelFamilies.GptMini));
-        var aspectModel = _configuration.GetValue("ReviewDecisionOrchestrator:AspectModel", model);
+        var aspectModel = ReviewAspectModelPolicy.ResolveHost(_configuration).Model;
         // AGT-2820: the budget is derived from the toolchain and the routed
         // model, not from one flat number that starved every strong model.
         var aspectTimeoutSeconds = ReviewAspectTimeoutPolicy
-            .Derive(cliBinary, aspectModel, thinkingLevel: null, materialCharacters: 0, _configuration)
+            .Derive(cliBinary, aspectModel, thinkingLevel: NormalizeReviewCliType(cliBinary) == CliTypes.Codex
+                ? ReviewAspectModelPolicy.DefaultThinkingLevel : null, materialCharacters: 0, _configuration)
             .Seconds;
         var maxPerHour = _configuration.GetValue("ReviewDecisionOrchestrator:CallsPerHour", DefaultCallsPerHour);
 
@@ -804,7 +821,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             try
             {
                 result = await DispatchPendingCardAsync(
-                    workspace, entry, pending, cliBinary, model, aspectModel,
+                    workspace, entry, pending, cliBinary, aspectModel,
                     TimeSpan.FromSeconds(aspectTimeoutSeconds), maxPerHour,
                     ConfiguredMaxReissues(entry.Name), ct);
                 if (result.Status == PostProcessingCardStatus.Blocked
@@ -936,7 +953,6 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         WatchPathEntry entry,
         PendingDecision pending,
         string cliBinary,
-        string model,
         string aspectModel,
         TimeSpan perAspectTimeout,
         int maxPerHour,
@@ -961,7 +977,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
 
             case ReviewSignalKind.NoCompletionSignal:
                 await ProcessNoCompletionSignalAsync(
-                    workspace, entry, pending, cliBinary, model, maxPerHour, maxReissues, ct);
+                    workspace, entry, pending, maxPerHour, maxReissues, ct);
                 _statusSnapshot.RecordReissue();
                 return PostProcessingCardResult.Decided("no-completion-signal");
 
@@ -998,7 +1014,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                     await ProcessConceptAsync(workspace, entry, pending, ct);
                     return PostProcessingCardResult.Decided("concept");
                 }
-                await ProcessNeedsInputAsync(workspace, entry, pending, cliBinary, model, ct);
+                await ProcessNeedsInputAsync(workspace, entry, pending, ct);
                 return _scanner.FindJob(pending.Job.Id, entry.Path)?.State == TaskStates.AutoReview
                     ? PostProcessingCardResult.Deferred("needs-input-wait")
                     : PostProcessingCardResult.Decided("needs-input");
@@ -1450,8 +1466,6 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         string workspace,
         WatchPathEntry entry,
         PendingDecision pending,
-        string cliBinary,
-        string model,
         CancellationToken ct)
     {
         if (await TryResolveMachineBlockerAsync(workspace, entry, pending, pending.Reason ?? string.Empty, ct))
@@ -1474,36 +1488,12 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
         var prompt = BuildPrompt(entry, pending, workspace);
-        string response = string.Empty;
-        StepModelUsage? decisionUsage = null;
+        string response;
+        StepModelUsage decisionUsage;
+        string cli;
         try
         {
-            var sw = AgentStudio.AdHoc.AdHocClaudeInvoker.StartTiming();
-            var rawResponse = _oneShotRegistry is null
-                ? await CliRunner(cliBinary, model, prompt, TimeSpan.FromSeconds(120), ct)
-                : await RunViaOneShotAsync(
-                    cliBinary,
-                    model,
-                    prompt,
-                    TimeSpan.FromSeconds(120),
-                    pending.Job,
-                    entry.Name,
-                    ct);
-            sw.Stop();
-            var (parsedText, callUsage) = AgentStudio.AdHoc.AdHocClaudeInvoker.ParseOrFallback(rawResponse, model);
-            AgentStudio.AdHoc.AdHocClaudeInvoker.Record(
-                _usage,
-                AgentStudio.Shared.AdHocUsageSources.ReviewDecision,
-                model,
-                callUsage,
-                sw.ElapsedMilliseconds,
-                ok: true,
-                cliType: CliTypes.Claude,
-                project: entry.Name,
-                jobId: pending.Job.Id);
-            response = parsedText;
-            decisionUsage = StepModelUsage.From(callUsage, model, thinkingLevel: null, modelSource: DecisionModelSource);
-            RecordRateLimitedCall();
+            (response, decisionUsage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
         }
         catch (Exception ex)
         {
@@ -1518,7 +1508,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
 
         // Everything recorded while carrying out this verdict (the decision
         // step row and the chat line on the bus) names the deciding model.
-        using var decisionScope = decisionUsage is null ? null : DecisionModelContext.Use(decisionUsage);
+        using var decisionScope = DecisionModelContext.Use(decisionUsage);
         var verdict = MonolithTransitionAdapter.ReviewText(response);
         if (verdict == null)
         {
@@ -1528,7 +1518,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             _logger.LogWarning(
                 "ReviewDecisionOrchestrator: no decision sentinel parsed for {Project}/{JobId}; escalating to 5e-escalated",
                 entry.Name, pending.Job.Id);
-            await HandleEscalateAsync(workspace, entry, pending, prompt, response, fallback, cliBinary, ct);
+            await HandleEscalateAsync(workspace, entry, pending, prompt, response, fallback, cli, ct);
             return;
         }
 
@@ -1538,10 +1528,10 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                 await HandleReissueAsync(workspace, entry, pending, prompt, response, verdict, ct);
                 break;
             case OrchestratorDecisionAction.Escalate:
-                await HandleEscalateAsync(workspace, entry, pending, prompt, response, verdict, cliBinary, ct);
+                await HandleEscalateAsync(workspace, entry, pending, prompt, response, verdict, cli, ct);
                 break;
             case OrchestratorDecisionAction.AcceptAsDone:
-                HandleAcceptAsDone(workspace, entry, pending, prompt, response, verdict, cliBinary);
+                HandleAcceptAsDone(workspace, entry, pending, prompt, response, verdict, cli);
                 break;
         }
     }
@@ -1791,8 +1781,6 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         string workspace,
         WatchPathEntry entry,
         PendingDecision pending,
-        string cliBinary,
-        string model,
         int maxPerHour,
         int maxReissues,
         CancellationToken ct)
@@ -1826,32 +1814,8 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             var prompt = BuildNoCompletionSignalPrompt(entry, pending, workspace);
             try
             {
-                var sw = AgentStudio.AdHoc.AdHocClaudeInvoker.StartTiming();
-                var rawResponse = _oneShotRegistry is null
-                    ? await CliRunner(cliBinary, model, prompt, TimeSpan.FromSeconds(120), ct)
-                    : await RunViaOneShotAsync(
-                        cliBinary,
-                        model,
-                        prompt,
-                        TimeSpan.FromSeconds(120),
-                        pending.Job,
-                        entry.Name,
-                        ct);
-                sw.Stop();
-                var (response, callUsage) = AgentStudio.AdHoc.AdHocClaudeInvoker.ParseOrFallback(rawResponse, model);
-                AgentStudio.AdHoc.AdHocClaudeInvoker.Record(
-                    _usage,
-                    AgentStudio.Shared.AdHocUsageSources.ReviewDecision,
-                    model,
-                    callUsage,
-                    sw.ElapsedMilliseconds,
-                    ok: true,
-                    cliType: CliTypes.Claude,
-                    project: entry.Name,
-                    jobId: pending.Job.Id);
-                RecordRateLimitedCall();
-                using var decisionScope = DecisionModelContext.Use(
-                    StepModelUsage.From(callUsage, model, thinkingLevel: null, modelSource: DecisionModelSource));
+                var (response, usage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
+                using var decisionScope = DecisionModelContext.Use(usage);
 
                 var verdict = ReviewDecisionParsing.ParseDecision(response);
                 if (verdict != null)
@@ -1862,7 +1826,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                             await HandleReissueAsync(workspace, entry, pending, prompt, response, verdict, ct);
                             return;
                         case OrchestratorDecisionAction.Escalate:
-                            await HandleEscalateAsync(workspace, entry, pending, prompt, response, verdict, cliBinary, ct);
+                            await HandleEscalateAsync(workspace, entry, pending, prompt, response, verdict, cli, ct);
                             return;
                         case OrchestratorDecisionAction.AcceptAsDone:
                             _logger.LogInformation(
@@ -2992,34 +2956,21 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                 if (recommendation is not null) economyRecommendations[aspectId] = recommendation;
             }
         }
-        Func<string, string>? modelForAspect = settings is null
-            ? null
-            : aspectId => economyRecommendations.TryGetValue(aspectId, out var recommendation)
-                ? recommendation.Model
-                : PipelineStepConfigResolver.ResolveModel(settings, $"aspect-{aspectId}", aspectModel);
-        Func<string, string?>? cliForAspect = settings is null
-            ? null
-            : aspectId => economyRecommendations.TryGetValue(aspectId, out var recommendation)
-                ? recommendation.CliType
-                : PipelineStepConfigResolver.ResolveCliType(settings, $"aspect-{aspectId}") ?? NormalizeReviewCliType(cliBinary);
-        Func<string, string?>? thinkingLevelForAspect = settings is null
-            ? null
-            : aspectId =>
-            {
-                if (economyRecommendations.TryGetValue(aspectId, out var recommendation))
-                    return recommendation.ThinkingLevel;
-                var resolvedModel = modelForAspect?.Invoke(aspectId) ?? aspectModel;
-                return PipelineStepConfigResolver.ResolveThinkingLevel(
-                    settings,
-                    $"aspect-{aspectId}",
-                    cliForAspect?.Invoke(aspectId) ?? NormalizeReviewCliType(cliBinary),
-                    resolvedModel);
-            };
-        Func<string, string?>? modelSourceForAspect = settings is null
-            ? null
-            : aspectId => economyRecommendations.ContainsKey(aspectId)
-                ? "economy"
-                : PipelineStepConfigResolver.ResolveModelWithSource(settings, $"aspect-{aspectId}", aspectModel).Source;
+        var host = ReviewAspectModelPolicy.ResolveHost(_configuration);
+        var routes = enabledAspects.ToDictionary(id => id, id =>
+        {
+            if (economyRecommendations.TryGetValue(id, out var recommendation))
+                return (Model: recommendation.Model, Cli: recommendation.CliType,
+                    Thinking: recommendation.ThinkingLevel, Source: "economy");
+
+            var step = PipelineCatalogue.FindStep($"aspect-{id}")!;
+            var (choice, thinking, source) = ReviewAspectModelPolicy.ResolveRoute(host, settings, step);
+            return (Model: choice.Model, Cli: choice.CliType, Thinking: thinking, Source: source);
+        });
+        string ModelForAspect(string id) => routes[id].Model;
+        string? CliForAspect(string id) => routes[id].Cli;
+        string? ThinkingLevelForAspect(string id) => routes[id].Thinking;
+        string ModelSourceForAspect(string id) => routes[id].Source;
         Func<string, string?>? promptForAspect = settings is null
             ? null
             : aspectId => PipelineStepConfigResolver.ResolvePrompt(settings, $"aspect-{aspectId}");
@@ -3033,7 +2984,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                     || !scopedReview.PreviousByAspect.TryGetValue(aspectId, out var previous)
                     || !AspectRunnerService.Catalogue.TryGetValue(aspectId, out var definition))
                     return configuredPrompt;
-                var model = modelForAspect?.Invoke(aspectId) ?? aspectModel;
+                var model = ModelForAspect(aspectId);
                 var basePrompt = _aspectRunner.BuildAspectPrompt(
                     definition,
                     inputs,
@@ -3048,12 +2999,12 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         {
             var stepId = $"aspect-{aspectId}";
             if (RefuseSpendBudget(current, stepId, StepKind.Aspect)) return;
-            var aspectCli = cliForAspect?.Invoke(aspectId) ?? NormalizeReviewCliType(cliBinary);
-            var candidateModel = modelForAspect?.Invoke(aspectId) ?? aspectModel;
-            var aspectThinking = thinkingLevelForAspect?.Invoke(aspectId);
+            var aspectCli = CliForAspect(aspectId);
+            var candidateModel = ModelForAspect(aspectId);
+            var aspectThinking = ThinkingLevelForAspect(aspectId);
             var admission = _quotaAdmission?.Plan(new QuotaAdmissionRequest(
                 aspectCli, candidateModel, aspectThinking, entry.Name, 0,
-                $"local-review:{stepId}", SameClassOnly: true));
+                $"local-review:{stepId}", SameClassOnly: true, StepId: stepId));
             if (admission is not { ShouldLaunch: false }) continue;
             _pipelineLog?.RecordStep(current.FolderPath, new PipelineStepExecution
             {
@@ -3075,7 +3026,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             ReviewRoundId = aspectSubject.AttemptChainId ?? $"local-review-{pipelineRecord?.Attempt ?? 1}",
         };
         var report = await _aspectRunner.RunAsync(inputs, enabledAspects, cliBinary, aspectModel, perAspectTimeout, ct,
-            modelForAspect, thinkingLevelForAspect, promptForAspect, cliForAspect, modelSourceForAspect);
+            ModelForAspect, ThinkingLevelForAspect, promptForAspect, CliForAspect, ModelSourceForAspect);
         if (report.HasQuotaDeferred) return;
         if (ReviewResultWasSuperseded(current, entry, aspectSubject, report)) return;
         var localReviewEvidence = CompletionContentEvidence.CaptureLocalReviewEvidence(
@@ -5679,7 +5630,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
     /// Run the automatic post-CORE quality-grade code-review step (ASS-1657)
     /// and record it on the pipeline. It assigns an A/B/C/D grade and structured
     /// findings to the task's full change set with a quality-first model
-    /// (<c>CodeReviewStep:DefaultModel</c>, the live Codex flagship by default)
+    /// (<c>CodeReviewStep:DefaultModel</c>, GPT-6.2 Sol at medium by default)
     /// and hangs a
     /// <c>code-review:grade-*</c> tag on the card so the grade shows in the
     /// Overview and as a card badge. The caller applies the council policy to
@@ -5746,21 +5697,9 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         string? selectedModelSource = null;
         try
         {
-            // Quality over cost: the grade pass defaults to the live Codex
-            // flagship, while the bounded aspect reviews use the support model.
-            // Configurable so a deployment can dial the grade model without
-            // touching the aspects.
-            var (defaultModel, defaultCli) = AgentStudio.Review.CodeReviewGradeModelSelector.Resolve(
-                _configuration["CodeReviewStep:DefaultModel"],
-                _configuration["CodeReviewStep:DefaultCli"]);
-            var modelResolution = catalogueStep is null
-                ? null
-                : PipelineStepConfigResolver.ResolveModelWithSource(projectSettings, catalogueStep, defaultModel);
-            var model = modelResolution?.Model ?? defaultModel;
-            var cli = PipelineStepConfigResolver.ResolveCliType(projectSettings, stepId) ?? defaultCli;
-            var thinkingLevel = catalogueStep is null
-                ? null
-                : PipelineStepConfigResolver.ResolveThinkingLevel(projectSettings, catalogueStep, cli, model);
+            var (route, modelSource) = PipelineStepModelDefaults.ResolveRoute(projectSettings,
+                catalogueStep ?? PipelineCatalogue.FindStep(stepId)!, _configuration);
+            var (cli, model, thinkingLevel) = route;
             var (diff, commitLabel) = BuildGradeDiff(entry, job, buildGateResult);
 
             var request = new AgentStudio.Review.CodeReviewStepRequest(
@@ -5803,7 +5742,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
 
             if (RefuseSpendBudget(job, stepId, StepKind.Orchestrator)) return null;
             var gradeAdmission = _quotaAdmission?.Plan(new QuotaAdmissionRequest(
-                cli, model, thinkingLevel, entry.Name, 0, "review-grade", SameClassOnly: true));
+                cli, model, thinkingLevel, entry.Name, 0, "review-grade", SameClassOnly: true, StepId: stepId));
             if (gradeAdmission is { ShouldLaunch: false })
             {
                 _pipelineLog?.RecordStep(job.FolderPath, new PipelineStepExecution
@@ -5827,7 +5766,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             selectedThinkingLevel = thinkingLevel;
             selectedModelSource = gradeAdmission?.IsFallback == true
                 ? gradeAdmission.ModelFallback?.Reason == "operator-preference" ? "operator-switch" : "quota-cap"
-                : modelResolution?.Source ?? PipelineStepConfigResolver.ModelSourceRuntime;
+                : modelSource;
 
             request = request with { CliType = cli!, Model = model!, ThinkingLevel = thinkingLevel };
             // RunAsync renders and keys the admitted reviewer's actual prompt.
@@ -6094,21 +6033,9 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         var startedAt = DateTime.UtcNow;
         try
         {
-            // Quality-first: the spawn evaluation defaults to the best available
-            // model at max effort, layered under any per-project override.
-            var (defaultModel, defaultCli, defaultThinking) = TaskSpawnerModelSelector.Resolve(
-                _configuration["TaskSpawnerStep:DefaultModel"],
-                _configuration["TaskSpawnerStep:DefaultCli"],
-                _configuration["TaskSpawnerStep:DefaultThinkingLevel"]);
-            var modelResolution = catalogueStep is null
-                ? null
-                : PipelineStepConfigResolver.ResolveModelWithSource(settings, catalogueStep, defaultModel);
-            var model = modelResolution?.Model ?? defaultModel;
-            var modelSource = modelResolution?.Source ?? PipelineStepConfigResolver.ModelSourceRuntime;
-            var cli = PipelineStepConfigResolver.ResolveCliType(settings, stepId) ?? defaultCli;
-            var thinking = catalogueStep is null
-                ? defaultThinking
-                : PipelineStepConfigResolver.ResolveThinkingLevel(settings, catalogueStep, cli, model, defaultThinking);
+            var (route, modelSource) = PipelineStepModelDefaults.ResolveRoute(settings,
+                catalogueStep ?? PipelineCatalogue.FindStep(stepId)!, _configuration);
+            var (cli, model, thinking) = route;
 
             var runCtx = new TaskSpawnerRunContext
             {
@@ -6122,7 +6049,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
                 StatusSummary = statusSummary,
                 DiffSummary = diffSummary,
                 ResultsInventory = resultsInventory,
-                Model = model,
+                Model = model!,
                 Cli = cli,
                 ThinkingLevel = thinking,
             };
@@ -6500,13 +6427,6 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             jobFolderPath,
             DecisionModelContext.Current is { } usage ? usage.ApplyTo(row) : row);
     }
-
-    /// <summary>
-    /// The review-decision model comes from host configuration
-    /// (<c>ReviewDecisionOrchestrator:Model</c>), not from the per-step
-    /// resolver chain, so its resolution path is reported as <c>config</c>.
-    /// </summary>
-    private const string DecisionModelSource = "config";
 
     /// <summary>
     /// Persist the truncated stylelint output for the FE timeline to
@@ -8918,14 +8838,16 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         return value.ToLowerInvariant();
     }
 
-    private async Task<string> DefaultRunCliAsync(string cli, string model, string prompt, TimeSpan timeout, CancellationToken ct)
+    private async Task<string> DefaultRunCliAsync(CliOneShotRequest request, CancellationToken ct)
     {
-        if (NormalizeReviewCliType(cli) != CliTypes.Claude) return string.Empty;
+        if (request.CliType != CliTypes.Claude) return string.Empty;
+        var cli = _configuration[ReviewAspectModelPolicy.CliSetting];
+        if (NormalizeReviewCliType(cli) != CliTypes.Claude) cli = CliTypes.Claude;
         var networked = !SecurityProfiles.IsLocal(_configuration);
         using var workspace = networked ? new HostOneShotIsolation.Workspace() : null;
         var psi = new ProcessStartInfo
         {
-            FileName = cli,
+            FileName = cli!,
             WorkingDirectory = networked ? workspace!.Path : Directory.GetCurrentDirectory(),
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -8933,13 +8855,14 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        HostOneShotIsolation.AddClaudeArguments(psi.ArgumentList, model, networked: networked);
+        HostOneShotIsolation.AddClaudeArguments(psi.ArgumentList, request.Model, networked: networked);
+        ClaudeOneShot.AddThinkingArguments(psi.ArgumentList, request.Model, request.ThinkingLevel);
 
         using var p = HostCliSpawnGuard.Start(psi, networked, CliTypes.Claude);
         if (p == null) return string.Empty;
         try
         {
-            await p.StandardInput.WriteAsync(HostOneShotIsolation.PreparePrompt(prompt, networked).AsMemory(), ct);
+            await p.StandardInput.WriteAsync(HostOneShotIsolation.PreparePrompt(request.Prompt, networked).AsMemory(), ct);
             p.StandardInput.Close();
         }
         catch (Exception __ex) { SilentCatch.Note(__ex, "ReviewDecisionOrchestrator: stdin may already be closed by CLI"); /* stdin may already be closed by CLI */ }
@@ -8947,7 +8870,7 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         var stderrTask = p.StandardError.ReadToEndAsync(ct);
         var stdoutTask = p.StandardOutput.ReadToEndAsync(ct);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
+        if (request.Timeout is { } timeout) cts.CancelAfter(timeout);
         try
         {
             await p.WaitForExitAsync(cts.Token);
