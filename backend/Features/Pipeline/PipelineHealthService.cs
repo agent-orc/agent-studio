@@ -675,8 +675,7 @@ public sealed class PipelineHealthService
 
         var owner = queue.OldestPendingTaskKey is null
             ? null
-            : _scanner.ScanAllAutomationJobsWithArchive().FirstOrDefault(task =>
-                string.Equals(task.Id, queue.OldestPendingTaskKey, StringComparison.OrdinalIgnoreCase));
+            : V1ReviewPlaneEndpoints.FindTask(_scanner, queue.OldestPendingTaskKey);
         var project = owner?.ProjectName ?? "review-plane";
 
         var lastClaim = queue.LastReviewClaimAt is { } claimedAt ? claimedAt.ToString("O") : "never";
@@ -684,17 +683,20 @@ public sealed class PipelineHealthService
         var waitingMinutes = waitingSince is null
             ? queue.StagnantThresholdMinutes
             : Math.Max(0, (int)(nowUtc - waitingSince.Value).TotalMinutes);
-        var cause = queue.UnclaimableReason is null
-            ? "No executor has reported it unclaimable; check that a review executor is registered and polling."
-            : $"Unclaimable: {queue.UnclaimableReason}, missing "
-              + $"{string.Join(", ", queue.UnclaimableMissingCapabilities ?? [])}.";
+        var cause = queue.UnclaimableReason is { } reason ? $" Unclaimable: {reason}." : "";
+        if (queue.UnclaimableMissingCapabilities is { Count: > 0 } missing)
+            cause += $" Missing: {string.Join(", ", missing)}.";
+        if (queue.LastEmptyReviewClaims.Count > 0)
+            cause += $" Last empty claim answers: {queue.DescribeEmptyReviewClaims()}.";
+        if (cause.Length == 0)
+            cause = " No recent empty claim answer was recorded. Check that a review executor is registered and polling.";
         var alert = new PipelineHealthAlert(
             "lane-drain-stalled",
             "high",
             $"{TaskStates.AutoReview} has {queue.PendingReviewAttempts} pending review attempt(s) "
             + $"and no claim for {waitingMinutes} min",
             $"Oldest pending attempt {queue.OldestPendingAttemptId} ({queue.OldestPendingTaskKey}) was created "
-            + $"{queue.OldestPendingAttemptCreatedAt:O}. Last review claim: {lastClaim}. {cause}",
+            + $"{queue.OldestPendingAttemptCreatedAt:O}. Last review claim: {lastClaim}.{cause}",
             nowUtc,
             queue.OldestPendingTaskKey);
         EmitAlert(project, owner?.WatchPath, alert, ReviewClaimStallIdentity);

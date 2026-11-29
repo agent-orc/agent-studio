@@ -1641,7 +1641,8 @@ public sealed partial class TaskServerStore
                 transaction,
                 capabilityRunner.HostId,
                 ct);
-            if (occupiedHostSlots >= runtimeCapacity.MaxParallelism)
+            if (occupiedHostSlots >= runtimeCapacity.MaxParallelism
+                || !await AuthorCheckHostHasRoomAsync(connection, transaction, capabilityRunner.HostId, ct, reserved: 1))
             {
                 response = new ClaimResponse(
                     "empty",
@@ -2941,6 +2942,8 @@ public sealed partial class TaskServerStore
                 result = replay;
                 return;
             }
+            if (IsReservedAuthorCheckLog(request))
+                throw new ArgumentException("The author-check log path and identity are reserved for fenced author-check receipts.");
             var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             if (lease.Fence != request.Fence)
@@ -2984,14 +2987,18 @@ public sealed partial class TaskServerStore
         return result!;
     }
 
-    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(string runId, CancellationToken ct)
+    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(
+        string runId, CancellationToken ct, bool includeAuthorCheckLogs = true)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence,
                    source_path, pointer_only
-              FROM artifacts WHERE run_id = $run ORDER BY created_at, id;
-            """, ("$run", runId));
+              FROM artifacts WHERE run_id = $run
+               AND ($includeChecks = 1 OR NOT EXISTS (
+                   SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id))
+             ORDER BY created_at, id;
+            """, ("$run", runId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<ArtifactDto>();
         while (await reader.ReadAsync(ct)) result.Add(ReadArtifact(reader));
@@ -5794,7 +5801,8 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence
-              FROM artifacts WHERE idempotency_key = $key;
+              FROM artifacts WHERE idempotency_key = $key
+               AND NOT EXISTS (SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id);
             """, transaction, ("$key", key));
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadArtifact(reader) : null;

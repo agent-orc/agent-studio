@@ -21,6 +21,8 @@ EnvironmentFile=/etc/agent-runner/provider-auth.env
 # screenshot tasks. A missing script is non-fatal for non-UI hosts.
 ExecStartPre=-/home/agent-runner/bin/stack-start.sh
 ExecStart=/opt/agent-host/current/agent-host --poll
+# Acceptance probes are daemon-owned and must end even after a forced stop.
+ExecStopPost=/opt/agent-host/current/agent-host model-probe-cleanup --help
 Restart=always
 RestartSec=10s
 TimeoutStopSec=90s

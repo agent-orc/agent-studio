@@ -2222,6 +2222,14 @@ public class TaskMutationService
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
 
+    internal string? CreatePostMergeTestRepair(string projectId, CreateTaskRequest req) =>
+        CreateJob(req with
+        {
+            Project = projectId,
+            CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
+        }, initialReferences: null,
+            authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
+
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences, bool authenticatedPersona = false)
     {
         var watchPaths = _scanner.GetWatchPaths();
@@ -2347,7 +2355,7 @@ public class TaskMutationService
                 if ((req.CreationSource?.StartsWith("concept-promotion:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("decision-apply:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
-                        || authenticatedPersona)
+                        || (authenticatedPersona && !string.IsNullOrWhiteSpace(req.Id)))
                     && used.Contains(baseSlug))
                     return null;
                 var foreign = jobs

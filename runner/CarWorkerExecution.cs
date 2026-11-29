@@ -78,6 +78,10 @@ internal static class CarWorkerExecution
         bool unattendedCoding = false,
         string? cleanContextUserHome = null,
         Action<MechanicalContextFallback>? onContextFallback = null,
+        Action<ProcessStartInfo>? prepareLinuxProcess = null,
+        Action? onLinuxProcessStarted = null,
+        Action<RunStopReason>? stopLinuxProcess = null,
+        TaskCleanContextLease? borrowedCleanContext = null,
         StatusCommandGuard? statusGuard = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
@@ -89,7 +93,7 @@ internal static class CarWorkerExecution
         using var logger = new CarWorkerLogger(Path.Combine(workerDirectory, "car.log"), append);
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
         using var signalRecorder = OperatingSystem.IsLinux()
-            ? new SignalRecordingCliSpawner(extraCliArguments)
+            ? new SignalRecordingCliSpawner(extraCliArguments, prepareLinuxProcess, onLinuxProcessStarted, stopLinuxProcess)
             : null;
         var options = BuildCliOptions(spec, cliType) with { Spawner = signalRecorder };
         if (optionsCustomizer is not null) options = optionsCustomizer(options);
@@ -103,8 +107,8 @@ internal static class CarWorkerExecution
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
 
-        TaskCleanContextLease? cleanContext = null;
-        if (CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+        var cleanContext = borrowedCleanContext;
+        if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {
             try
             {
@@ -145,7 +149,7 @@ internal static class CarWorkerExecution
                 // A spec from before the full prompt was persisted must ask the
                 // Task Server to issue a fresh claim with that prompt.
                 onContextFallback?.Invoke(MechanicalContextFallback.RequiresFreshClaim);
-                cleanContext?.Dispose();
+                if (borrowedCleanContext is null) cleanContext?.Dispose();
                 return (new ProcessResult(125, string.Empty, "The planned mechanical session is unavailable."), false, true);
             }
         }
@@ -255,7 +259,7 @@ internal static class CarWorkerExecution
             var (run, error) = await driver.StartAsync(request, CancellationToken.None);
             if (run is null)
             {
-                if (cleanContext is { Reused: false })
+                if (borrowedCleanContext is null && cleanContext is { Reused: false })
                 {
                     try { cleanContext.Delete(); }
                     catch (Exception ex)
@@ -321,7 +325,7 @@ internal static class CarWorkerExecution
             try { driver.Forget(runId); }
             finally
             {
-                try { cleanContext?.Dispose(); }
+                try { if (borrowedCleanContext is null) cleanContext?.Dispose(); }
                 catch (Exception ex)
                 {
                     append("system", $"[runner] clean-context last-use update failed: {ex.Message}");

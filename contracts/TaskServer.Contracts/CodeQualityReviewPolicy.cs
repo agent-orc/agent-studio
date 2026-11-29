@@ -96,10 +96,18 @@ public static class CodeQualityReviewPolicy
            && string.Equals(evidence?.Trim(), previousEvidence.Trim(), StringComparison.Ordinal);
 
     private static bool CitesPreviousEvidence(string? evidence, PreviousFinding? previous)
-        => evidence is not null && previous?.Evidence is { } previousEvidence
-           && Regex.IsMatch(evidence,
-               @"(?<![\w./\\-])" + Regex.Escape(previousEvidence.Trim()) + @"(?!\w)",
-               RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    {
+        if (evidence is null || previous?.Evidence is not { } previousEvidence) return false;
+
+        // Compare the citation terms separately so added prose cannot hide a repeated
+        // locator. Keep repository paths and qualified symbol names intact.
+        const string termPattern = @"[\w./\\-]*\w";
+        var previousTerms = Regex.Matches(previousEvidence, termPattern, RegexOptions.NonBacktracking);
+        var currentTerms = Regex.Matches(evidence, termPattern, RegexOptions.NonBacktracking)
+            .Select(match => match.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return previousTerms.Count > 0 && previousTerms.All(term => currentTerms.Contains(term.Value));
+    }
 
     public static bool IsCodeQuality(string aspect)
         => string.Equals(aspect, "code-quality", StringComparison.OrdinalIgnoreCase);
