@@ -424,10 +424,14 @@ public sealed partial class RemoteReviewPlanBuilder
             {
                 if (!usesSharedSelection && TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
                 {
-                    var fullCommands = verify.Commands.Where(command => command.Kind == VerifyCommandKind.Test)
-                        .Select(command => (command.Command, command.WorkingSubdir)).ToHashSet();
+                    // A folder mapping can select a declared .NET command verbatim,
+                    // even when that command targets a specific class or trait.
+                    var fullCommands = verify.Commands.Where(command => command.Kind == VerifyCommandKind.Test
+                            && (!GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
+                                || ReviewBaseChecks.HasWholeProjectFilter(command.Command)))
+                        .Select(command => (command.Command, command.WorkingSubdir, command.Shell)).ToHashSet();
                     var omitted = selection.Commands.Where(command => command.Kind == VerifyCommandKind.Test
-                        && fullCommands.Contains((command.Command, command.WorkingSubdir))).ToArray();
+                        && fullCommands.Contains((command.Command, command.WorkingSubdir, command.Shell))).ToArray();
                     if (omitted.Length > 0)
                         selection = DeterministicTestScope.WithDigest(selection with
                         {
