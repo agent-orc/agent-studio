@@ -86,8 +86,9 @@ adopted App installation for its owner. It uses the Task Server broker when
 configured and the local broker otherwise. If the installation does not yet
 cover the repository, Studio uses the provisioning grant to request access
 for that repository ID and checks coverage again. Failure to confirm coverage
-rolls back provisioning. A networked rollout needs the Task Server coverage
-endpoint before the Studio backend starts using it.
+rolls back provisioning. Deploy the Task Server with the
+[provisioning coverage endpoint](#task-server-provisioning-coverage) before
+upgrading a Studio backend that uses it.
 
 Studio stages the clone under `ProjectOnboarding:RepositoryRoot` (or the host's
 local application data directory), then moves it into its final path. The
@@ -123,6 +124,43 @@ The service token is `secret://workspace/quality-studio-api-token` by default;
 `QualityStudio:ApiTokenReference` may point to another platform secret.
 `POST /api/projects/{projectName}/quality-studio/reconcile` runs one Owner retry;
 the matching GET supplies the Deck status panel.
+
+### Task Server provisioning coverage
+
+`GET /api/v1/management/github-app/provisioning-coverage` checks whether the
+adopted GitHub App installation covers a newly created repository before
+project registration. Studio calls it with its Task Server service identity
+when `TaskServer:BaseUrl` is configured. The route requires the `management`
+scope in authenticated deployments. A human acting through Studio must have
+the Owner role. Runner credentials cannot call the route.
+
+| Required query parameter | Meaning |
+|---|---|
+| `repositoryUrl` | URL of a `github.com` repository. Studio sends the URL-encoded HTTPS clone URL, such as `https%3A%2F%2Fgithub.com%2Fexample-org%2Fnew-project.git`. |
+| `personalOwner` | Boolean. Use `true` to match an adopted `User` installation and `false` to match an adopted `Organization` installation. |
+
+The broker matches the owner and account type against adopted installations. It
+asks GitHub for the repository's current installation without relying on the
+registered repository catalog or cached coverage. A `200 OK` response uses the
+following JSON fields and carries `Cache-Control: no-store`.
+
+| `installationId` | `covered` | Meaning |
+|---|---|---|
+| Positive integer | `true` | GitHub confirmed that the adopted installation covers the repository. |
+| Positive integer | `false` | Studio has adopted an installation for this owner and account type. GitHub did not find an installation for the repository. Studio can request access for the new repository ID and then check again. |
+| `null` | `false` | The broker could not establish an eligible installation. This includes a missing connection, adoption or App secret, an installation mismatch, or a concurrent change to the connection. |
+
+Missing or malformed required query parameters return `400`. A supplied URL
+that fails repository validation returns `400` with `invalid-repository` in
+the `error` field. Authentication or authorization failures return `401` or
+`403`. The coverage handler returns `502` with `github-refused` or
+`github-unreachable` for GitHub or transport failures, `504` with
+`github-timeout` for a GitHub request timeout, and `503` with
+`root-store-unavailable` for an unavailable encrypted root store.
+
+The check returns installation metadata only. Studio makes any subsequent
+access request to GitHub with the dedicated provisioning grant and requires
+confirmed coverage before enrolment.
 
 ## Board read contract
 

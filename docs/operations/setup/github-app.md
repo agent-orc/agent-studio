@@ -73,6 +73,10 @@ Hosts present their service credential, so no key is needed.
 A Task Server needs `TaskServer:AttemptCredentialWrappingKeyFile`, because the
 connection lives in its encrypted root store.
 
+Generated project onboarding checks the adopted App installation before
+registering the repository. Upgrade the Task Server first in a networked
+deployment. [Provisioning coverage API and rollout order](../../system/domains/tasks.md#task-server-provisioning-coverage).
+
 ## Keep the tunnels out of the operator's routes
 
 The local profile has no sign-in, and a host's SSH tunnel makes its API reachable
