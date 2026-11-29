@@ -111,12 +111,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
             return Results.Conflict(new { status = "refused", error = "idempotency-key-reused" });
         if (receipt is not null)
         {
-            var known = Reconcile(project, receipt);
-            if (known.Status != "pending-approval")
-            {
-                if (known != receipt) store.Save(known);
-                return Reply(known);
-            }
+            var known = await Reconcile(project, receipt, ct);
+            if (known.Status != "pending-approval") return Reply(known);
             var approvalHeader = context.Request.Headers[OperatorApprovalHeaders.Approval].ToString().Trim();
             if (approvalHeader.Length == 0) return Reply(known);
             if (approvalHeader != known.ApprovalId)
@@ -192,6 +188,14 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         // not cancel a move whose effects have started.
         var applying = context.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         Task<IResult?> Begin(TaskInfo card) => BeginApply(context, accepted, card, applying, updated => accepted = updated);
+        async Task RecordSendBack(TaskInfo card, HumanReviewDecisionResponse response)
+        {
+            var effect = response.FollowUp == "queued"
+                ? new DecisionDeskEffect(TaskStates.Ready, "queued", accepted.Id)
+                : RecoverSendBackEffect(card, accepted) ?? new DecisionDeskEffect(response.State, response.FollowUp, accepted.Id);
+            accepted = CheckpointSendBack(accepted, effect);
+            await CompleteSendBack(card, accepted, applying);
+        }
         IResult result;
         try
         {
@@ -200,7 +204,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 DecisionDeskActionEndpoints.Accept => await HumanReviewDecisionEndpoints.AcceptAsync(receipt.Intent.SubjectKey,
                     project.StorageLocation, submission.Reason, context, applying, Begin, receipt.Id),
                 DecisionDeskActionEndpoints.SendBack => await HumanReviewDecisionEndpoints.SendBackAsync(receipt.Intent.SubjectKey,
-                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id),
+                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id, RecordSendBack),
                 _ => await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(receipt.Intent.SubjectKey, project.StorageLocation,
                     new MoveJobRequest { TargetState = TaskStates.Completed, OperatorOverride = true, Reason = submission.Reason },
                     context, transitions, scanner, leases, authority, timeline, isolation, applying,
@@ -211,20 +215,19 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         catch (Exception exception)
         {
             logger.LogError(exception, "Decision desk command {ReceiptId} interrupted", receipt.Id);
-            var recovered = RecoverEffect(project, accepted);
-            return recovered is not null ? Persist(Applied(accepted, recovered))
-                : Finish(accepted, Results.Json(new { error = "decision-apply-interrupted" }, statusCode: 500));
+            result = Results.Json(new { error = "decision-apply-interrupted" }, statusCode: 500);
         }
 
         if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
         {
-            var review = (result as IValueHttpResult)?.Value as HumanReviewDecisionResponse;
-            return Persist(Applied(accepted, new DecisionDeskEffect(review?.State ?? TaskStates.Completed,
-                review?.FollowUp, review?.FollowUp is null ? null : receipt.Id)));
+            return Persist(Applied(accepted, accepted.Effect ?? new DecisionDeskEffect(TaskStates.Completed)));
         }
-        // A continuation's atomic intent write may be visible even when a
-        // later step failed. Report that effect only with its exact identity.
-        var effect = RecoverEffect(project, accepted);
+        if (command.Action == DecisionDeskActionEndpoints.SendBack)
+        {
+            var recovered = await RecoverSendBack(project, accepted, applying);
+            return recovered is null ? Finish(accepted, result) : Persist(recovered);
+        }
+        var effect = RecoverAcceptanceEffect(project, accepted);
         return effect is null ? Finish(accepted, result) : Persist(Applied(accepted, effect));
     }
 
@@ -232,7 +235,13 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         CancellationToken ct, Action<DecisionDeskReceipt> onRecorded)
     {
         if (await CheckEvidence(context, receipt, card, ct) is { } refusal) return refusal;
-        receipt = receipt with { SourceDecisionIds = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id) };
+        receipt = receipt with
+        {
+            SourceDecisionIds = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id),
+            SourceTaskId = card.Id,
+            Reviewer = receipt.Intent.Action == DecisionDeskActionEndpoints.SendBack
+                ? HumanReviewDecisionEndpoints.Reviewer(context) : null,
+        };
         store.Save(receipt);
         var audit = security.ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
             ControlPlaneAuditStreams.Operator, receipt.Actor, "decision-desk.command", "recorded",
@@ -267,13 +276,20 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         {
             var receipt = store.Read(receiptId);
             return receipt?.Intent.Project == registered.Id
-                ? Results.Ok(acquired ? Reconcile(registered, receipt) : receipt)
+                ? Results.Ok(acquired ? await Reconcile(registered, receipt, ct) : receipt)
                 : Results.NotFound();
         }
         finally { if (acquired) store.Gate.Release(); }
     }
 
-    private DecisionDeskReceipt Reconcile(ProjectRecord project, DecisionDeskReceipt receipt)
+    private async Task<DecisionDeskReceipt> Reconcile(ProjectRecord project, DecisionDeskReceipt receipt, CancellationToken ct)
+    {
+        var reconciled = await ReconcileCore(project, receipt, ct);
+        if (reconciled != receipt) store.Save(reconciled);
+        return reconciled;
+    }
+
+    private async Task<DecisionDeskReceipt> ReconcileCore(ProjectRecord project, DecisionDeskReceipt receipt, CancellationToken ct)
     {
         if (receipt is { Status: "pending-approval", ApprovalId: { } id })
         {
@@ -291,18 +307,19 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 };
         }
         if (receipt.Status != "recorded") return receipt;
-        return RecoverEffect(project, receipt) is { } effect
-            ? Applied(receipt, effect)
-            : receipt with
-            {
-                Status = "failed",
-                HttpStatus = StatusCodes.Status500InternalServerError,
-                ResolvedAtUtc = clock.GetUtcNow(),
-                Failure = JsonSerializer.SerializeToElement(new { error = "decision-effect-unconfirmed" }),
-            };
+        var applied = receipt.Intent.Action == DecisionDeskActionEndpoints.SendBack
+            ? await RecoverSendBack(project, receipt, ct)
+            : RecoverAcceptanceEffect(project, receipt) is { } effect ? Applied(receipt, effect) : null;
+        return applied ?? receipt with
+        {
+            Status = "failed",
+            HttpStatus = StatusCodes.Status500InternalServerError,
+            ResolvedAtUtc = clock.GetUtcNow(),
+            Failure = JsonSerializer.SerializeToElement(new { error = "decision-effect-unconfirmed" }),
+        };
     }
 
-    private DecisionDeskEffect? RecoverEffect(ProjectRecord project, DecisionDeskReceipt receipt)
+    private DecisionDeskEffect? RecoverAcceptanceEffect(ProjectRecord project, DecisionDeskReceipt receipt)
     {
         var card = scanner.FindJob(receipt.Intent.SubjectKey, project.StorageLocation);
         if (card is null) return null;
@@ -310,23 +327,68 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         var moved = entries.Any(row => row.Kind == TimelineEventKinds.LaneChanged
             && row.Details?.GetValueOrDefault("operationId") == receipt.Id
             && row.Details.GetValueOrDefault("to") == receipt.TargetLane);
-        if (receipt.Intent.Action != DecisionDeskActionEndpoints.SendBack)
-            return moved || card.CompletionClaim?.OperationId == receipt.Id && card.State is TaskStates.Completed or TaskStates.Archive
-                ? new DecisionDeskEffect(TaskStates.Completed) : null;
+        return moved || card.CompletionClaim?.OperationId == receipt.Id && card.State is TaskStates.Completed or TaskStates.Archive
+            ? new DecisionDeskEffect(TaskStates.Completed) : null;
+    }
 
-        if (moved || entries.Any(row => row.Kind == TimelineEventKinds.FollowUpConsumed
-            && row.Details?.GetValueOrDefault("intentId") == receipt.Id))
+    private async Task<DecisionDeskReceipt?> RecoverSendBack(ProjectRecord project, DecisionDeskReceipt receipt, CancellationToken ct)
+    {
+        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        try
+        {
+            var card = scanner.FindJob(receipt.Intent.SubjectKey, project.StorageLocation);
+            var effect = receipt.Effect ?? (card is null ? null : RecoverSendBackEffect(card, receipt));
+            if (effect is null) return null;
+            receipt = CheckpointSendBack(receipt, effect);
+            if (card is null) return receipt;
+            await CompleteSendBack(card, receipt, ct);
+            return Applied(receipt, effect);
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
+    }
+
+    private DecisionDeskReceipt CheckpointSendBack(DecisionDeskReceipt receipt, DecisionDeskEffect effect)
+    {
+        if (receipt.Effect is not null) return receipt;
+        // Retain the historical result even if pickup or another decision
+        // removes its pending intent before the final receipt can be written.
+        receipt = receipt with { Effect = effect, ResolvedAtUtc = clock.GetUtcNow() };
+        store.Save(receipt);
+        return receipt;
+    }
+
+    private async Task CompleteSendBack(TaskInfo card, DecisionDeskReceipt receipt, CancellationToken ct)
+    {
+        var reviewer = receipt.Reviewer ?? new(receipt.Actor, receipt.Actor, receipt.Actor, receipt.Actor);
+        using var attribution = OperatorActorScope.Enter(reviewer.Operator);
+        await HumanReviewDecisionEndpoints.CompleteSendBackAsync(timeline, security, orchestration, card,
+            receipt.SourceTaskId ?? card.Id, receipt.SourceDecisionIds, receipt.Effect!.Lane,
+            reviewer, receipt.Intent.Instruction!, receipt.Id, ct);
+    }
+
+    private DecisionDeskEffect? RecoverSendBackEffect(TaskInfo card, DecisionDeskReceipt receipt)
+    {
+        var entries = timeline.ReadAll(card.FolderPath);
+        if (TaskStateMachine.HasCorrelatedReadyMove(card, receipt.Id, logger)
+            || entries.Any(row => row.Kind == TimelineEventKinds.LaneChanged
+            && row.Details?.GetValueOrDefault("operationId") == receipt.Id
+            && row.Details.GetValueOrDefault("to") == TaskStates.Ready))
             return new DecisionDeskEffect(TaskStates.Ready, "queued", receipt.Id);
-        if (card.PendingIntent?.IntentId != receipt.Id
-            && mutations.ReadStashedPendingIntent(card.FolderPath)?.IntentId != receipt.Id) return null;
-        return new DecisionDeskEffect(receipt.SourceLane ?? TaskStates.HumanReview, "saved", receipt.Id);
+        var saved = card.PendingIntent?.IntentId == receipt.Id
+            || mutations.ReadStashedPendingIntent(card.FolderPath)?.IntentId == receipt.Id
+            || entries.Any(row => row.Kind is TimelineEventKinds.FollowUpConsumed or TimelineEventKinds.FollowUpSuperseded
+                && row.Details?.GetValueOrDefault("intentId") == receipt.Id)
+            || entries.Any(row => row.Kind == TimelineEventKinds.HumanReviewDecided
+                && row.Details?.GetValueOrDefault("operationId") == receipt.Id
+                && row.Details.GetValueOrDefault("decision") == DecisionDeskActionEndpoints.SendBack);
+        return saved ? new DecisionDeskEffect(receipt.SourceLane ?? TaskStates.HumanReview, "saved", receipt.Id) : null;
     }
 
     private DecisionDeskReceipt Applied(DecisionDeskReceipt receipt, DecisionDeskEffect effect) => receipt with
     {
         Status = "applied",
         Effect = effect,
-        ResolvedAtUtc = clock.GetUtcNow(),
+        ResolvedAtUtc = receipt.ResolvedAtUtc ?? clock.GetUtcNow(),
     };
 
     private IResult Finish(DecisionDeskReceipt receipt, IResult result)
@@ -356,7 +418,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
     }
 
     private static IResult Reply(DecisionDeskReceipt receipt)
-        => Results.Json(receipt, statusCode: receipt.Status == "pending-approval" ? 202 : receipt.HttpStatus);
+        => Results.Json(receipt, statusCode: receipt.Status is "pending-approval" or "recorded" ? 202 : receipt.HttpStatus);
 
     private ProjectRecord? Project(string? project)
         => project is null ? null : (projects.FindByIdOrDisplayName(project) ?? projects.FindByShortCode(project))

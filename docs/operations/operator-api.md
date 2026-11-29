@@ -298,8 +298,11 @@ An uncovered publication refusal includes `uncoveredPublication` and
 
 After a lost response, repeat the same action with the same key, revisions
 and terms. The original actor gets the same receipt even if the card has
-since left Human Review. A key reused with different terms returns 409.
-A new submission against stale card or occurrence evidence returns 412.
+since left Human Review. Receipt recovery retains the original send-back
+lane and follow-up status and finishes the corresponding review records.
+A saved follow-up can still require a Ready move. A key reused with different
+terms returns 409. A new submission against stale card or occurrence evidence
+returns 412.
 
 ## Magazine
 

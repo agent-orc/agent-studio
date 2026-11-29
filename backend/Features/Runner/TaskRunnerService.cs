@@ -1240,6 +1240,7 @@ public class TaskRunnerService : BackgroundService
         var fromState = info.State;
         var position = _states.PromoteToReadyTop(
             jobId, watchPath,
+            expectedSourceState: operationId is null ? null : fromState,
             transitionCause: LaneChangeCauses.ForOperatorMove(fromState, TaskStates.Ready),
             transitionDetail: $"follow-up-queued-{reason}", operationId: operationId);
 

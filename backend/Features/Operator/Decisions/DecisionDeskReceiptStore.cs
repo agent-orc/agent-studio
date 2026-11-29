@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Persistence;
 using AgentStudio.Security;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
 
@@ -26,6 +27,8 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public long? AuditSequence { get; init; }
     public string? Timeline { get; init; }
     public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
+    public string? SourceTaskId { get; init; }
+    public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }
     public DateTimeOffset? ResolvedAtUtc { get; init; }
     public DecisionDeskEffect? Effect { get; init; }
     public JsonElement? Failure { get; init; }

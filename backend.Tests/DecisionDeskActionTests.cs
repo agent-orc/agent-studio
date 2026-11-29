@@ -10,6 +10,7 @@ using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -31,7 +32,7 @@ public sealed class DecisionDeskActionTests : IDisposable
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero));
     private readonly string _root = Path.Combine(Path.GetTempPath(), "desk-action-" + Guid.NewGuid().ToString("N"));
-    private string Store => Path.Combine(_root, "tasks");
+    private string Store => Path.Combine(_root, "cards");
     private string Repository => Path.Combine(_root, "repository");
     private string Card => TaskStorageLayout.JobDir(Store, 1, Key);
     private string Keys => _root + "-keys";
@@ -209,6 +210,100 @@ public sealed class DecisionDeskActionTests : IDisposable
         Assert.Contains("idempotency-key-reused", await changed.Content.ReadAsStringAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Send_back_recovers_the_committed_ready_move_and_finishes_decision_records(bool flat)
+    {
+        const string instruction = "Repeat the restore test and include the measured durations.";
+        WriteCard(flat: flat);
+        if (!flat) Directory.CreateDirectory(Path.Combine(Store, TaskStates.Ready));
+        DecisionSource detail;
+        string id;
+        string decisionId;
+        string folderAfterMove;
+        using (var host = Build(runQueue: true, failEffectCheckpoint: true))
+        using (var client = Client(host))
+        {
+            var orchestration = host.Services.GetRequiredService<MonolithOrchestrationStore>();
+            decisionId = orchestration.Create(Project, Key, OrchestrationStage.ReviewDecision,
+                "{}", "prior-round", TaskStates.HumanReview, "prior-attempt", 1, 1).RunId;
+            detail = await Detail(client);
+            Directory.CreateDirectory(TaskPaths.TimelineLog(Find(host).FolderPath));
+            using var lost = await Command(client, "send-back", detail, instruction: instruction);
+            Assert.Equal(HttpStatusCode.InternalServerError, lost.StatusCode);
+            var moved = Find(host);
+            Assert.Equal(TaskStates.Ready, moved.State);
+            id = moved.PendingIntent!.IntentId!;
+            folderAfterMove = moved.FolderPath;
+            Assert.Equal("pending", orchestration.Get(decisionId)!.Status);
+            Assert.Empty(Events(host));
+        }
+        Directory.Delete(TaskPaths.TimelineLog(folderAfterMove));
+
+        using var restarted = Build(runQueue: true);
+        using var retry = Client(restarted);
+        var recovered = await Receipt(retry.GetAsync($"/api/operator/attention/{Project}/receipts/{id}"), HttpStatusCode.OK);
+        Assert.Equal("applied", recovered.Status);
+        Assert.Equal(new DecisionDeskEffect(TaskStates.Ready, "queued", id), recovered.Effect);
+        Assert.Equal("cancelled", restarted.Services.GetRequiredService<MonolithOrchestrationStore>().Get(decisionId)!.Status);
+        var timeline = Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
+        Assert.Equal(TimelineActors.Human("local-default"), timeline.Actor);
+        Assert.Equal(id, timeline.Details!["operationId"]);
+        Assert.Equal(instruction, timeline.Details["note"]);
+        var audit = restarted.Services.GetRequiredService<AccessSecurityStore>().ControlPlaneAudit;
+        var entry = Assert.Single(audit.Read(0, 1000), row => row.Operation == HumanReviewDecisionEndpoints.SendBackOperation);
+        Assert.Equal(timeline.Actor, entry.Actor);
+        Assert.Equal(id, entry.Details?.GetProperty("operationId").GetString());
+        var replay = await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK);
+        Assert.Equal(recovered.ResolvedAtUtc, replay.ResolvedAtUtc);
+        Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
+        Assert.Single(audit.Read(0, 1000), row => row.Operation == HumanReviewDecisionEndpoints.SendBackOperation);
+    }
+
+    [Fact]
+    public async Task Read_persists_the_saved_send_back_even_when_a_later_round_replaces_its_intent()
+    {
+        const string instruction = "Measure the gap again.";
+        WriteCard(flat: false);
+        var blockedTarget = Path.Combine(Store, TaskStates.Ready, Key);
+        Directory.CreateDirectory(Path.GetDirectoryName(blockedTarget)!);
+        File.WriteAllText(blockedTarget, "This path prevents promotion to Ready.");
+        DecisionSource detail;
+        string id;
+        using (var host = Build(runQueue: true, failAppliedReceipt: true))
+        using (var client = Client(host))
+        {
+            detail = await Detail(client);
+            using var lost = await Command(client, "send-back", detail, instruction: instruction);
+            Assert.Equal(HttpStatusCode.InternalServerError, lost.StatusCode);
+            Assert.Equal(TaskStates.HumanReview, Find(host).State);
+            id = Find(host).PendingIntent!.IntentId!;
+        }
+        var receiptPath = $"/api/operator/attention/{Project}/receipts/{id}";
+        DecisionDeskReceipt saved;
+        using (var recovered = Build(runQueue: true))
+        using (var client = Client(recovered))
+        {
+            saved = await Receipt(client.GetAsync(receiptPath), HttpStatusCode.OK);
+            Assert.Equal("applied", saved.Status);
+            Assert.Equal(new DecisionDeskEffect(TaskStates.HumanReview, "saved", id), saved.Effect);
+            Assert.Equal("applied", recovered.Services.GetRequiredService<DecisionDeskReceiptStore>().Read(id)!.Status);
+            File.Delete(blockedTarget);
+            using var later = await client.PostAsJsonAsync($"/api/tasks/{Key}/human-review/send-back?project={Project}",
+                new HumanReviewDecisionRequest("A later instruction for the next run."));
+            Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+            Assert.Equal(TaskStates.Ready, Find(recovered).State);
+            Assert.NotEqual(id, Find(recovered).PendingIntent!.IntentId);
+        }
+
+        using var restarted = Build(runQueue: true);
+        using var retry = Client(restarted);
+        var replay = await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK);
+        Assert.Equal(saved.Effect, replay.Effect);
+        Assert.Equal(saved.ResolvedAtUtc, replay.ResolvedAtUtc);
+    }
+
     [Fact]
     public async Task Api_token_lease_revision_and_project_scope_are_enforced_before_acceptance()
     {
@@ -266,7 +361,7 @@ public sealed class DecisionDeskActionTests : IDisposable
     }
 
     private WebApplicationFactory<Program> Build(bool networked = false, bool guarded = false, bool runQueue = false,
-        bool failAppliedReceipt = false, bool failPendingIntent = false)
+        bool failAppliedReceipt = false, bool failPendingIntent = false, bool failEffectCheckpoint = false)
     {
         Directory.CreateDirectory(Repository);
         var host = new TestHostFactory().WithWebHostBuilder(builder =>
@@ -289,8 +384,9 @@ public sealed class DecisionDeskActionTests : IDisposable
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.AddSingleton<TimeProvider>(_clock);
                 if (runQueue) services.AddHostedService(provider => provider.GetRequiredService<TaskRunnerService>());
-                if (failAppliedReceipt || failPendingIntent)
-                    services.AddSingleton<IAtomicJsonFileWriter>(new SelectiveWriteFailure(failAppliedReceipt, failPendingIntent));
+                if (failAppliedReceipt || failPendingIntent || failEffectCheckpoint)
+                    services.AddSingleton<IAtomicJsonFileWriter>(
+                        new SelectiveWriteFailure(failAppliedReceipt, failPendingIntent, failEffectCheckpoint));
             });
         });
         var projects = host.Services.GetRequiredService<ProjectRegistry>();
@@ -301,22 +397,24 @@ public sealed class DecisionDeskActionTests : IDisposable
         return host;
     }
 
-    private void WriteCard(string mode = TaskModes.Research, string content = "pass", bool report = true, string? sha = null)
+    private void WriteCard(string mode = TaskModes.Research, string content = "pass", bool report = true, string? sha = null,
+        bool flat = true)
     {
-        Directory.CreateDirectory(Path.Combine(Card, "results"));
-        File.WriteAllText(Path.Combine(Card, "task.json"), JsonSerializer.Serialize(new
+        var folder = flat ? Card : Path.Combine(Store, TaskStates.HumanReview, Key);
+        Directory.CreateDirectory(Path.Combine(folder, "results"));
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id = Key, key = Key, title = Key, state = TaskStates.HumanReview, mode, kind = "task",
             requiresIntegration = sha is not null, enteredLaneAt = _clock.GetUtcNow(),
             commits = sha is null ? [] : new[] { new TaskCommitInfo { Sha = sha } },
         }, Json));
-        File.WriteAllText(Path.Combine(Card, "prompt.md"), Prompt);
-        File.WriteAllText(Path.Combine(Card, "status.md"), "Delivery is in review.");
-        if (report) File.WriteAllText(Path.Combine(Card, "results", "report.html"),
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), Prompt);
+        File.WriteAllText(Path.Combine(folder, "status.md"), "Delivery is in review.");
+        if (report) File.WriteAllText(Path.Combine(folder, "results", "report.html"),
             "<html><body><p>Restore measurements</p></body></html>");
-        CompletionContentEvidence.WriteLocalContext(Card, RunDispositionPolicy.BriefVersion(Prompt), "local-test-run",
+        CompletionContentEvidence.WriteLocalContext(folder, RunDispositionPolicy.BriefVersion(Prompt), "local-test-run",
             _clock.GetUtcNow().UtcDateTime);
-        File.WriteAllText(Path.Combine(Card, "aspect-requirement-fit.json"),
+        File.WriteAllText(Path.Combine(folder, "aspect-requirement-fit.json"),
             JsonSerializer.Serialize(new { status = content, summary = "Delivery evidence reviewed." }, Json));
     }
 
@@ -403,7 +501,7 @@ public sealed class DecisionDeskActionTests : IDisposable
 
     private sealed record DecisionSource(string OccurrenceId, string Revision, string CardRevision);
 
-    private sealed class SelectiveWriteFailure(bool appliedReceipt, bool pendingIntent) : IAtomicJsonFileWriter
+    private sealed class SelectiveWriteFailure(bool appliedReceipt, bool pendingIntent, bool effectCheckpoint) : IAtomicJsonFileWriter
     {
         private readonly AtomicJsonFileWriter _writer = new();
         public void ReplaceExisting(string path, string content)
@@ -415,9 +513,14 @@ public sealed class DecisionDeskActionTests : IDisposable
 
         public void Write(string path, string content)
         {
-            if (appliedReceipt && Path.GetFileName(Path.GetDirectoryName(path)) == "decision-desk"
-                && content.Contains("\"Status\":\"applied\"", StringComparison.Ordinal))
-                throw new IOException("Simulated failure to return the applied receipt.");
+            if (Path.GetFileName(Path.GetDirectoryName(path)) == "decision-desk")
+            {
+                if (appliedReceipt && content.Contains("\"Status\":\"applied\"", StringComparison.Ordinal))
+                    throw new IOException("Simulated failure to save the applied receipt.");
+                if (effectCheckpoint && content.Contains("\"Status\":\"recorded\"", StringComparison.Ordinal)
+                    && content.Contains("\"Effect\":{", StringComparison.Ordinal))
+                    throw new IOException("Simulated failure to save the effect checkpoint.");
+            }
             _writer.Write(path, content);
         }
     }

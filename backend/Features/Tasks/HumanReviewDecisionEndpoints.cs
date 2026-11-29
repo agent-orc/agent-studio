@@ -70,7 +70,7 @@ public static class HumanReviewDecisionEndpoints
 
     internal static async Task<IResult> SendBackAsync(string jobId, string? watchPath, string? note,
         HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeContinue = null,
-        string? operationId = null)
+        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null)
     {
         note = note?.Trim();
         if (string.IsNullOrEmpty(note))
@@ -107,16 +107,27 @@ public static class HumanReviewDecisionEndpoints
                     statusCode: ex.Status);
             }
             var current = scanner.FindJob(jobId, watchPath);
-            if (current is not null)
-                await orchestration.SupersedeRunsAsync(card.ProjectName, card.Id, openDecisions, current.State,
-                    SendBackReason, ct);
-            Record(services.GetRequiredService<TimelineLog>(), services.GetRequiredService<AccessSecurityStore>(),
-                current?.FolderPath ?? card.FolderPath, card, reviewer, "send-back", SendBackOperation, "sent-back",
-                $"{reviewer.Name} sent the card back: {note}", note, operationId);
-            return Results.Ok(new HumanReviewDecisionResponse("send-back", current?.State ?? TaskStates.Ready,
-                queued.Status));
+            var response = new HumanReviewDecisionResponse("send-back", current?.State ?? TaskStates.Ready, queued.Status);
+            if (afterContinue is not null)
+                await afterContinue(current ?? card, response);
+            else
+                await CompleteSendBackAsync(services.GetRequiredService<TimelineLog>(),
+                    services.GetRequiredService<AccessSecurityStore>(), orchestration, current ?? card, card.Id,
+                    openDecisions, current?.State, reviewer, note, operationId, ct);
+            return Results.Ok(response);
         }
         finally { LeaseEndpoints.ClaimGate.Release(); }
+    }
+
+    internal static async Task CompleteSendBackAsync(TimelineLog timeline, AccessSecurityStore security,
+        MonolithOrchestrationStore orchestration, TaskInfo card, string sourceTaskId, IReadOnlyList<string> openDecisions,
+        string? observedLane, ReviewerIdentity reviewer, string note, string? operationId, CancellationToken ct)
+    {
+        if (observedLane is not null)
+            await orchestration.SupersedeRunsAsync(card.ProjectName, sourceTaskId, openDecisions, observedLane,
+                SendBackReason, ct);
+        Record(timeline, security, card.FolderPath, card, reviewer, "send-back", SendBackOperation, "sent-back",
+            $"{reviewer.Name} sent the card back: {note}", note, operationId);
     }
 
     /// <summary>The follow-up the next run receives; the reviewer's note is quoted unchanged.</summary>
@@ -133,7 +144,18 @@ public static class HumanReviewDecisionEndpoints
         var details = new Dictionary<string, string> { ["decision"] = decision, ["reviewer"] = reviewer.Name };
         if (!string.IsNullOrEmpty(note)) details["note"] = note;
         if (operationId is not null) details["operationId"] = operationId;
-        timeline.Append(folder, TimelineEventKinds.HumanReviewDecided, reviewer.TimelineActor, summary, details: details);
+        var recoverable = operation == SendBackOperation && operationId is not null;
+        if (!recoverable || !timeline.ReadAll(folder).Any(row => row.Kind == TimelineEventKinds.HumanReviewDecided
+            && row.Details?.GetValueOrDefault("operationId") == operationId))
+        {
+            if (!timeline.Append(folder, TimelineEventKinds.HumanReviewDecided, reviewer.TimelineActor, summary,
+                    details: details) && recoverable)
+                throw new IOException("The send-back decision could not be recorded in the timeline.");
+        }
+        if (recoverable && security.ControlPlaneAudit.ReadNewest(entry => entry.Operation == operation
+            && entry.Details is { ValueKind: System.Text.Json.JsonValueKind.Object } auditDetails
+            && auditDetails.TryGetProperty("operationId", out var id) && id.GetString() == operationId, 1).Count != 0)
+            return;
         security.ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
             ControlPlaneAuditStreams.Review, reviewer.AuditActor, operation, outcome,
             Target: $"project:{card.ProjectName}/task:{card.Key ?? card.Id}",
@@ -146,7 +168,7 @@ public static class HumanReviewDecisionEndpoints
     /// The deciding person. The timeline shows the display name, as every
     /// operator move does; the audit names the stable user id.
     /// </summary>
-    private static ReviewerIdentity Reviewer(HttpContext context)
+    internal static ReviewerIdentity Reviewer(HttpContext context)
     {
         if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal
             && context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
@@ -154,7 +176,7 @@ public static class HumanReviewDecisionEndpoints
                 TimelineActors.Human(human.User.Id));
         var actor = TaskCrudEndpoints.OperatorActor(context);
         var name = TimelineActors.IsHuman(actor) ? actor["human:".Length..] : actor;
-        return new(name, string.IsNullOrWhiteSpace(name) ? "The operator" : name, actor, actor);
+        return new(name, string.IsNullOrWhiteSpace(name) ? "The operator" : name, actor, actor, OperatorActorScope.Current);
     }
 
     private static IResult NotInHumanReview(string state) => Results.Json(new
@@ -170,7 +192,8 @@ public static class HumanReviewDecisionEndpoints
         message = $"Keep the note under {MaxNoteLength} characters.",
     });
 
-    private sealed record ReviewerIdentity(string Id, string Name, string TimelineActor, string AuditActor);
+    internal sealed record ReviewerIdentity(string Id, string Name, string TimelineActor, string AuditActor,
+        OperatorActor? Operator = null);
 }
 
 public sealed record HumanReviewDecisionRequest(string? Note);

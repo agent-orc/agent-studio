@@ -308,7 +308,8 @@ public class TaskStateMachine
                         "escalation-diagnostic key={Key} from={From} to={To} stack={Stack}",
                         key, recheck.State, targetState, Environment.StackTrace);
 
-                var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger);
+                var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
+                    targetState == TaskStates.Ready ? operationId : null);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
                 if (result.Changed)
                 {
@@ -380,6 +381,8 @@ public class TaskStateMachine
         var endCoreMove = _scanner.BeginCoreMove(recheck);
         try
         {
+            if (!StageLegacyReadyMove(recheck, targetState, operationId))
+                return new MoveJobOutcome(MoveJobStatus.Failure, "Could not record the correlated Ready move.");
             var moveFailure = MoveDirectoryWithRetry(
                 recheck.FolderPath,
                 targetDir,
@@ -427,6 +430,38 @@ public class TaskStateMachine
             return new MoveJobOutcome(MoveJobStatus.Failure, ex.Message);
         }
         finally { endCoreMove(); }
+    }
+
+    internal const string ReadyOperationField = "readyMoveOperationId";
+    private const string StagedReadyOperationField = "stagedReadyMoveOperationId";
+
+    internal static bool HasCorrelatedReadyMove(TaskInfo card, string operationId, ILogger logger)
+    {
+        if (TaskJsonFile.TryReadStringField(card.FolderPath, ReadyOperationField, logger, out var committed)
+            && committed == operationId) return true;
+        // In the legacy layout, the Ready directory is the commit point.
+        return Path.GetFileName(Path.GetDirectoryName(card.FolderPath)) == TaskStates.Ready
+            && TaskJsonFile.TryReadStringField(card.FolderPath, StagedReadyOperationField, logger, out var staged)
+            && staged == operationId;
+    }
+
+    private bool StageLegacyReadyMove(TaskInfo source, string target, string? operationId)
+    {
+        if (source.State != TaskStates.Ready && target != TaskStates.Ready) return true;
+        if (!TaskJsonFile.TryReadStringField(source.FolderPath, StagedReadyOperationField, _logger, out var staged))
+            return false;
+        if (source.State == TaskStates.Ready)
+        {
+            if (string.IsNullOrEmpty(staged)) return true;
+            // Retain the completed rename's identity before leaving Ready.
+            return TaskJsonFile.UpdateFields(source.FolderPath, new Dictionary<string, object>
+            {
+                [ReadyOperationField] = staged,
+                [StagedReadyOperationField] = string.Empty,
+            }, _logger);
+        }
+        if (operationId is null && string.IsNullOrEmpty(staged)) return true;
+        return TaskJsonFile.UpdateField(source.FolderPath, StagedReadyOperationField, operationId ?? string.Empty, _logger);
     }
 
     // Keep the registry and the lane mutation atomic with respect to reopen.
@@ -508,6 +543,7 @@ public class TaskStateMachine
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return 0;
 
+        if (operationId is not null && info.State != expectedSourceState) return 0;
         if (info.State != TaskStates.Ready)
         {
             var moved = MoveJob(jobId, TaskStates.Ready, watchPath, cause,

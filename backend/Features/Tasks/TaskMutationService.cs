@@ -2998,7 +2998,7 @@ public class TaskMutationService
                         TimelineActors.System,
                         summary: "Queued follow-up superseded by task completion.",
                         runId: runId,
-                        details: PendingIntentDetails(intent, hash, resolution, source)))
+                        details: PendingIntentDetails(intent, hash, resolution, source, intent.IntentId)))
                     return false;
             }
             if (File.Exists(canonical)) File.Delete(canonical);
