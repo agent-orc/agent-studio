@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -19,17 +18,23 @@ public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions optio
             {
                 try
                 {
-                    var key = HostQuotaIdentity.Digest(provider);
+                    var account = HostQuotaIdentity.Observe(provider);
+                    var requestKey = !account.IsAlias && account.Digest is { } digest
+                        ? digest : ProviderAccountDigest.Create(provider, null);
                     var claim = await client.ClaimHostQuotaAsync(
-                        new(client.RunnerInstanceId, provider, key), ct);
+                        new(client.RunnerInstanceId, provider, requestKey, account), ct);
                     if (claim is null) return; // Older Task Server or local compatibility profile.
+                    var key = claim.SubscriptionKey ?? requestKey;
                     var binary = provider == "claude" ? options.ClaudeCliBin : options.CodexCliBin;
                     if (claim.Reading is { Error: null } cached && cached.SubscriptionKey == key && cached.Provider == provider)
                         Observe(cached.ObservedAt, cached.Windows);
                     if (!claim.Granted || claim.ProbeId is null) continue;
                     var reading = await HostQuotaReader.ReadAsync(provider, binary, ct, log);
+                    var current = HostQuotaIdentity.Observe(provider);
+                    if (account.Digest != current.Digest || account.IsAlias != current.IsAlias
+                        || account.Digest is null && account.Generation != current.Generation) continue;
                     await client.ReportHostQuotaAsync(new(
-                        client.RunnerInstanceId, provider, key, claim.ProbeId,
+                        client.RunnerInstanceId, provider, requestKey, claim.ProbeId,
                         reading.ObservedAt, reading.CliVersion, reading.Plan,
                         reading.Windows, reading.Error, reading.HostTimeZone), ct);
                     if (reading.Error is null) Observe(reading.ObservedAt, reading.Windows);
@@ -55,81 +60,83 @@ public sealed class HostQuotaPoller(TaskServerClient client, RunnerOptions optio
 
 public static class HostQuotaIdentity
 {
-    public static string Digest(string provider)
-    {
-        var identity = provider switch
-        {
-            "codex" => CodexIdentity(),
-            "claude" => ClaudeIdentity(),
-            _ => null,
-        };
-        return DigestAccount(provider, identity);
-    }
-
     public static string DigestAccount(string provider, string? identity)
+        => ProviderAccountDigest.Create(provider, identity);
+
+    public static ProviderAccountObservation Observe(string provider, string? homeDirectory = null,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
-        var normalized = string.IsNullOrWhiteSpace(identity)
-            ? "provider:" + provider
-            : "account:" + provider + ":" + identity.Trim().ToLowerInvariant();
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))).ToLowerInvariant();
+        var home = homeDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string? Variable(string name) => environment is null
+            ? Environment.GetEnvironmentVariable(name) : environment.GetValueOrDefault(name);
+        var before = ProviderCredentialMonitor.Inspect(provider, home, environment);
+        if (before is not { EffectiveSource: "native-cli-store", CredentialGeneration: { } generation })
+            return new(null, null);
+
+        var (identity, alias, native) = provider switch
+        {
+            "codex" => CodexIdentity(Path.Combine(Variable("CODEX_HOME") ?? Path.Combine(home, ".codex"), "auth.json")),
+            "claude" => ClaudeIdentity(home, Variable("CLAUDE_CONFIG_DIR")),
+            _ => (null, false, false)
+        };
+
+        // A credential store rewrite during observation must not pair an old
+        // account with a new generation.
+        var after = ProviderCredentialMonitor.Inspect(provider, home, environment);
+        if (!native || after.EffectiveSource != before.EffectiveSource || after.CredentialGeneration != generation)
+            return new(null, null);
+        return new(identity is null ? null : DigestAccount(provider, identity), generation, alias);
     }
 
-    private static string? CodexIdentity()
+    private static (string? Identity, bool Alias, bool Native) CodexIdentity(string path)
     {
-        var home = Environment.GetEnvironmentVariable("CODEX_HOME")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
         try
         {
-            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(home, "auth.json")));
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
-            if (root.TryGetProperty("tokens", out var tokens)
-                && tokens.TryGetProperty("id_token", out var jwt))
+            if (Field(root, "auth_mode") is { } mode && mode != "chatgpt") return (null, false, false);
+            if (root.TryGetProperty("tokens", out var tokens))
             {
-                var parts = jwt.GetString()?.Split('.');
-                if (parts is { Length: >= 2 })
+                var account = Field(tokens, "account_id") ?? Field(root, "account_id");
+                if (account is not null) return (account, false, true);
+                if (Field(tokens, "id_token")?.Split('.') is { Length: >= 2 } parts)
                 {
                     var payload = parts[1].Replace('-', '+').Replace('_', '/');
                     payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
                     using var claims = JsonDocument.Parse(Convert.FromBase64String(payload));
-                    if (claims.RootElement.TryGetProperty("sub", out var subject)
-                        && subject.ValueKind == JsonValueKind.String
-                        && !string.IsNullOrWhiteSpace(subject.GetString())) return subject.GetString();
+                    if (Field(claims.RootElement, "sub") is { } subject) return (subject, true, true);
                 }
             }
-            if (root.TryGetProperty("account_id", out var id)
-                && id.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(id.GetString()))
-                return id.GetString();
+            if (Field(root, "account_id") is { } id) return (id, false, true);
         }
-        catch (Exception) { }
-        return null;
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or JsonException or InvalidOperationException or FormatException) { }
+        return (null, false, true);
     }
 
-    private static string? ClaudeIdentity()
+    private static (string? Identity, bool Alias, bool Native) ClaudeIdentity(string home, string? config)
     {
-        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var paths = new[]
-        {
-            Path.Combine(home, ".claude.json"),
-            config is null ? "" : Path.Combine(config, "settings.json")
-        };
+        var paths = config is null ? new[] { Path.Combine(home, ".claude.json") }
+            : new[] { Path.Combine(config, ".claude.json"), Path.Combine(config, "settings.json") };
         foreach (var path in paths.Where(File.Exists))
         {
             try
             {
                 using var document = JsonDocument.Parse(File.ReadAllText(path));
-                if (document.RootElement.TryGetProperty("oauthAccount", out var account))
-                {
-                    foreach (var field in new[] { "accountUuid", "emailAddress" })
-                        if (account.TryGetProperty(field, out var value)
-                            && value.ValueKind == JsonValueKind.String
-                            && !string.IsNullOrWhiteSpace(value.GetString())) return value.GetString();
-                }
+                if (!document.RootElement.TryGetProperty("oauthAccount", out var account)) continue;
+                if (Field(account, "accountUuid") is { } uuid) return (uuid, false, true);
+                if (Field(account, "emailAddress") is { } email) return (email, true, true);
             }
-            catch (Exception) { }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or JsonException or InvalidOperationException) { }
         }
-        return null;
+        return (null, false, true);
     }
+
+    private static string? Field(JsonElement owner, string name)
+        => owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString() : null;
 }
 
 public sealed record HostQuotaRead(DateTime ObservedAt, string? CliVersion, string? Plan,

@@ -1315,6 +1315,15 @@ public sealed class RemoteTaskRunner
         var hasSavedResolution = !needsConflictEdits && conflictPreparation is not null
             && slot.PreviousSession is { IntegrationConflictResolved: true } previousSession
             && string.Equals(previousSession.ResultSha, conflictPreparation.DeliverySha, StringComparison.OrdinalIgnoreCase);
+        if (!needsConflictEdits && !hasSavedResolution
+            && File.Exists(Path.Combine(workspace.RepoPath, ProjectPreparationPaths.Definition)))
+        {
+            try { RunnerPreparationCopies.Register(_options.WorkDir, slot); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
+            }
+        }
         var projectPreparation = await RunProjectPreparationAsync(
             workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
             message => shipper.Add("system", "[runner] " + message), stopRun.Token);
@@ -1483,6 +1492,17 @@ public sealed class RemoteTaskRunner
             RunSpec = runSpec,
             Phase = "launching",
         });
+        await using var authorCheck = AuthorCheckCommandHost.Start(
+            _client, outbox?.Authority, slot.ProjectId, workspace.RepoPath, stopRun.Token);
+        var launchEnvironment = projectPreparation?.Environment;
+        if (authorCheck is not null)
+        {
+            var environment = launchEnvironment is null
+                ? new Dictionary<string, string?>()
+                : new Dictionary<string, string?>(launchEnvironment);
+            environment["STUDIO_AUTHOR_CHECK_SOCKET"] = authorCheck.SocketPath;
+            launchEnvironment = environment;
+        }
         DurableAgentProcess process;
         try
         {
@@ -1504,7 +1524,7 @@ public sealed class RemoteTaskRunner
                 // commands. Without the preparation's cache binding its first
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
-                environment: projectPreparation?.Environment,
+                environment: launchEnvironment,
                 log: _log);
         }
         catch (Exception ex)
