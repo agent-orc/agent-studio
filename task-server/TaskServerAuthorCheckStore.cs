@@ -105,18 +105,35 @@ public sealed partial class TaskServerStore
         AuthorCheckSubmission submission, string principalId, Stream body, CancellationToken ct)
     {
         RequireAdmission();
-        var profile = await GetAuthorCheckProfileAsync(submission.Parent, principalId, ct);
+        var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
+        var requestId = submission.RequestId.ToString("N");
+        AuthorCheckProfile? profile = null;
+        string? existingCheckId = null;
+        await InWriteTransactionAsync(async (connection, tx) =>
+        {
+            var parent = await CheckParentAsync(connection, tx, submission.Parent, principalId, ct);
+            profile = RequirePilot(submission.Parent);
+            existingCheckId = await FindAuthorCheckReplayAsync(connection, tx, parent.RunId, requestId, requestJson, ct);
+        }, ct);
+
         var source = submission.Snapshot;
+        var approvedProfile = profile!;
         if (submission.RequestId == Guid.Empty
-            || source.Base != profile.Base || !AuthorCheckProtocol.IsHex(source.Commit, 40)
+            || (existingCheckId is null && source.Base != approvedProfile.Base)
+            || !AuthorCheckProtocol.IsHex(source.Commit, 40)
             || !AuthorCheckProtocol.IsHex(source.Tree, 40) || !AuthorCheckProtocol.IsHex(source.Sha256, 64)
             || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit)
             throw new ArgumentException("The author-check snapshot or request ID is invalid.");
-        var resolved = ResolvePlan(submission, profile);
-        var reuseKey = resolved is null
-            ? Hash(Encoding.UTF8.GetBytes("dotnet-solution-build-v1\n" + JsonSerializer.Serialize(profile, PostWorkJson)))
-            : AuthorCheckProtocol.ReuseKey(submission.Selection!.PlanDigest, resolved.ProfileDigest,
-                resolved.TestClass?.FullyQualifiedName, resolved.TimeoutSeconds);
+        // A registered request already has a pinned profile. Apply current pins only to new requests.
+        string? reuseKey = null;
+        if (existingCheckId is null)
+        {
+            var resolved = ResolvePlan(submission, approvedProfile);
+            reuseKey = resolved is null
+                ? Hash(Encoding.UTF8.GetBytes("dotnet-solution-build-v1\n" + JsonSerializer.Serialize(approvedProfile, PostWorkJson)))
+                : AuthorCheckProtocol.ReuseKey(submission.Selection!.PlanDigest, resolved.ProfileDigest,
+                    resolved.TestClass?.FullyQualifiedName, resolved.TimeoutSeconds);
+        }
         if (!await _authorCheckUpload.WaitAsync(TimeSpan.FromSeconds(5), ct))
             throw new TaskServerConflictException("author-check-upload-busy", "One author-check upload is already staged.");
         try
@@ -133,24 +150,17 @@ public sealed partial class TaskServerStore
             await InWriteTransactionAsync(async (connection, tx) =>
             {
                 var parent = await CheckParentAsync(connection, tx, submission.Parent, principalId, ct);
-                if (RequirePilot(submission.Parent) != profile)
-                    throw new TaskServerConflictException("author-check-profile-changed", "The approved build profile changed.");
-                var now = UtcNow;
-                var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
-                var requestId = submission.RequestId.ToString("N");
-                var replay = await ScalarAsync(connection, """
-                    SELECT check_id FROM author_check_requests WHERE run_id = $run AND request_id = $request;
-                    """, ct, tx, ("$run", parent.RunId), ("$request", requestId)) as string;
+                var currentProfile = RequirePilot(submission.Parent);
+                var replay = await FindAuthorCheckReplayAsync(connection, tx, parent.RunId, requestId, requestJson, ct);
                 if (replay is not null)
                 {
-                    var prior = await ScalarAsync(connection, """
-                        SELECT submission_json FROM author_check_requests WHERE run_id = $run AND request_id = $request;
-                        """, ct, tx, ("$run", parent.RunId), ("$request", requestId)) as string;
-                    if (prior != requestJson)
-                        throw new TaskServerConflictException("author-check-replay-conflict", "This request ID already names another submission.");
-                    receipt = ReceiptFor((await ReadCheckAsync(connection, tx, replay, ct))!);
+                    var check = (await ReadCheckAsync(connection, tx, replay, ct))!;
+                    receipt = ReceiptFor(await ReapCheckAsync(connection, tx, check, ct));
                     return;
                 }
+                if (reuseKey is null || currentProfile != approvedProfile)
+                    throw new TaskServerConflictException("author-check-profile-changed", "The approved build profile changed.");
+                var now = UtcNow;
                 var recent = new List<CheckRow>();
                 await using (var command = Command(connection, """
                     SELECT a.id FROM author_checks a JOIN post_work_subjects p ON p.id = a.id
@@ -191,7 +201,7 @@ public sealed partial class TaskServerStore
                         ("$run", parent.RunId), ("$json", JsonSerializer.Serialize(
                             new PostWorkImmutable([AuthorCheckProtocol.Kind], [], []), PostWorkJson)),
                         ("$plan", reuseKey), ("$now", Iso(now)), ("$submission", requestJson),
-                        ("$profile", JsonSerializer.Serialize(profile, PostWorkJson)));
+                        ("$profile", JsonSerializer.Serialize(approvedProfile, PostWorkJson)));
                     await AuditAsync(connection, tx, principalId, "author-check.enqueued", AuthorCheckProtocol.Kind,
                         checkId, JsonSerializer.Serialize(source, PostWorkJson), ct);
                 }
@@ -208,6 +218,20 @@ public sealed partial class TaskServerStore
         {
             _authorCheckUpload.Release();
         }
+    }
+
+    private static async Task<string?> FindAuthorCheckReplayAsync(
+        SqliteConnection connection, SqliteTransaction tx, string runId, string requestId, string requestJson,
+        CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT check_id, submission_json FROM author_check_requests WHERE run_id = $run AND request_id = $request;
+            """, tx, ("$run", runId), ("$request", requestId));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return null;
+        if (reader.GetString(1) != requestJson)
+            throw new TaskServerConflictException("author-check-replay-conflict", "This request ID already names another submission.");
+        return reader.GetString(0);
     }
 
     public async Task<AuthorCheckReceipt> ReadAuthorCheckAsync(

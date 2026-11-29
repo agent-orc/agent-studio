@@ -70,6 +70,59 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Equal(0L, await command.ExecuteScalarAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pilot_request_replays_after_named_plans_are_enabled(bool settleBeforeApproval)
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _) = await StartAsync(directory.Path);
+        var submission = Submit(parent, settings.Base);
+        var queued = await SubmitAsync(submission);
+        AuthorCheckReceipt? settled = null;
+        if (settleBeforeApproval)
+        {
+            await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0), "coordinator", default);
+            var lease = (await ClaimAsync(store, request)).Lease!;
+            var authority = new PostWorkAuthority(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
+            await store.SettleAuthorCheckAsync(lease.AttemptId,
+                new(authority, "failed", 1, 20, "error CS1002\n"u8.ToArray(), 0, false), default);
+            settled = await store.ReadAuthorCheckAsync(queued.CheckId, parent, "coding-principal", default);
+        }
+
+        ApprovePlan(settings, directory.Path);
+
+        var replay = await SubmitAsync(submission);
+        Assert.Equal(queued.CheckId, replay.CheckId);
+        Assert.Equal(queued.PlanDigest, replay.PlanDigest);
+        Assert.Equal(settleBeforeApproval ? "failed" : "canceled", replay.Status);
+        if (settled is not null)
+            Assert.Equivalent(settled, replay, strict: true);
+        else
+        {
+            await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0), "coordinator", default);
+            Assert.Equal("empty", (await ClaimAsync(store, request with { AcceptAuthorCheckPlans = true })).Status);
+        }
+
+        var changed = await Assert.ThrowsAsync<TaskServerConflictException>(() => SubmitAsync(submission with
+        {
+            Snapshot = submission.Snapshot with { Tree = new string('d', 40) },
+        }));
+        Assert.Equal("author-check-replay-conflict", changed.Code);
+        var fresh = await Assert.ThrowsAsync<TaskServerConflictException>(() => SubmitAsync(submission with { RequestId = Guid.NewGuid() }));
+        Assert.Equal("author-check-plan-pin", fresh.Code);
+        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() => SubmitAsync(submission with
+        {
+            Parent = parent with { Fence = parent.Fence - 1 },
+        }));
+        Assert.Equal("stale-fence", stale.Code);
+        using var corrupt = new MemoryStream(new byte[Bundle.Length]);
+        await Assert.ThrowsAsync<ArgumentException>(() => store.SubmitAuthorCheckAsync(submission, "coding-principal", corrupt, default));
+
+        Task<AuthorCheckReceipt> SubmitAsync(AuthorCheckSubmission input)
+            => store.SubmitAuthorCheckAsync(input, "coding-principal", new MemoryStream(Bundle), default);
+    }
+
     [Fact]
     public async Task Disabling_the_pilot_fences_a_live_child_and_reclaims_source()
     {
@@ -132,6 +185,7 @@ public sealed class AuthorCheckAuthorityTests
 
         if (change == "plan") ApprovePlan(settings, directory.Path, "\n# Revised plan\n");
         if (change == "profile") settings.MemoryMiB += 1024;
+        Assert.Equal(receipt.CheckId, (await SubmitAsync(first)).CheckId);
         var updated = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
         var distinct = Named(parent, updated, "test", change == "filter" ? "Sample.Tests.OtherChecks" : "Sample.Tests.Checks",
             change == "timeout" ? 30 : 60);
