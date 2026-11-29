@@ -26,9 +26,11 @@ public sealed class ReviewTargetMergeConflictHandoff(
     public async Task ApplyAsync(TaskInfo task, ReviewAttemptDto review, RemoteReviewSettlementEntry entry,
         Func<bool> ownsReview, CancellationToken ct)
     {
+        var integrationBranch = TaskIntegrationBranch.Name(review.Subject.Plan?.IntegrationRef, fallback: string.Empty);
         if (review.Outcome != ReviewTerminalOutcome.DeliveryMergeConflict
             || !RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, review)
-            || entry.Report.TargetMergeConflict is not { } conflict)
+            || entry.Report.TargetMergeConflict is not { } conflict
+            || integrationBranch.Length == 0)
             throw new InvalidDataException("The accepted review has no matching target merge conflict evidence.");
 
         if (task.State != TaskStates.AutoReview || !ownsReview()) return;
@@ -41,7 +43,7 @@ public sealed class ReviewTargetMergeConflictHandoff(
             var project = settings.Get(current.ProjectName);
             var subject = ReviewSubjectStore.Read(current.FolderPath);
             var request = new RemoteDeliveryIntegrationRequest(current.ProjectName, current.Id, current.FolderPath,
-                current.WatchPath, TaskIntegrationBranch.Resolve(current, project.IntegrationBranch),
+                current.WatchPath, integrationBranch,
                 project.IntegrationStrategy, PipelineTypes.Resolve(current),
                 subject?.CompletedAtUtc ?? entry.ReceivedAtUtc, review.AttemptId, review.Subject.ExpectedResultSha);
             var result = MergeIntoIntegrationResult.Conflicted(conflict.Files, summary) with

@@ -843,10 +843,11 @@ public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IRea
 
     public static bool IsValid(ReviewReportRequest report, ReviewPlanDto? plan)
         => !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
+           && string.Equals(plan.IntegrationRef, report.Workspace.IntegrationRef, StringComparison.Ordinal)
            && report.TargetMergeConflict is { IntegrationTipSha: { Length: 40 or 64 } tip, Files.Count: > 0 } conflict
            && tip.All(Uri.IsHexDigit)
            && string.Equals(tip, report.Workspace.IntegrationTipSha, StringComparison.OrdinalIgnoreCase)
-           && conflict.Files.All(file => !string.IsNullOrWhiteSpace(file) && !file.Contains('\0'))
+           && conflict.Files.All(file => !string.IsNullOrEmpty(file) && !file.Contains('\0'))
            && report.Commands.Count == 0 && report.Verdicts.Count == 0;
 }
 

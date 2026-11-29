@@ -328,8 +328,7 @@ public sealed class RemoteReviewWorkspace
         {
             DiscardStoredVerifyResults();
             var conflict = exception.Conflict;
-            return new(ReviewOutcomeKinds.DeliveryMergeConflict,
-                (await CurrentProofAsync(ct)) with { IntegrationTipSha = conflict.IntegrationTipSha }, [], [], [])
+            return new(ReviewOutcomeKinds.DeliveryMergeConflict, exception.Workspace, [], [], [])
             {
                 TargetMergeConflict = conflict,
                 Summary = conflict.Summary(),
@@ -3065,11 +3064,28 @@ public sealed class RemoteReviewWorkspace
                 environment: environment, clearEnvironment: true, ct: ct);
             if (!merge.Success)
             {
-                var unmerged = await ProcessRunner.RunAsync("git", ["diff", "--name-only", "--diff-filter=U", "-z"],
-                    path, environment: environment, clearEnvironment: true, ct: ct);
-                var files = unmerged.StdOut.TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries);
-                if (merge.ExitCode == 1 && unmerged.Success && files.Length > 0)
-                    throw new TargetMergeConflictException(new(target, files));
+                if (merge.ExitCode == 1)
+                {
+                    // ProcessRunner captures lines. Have Git write its NUL-delimited
+                    // names directly so a path containing CR or LF survives intact.
+                    var output = Path.Combine(path, ".git", "review-unmerged-paths");
+                    var unmerged = await ProcessRunner.RunAsync("git",
+                        ["diff", "--name-only", "--diff-filter=U", "-z", "--output=" + output],
+                        path, environment: environment, clearEnvironment: true, ct: ct);
+                    if (unmerged.Success)
+                    {
+                        var files = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(output, ct))
+                            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                        if (files.Length > 0)
+                        {
+                            // The isolated clone checked out the immutable commit before the
+                            // merge. The unmerged index belongs to the probe, not to that tree.
+                            var proof = Proof(_subject.RepositoryId, _subject.ExpectedResultSha, _initialTree!, false)
+                                with { IntegrationTipSha = target };
+                            throw new TargetMergeConflictException(new(target, files), proof);
+                        }
+                    }
+                }
                 throw BaselineUnavailable("Target merge could not be measured: " + merge.StdOut + merge.StdErr, target, command);
             }
             if (!repeat)
@@ -4884,9 +4900,11 @@ public sealed record ReviewExecutionEvidence(
     public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
 }
 
-internal sealed class TargetMergeConflictException(ReviewTargetMergeConflictDto conflict) : Exception
+internal sealed class TargetMergeConflictException(
+    ReviewTargetMergeConflictDto conflict, ReviewWorkspaceProofDto workspace) : Exception
 {
     public ReviewTargetMergeConflictDto Conflict { get; } = conflict;
+    public ReviewWorkspaceProofDto Workspace { get; } = workspace;
 }
 
 internal sealed record ReviewExecutionCheckpoint(

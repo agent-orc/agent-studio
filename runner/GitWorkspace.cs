@@ -407,8 +407,10 @@ public sealed partial class GitWorkspace
             {
                 var integrationHead = await FetchRemoteBranchHeadAsync(requestedBase, ct)
                     ?? throw new InvalidOperationException($"Integration branch 'origin/{requestedBase}' disappeared during preparation.");
-                if (!await TryPreparePublishedNetChangeAsync(authoritativeBase, integrationHead, ct)
-                    && !ContinuationBaseReasons.IsReviewFixRound(_continuationBaseReason))
+                var reviewFix = ContinuationBaseReasons.IsReviewFixRound(_continuationBaseReason);
+                var preparedNetChange = !_requiresFreshContinuationPreparation
+                    && await TryPreparePublishedNetChangeAsync(authoritativeBase, integrationHead, reviewFix, ct);
+                if (!preparedNetChange && !reviewFix)
                     await PrepareContinuationMergeAsync(authoritativeBase, integrationHead, ct);
             }
 
@@ -426,10 +428,12 @@ public sealed partial class GitWorkspace
     }
 
     private async Task<bool> TryPreparePublishedNetChangeAsync(
-        string deliverySha, string integrationSha, CancellationToken ct)
+        string deliverySha, string integrationSha, bool reviewFix, CancellationToken ct)
     {
         var mergeBase = await ProjectGitAsync(["merge-base", deliverySha, integrationSha], RepoPath, ct);
-        if (!mergeBase.Success || mergeBase.StdOut.Trim() == integrationSha) return false;
+        if (mergeBase.ExitCode == 1 || mergeBase.StdOut.Trim() == integrationSha) return false;
+        if (!mergeBase.Success)
+            throw new InvalidOperationException($"Could not find the continuation merge base: {mergeBase.StdErr.Trim()}");
 
         // The publication records the original delivery but does not give Git
         // its ancestry. Use that delivery as the three-way base for new edits.
@@ -444,9 +448,19 @@ public sealed partial class GitWorkspace
                 || !await IsAncestorAsync(source, deliverySha, ct)
                 || await IsAncestorAsync(source, integrationSha, ct)) continue;
 
-            var merge = await ProjectGitAsync(["merge-tree", "--write-tree", "--no-messages",
+            var merge = await ProjectGitAsync(["merge-tree", "--write-tree",
                 "--merge-base=" + source, deliverySha, integrationSha], RepoPath, ct);
-            if (!merge.Success) return false;
+            if (!merge.Success)
+            {
+                if (merge.ExitCode == 1 && !reviewFix) return false;
+                var error = merge.ExitCode == 1
+                    ? $"Merging the integration branch after net-change publication of {source} conflicts. {merge.StdOut.Trim()}"
+                    : $"Could not merge the integration branch after net-change publication of {source}: {merge.StdErr.Trim()}";
+                var failed = new ContinuationMergePreparation(ContinuationMergePreparationOutcome.Aborted,
+                    deliverySha, integrationSha, deliverySha, [], error);
+                await SaveContinuationPreparationAsync(failed, ct);
+                throw new ContinuationMergePreparationException(failed);
+            }
 
             var commit = await Git(["-c", "user.name=Agent Studio Runner",
                 "-c", "user.email=runner@agent-studio.invalid", "commit-tree", merge.StdOut.Trim(),
@@ -503,6 +517,8 @@ public sealed partial class GitWorkspace
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
         var preparation = new ContinuationMergePreparation(outcome, deliverySha, integrationSha, head, files, error);
         await SaveContinuationPreparationAsync(preparation, ct);
+        if (!preparation.Runnable)
+            throw new ContinuationMergePreparationException(preparation);
         return preparation;
     }
 
@@ -512,8 +528,6 @@ public sealed partial class GitWorkspace
         await File.WriteAllTextAsync(await IntegrationPreparationPathAsync(ct),
             JsonSerializer.Serialize(preparation, IntegrationPreparationJson), ct);
         _log($"worktree-continuation-preparation outcome={preparation.Outcome} deliverySha={preparation.DeliverySha} integrationSha={preparation.IntegrationSha} headSha={preparation.HeadSha} files={JsonSerializer.Serialize(preparation.UnresolvedFiles)}");
-        if (!preparation.Runnable)
-            throw new ContinuationMergePreparationException(preparation);
     }
 
     private async Task<string> IntegrationPreparationPathAsync(CancellationToken ct)

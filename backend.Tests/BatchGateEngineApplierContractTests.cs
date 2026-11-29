@@ -1181,7 +1181,8 @@ public abstract partial class BatchGatePilotServiceTests
         var infrastructure = action == TransitionAction.ReviewInfrastructureRetry;
         var mergeConflict = action == TransitionAction.IntegrationConflictRound;
         var member = SeedMember(factory, ContractKey, "docs/applier.md", settleReview: false,
-            deferredPlan: action == TransitionAction.DeferToBatch);
+            deferredPlan: action == TransitionAction.DeferToBatch,
+            integrationRef: mergeConflict ? "refs/heads/develop" : null);
         if (variant is AgentRoundVariant or BudgetSpentVariant || mergeConflict)
         {
             var folder = CardFolder(ContractKey);
@@ -1202,7 +1203,8 @@ public abstract partial class BatchGatePilotServiceTests
             var request = new Contract.ReviewReportRequest("review-runner", "instance", "lease", review.LastFence,
                 report!.IdempotencyKey, outcome, null, conflict.Summary(),
                 new(review.RepositoryId, review.Subject.ExpectedResultSha, review.Subject.ExpectedResultSha,
-                    new string('a', 40), false, false, "fixture", "fixture", IntegrationTipSha: conflict.IntegrationTipSha),
+                    new string('a', 40), false, false, "fixture", "fixture",
+                    IntegrationRef: "refs/heads/develop", IntegrationTipSha: conflict.IntegrationTipSha),
                 new("review-host", "review-runner", "instance", "test", "test", "test", new Dictionary<string, string>(),
                     new Dictionary<string, string>()), [], [], []) { TargetMergeConflict = conflict };
             RemoteReviewSettlementJournal.Write(CardFolder(ContractKey), new RemoteReviewSettlementEntry

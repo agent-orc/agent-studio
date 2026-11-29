@@ -4074,7 +4074,7 @@ public abstract partial class BatchGatePilotServiceTests
         bool deferredPlan = true, string? taskId = null,
         Contract.ReviewCommandDto? verificationCommand = null, string? content = null,
         string? mergeFrom = null, string generation = "",
-        string initialState = TaskStates.AutoReview, string? commitMessage = null)
+        string initialState = TaskStates.AutoReview, string? commitMessage = null, string? integrationRef = null)
     {
         var tips = Git(_repo, "rev-parse", "origin/develop", "HEAD").Split('\n');
         var baseSha = tips[0].Trim();
@@ -4152,7 +4152,7 @@ public abstract partial class BatchGatePilotServiceTests
             .. verificationCommand is null ? [] : new[] { verificationCommand },
         ];
         var plan = new Contract.ReviewPlanDto(commands, ["requirement-fit"],
-            BuildTestDeferredToBatch: deferredPlan);
+            IntegrationRef: integrationRef, BuildTestDeferredToBatch: deferredPlan);
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             key, RepositoryId, resultSha, run.AttemptId, "requirements", "policy", [],
             "create-" + key + generation, ResultRef: resultRef, Plan: plan));

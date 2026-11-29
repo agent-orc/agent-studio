@@ -1165,8 +1165,10 @@ public sealed class GitWorkspaceTests : IDisposable
                                      && line.Contains("required=true", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Review_fix_round_carries_only_the_edits_after_a_published_net_change()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Review_fix_round_prepares_the_published_net_change_or_reports_a_conflict(bool targetChangedDelivery)
     {
         await SeedOriginAsync();
         var (publishedRef, publishedSha) = await PublishReviewedResultAsync("reviewed.txt", "published delivery");
@@ -1174,12 +1176,26 @@ public sealed class GitWorkspaceTests : IDisposable
         var previousRound = await PublishRemoteCommitAsync("next-round", "reviewed.txt", "follow-up edits", "first follow-up");
         await PublishRemoteCommitAsync("main", "reviewed.txt", "published delivery",
             $"Integrate net change\n\nAgent-Studio-Net-Change-Of: {publishedSha}");
-        var target = await PublishRemoteCommitAsync("main", "upstream.txt", "unrelated target edit", "advance target");
+        var target = targetChangedDelivery
+            ? await PublishRemoteCommitAsync("main", "reviewed.txt", "changed on target", "advance target")
+            : await PublishRemoteCommitAsync("main", "upstream.txt", "unrelated target edit", "advance target");
         Assert.Equal(1, (await RunGitAsync(_origin, "merge-tree", "--write-tree", target, previousRound)).ExitCode);
 
         var fixRound = CreateWorkspace(sourceRunAttemptId: "run_fix", fencingToken: 2,
             continuationBaseRef: "refs/heads/next-round", continuationBaseSha: previousRound,
             continuationBaseReason: ContinuationBaseReasons.ReviewFixRound);
+        if (targetChangedDelivery)
+        {
+            var failure = await Assert.ThrowsAsync<ContinuationMergePreparationException>(
+                () => fixRound.PrepareAsync(CancellationToken.None));
+            Assert.Equal(ContinuationMergePreparationOutcome.Aborted, failure.Preparation.Outcome);
+            Assert.Equal(target, failure.Preparation.IntegrationSha);
+            Assert.Contains("reviewed.txt", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(previousRound, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD")).StdOut);
+            Assert.Equal(string.Empty, (await GitAsync(fixRound.RepoPath, "status", "--porcelain")).StdOut);
+            Assert.Null(fixRound.BaseSha);
+            return;
+        }
         await fixRound.PrepareAsync(CancellationToken.None);
 
         Assert.Equal(ContinuationMergePreparationOutcome.Merged, fixRound.ContinuationPreparation?.Outcome);

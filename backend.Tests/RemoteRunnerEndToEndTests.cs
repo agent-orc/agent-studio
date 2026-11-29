@@ -7124,6 +7124,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     {
         const string reviewRunnerId = "review-runner-target-conflict";
         const string reviewInstance = "review-target-conflict:4243";
+        const string frozenIntegrationBranch = "release/next";
         var clock = new FakeTimeProvider(WallClockNow());
         SeedTask(TaskStates.AutoReview, TaskKey, "Target merge conflict", "Build and verify.", publicKey: TaskKey);
         using var factory = BuildFactory(authorityNow: () => clock.GetUtcNow().UtcDateTime, clock: clock).WithWebHostBuilder(builder =>
@@ -7138,7 +7139,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var task = scanner.FindJob(TaskKey, _watchPath)!;
         var review = SeedReviewAttempt(factory.Services, includeResultEnvelope: true,
-            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/develop"));
+            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
         var envelope = Assert.IsType<Contract.ImmutableResultEnvelope>(authority.GetRun(review.SourceRunAttemptId)?.ResultEnvelope);
         ReviewSubjectStore.Write(task.FolderPath, new ReviewSubjectRecord
         {
@@ -7154,14 +7155,18 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         using var client = new RClient(http, reviewRunnerId, usesDurableTaskServer: true);
         var claim = await client.ClaimReviewAsync(new Contract.ReviewClaimRequest(reviewRunnerId, reviewInstance, 120),
             CancellationToken.None);
-        var conflict = new Contract.ReviewTargetMergeConflictDto(new string('9', 40), ["src/overlap.cs"]);
+        var conflict = new Contract.ReviewTargetMergeConflictDto(new string('9', 40), ["src/overlap.cs", " "]);
         var report = InfrastructureReport(claim, reviewRunnerId, reviewInstance, "review-target-merge-conflict");
         report = report with
         {
             Outcome = Contract.ReviewOutcomeKinds.DeliveryMergeConflict,
             FailureClassification = null,
             Summary = conflict.Summary(),
-            Workspace = report.Workspace with { IntegrationTipSha = conflict.IntegrationTipSha },
+            Workspace = report.Workspace with
+            {
+                IntegrationRef = "refs/heads/" + frozenIntegrationBranch,
+                IntegrationTipSha = conflict.IntegrationTipSha,
+            },
             TargetMergeConflict = conflict,
         };
 
@@ -7188,7 +7193,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         reconciler.Reconcile(ready);
         var queued = Assert.Single(ReadTimeline(TaskStates.Ready), row => row.GetProperty("kind").GetString()
             == TimelineEventKinds.IntegrationRecoveryQueued);
-        Assert.Equal(conflict.IntegrationTipSha, queued.GetProperty("details").GetProperty("integrationTipSha").GetString());
+        var details = queued.GetProperty("details");
+        Assert.Equal(conflict.IntegrationTipSha, details.GetProperty("integrationTipSha").GetString());
+        Assert.Equal(frozenIntegrationBranch, details.GetProperty("integrationBranch").GetString());
+        Assert.Equal(string.Join(", ", conflict.Files), details.GetProperty("conflictedFiles").GetString());
         Assert.Contains("src/overlap.cs", queued.GetProperty("summary").GetString());
     }
 
