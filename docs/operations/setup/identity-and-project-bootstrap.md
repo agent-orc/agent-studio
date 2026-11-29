@@ -141,6 +141,8 @@ and then issue the code. Each successful coding grant consumes that proof.
 This applies to coding join issuance, direct grants of coding scopes and
 additions or replacements of coding assignments in the host ledger.
 
+For terminal issuance, follow the [join-token CLI authentication prerequisites](./multi-machine.md#join-token-cli-authentication).
+
 ```http
 POST /api/v1/management/enrolments
 {"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","hostId":"build-02","role":"coding","timeToLiveSeconds":900}
