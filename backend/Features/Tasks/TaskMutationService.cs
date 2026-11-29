@@ -910,9 +910,8 @@ public class TaskMutationService
     /// </summary>
     public bool SetCompletionClaimOnFolder(string folderPath, TaskCompletionClaim? claim)
     {
-        if (!Directory.Exists(folderPath)) return false;
-        TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger);
-        return Updated(folderPath);
+        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)
+            && Updated(folderPath);
     }
 
     /// <summary>
@@ -2806,13 +2805,15 @@ public class TaskMutationService
         string? watchPath = null,
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null)
+        RunTriggerMetadata? triggerMetadata = null,
+        string? intentId = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
         using var pendingIntentLock = AcquireRoutingLock(info.FolderPath);
         var intent = new PendingIntent
         {
+            IntentId = intentId ?? Guid.NewGuid().ToString("N"),
             Mode = ContinueModes.Normalize(mode),
             Prompt = prompt ?? string.Empty,
             SavedAt = DateTime.UtcNow,
@@ -2826,10 +2827,8 @@ public class TaskMutationService
         try
         {
             var path = Path.Combine(info.FolderPath, "pending-intent.json");
-            var stored = JsonSerializer.SerializeToNode(intent, _pendingIntentWriteOpts)!;
-            stored["intentId"] = Guid.NewGuid().ToString("N");
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
-                path, stored.ToJsonString(_pendingIntentWriteOpts));
+                path, JsonSerializer.Serialize(intent, _pendingIntentWriteOpts));
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
             // so the snapshot must be invalidated for the next read to see it.
             _scanner.InvalidateCache(changedPath: path);
@@ -3017,7 +3016,7 @@ public class TaskMutationService
                         TimelineActors.System,
                         summary: "Queued follow-up superseded by task completion.",
                         runId: runId,
-                        details: PendingIntentDetails(intent, hash, resolution, source)))
+                        details: PendingIntentDetails(intent, hash, resolution, source, intent.IntentId)))
                     return false;
             }
             if (File.Exists(canonical)) File.Delete(canonical);

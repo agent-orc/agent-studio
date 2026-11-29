@@ -1,3 +1,4 @@
+using AgentStudio.Operator;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Primitives;
 
@@ -760,6 +761,7 @@ public sealed class AccessSecurityMiddleware
                 "Operator sessions cannot reach this reserved operation.");
             return;
         }
+        var deskCommand = context.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>();
         OperatorOperation? operation = null;
         var breakGlass = account.Operator is { } emergencyActor
             ? _store.ActiveBreakGlassWindow(emergencyActor.SessionId) : null;
@@ -827,7 +829,7 @@ public sealed class AccessSecurityMiddleware
             // ES-2: an override without a usable written reason can never run,
             // so it is refused with the move routes' reason error before it
             // opens an approval request the Owner would decide in vain.
-            if (awaitsApproval && OperatorOperationIds.CardOverride.Contains(operation!.Id)
+            if (deskCommand is null && awaitsApproval && OperatorOperationIds.CardOverride.Contains(operation!.Id)
                 && !AgentStudio.Tasks.CompletionContractPolicy.IsUsableReason(
                     context.Items[OperatorRequestClassifier.OverrideReasonItem] as string))
             {
@@ -840,7 +842,7 @@ public sealed class AccessSecurityMiddleware
             }
             // A request naming an approval that cannot admit it (used, changed, expired, another session's)
             // is refused here, whatever became of its target; the approval is consumed only below.
-            if (awaitsApproval && ApprovalHeader(context) is { } approvalId)
+            if (deskCommand is null && awaitsApproval && ApprovalHeader(context) is { } approvalId)
             {
                 var check = _store.RedeemOperatorApproval(approvalId, account.AccountId, account.Operator.SessionId, operation!,
                     ((ParameterDigest)context.Items[ParameterDigestItem]!).Value, consume: false);
@@ -908,6 +910,8 @@ public sealed class AccessSecurityMiddleware
             && operation?.Id == OperatorOperationIds.ProjectTestingSet
             && required.Permission == IamPermissions.ProjectSettingsWrite
                 ? IamPermissions.ProjectRead : required.Permission;
+        if (deskCommand is not null && (account.Operator is not null || account.Origin == ServiceAccountOrigins.ApiToken))
+            bindingPermission = deskCommand.OperatorPermission;
         // A workspace operator API token may report observations on the two deploy-record
         // writes. It gains no permission to change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
@@ -955,6 +959,21 @@ public sealed class AccessSecurityMiddleware
             Id = account.ActorId, UserId = account.ActorId, TokenHash = string.Empty, CsrfHash = string.Empty,
             CreatedAt = now, LastSeenAt = now, ExpiresAt = now, AbsoluteExpiresAt = now,
         };
+        // Desk replays still pass project authorization. Resolve them before
+        // charging a second grant use or trying to redeem a used approval.
+        DecisionDeskActions? desk = account.Operator is not null && deskCommand is not null
+            ? context.RequestServices.GetRequiredService<DecisionDeskActions>() : null;
+        if (desk is not null)
+        {
+            context.Items[HumanPrincipalItem] = new HumanPrincipal(user, session);
+            context.Items[RequestAccessItem] = new RequestAccess(subject, bindings, bindingPermission, SameProject, projected.Role);
+        }
+        using var submission = desk is null ? null : await desk.Open(context, deskCommand!, context.RequestAborted);
+        if (submission?.Response is { } deskResponse)
+        {
+            await deskResponse.ExecuteAsync(context);
+            return;
+        }
         if (breakGlass is null && operation is { Tier: OperatorTier.T1 })
         {
             var granted = _store.AdmitOperatorGrant(account.AccountId, operation,
@@ -984,7 +1003,7 @@ public sealed class AccessSecurityMiddleware
                     return;
                 }
             }
-            else if (!await AdmitOperatorApprovalAsync(context, account, operation, path)) return;
+            else if (!await AdmitOperatorApprovalAsync(context, account, operation, path, desk)) return;
         }
         // ES-2 (ES-D8 A): the Owner's approval of an override acceptance or an
         // archive override adds project.cards.override to this one request of
@@ -1014,7 +1033,8 @@ public sealed class AccessSecurityMiddleware
     /// its 15 minutes. The store marks the approval used before the handler
     /// runs; the result is recorded after it.
     /// </summary>
-    private async Task<bool> AdmitOperatorApprovalAsync(HttpContext context, ServiceAccountPrincipal account, OperatorOperation operation, string path)
+    private async Task<bool> AdmitOperatorApprovalAsync(HttpContext context, ServiceAccountPrincipal account, OperatorOperation operation, string path,
+        DecisionDeskActions? desk = null)
     {
         var op = account.Operator!;
         var digest = (ParameterDigest)context.Items[ParameterDigestItem]!;
@@ -1049,6 +1069,11 @@ public sealed class AccessSecurityMiddleware
             context.Items[OperatorPolicyItem] = decision;
             if (requested.Created)
                 context.RequestServices?.GetService<OperatorApprovalNotifier>()?.Enqueue(_store.ToOperatorApprovalResponse(requested.Approval));
+            if (desk is not null)
+            {
+                await desk.PendingApproval(context, decision).ExecuteAsync(context);
+                return false;
+            }
             await Reject(context, 403, decision.Reason!,
                 $"'{operation.Id}' is high risk (T2). The Owner decides approval request {requested.Approval.Id} in Studio; "
                 + $"repeat this exact request with the {OperatorApprovalHeaders.Approval} header once it is approved.",
@@ -1112,6 +1137,8 @@ public sealed class AccessSecurityMiddleware
         string? task = null;
         if (path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase) && IsParameterSegment(context.GetEndpoint(), 2))
             task = "task:" + Uri.UnescapeDataString(path["/api/tasks/".Length..].Split('/', 2)[0]);
+        if (context.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>() is not null)
+            task = "task:" + context.Request.RouteValues["jobId"];
         return scope is null ? task : task is null ? scope : scope + "/" + task;
     }
 
@@ -1736,6 +1763,9 @@ public sealed class AccessSecurityMiddleware
         // watcher lease belongs to the installation (operator agent level OP-2).
         // The batch triage read (OP-4) lists only the projects the caller may
         // read; its handler checks project.read per project.
+        if (path.StartsWith(DecisionDeskActionEndpoints.Prefix, StringComparison.OrdinalIgnoreCase)
+            && IsParameterSegment(endpoint, 3))
+            return ProjectRouteAddress.Addressed(RouteValue(context, path, endpoint, "project"));
         if (path.StartsWith("/api/operator/", StringComparison.OrdinalIgnoreCase))
             return ProjectRouteAddress.DeferredToHandler;
         // Report, supervisor, bus, and runtime routes name their project in the

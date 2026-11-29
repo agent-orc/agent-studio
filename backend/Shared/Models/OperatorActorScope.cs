@@ -37,7 +37,7 @@ public static class OperatorActorScope
 
     public static OperatorActor? Current => CurrentActor.Value;
 
-    public static IDisposable Enter(OperatorActor actor)
+    public static IDisposable Enter(OperatorActor? actor)
     {
         var previous = CurrentActor.Value;
         CurrentActor.Value = actor;
