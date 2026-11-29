@@ -515,7 +515,7 @@ public static class V1ReviewPlaneEndpoints
                     task.Id,
                     task.WatchPath,
                     task.ProjectName,
-                    HumanReviewEscalationCategories.ReviewSubjectUnmaterializable,
+                    ParkedBlockerCatalog.ReviewSourceUnavailable,
                     "The immutable ReviewSubject has no persisted Result-Envelope and cannot be materialized. "
                     + legacyChain.Headline,
                     ct,
@@ -1173,6 +1173,8 @@ public static class V1ReviewPlaneEndpoints
                     };
                 if (!TryOutcome(request.Outcome, out var engineOutcome))
                     return Results.BadRequest(new Contract.ApiError("invalid-review-outcome", "Review outcome is invalid."));
+                if (!acceptedReplay)
+                    request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome);
                 var engineReportHash = RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
@@ -1219,9 +1221,7 @@ public static class V1ReviewPlaneEndpoints
                 {
                     var contentBudget = acceptedReplay ? null
                         : MonolithTransitionAdapter.ReviewBudget(new ReviewBudgetFacts(
-                            request.Outcome, request.Verdicts.Select(verdict => new Contract.ReviewFollowUpFinding(
-                                verdict.Aspect, verdict.Status, verdict.Summary, verdict.EvidenceChecked,
-                                verdict.Missing, verdict.Classification)).ToArray(),
+                            request.Outcome, request.Verdicts.SelectMany(Contract.ReviewFollowUpFinding.FromVerdict).ToArray(),
                             payload.ConcernRoundsUsed, payload.MaximumConcernRounds, engineCardBudget,
                             payload.DeliveredRounds ?? ReviewRoundBudgetLedger.Empty, attemptId,
                             payload.MaximumDeliveredRounds, ReviewRoundBudgetPolicy.DefaultConsecutiveBlockRounds,
@@ -1367,6 +1367,8 @@ public static class V1ReviewPlaneEndpoints
             if (preparedTask is null)
                 return Results.Json(new Contract.ApiError("task-not-found", "Review task was not found in the monolith store."),
                     statusCode: StatusCodes.Status404NotFound);
+            if (!acceptedReplay)
+                request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome);
             request = request with { Verdicts = MonolithTransitionAdapter.MergeReviewVerdicts(request.Verdicts) };
             var originalVerdicts = request.Verdicts;
             var previousRounds = projections.Read(preparedTask).Attempts
@@ -1378,9 +1380,7 @@ public static class V1ReviewPlaneEndpoints
                 CardRoundBudget.ResolveAllowed(configuration));
             var budgetDecision = MonolithTransitionAdapter.ReviewBudget(new ReviewBudgetFacts(
                 outcome.ToString(),
-                originalVerdicts.Select(verdict => new Contract.ReviewFollowUpFinding(
-                    verdict.Aspect, verdict.Status, verdict.Summary, verdict.EvidenceChecked,
-                    verdict.Missing, verdict.Classification)).ToArray(),
+                originalVerdicts.SelectMany(Contract.ReviewFollowUpFinding.FromVerdict).ToArray(),
                 ReviewConcernRoundStore.Read(preparedTask.FolderPath)?.Used ?? 0,
                 settings.Get(preparedTask.ProjectName).MaxReviewConcernRounds,
                 cardBudget, roundSeed, attemptId,
@@ -1455,7 +1455,7 @@ public static class V1ReviewPlaneEndpoints
                     continuation = new RemoteReviewContinuation(
                         RemoteReviewContinuationKind.FindingRound,
                         BuildRemoteFindingFollowUp(reviewFollowUp.Findings, attemptId, fixRoundBase is not null),
-                        reviewFollowUp.Findings.Select(item => item.Aspect).ToArray(),
+                        reviewFollowUp.Findings.Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                         settings.Get(preparedTask.ProjectName).MaxReviewConcernRounds,
                         cardBudget with { Used = cardBudget.Used + 1 }, deliveredRound, roundSeed,
                         fixRoundBase);
@@ -2552,21 +2552,22 @@ public static class V1ReviewPlaneEndpoints
                     // condition) when the host was what kept failing.
                     var hostRestarts = chain.HostRestartSentence(AttemptAuthorityService.ReviewInfrastructureRetryBudget);
                     var checkoutFailure = request.FailureClassification == Contract.ReviewCheckoutReadPolicy.FailureClassification;
-                    var category = intervention is not null
-                        ? HumanReviewEscalationCategories.FailureIntervention
-                        : checkoutFailure || aspectRetryExhausted || diagnosisContractUnsupported || hostRestarts is not null
-                            ? HumanReviewEscalationCategories.Environmental
-                            : HumanReviewEscalationCategories.ReviewSubjectUnmaterializable;
-                    var escalationReason = intervention?.WaitReason
-                        ?? (checkoutFailure
-                            ? $"{request.Summary} The checkout-read retry budget is exhausted. {chain.Headline}"
-                            : aspectRetryExhausted
-                            ? $"Remote Review retried the malformed aspect once, but it still produced no parseable verdict. {chain.Headline}"
-                            : diagnosisContractUnsupported
-                                ? $"{Contract.ReviewReportDiagnosisPolicy.DiagnosisContractUnsupportedReason(request.ExecutorId, request.Environment.Worker?.WorkerReleaseId)} {chain.Headline}"
-                                : hostRestarts is not null
-                                    ? $"{hostRestarts} {chain.Headline}"
-                                    : $"The immutable ReviewSubject exhausted its budget of {AttemptAuthorityService.ReviewInfrastructureRetryBudget} infrastructure retries and cannot be materialized. {chain.Headline}");
+                    var exhausted = DescribeInfrastructureExhaustion(request);
+                    var (category, reason) = (intervention, checkoutFailure, aspectRetryExhausted,
+                        diagnosisContractUnsupported, hostRestarts) switch
+                    {
+                        ({ } active, _, _, _, _) => (HumanReviewEscalationCategories.FailureIntervention, active.WaitReason),
+                        (_, true, _, _, _) => (HumanReviewEscalationCategories.Environmental,
+                            $"{request.Summary} The checkout-read retry budget is exhausted."),
+                        (_, _, true, _, _) => (HumanReviewEscalationCategories.Environmental,
+                            "Remote Review retried the malformed aspect once, but it still produced no parseable verdict."),
+                        (_, _, _, true, _) => (HumanReviewEscalationCategories.Environmental,
+                            Contract.ReviewReportDiagnosisPolicy.DiagnosisContractUnsupportedReason(
+                                request.ExecutorId, request.Environment.Worker?.WorkerReleaseId)),
+                        (_, _, _, _, { } restartReason) => (HumanReviewEscalationCategories.Environmental, restartReason),
+                        _ => exhausted,
+                    };
+                    var escalationReason = $"{reason} {chain.Headline}";
                     var moved = await escalation.EscalateAsync(
                         task.Id,
                         task.WatchPath,
@@ -2577,7 +2578,7 @@ public static class V1ReviewPlaneEndpoints
                         authorityWrite: checkoutFailure ? new AttemptWriteReference(attemptId,
                             request.Fence, request.AuthorityEpoch, $"checkout-read-park:{request.IdempotencyKey}") : null,
                         statusDetail: chain.Detail,
-                        expectedSourceState: checkoutFailure ? TaskStates.AutoReview : null,
+                        expectedSourceState: TaskStates.AutoReview,
                         parkDetail: checkoutFailure ? Contract.ReviewCheckoutReadPolicy.FailureClassification : null);
                     if (moved.Status != MoveJobStatus.Success)
                     {
@@ -2869,6 +2870,31 @@ public static class V1ReviewPlaneEndpoints
         return authority.ReplanPendingReview(pending.AttemptId, plan).Accepted;
     }
 
+    private static Contract.ReviewReportRequest RecordFindingRound(
+        Contract.ReviewReportRequest report, TaskInfo task, ReviewAttemptDto review,
+        AttemptAuthorityService authority, ReviewTerminalOutcome outcome)
+        => Contract.ReviewFindingIdentity.Record(report, task.Id, PreviousFindingRound(task, review, authority),
+            outcome.ToString());
+
+    private static Contract.ReviewFindingRound? PreviousFindingRound(
+        TaskInfo task, ReviewAttemptDto current, AttemptAuthorityService authority)
+    {
+        var settled = authority.GetTaskProjection(current.TaskKey, includeArchived: true).ReviewAttempts
+            .Where(review => review.AttemptId != current.AttemptId
+                && review.Outcome is ReviewTerminalOutcome.Pass or ReviewTerminalOutcome.ProductFailure
+                    or ReviewTerminalOutcome.IntegrationBranchDefect)
+            .OrderByDescending(review => review.TerminalAt);
+        foreach (var review in settled)
+        {
+            if (RemoteReviewSettlementJournal.Read(task.FolderPath, review.AttemptId).Entry is { } entry
+                && review.Reports.Any(delivery => delivery.AuthorityStatus == AttemptWriteStatus.Accepted
+                    && delivery.IdempotencyKey == entry.IdempotencyKey)
+                && entry.Report.FindingRound is { } round)
+                return round;
+        }
+        return null;
+    }
+
     private static Contract.ReviewSubjectDto ToSubject(
         ReviewAttemptDto review,
         TaskScannerService scanner,
@@ -2922,7 +2948,11 @@ public static class V1ReviewPlaneEndpoints
                 ?? authority?.GetRun(review.SourceRunAttemptId)?.Lease?.HostId,
             review.Subject.ReviewPolicyHash,
             plan,
-            review.Subject.CreatedAt);
+            review.Subject.CreatedAt)
+        {
+            OpenFindings = task is not null && authority is not null
+                ? PreviousFindingRound(task, review, authority)?.OpenFindings : null,
+        };
     }
 
     /// <summary>
@@ -3613,6 +3643,52 @@ public static class V1ReviewPlaneEndpoints
             .GetTaskProjection(taskKey, includeArchived: true)
             .ReviewAttempts
             .Select(ReviewAttemptChainEntry.From));
+
+    // The placeholder report uses the expected SHA as HEAD even when checkout
+    // never succeeded, so workspace proof also requires a measured tree.
+    internal static (string Category, string Reason) DescribeInfrastructureExhaustion(
+        Contract.ReviewReportRequest report)
+    {
+        var cause = report.FailureClassification ?? "unclassified infrastructure failure";
+        var workspaceProven = ReviewSubjectStore.IsValidResultSha(report.Workspace.TreeHash)
+            && string.Equals(report.Workspace.ActualHead, report.Workspace.ExpectedResultSha,
+                StringComparison.OrdinalIgnoreCase);
+        var (category, phase) = cause switch
+        {
+            "SourceUnavailable" or "RepositoryMismatch" or "ShaMismatch" =>
+                (ParkedBlockerCatalog.ReviewSourceUnavailable, "source materialization"),
+            "SnapshotUnavailable" when !workspaceProven =>
+                (ParkedBlockerCatalog.ReviewSourceUnavailable, "source materialization"),
+            "BaselineUnavailable" => (ParkedBlockerCatalog.ReviewBaselineUnavailable, "baseline verification"),
+            "WorkspacePreparationFailed" or "PreparedWorkspaceMissing" or "PreparationFailed"
+                or "DirtyBefore" or "DependencyDirectoryMissing" =>
+                (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "preparation"),
+            "ToolUnavailable" or "CommandStalled" or "CleanRepeatUnavailable" or "TestEnvelopeInconclusive" =>
+                (ParkedBlockerCatalog.ReviewInfrastructureExhausted, "verification"),
+            _ => (ParkedBlockerCatalog.ReviewInfrastructureExhausted, ReportedFailurePhase(report)),
+        };
+        var detail = string.IsNullOrWhiteSpace(report.Summary) ? "" : $" {report.Summary.Trim()}";
+        var budget = $"Remote Review exhausted its budget of {AttemptAuthorityService.ReviewInfrastructureRetryBudget} infrastructure retries.";
+        var source = category == ParkedBlockerCatalog.ReviewSourceUnavailable
+            ? " The immutable review source cannot be materialized." : "";
+        var location = phase is not null ? $"during {phase}"
+            : workspaceProven ? "after workspace materialization" : "during an unrecorded phase";
+        return (category, $"{budget} The last attempt failed {location} ({cause}).{source}{detail}");
+    }
+
+    private static string? ReportedFailurePhase(Contract.ReviewReportRequest report)
+    {
+        if (string.IsNullOrWhiteSpace(report.FailureClassification)) return null;
+        // Candidate, baseline and repeat commands can fail in a single
+        // report. A nonzero exit alone does not identify the terminal cause.
+        return report.Commands
+            .Where(command => command.Diagnosis?.Classification == report.FailureClassification
+                && !string.IsNullOrWhiteSpace(command.Phase))
+            .Select(command => command.Phase)
+            .Distinct(StringComparer.Ordinal)
+            .Take(2)
+            .ToArray() is [var phase] ? phase : null;
+    }
 
     private static string BuildRemoteConcernFollowUp(
         IReadOnlyList<Contract.ReviewFollowUpFinding> findings,

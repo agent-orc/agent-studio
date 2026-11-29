@@ -43,6 +43,29 @@ script with `--help` for preparation and upload options. Set
 upload. The project must be writable. An older batch can be replayed after
 a correction without rolling the correction back.
 
+Producers with exact process evidence can include a `waitEvidence` object
+on a completed `wait` or `status` response with a stable `responseAlias`.
+Its `operation` is `status` or `log`. The `observedStepDigest` identifies
+the observed job and step. The `evidenceRevisionDigest` identifies the
+unchanged state read by the response. Both digests are lowercase SHA-256
+hex strings derived from opaque identifiers. Supply this evidence only
+when the invocation performed no new work and produced no new evidence.
+
+The efficiency duty uses `waitCounts=true` on the window query to read
+observed response totals, classified waits, repeated waits and example
+response IDs. A repeat needs a strictly earlier response for the same task,
+operation, observed step and evidence revision. Legacy wait and status
+labels without these links stay unclassified for this goal. The separately
+recorded turn and session usage totals supply spend evidence. Complete
+installation invocation coverage needs a response capture source.
+
+In a Studio that owns its local task and persona APIs, set
+`InstallationPersonas:ModelCallLedgerUrl` to the trusted Task Server URL
+and use the existing `TaskServer:AuthToken` or `TaskServer:AuthTokenFile`
+settings for a credential with project read access. The ledger must use
+the same project IDs as Studio. This setting enables the model-call reads
+without changing task or authentication ownership.
+
 ## Source and precedence
 
 `ProjectTokenLedger.LoadSnapshot` merges project bus history, durable `task.json.tokenSummary` calls, and chat fallback receipts. `ProjectTokenReceiptReader` reads both legacy lane folders and bucketed task folders, including archived tasks. `TokenLedgerMerge` removes bus/receipt overlap; `TokenLedgerDuplicates` collapses duplicate calls within a source. Receipt calls are authoritative for a task's coding run. A task without a coding receipt keeps its historical `pipeline-execution.json` cost record. A failed source is represented in `ProjectTokenDataFreshness` as partial or unavailable instead of silently becoming a zero.
