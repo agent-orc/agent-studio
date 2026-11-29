@@ -1,26 +1,12 @@
 using AgentStudio.Git;
 
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Watcher;
+
 namespace AgentStudio.Tasks;
 
-/// <summary>
-/// Wiedervorlage for parked cards: re-checks the recorded precondition of every
-/// card sitting in a human-decision lane and REPORTS the ones whose blocker is
-/// gone.
-///
-/// <para>The incident this closes: AGT-2220 was parked on 2026-07-29 with
-/// "4x ReviewInfra/BaselineUnavailable - parked for an operator decision, no auto
-/// rerun". On 2026-08-02 the documented remedy ran and the precondition was gone.
-/// Nothing reacted, because nothing was watching - four days of standstill on a
-/// card that was ready. This sweep is the thing that watches.</para>
-///
-/// <para><b>Report-only, on purpose.</b> The sweep never moves a card and never
-/// re-queues one. "No auto rerun" was a deliberate decision by whoever parked the
-/// card, and a resolved infrastructure precondition does not overrule it - it only
-/// means the card is worth a person's attention again.
-/// <see cref="ParkedCardRecall"/> has no target lane for exactly that reason, and
-/// the sweep is not on the <c>HumanReviewVerdictDriftTest</c> whitelist because
-/// it performs no lane write at all.</para>
-/// </summary>
+/// <summary>Rechecks parked blockers and retries an eligible watchdog park on the background tick.</summary>
 public sealed class ParkedCardRecallSweep
 {
     private readonly TaskScannerService _scanner;
@@ -29,6 +15,9 @@ public sealed class ParkedCardRecallSweep
     private readonly GitService? _git;
     private readonly ILogger<ParkedCardRecallSweep> _logger;
     private readonly TimeProvider _clock;
+    private readonly AutoReviewStrandingWatchdog? _reviewRetry;
+    private readonly AttemptAuthorityService? _attempts;
+    private readonly StallInterventionStore? _interventions;
 
     public ParkedCardRecallSweep(
         TaskScannerService scanner,
@@ -36,7 +25,10 @@ public sealed class ParkedCardRecallSweep
         ILogger<ParkedCardRecallSweep> logger,
         TimelineLog? timeline = null,
         GitService? git = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        AutoReviewStrandingWatchdog? reviewRetry = null,
+        AttemptAuthorityService? attempts = null,
+        StallInterventionStore? interventions = null)
     {
         _scanner = scanner;
         _probe = probe;
@@ -44,6 +36,9 @@ public sealed class ParkedCardRecallSweep
         _timeline = timeline;
         _git = git;
         _clock = clock ?? TimeProvider.System;
+        _reviewRetry = reviewRetry;
+        _attempts = attempts;
+        _interventions = interventions;
     }
 
     /// <summary>
@@ -51,7 +46,41 @@ public sealed class ParkedCardRecallSweep
     /// including the ones that stay blocked, so callers and tests can assert the
     /// full picture rather than re-deriving it from the markers.
     /// </summary>
-    public IReadOnlyList<ParkedCardRecall> Sweep(CancellationToken ct = default)
+    public IReadOnlyList<ParkedCardRecall> Sweep(CancellationToken ct = default) => SweepCore(null, ct);
+
+    public async Task RunOnceAsync(CancellationToken ct = default)
+    {
+        var candidates = new List<TaskInfo>();
+        SweepCore(candidates, ct);
+        if (candidates.Count == 0 || _reviewRetry is null || _attempts is null || _interventions is null) return;
+        var parks = _interventions.All().Where(record => record.Kind == "auto-review-stranded")
+            .SelectMany(record => record.AffectedCards.Select(card => (card, record)))
+            .ToLookup(item => (item.record.Project, item.card), item => item.record);
+        foreach (var task in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var projection = _attempts.GetTaskProjection(string.IsNullOrWhiteSpace(task.Key) ? task.TaskKey : task.Key);
+                if (projection.CurrentRunAttempt is not { ResultSha: { } resultSha } run
+                    || !ParkedCardRecallPolicy.HasUnusedRetryReceipt(parks[(task.ProjectName, task.Id)],
+                        run.AttemptId, resultSha, task.EnteredLaneAt, task.TaskJsonWriteTicks)
+                    || projection.CurrentReviewAttempt is { Outcome: ReviewTerminalOutcome.InfrastructureFailure } review
+                        && !_attempts.HasReviewInfrastructureRetryBudget(review.AttemptId))
+                    continue;
+                // The retry path rechecks the park, lane timestamp, task file
+                // and delivery before moving, and journals the lane change.
+                await _reviewRetry.RetryParkedReviewAsync(task, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "parked-card-recall: review retry failed for {Project}/{JobId}",
+                    task.ProjectName, task.Id);
+            }
+        }
+    }
+
+    private IReadOnlyList<ParkedCardRecall> SweepCore(List<TaskInfo>? candidates, CancellationToken ct)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
         var results = new List<ParkedCardRecall>();
@@ -77,7 +106,10 @@ public sealed class ParkedCardRecallSweep
             var announced = ParkedCardRecallPolicy.ShouldAnnounce(record, evaluation);
             var recall = ParkedCardRecallPolicy.Decide(ToCandidate(task), record, evaluation, now);
 
-            if (announced) Announce(task, recall);
+            var machineRetry = ParkedCardRecallPolicy.HasMachineRetryCondition(record);
+            if (machineRetry && recall.IsRecallable && task.PendingIntent is null && task.PickupHold is null)
+                candidates?.Add(task);
+            if (announced) Announce(task, recall, machineRetry);
 
             var folded = ParkedCardRecallPolicy.Fold(record, evaluation, announced, now);
             if (ParkedCardRecallPolicy.NeedsPersist(stored, folded))
@@ -145,7 +177,7 @@ public sealed class ParkedCardRecallSweep
     private static ParkedCardCandidate ToCandidate(TaskInfo task)
         => new(task.ProjectName, task.Id, task.TaskKey, task.Title, task.State, task.EnteredLaneAt);
 
-    private void Announce(TaskInfo task, ParkedCardRecall recall)
+    private void Announce(TaskInfo task, ParkedCardRecall recall, bool machineRetry)
     {
         var days = Math.Round(recall.ParkedForSeconds / 86400d, 1);
         try
@@ -154,7 +186,9 @@ public sealed class ParkedCardRecallSweep
                 task.FolderPath,
                 TimelineEventKinds.ParkedBlockerResolved,
                 TimelineActors.System,
-                summary: $"Parked blocker resolved after {days}d - ready for a human to re-queue: {recall.Detail}",
+                summary: machineRetry
+                    ? $"Parked blocker resolved after {days}d. Review retry is available for the same delivery. {recall.Detail}"
+                    : $"Parked blocker resolved after {days}d - ready for a human to re-queue: {recall.Detail}",
                 details: new Dictionary<string, string>
                 {
                     ["lane"] = recall.Lane,

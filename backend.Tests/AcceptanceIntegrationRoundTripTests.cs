@@ -1031,8 +1031,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             && entry.Summary.Contains("ReviewInfra/ToolUnavailable"));
     }
 
-    [Fact]
-    public async Task Stranding_park_receipt_can_be_undone_and_review_retried_for_unchanged_delivery()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stranding_park_receipt_can_recover_the_unchanged_delivery(bool automatic)
     {
         var clock = VerificationFixtureAtUtc;
         var deliverySha = PublishDelivery("stranded-review-retry.txt", "delivered work\n");
@@ -1089,6 +1091,28 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.True(first.Undoable);
         Assert.Contains("Last run completed at", parked.ParkedBlocker?.Reason);
         Assert.Contains("Last review ended as ReviewFailed", parked.ParkedBlocker?.Reason);
+
+        if (automatic)
+        {
+            var sweep = new ParkedCardRecallSweep(deps.Scanner, new ParkedBlockerProbe(attempts: deps.Authority),
+                NullLogger<ParkedCardRecallSweep>.Instance, deps.Timeline, clock: watchdogTime,
+                reviewRetry: watchdog, attempts: deps.Authority, interventions: records);
+            Assert.True(Assert.Single(sweep.Sweep()).IsRecallable);
+            Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+
+            await sweep.RunOnceAsync();
+            var resumed = deps.Authority.GetTaskProjection(TaskKey);
+            Assert.Equal(TaskStates.AutoReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+            Assert.Equal(run.AttemptId, resumed.CurrentRunAttempt?.AttemptId);
+            Assert.NotEqual(claimed.AttemptId, resumed.CurrentReviewAttempt?.AttemptId);
+            Assert.Equal(AttemptLifecycleState.Pending, resumed.CurrentReviewAttempt?.State);
+
+            await sweep.RunOnceAsync();
+            Assert.Equal(resumed.CurrentReviewAttempt?.AttemptId,
+                deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+            Assert.False(Assert.Single(records.All()).Undoable);
+            return;
+        }
 
         var undone = await watchdog.UndoParkAsync(first.Id, "operator");
         Assert.True(undone.Undone, undone.Message);

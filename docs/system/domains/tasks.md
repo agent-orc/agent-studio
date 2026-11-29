@@ -1575,13 +1575,19 @@ names the gate and the count, and the card lists which files and why from
 `withheld-commit-candidates.json`; see the
 [commit / push doctrine](../../operations/git/commit-push-doctrine.md).
 
-`ParkedCardRecallSweep` re-evaluates those conditions on a timer and through
-`GET /api/parked-cards`. A card whose precondition is provably gone is REPORTED -
-one `parked_blocker_resolved` timeline row plus a `recallable` status on
-`TaskInfo.ParkedBlocker` - and is never re-queued: "no auto rerun" stays the
-decision of whoever parked the card, and re-queueing remains the operator lane
-move that opens a fresh review-attempt epoch. A condition no probe can decide is
-reported as `undeterminable` rather than optimistically as resolved.
+`ParkedCardRecallSweep` evaluates those conditions on a timer and through
+`GET /api/parked-cards`. It records a `parked_blocker_resolved` timeline row
+and projects `recallable` when a probe proves recovery. A condition without
+enough evidence reads `undeterminable`.
+
+The timer can restore the first unchanged Auto Review watchdog park for an
+immutable delivery. It requires a `review-retry-available` verdict, the
+exact intervention receipt, and a remaining infrastructure retry budget when
+applicable. A pending intent, pickup hold, or explicit question keeps the park
+under its existing owner. Legacy ancestry and human-owned parks remain
+report-only, as does the GET route. The normal lane change and review attempt
+records audit a successful restore. Retry review and Undo remain available
+under their usual fences.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a
