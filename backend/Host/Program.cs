@@ -2044,7 +2044,8 @@ app.Use(async (context, next) =>
 // An explicitly selected standalone Task Server owns task data. Legacy task
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
-// stay on the Studio receipt plane. Case routes proxy after project authorization.
+// stay on the Studio receipt plane. Case and review capability routes use
+// their own permission checks before calling the standalone authority.
 // The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
@@ -2061,7 +2062,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
         if (context.Request.Path.StartsWithSegments("/api")
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
-            && context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null)
+            && context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new { code = "route-not-on-task-server" });

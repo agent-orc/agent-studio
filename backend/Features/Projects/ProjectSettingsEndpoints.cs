@@ -122,6 +122,8 @@ public static class ProjectSettingsEndpoints
 {
     public static void MapProjectSettingsEndpoints(this WebApplication app)
     {
+        app.MapReviewCapabilityBlockerRoutes();
+
         app.MapPost("/api/projects/{projectName}/execution-readiness-probe", async Task<IResult> (
             string projectName, ProjectExecutionProbeRequest request,
             ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects,
@@ -596,7 +598,7 @@ public static class ProjectSettingsEndpoints
             steps.Add(ProjectPipelineStepDto(abort, "abort"));
 
             return Results.Ok(new { pipelineId = pipeline.Id, pipelineType = type, detectedStacks, steps });
-        });
+        }).WithMetadata(new StandaloneReviewRoute());
 
         app.MapPost("/api/projects/{projectName}/pipeline-steps/{stepId}/probe", async (
             string projectName,
@@ -783,7 +785,8 @@ public static class ProjectSettingsEndpoints
                 PromptBaseDefaultContent = promptBaseDefaultContent,
                 Condition = req.Condition,
             }, synchronizeModelRoute: true);
-            ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
+            if (!TaskServerPlaneProxy.IsConfigured(configuration))
+                ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             return Results.Ok(new
             {
                 stepId,
@@ -795,7 +798,7 @@ public static class ProjectSettingsEndpoints
                     ?? new Dictionary<string, Dictionary<string, PipelineStepSetting>>(),
                 modelSelectionOverrides = settings.Get(projectName).ModelSelectionOverrides,
             });
-        });
+        }).WithMetadata(new StandaloneReviewRoute());
 
         // Project-specific pre/post step order. The pipeline remains catalogue-
         // bounded: callers can reorder known step ids, while missing ids append

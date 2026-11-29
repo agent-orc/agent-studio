@@ -158,10 +158,11 @@ drain alarm (no card left the lane for an hour) is still raised separately.
 
 Pipeline settings check model routes for remote review steps against the eligible
 hosts' advertised model acceptance. A fresh ready probe on any eligible host
-allows the save. If every eligible host has a refusal or has reported other
-model results without advertising the requested model, the save names the hosts
-and the models they accept. An explicit unknown or stale probe, or a host with
-no completed probes for the provider, can allow a save with a warning.
+allows the save. Studio refuses the save when there are zero eligible hosts.
+If every eligible host has a refusal or has reported other model results
+without advertising the requested model, the save names the hosts and the
+models they accept. An explicit unknown or stale probe, or an eligible host
+with no completed probes for the provider, can allow a save with a warning.
 
 Operators can read the probe results through
 `GET /api/host-model-acceptance?provider=claude&model=claude-sonnet-5-5`.
@@ -177,3 +178,20 @@ on the review authority. Observation runs once a minute. A capable host clears
 the wait. The blocker names the missing keys and offers **Replan with current
 routes**. After fixing the route, use that action to supersede the queued attempt
 and send the same coding result to review under a new attempt.
+
+### Studio blocker API
+
+| Request | Permission | Success response |
+| --- | --- | --- |
+| `GET /api/projects/{project}/review-capability-blockers` | Project read (`project.read`) | `200` with an array of blockers. Each row has `attemptId`, `taskKey`, `blockedSince` (UTC), `missingCapabilities` (array of keys), `reason`, and optional `taskType`. An empty array means no aged blocker is recorded. |
+| `POST /api/projects/{project}/review-capability-blockers/{attemptId}/replan` with body `{}` | Project run operations (`project.runs.operate`) | `200` with `attemptId` for the replacement review. The old attempt records the capability blocker as its supersession reason. The replacement uses the same source run and result SHA. |
+
+Use the URL-encoded project name and the attempt ID from the list. In standalone
+mode, clearing a pipeline step override restores its effective default for
+replan, including when the delivery exists only in Task Server. A `409`
+with `code: "review-blocker-changed"` means the attempt or its delivery changed,
+or a host can now claim it. Refresh the list before retrying. Standalone Task
+Server returns `409` with `code: "review-routes-unavailable"` if it has neither
+a project review plan nor current routes for the attempt. A failed authority
+read returns `503` with `code: "review-authority-unavailable"` and a message.
+Operations and task detail show the read failure and retry automatically.

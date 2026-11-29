@@ -103,9 +103,13 @@ test('Operations shows the missing review capability and replans the queued atte
     reason: `Every eligible review host lacks a required capability. Missing across the fleet: ${modelKey}.`,
   };
   let replanned = 0;
+  let readStatus = 503;
+  await page.clock.install();
   await openOperations(page, async () => {
     const base = `**/api/projects/${PROJECT}/review-capability-blockers`;
-    await page.route(base, route => route.fulfill(json(replanned ? [] : [blocker])));
+    await page.route(base, route => readStatus === 200
+      ? route.fulfill(json(replanned ? [] : [blocker]))
+      : route.fulfill(json({ code: 'review-authority-unavailable' }, readStatus)));
     await page.route(`${base}/${blocker.attemptId}/replan`, route => {
       expect(route.request().method()).toBe('POST');
       replanned++;
@@ -114,8 +118,12 @@ test('Operations shows the missing review capability and replans the queued atte
   });
 
   const row = page.getByTestId('review-capability-blockers');
+  await expect(row.getByRole('alert')).toContainText('Review blockers could not be loaded');
+  readStatus = 200;
+  await page.clock.fastForward(60_000);
   await expect(row).toContainText('AGT-4430');
   await expect(row).toContainText(modelKey);
+  await expect(row.getByRole('alert')).toHaveCount(0);
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   fs.mkdirSync(results, { recursive: true });
   for (const width of [1440, 390]) {

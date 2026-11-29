@@ -6,8 +6,10 @@ namespace TaskServer.Tests;
 
 public sealed partial class RemoteReviewAuthorityTests
 {
-    [Fact]
-    public async Task Aged_fleet_model_blocker_replans_the_same_delivery_with_the_current_route()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Aged_fleet_model_blocker_replans_the_same_delivery_with_the_current_route(bool studioSuppliesRoute)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(CheckoutFixtureAt);
@@ -45,13 +47,18 @@ public sealed partial class RemoteReviewAuthorityTests
         clock.Advance(TimeSpan.FromMinutes(30));
         await Observe(7, "unavailable");
 
-        var workspace = Assert.Single(await store.ListWorkspacesAsync(default));
-        var project = Assert.Single(await store.ListProjectsAsync(workspace.WorkspaceId, default));
-        await store.UpsertProjectReviewPlanAsync(project.ProjectId, new(null, "policy-v1", plan with
+        var current = plan with
         {
             Commands = [plan.Commands[0] with { Model = accepted, ThinkingLevel = "medium" }],
-        }), "operator", default);
-        var replacement = await store.ReplanBlockedReviewAsync("Project", blocker.AttemptId, new(), "operator", default);
+        };
+        if (!studioSuppliesRoute)
+        {
+            var workspace = Assert.Single(await store.ListWorkspacesAsync(default));
+            var project = Assert.Single(await store.ListProjectsAsync(workspace.WorkspaceId, default));
+            await store.UpsertProjectReviewPlanAsync(project.ProjectId, new(null, "policy-v1", current), "operator", default);
+        }
+        var replacement = await store.ReplanBlockedReviewAsync("Project", blocker.AttemptId,
+            new(studioSuppliesRoute ? current : null), "operator", default);
 
         Assert.NotEqual(blocker.AttemptId, replacement.AttemptId);
         Assert.Equal("queued", replacement.Status);

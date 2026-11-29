@@ -61,6 +61,9 @@ public static class HostModelAcceptance
     public static (string? Error, string? Warning) Check(
         IReadOnlyList<HostModelAcceptanceDto> hosts, string provider, string model)
     {
+        if (hosts.Count == 0)
+            return ($"No eligible execution hosts are available to run this step with {provider}/{model}.", null);
+
         string Status(HostModelAcceptanceDto host)
         {
             var probe = host.Models.FirstOrDefault(item => item.Model.Equals(model, StringComparison.OrdinalIgnoreCase));
@@ -72,7 +75,6 @@ public static class HostModelAcceptance
             : $"Model acceptance for {provider}/{model} is unknown on {Describe(unknown)}.";
         if (hosts.Any(host => Status(host) == "ready")) return (null, null);
         if (unknown.Length > 0) return (null, warning);
-        if (hosts.Count == 0) return (null, $"No eligible execution host has advertised a probe for {provider}/{model} yet.");
         return ($"No eligible host accepts {provider}/{model}. {Describe(hosts)}.", null);
 
         static string Describe(IEnumerable<HostModelAcceptanceDto> entries) => string.Join("; ", entries.Select(host =>

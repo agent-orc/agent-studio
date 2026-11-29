@@ -126,7 +126,6 @@ public static class EndpointMapping
         AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.Personas.InstallationDutyEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
-        app.MapReviewCapabilityBlockerRoutes();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
         app.MapProjectCheckoutEndpoints();

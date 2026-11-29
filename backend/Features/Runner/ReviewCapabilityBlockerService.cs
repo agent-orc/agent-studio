@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.Host;
 using AgentStudio.Git;
 using AgentStudio.OrchestrationDecisions;
@@ -52,7 +54,8 @@ public sealed class ReviewCapabilityBlockerService(
         if (Standalone)
         {
             using var client = Client;
-            return await client.GetFromJsonAsync<ReviewCapabilityBlockerDto[]>(BlockersPath(project), ct) ?? [];
+            return await client.GetFromJsonAsync<ReviewCapabilityBlockerDto[]>(BlockersPath(project), ct)
+                ?? throw new JsonException("The Task Server returned no blocker list.");
         }
         var attempts = FindTasks(project);
         return authority.ListReviewCapabilityBlockers(clock.GetUtcNow().UtcDateTime - Bound)
@@ -71,12 +74,16 @@ public sealed class ReviewCapabilityBlockerService(
                 task.ProjectName.Equals(project, StringComparison.OrdinalIgnoreCase)
                 && TaskKey(task).Equals(blocker.TaskKey, StringComparison.OrdinalIgnoreCase));
             using var attemptResponse = await client.GetAsync($"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}", ct);
-            if (!attemptResponse.IsSuccessStatusCode) return Changed();
+            if (attemptResponse.StatusCode == HttpStatusCode.NotFound) return Changed();
+            attemptResponse.EnsureSuccessStatusCode();
             var attempt = await attemptResponse.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.ReviewAttemptDto>(ct);
-            if (attempt is null) return Changed();
-            var subject = await client.GetFromJsonAsync<AgentStudio.TaskServer.Contracts.ReviewSubjectDto>(
+            if (attempt is null) throw new JsonException("The Task Server returned no review attempt.");
+            using var subjectResponse = await client.GetAsync(
                 $"/api/v1/reviews/subjects/{Uri.EscapeDataString(attempt.SubjectId)}", ct);
-            if (subject is null) return Changed();
+            if (subjectResponse.StatusCode == HttpStatusCode.NotFound) return Changed();
+            subjectResponse.EnsureSuccessStatusCode();
+            var subject = await subjectResponse.Content.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.ReviewSubjectDto>(ct)
+                ?? throw new JsonException("The Task Server returned no review subject.");
             var plan = task is not null
                 ? ProjectSettingsEndpoints.BuildQueuedReviewPlan(task, subject.ExpectedResultSha, subject.ResultRef,
                     settings, projects, git, plans)
@@ -105,17 +112,15 @@ public sealed class ReviewCapabilityBlockerService(
 
     private ReviewPlanDto? ResolveStandaloneRoutes(string project, string? taskType, ReviewPlanDto plan)
     {
-        var projectSettings = PipelineTypeSettings.ForType(settings.Get(project),
-            PipelineTypes.Resolve(taskType, plan.TaskMode));
-        if (projectSettings?.PipelineSteps is not { Count: > 0 } steps) return null;
+        var pipelineType = PipelineTypes.Resolve(taskType, plan.TaskMode);
+        var projectSettings = PipelineTypeSettings.ForType(settings.Get(project), pipelineType);
         var catalogue = PipelineCatalogue.All.SelectMany(pipeline => pipeline.AllSteps)
-            .Append(PipelineCatalogue.RemoteConceptFitStep).ToLookup(step => step.Id, StringComparer.OrdinalIgnoreCase);
+            .Append(PipelineCatalogue.RemoteConceptFitStep)
+            .Where(PipelineStepModelDefaults.UsesModel).ToLookup(step => step.Id, StringComparer.OrdinalIgnoreCase);
         var routes = new List<ReviewCommandDto>();
         foreach (var command in plan.Commands)
         {
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
-                || !steps.TryGetValue(command.StepId, out var configured)
-                || configured.CliType is null && configured.Model is null
                 || catalogue[command.StepId].FirstOrDefault() is not { } step) continue;
             var (route, _) = PipelineStepModelDefaults.ResolveRoute(projectSettings, step, configuration);
             routes.Add(command with
@@ -188,6 +193,9 @@ public sealed class ReviewCapabilityBlockerService(
     private static string TaskKey(TaskInfo task) => task.Key ?? task.TaskKey;
 }
 
+/// <summary>Studio-owned review routes available alongside the standalone Task Server.</summary>
+internal sealed class StandaloneReviewRoute;
+
 internal static class ReviewCapabilityBlockerRoutes
 {
     public static void MapReviewCapabilityBlockerRoutes(this WebApplication app)
@@ -195,17 +203,35 @@ internal static class ReviewCapabilityBlockerRoutes
         app.MapGet("/api/host-model-acceptance", async (string provider, string? model,
             ReviewCapabilityBlockerService blockers, CancellationToken ct)
             => Results.Ok(await blockers.ModelAcceptanceAsync(provider, model, null, null, false, ct)))
+            .WithMetadata(new StandaloneReviewRoute())
             .RequirePermission(IamPermissions.WorkspaceOperate);
 
         app.MapGet("/api/projects/{project}/review-capability-blockers", async (
             string project, ReviewCapabilityBlockerService blockers, CancellationToken ct)
-            => Results.Ok(await blockers.ListAsync(project, ct)))
+            => await WithAuthorityAsync(async () => Results.Ok(await blockers.ListAsync(project, ct)), ct))
+            .WithMetadata(new StandaloneReviewRoute())
             .RequirePermission(IamPermissions.ProjectRead);
 
         app.MapPost("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", (
             string project, string attemptId, ReviewCapabilityBlockerService blockers, CancellationToken ct)
-            => blockers.ReplanAsync(project, attemptId, ct))
+            => WithAuthorityAsync(() => blockers.ReplanAsync(project, attemptId, ct), ct))
+            .WithMetadata(new StandaloneReviewRoute())
             .RequirePermission(IamPermissions.ProjectRunsOperate)
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Review);
+    }
+
+    private static async Task<IResult> WithAuthorityAsync(Func<Task<IResult>> action, CancellationToken ct)
+    {
+        try { return await action(); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return Results.NotFound(new ApiError("review-project-not-found", "The review project was not found."));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is HttpRequestException or JsonException or OperationCanceledException)
+        {
+            return Results.Json(new ApiError("review-authority-unavailable", "Review blockers could not be read from the review authority. Try again."),
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
     }
 }
