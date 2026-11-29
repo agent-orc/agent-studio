@@ -42,10 +42,11 @@ Status: System-of-record map for Remote Review material, semantic verdicts, and 
 Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
 For a .NET delivery, the fast review freezes one bounded VSTest command for
 these classes in the declared backend test assembly. Its guard and affected
-filters exclude the cases that command covers. Existing `ReviewBase` trait
-checks and the standalone engine contract remain in the plan. An unavailable
-delivery diff retains the required command. A known documentation-only diff
-keeps its usual plan.
+filters exclude the cases that command covers. The plan retains the rest of
+an affected filter, including classes with the same short name in another
+namespace. Existing `ReviewBase` trait checks and the standalone engine
+contract remain in the plan. An unavailable delivery diff retains the required
+command. A known documentation-only diff keeps its usual plan.
 
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.

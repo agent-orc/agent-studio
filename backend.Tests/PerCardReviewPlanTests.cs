@@ -700,15 +700,59 @@ public sealed class PerCardReviewPlanTests : IDisposable
             """);
         var declared = VerifyCommandPlanner.Plan(_repo, null);
         var affected = DeterministicTestScope.DotNetProjectCommand(declared,
-            "backend.Tests/OrchestratorApi.Tests.csproj", ["ContractTests"])!;
+            "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests."])!;
 
         var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
             new StagedVerifyPlan([affected], new TestSelectionAudit()), ["backend.Tests/ContractTests.cs"]);
 
-        Assert.Single(plan.Commands.Where(command => command.Command.Contains("backend.Tests/", StringComparison.Ordinal)
-            && command.Command.Contains("FullyQualifiedName~", StringComparison.Ordinal)
-            && !command.Command.Contains("Category=Guard", StringComparison.Ordinal)));
-        Assert.DoesNotContain(plan.Commands, command => command.Command.Contains("FullyQualifiedName~ContractTests", StringComparison.Ordinal));
+        Assert.Single(plan.Commands, command => command.Command == affected.Command && command.RequiredTests is not null);
+        Assert.DoesNotContain(plan.Commands, command => command.Kind == VerifyCommandKind.Test
+            && command.TestScope != ReviewBaseChecks.Scope);
+    }
+
+    [Fact]
+    public void Fast_review_retains_an_affected_class_with_the_same_short_name_as_a_required_class()
+    {
+        ReviewBaseInventory(mapped: false);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
+            """);
+        Write("backend.Tests/Required/ContractTests.cs", "namespace Example;\n" + TestSource("ContractTests"));
+        const string affectedPath = "backend.Tests/Affected/ContractTests.cs";
+        Write(affectedPath, "namespace Another;\n" + TestSource("ContractTests"));
+        Git("add", ".");
+        Git("commit", "-qm", "required and affected test classes");
+
+        var plan = Build(Settings(TestingStrategies.Fast), Commit(affectedPath), affectedPath);
+
+        var required = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
+        Assert.Equal(["Example.ContractTests"], required.RequiredTests!.Classes);
+        Assert.Contains("FullyQualifiedName~Example.ContractTests.", required.RequiredTests.Filter);
+        var affected = Assert.Single(plan.Commands, command => command.Arguments.Any(argument =>
+            argument.Contains("FullyQualifiedName~ContractTests)", StringComparison.Ordinal)));
+        Assert.Contains(affected.Arguments, argument => argument.Contains(
+            "FullyQualifiedName!~Example.ContractTests.", StringComparison.Ordinal));
+        Assert.Equal("build-tests", affected.Aspect);
+    }
+
+    [Fact]
+    public void Affected_selection_retains_a_qualified_substring_that_can_match_a_longer_class_name()
+    {
+        ReviewBaseInventory(mapped: false);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
+            """);
+        var declared = VerifyCommandPlanner.Plan(_repo, null);
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+            "backend.Tests/OrchestratorApi.Tests.csproj", ["Example.ContractTests"])!;
+
+        var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
+            new StagedVerifyPlan([affected], new TestSelectionAudit()), ["backend.Tests/ContractTests.cs"]);
+
+        var retained = Assert.Single(plan.Commands, command => command.Kind == VerifyCommandKind.Test
+            && command.TestScope != ReviewBaseChecks.Scope);
+        Assert.Contains("FullyQualifiedName~Example.ContractTests)", retained.Command);
+        Assert.Contains("FullyQualifiedName!~Example.ContractTests.", retained.Command);
     }
 
     [Fact]

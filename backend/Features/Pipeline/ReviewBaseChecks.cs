@@ -197,10 +197,11 @@ internal static class ReviewBaseChecks
     {
         var filter = FilterExpression(command);
         var prefix = $"({baseline})&(";
+        // A broader substring can select other classes in the same assembly.
+        // Drop the slice only when every term matches a required predicate.
         return classes.Length > 0 && filter.StartsWith(prefix, StringComparison.Ordinal) && filter.EndsWith(')')
             && filter[prefix.Length..^1].Split('|').All(selector => classes.Any(name =>
-                selector == $"FullyQualifiedName~{name}" || selector == $"FullyQualifiedName~{name}."
-                || selector == $"FullyQualifiedName~{name[(name.LastIndexOf('.') + 1)..]}"));
+                selector == $"FullyQualifiedName~{name}."));
     }
 
     private static readonly Regex ExistingFilter = new(
