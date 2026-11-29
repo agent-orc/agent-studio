@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
@@ -366,6 +367,7 @@ public sealed partial class TaskServerStore
             candidates[i] = await ReapCheckAsync(connection, tx, candidates[i], ct);
 
         var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
+        if (bridge is null) return null;
         var protectedQueued = await ScalarAsync(connection, """
             SELECT EXISTS (
                 SELECT 1 FROM review_attempts a JOIN tasks t ON t.id = a.task_id
@@ -383,14 +385,20 @@ public sealed partial class TaskServerStore
             SELECT 1 FROM post_work_attempts w JOIN author_checks a ON a.attempt_id = w.id
              WHERE w.state = 'live' LIMIT 1;
             """, ct, tx);
-        var budget = await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge?.ReservedSlots ?? 0, ct);
-        var room = AuthorCheckPolicy.CanClaim(bridge is { } observed && observed.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
-            bridge?.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null, budget.Occupied, budget.Limit);
+        var physical = capacity.PhysicalReservation;
+        var legacyBudget = physical is null
+            ? await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge.ReservedSlots, ct)
+            : default;
+        var room = AuthorCheckPolicy.CanClaim(bridge.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
+            bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
+            physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
         var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
             ["os:linux", "executor:container", "toolchain:" + profile.Image], now, now,
             TimeSpan.Zero, false, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
         if (!placement.Eligible) return null;
 
+        var reservations = physical is null
+            ? null : await ReadHostReservationsAsync(connection, tx, capacity.HostId, true, ct);
         foreach (var check in candidates)
         {
             if (check.Receipt is not null || check.AttemptId is not null) continue;
@@ -410,10 +418,20 @@ public sealed partial class TaskServerStore
                     ReceiptFor(check) with { Status = "unavailable", Reason = "The staged source is unavailable." }, ct);
                 continue;
             }
+            PhysicalHostGrant? physicalGrant = null;
+            if (reservations is not null)
+            {
+                var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
+                    ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, reservations,
+                    ct, check.Profile.HalfCores);
+                if (!reservation.Admission.Admitted) continue;
+                physicalGrant = reservation.Grant;
+            }
             var subject = (await ReadPostWorkSubjectAsync(connection, tx, "id", check.Id, ct))!;
             var lease = await AcquirePostWorkAttemptAsync(connection, tx, subject, PostWorkExecutorKinds.Host,
                 request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
-                capacity.AllocationVersion, check.Profile.HalfCores, now, ct);
+                physicalGrant?.AllocationVersion ?? capacity.AllocationVersion,
+                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct);
             var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var executionDeadline = now.AddSeconds(plan?.TimeoutSeconds ?? check.Profile.TimeoutSeconds);
             var deadline = executionDeadline.AddSeconds(AuthorCheckProtocol.SettlementSeconds);
@@ -421,12 +439,15 @@ public sealed partial class TaskServerStore
                 UPDATE author_checks SET attempt_id = $attempt, deadline = $deadline, source_grant = $grant,
                     execution_deadline = $execution, bridge_slots = $bridge WHERE id = $id;
                 """, ct, tx, ("$attempt", lease.AttemptId), ("$deadline", Iso(deadline)), ("$grant", grant),
-                ("$execution", Iso(executionDeadline)), ("$bridge", bridge!.ReservedSlots), ("$id", check.Id));
+                ("$execution", Iso(executionDeadline)), ("$bridge", bridge.ReservedSlots), ("$id", check.Id));
             await AuditAsync(connection, tx, request.ExecutorId, "author-check.claimed", AuthorCheckProtocol.Kind,
                 check.Id, JsonSerializer.Serialize(new
                 {
                     lease.AttemptId, lease.Fence, lease.AuthorityEpoch, lease.AllocationVersion, lease.GrantHalfCores,
-                    hostId, check.Profile.MemoryMiB, deadline, executionDeadline, budget.Occupied, budget.Limit,
+                    hostId, check.Profile.MemoryMiB, deadline, executionDeadline,
+                    Occupied = reservations is null ? legacyBudget.Occupied : reservations.HalfCores + physical!.BridgeGateHalfCores,
+                    Limit = physical?.CpuHalfCores ?? legacyBudget.Limit,
+                    BudgetUnit = physical is null ? "slots" : "half-cores",
                     BridgeSlots = bridge.ReservedSlots,
                 }, PostWorkJson), ct);
             return new("claimed", subject, lease,
@@ -468,8 +489,8 @@ public sealed partial class TaskServerStore
         return (occupied + bridgeSlots, limit);
     }
 
-    // A running check's bridge reservation remains charged even if the producer
-    // later goes offline or the pilot moves to a different host.
+    // A running check keeps the legacy bridge slots even if the producer goes
+    // offline. Profiled hosts charge the fixed bridge reserve in the CPU policy.
     private async Task<bool> AuthorCheckHostHasRoomAsync(
         SqliteConnection connection, SqliteTransaction tx, string hostId, CancellationToken ct, int reserved = 0)
     {
@@ -479,7 +500,8 @@ public sealed partial class TaskServerStore
              WHERE w.host_id = $host AND w.state = 'live';
             """, tx, ("$host", hostId));
         var held = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-        if (held < 0) return true;
+        if (held < 0 || (await ReadPhysicalCapacityAsync(connection, tx, hostId, ct))?.PhysicalReservation is not null)
+            return true;
         var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
         var budget = await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, Math.Max(held, bridge?.ReservedSlots ?? 0), ct);
         return AuthorCheckPolicy.HasGrantRoom(budget.Occupied, budget.Limit, reserved);
