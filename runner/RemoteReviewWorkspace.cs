@@ -567,6 +567,8 @@ public sealed class RemoteReviewWorkspace
                 var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                     ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
                     : command.Prompt!;
+                if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
+                    authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
                 var input = ReviewAspectInputBudget.Compose(
                     authored,
                     reviewMaterial ??= await BuildReviewMaterialAsync(
@@ -619,6 +621,16 @@ public sealed class RemoteReviewWorkspace
             {
                 RecordCandidateDependencyLoss(command.StepId);
                 lastCandidateStep = command.StepId;
+            }
+            if (MissingRequiredTests(command, execution) is { } missingRequired)
+            {
+                commands.Add(await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName,
+                    command.Arguments, headBefore, treeBefore, execution.Process, execution.StartedAt,
+                    execution.FinishedAt, execution.Signal, command.TimeoutSeconds, "verification", "candidate",
+                    null, null, false, false, null, artifacts, ct, command, envelope: execution.Envelope));
+                verdicts.Add(new(command.Aspect, "concerns", ReviewRequiredTestPolicy.Incomplete,
+                    $"{command.StepId}: {missingRequired}", $"command:{command.StepId}", "completed required tests"));
+                return;
             }
             if (AspectCommandTimedOut(command, execution))
             {
@@ -956,6 +968,16 @@ public sealed class RemoteReviewWorkspace
 
             BaselineComparison? comparison = null;
             CommandExecution? cleanRepeat = null;
+            ReviewCommandEvidenceDto? firstRequiredFailure = null;
+            if (command.RequiredTests is not null && !execution.Process.Success)
+            {
+                // Keep the completed candidate result if a control cannot run.
+                firstRequiredFailure = await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName,
+                    command.Arguments, headBefore, treeBefore, execution.Process, execution.StartedAt,
+                    execution.FinishedAt, execution.Signal, command.TimeoutSeconds, "verification", "candidate-before-controls",
+                    null, null, false, false, null, artifacts, ct, command, envelope: execution.Envelope);
+                commands.Add(firstRequiredFailure);
+            }
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind) && !execution.Process.Success)
             {
                 comparison = await CompareToBaselineAsync(
@@ -993,7 +1015,7 @@ public sealed class RemoteReviewWorkspace
                     // the candidate evidence below keeps the first run, so a
                     // failure the repeat cleared stays visible to diagnosis.
                     var failedTests = QuarantinePartition(ParsedTestFailures(execution.Process)).Blocking;
-                    var repeatCommand = ReviewTargetedRerunPolicy.Select(
+                    var repeatCommand = command.RequiredTests is not null ? command : ReviewTargetedRerunPolicy.Select(
                         command, failedTests, execution.Process.StdOut + "\n" + execution.Process.StdErr,
                         execution.Signal);
                     _log($"review clean repeat step={command.StepId} scope=" +
@@ -1130,7 +1152,11 @@ public sealed class RemoteReviewWorkspace
                         requiredComparison.InitialFailures,
                         QuarantinePartition(ParsedTestFailures(cleanRepeat.Process)).Blocking,
                         requiredComparison.BaselineFailures);
-                if (backendChanged == false) assertionTests = [];
+                if (command.RequiredTests is not null && cleanRepeat is not null)
+                    assertionTests = requiredComparison.InitialFailures
+                        .Intersect(QuarantinePartition(ParsedTestFailures(cleanRepeat.Process)).Blocking, StringComparer.Ordinal)
+                        .Except(requiredComparison.BaselineFailures, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                else if (backendChanged == false) assertionTests = [];
                 IReadOnlyList<ReviewAssertionEvidenceDto> assertionProofs = assertionTests.Count == 0 ? []
                     : await MeasureAssertionsAsync(command, requiredComparison, assertionTests,
                         execution, cleanRepeat!, backendChanged, artifacts, ct);
@@ -1151,7 +1177,7 @@ public sealed class RemoteReviewWorkspace
                                         cleanRepeat is null ? null : QuarantinePartition(ParsedTestFailures(cleanRepeat.Process)).Blocking,
                                         requiredComparison.BaselineFailures,
                                         requiredComparison.BaselineExitCode,
-                                        ReviewTestFailureAttribution.IsBackendTestCommand(command),
+                                        command.RequiredTests is null && ReviewTestFailureAttribution.IsBackendTestCommand(command),
                                         backendChanged,
                                         cleanRepeat is null
                                             ? [execution.Process.StdOut + execution.Process.StdErr]
@@ -1185,7 +1211,7 @@ public sealed class RemoteReviewWorkspace
                         Evidence = comparison.Diagnosis.Evidence.Append(
                             $"Exact-test controls limited to {ReviewRepeatFilterPolicy.MaximumAssertionControls} of {assertionTests.Count} assertions.").ToArray(),
                     } };
-                if ((assertionProofs.Count == 0 || comparison.Diagnosis?.ChargesCard == true)
+                if (command.RequiredTests is null && (assertionProofs.Count == 0 || comparison.Diagnosis?.ChargesCard == true)
                     && ReviewMeasurementPolicy.MustMeasureTargetMerge(comparison.BaselineSha,
                         _integrationHeadSha, comparison.BaselineExitCode, execution.Process.ExitCode))
                     comparison = await MeasureRepairedTargetAsync(command, comparison, commands, artifacts, ct);
@@ -1221,6 +1247,8 @@ public sealed class RemoteReviewWorkspace
 
             if (comparison is not null)
                 comparison = comparison with { Diagnosis = BaselineVerdict(command, comparison).Diagnosis };
+            if (firstRequiredFailure is not null)
+                commands.Remove(firstRequiredFailure);
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId,
                 command.Aspect,
@@ -1261,7 +1289,7 @@ public sealed class RemoteReviewWorkspace
             if (isSemantic)
                 verdict = CodeQualityReviewPolicy.Normalize(verdict, command.Prompt);
             verdicts.Add(ReviewVerdictCitationPolicy.Normalize(verdict, isSemantic));
-            if (comparison is null
+            if (command.RequiredTests is null && comparison is null
                 && !ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
                 && execution.Signal is null
@@ -1646,14 +1674,42 @@ public sealed class RemoteReviewWorkspace
         string workingDirectory,
         CancellationToken ct,
         CommandEnvironment? environment = null)
-        => await RunCommandAsync(
-            command.StepId,
-            command.FileName,
-            command.Arguments,
-            command.TimeoutSeconds,
-            ResolveWorkingDirectory(workingDirectory, command.WorkingSubdir),
-            ct,
-            environment);
+    {
+        var directory = ResolveWorkingDirectory(workingDirectory, command.WorkingSubdir);
+        if (command.RequiredTests is null)
+            return await RunCommandAsync(command.StepId, command.FileName, command.Arguments,
+                command.TimeoutSeconds, directory, ct, environment);
+
+        var filter = ReviewRequiredTestPolicy.Filter(command.Arguments);
+        if (filter is null || command.FileName != "sh")
+            throw new ReviewInfrastructureException(ReviewRequiredTestPolicy.Incomplete,
+                $"Required test command '{command.StepId}' has no supported VSTest filter.");
+        var results = Path.Combine(AttemptRoot, $"vstest-{Guid.NewGuid():N}");
+        var head = await GitValueAtAsync(workingDirectory, ["rev-parse", "HEAD"],
+            environment ?? CandidateProcessEnvironment(), ct);
+        var tree = await GitValueAtAsync(workingDirectory, ["write-tree"],
+            environment ?? CandidateProcessEnvironment(), ct);
+        try
+        {
+            var execution = await RunCommandAsync(command.StepId, command.FileName,
+                ["-lc", command.Arguments[1] + $" --results-directory \"$1\" --logger 'trx;LogFileName={ReviewDotNetTestRun.FileName}'",
+                    "review-vstest", results], command.TimeoutSeconds, directory, ct, environment);
+            var run = ReviewDotNetTestRun.Read(Path.Combine(results, ReviewDotNetTestRun.FileName), filter,
+                head, tree, execution.Process, execution.Signal);
+            return execution with { Process = execution.Process with { ReviewTestRun = run } };
+        }
+        finally
+        {
+            try { if (Directory.Exists(results)) Directory.Delete(results, recursive: true); }
+            catch (IOException exception) { _log($"VSTest report cleanup failed: {exception.Message}"); }
+            catch (UnauthorizedAccessException exception) { _log($"VSTest report cleanup failed: {exception.Message}"); }
+        }
+    }
+
+    private static string? MissingRequiredTests(ReviewCommandDto command, CommandExecution execution)
+        => command.RequiredTests is { } selection
+            ? ReviewRequiredTestPolicy.Missing(selection, execution.Process.ReviewTestRun,
+                execution.Process.ExitCode, execution.Signal) : null;
 
     private async Task<CommandExecution> RunCommandAsync(
         string stepId,
@@ -2191,6 +2247,7 @@ public sealed class RemoteReviewWorkspace
             Envelope = envelope,
             QuarantinedFailures = QuarantinePartition(ParsedTestFailures(process)).Ignored,
             AssertionEvidence = comparison?.AssertionEvidence ?? [],
+            TestRun = process.ReviewTestRun,
         };
     }
 
@@ -2522,14 +2579,14 @@ public sealed class RemoteReviewWorkspace
         Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
         var cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
-        if (cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
+        if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
             return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit", artifacts, commands, ct);
 
         var lockPath = cachePath + ".lock";
         await using var cacheLock = await AcquireCacheLockAsync(lockPath, ct);
         cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
-        if (cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
+        if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
             return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
@@ -2609,6 +2666,9 @@ public sealed class RemoteReviewWorkspace
                 dependencyCache: null,
                 artifacts,
                 ct, envelope: execution.Envelope));
+            if (MissingRequiredTests(command, execution) is { } missingRequired)
+                throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
+                    $"Merge base {baselineSha}, {command.StepId}: {missingRequired}", commands, artifacts, ct);
             if (MissingToolchain(execution.Process))
             {
                 var quarantined = QuarantineRestoredCache(baselineCache, command.StepId, execution.Process);
@@ -2709,7 +2769,8 @@ public sealed class RemoteReviewWorkspace
             key.DeclaredEnvironmentDigest,
             key.EnvironmentContractVersion,
             execution.Envelope);
-        await ReviewBaselineResultCache.WriteAsync(cachePath, entry, ct);
+        if (command.RequiredTests is null)
+            await ReviewBaselineResultCache.WriteAsync(cachePath, entry, ct);
         _log(
             $"review baseline cache fill repository={_subject.RepositoryId} baseline={baselineSha} " +
             $"step={command.StepId} mode={command.BaselineMode} exit={execution.Process.ExitCode} " +
@@ -2798,13 +2859,15 @@ public sealed class RemoteReviewWorkspace
                 && ReviewTargetedRerunPolicy.ClassFilter(failedTests) is not null
                 && (selectedCommand.FileName is "dotnet" or "sh" or "bash" or "dash"))
             {
-                if (ReviewTargetedRerunPolicy.ObservedPassingFailures(
-                        execution.Process.StdOut, failedTests).Count
-                    != failedTests.Select(name => name.Split('(', 2)[0])
-                        .Distinct(StringComparer.Ordinal).Count())
+                var allObserved = command.RequiredTests is not null
+                    ? failedTests.All(test => execution.Process.ReviewTestRun?.Cases.Any(row =>
+                        row.Name == test && row.Outcome == "Passed") == true)
+                    : ReviewTargetedRerunPolicy.ObservedPassingFailures(execution.Process.StdOut, failedTests).Count
+                        == failedTests.Select(name => name.Split('(', 2)[0]).Distinct(StringComparer.Ordinal).Count();
+                if (!allObserved && command.RequiredTests is null)
                     throw new ReviewInfrastructureException("CleanRepeatUnavailable",
                         $"Clean repeat '{command.StepId}' exited successfully without reporting every previously failed test.");
-                observation = ReviewRepeatObservation.TestNames;
+                if (allObserved) observation = ReviewRepeatObservation.TestNames;
             }
             else if (execution.Process.Success && ReviewRepeatObservationPolicy.HasTestFileNames(failedTests))
             {
@@ -2826,6 +2889,12 @@ public sealed class RemoteReviewWorkspace
                 plannedCommand, execution.AgentUsage,
                 repeatFilter: repeatFilter, repeatObservedTests: observed,
                 repeatObservation: observation, envelope: execution.Envelope));
+            if (MissingRequiredTests(command, execution) is { } missingRequired)
+                throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
+                    $"Clean repeat, {command.StepId}: {missingRequired}", commands, artifacts, ct);
+            if (command.RequiredTests is not null && execution.Process.Success && observation is null)
+                throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
+                    $"Clean repeat, {command.StepId}: previously failed cases were not observed passing.", commands, artifacts, ct);
             return execution;
         }
         finally
@@ -2844,7 +2913,8 @@ public sealed class RemoteReviewWorkspace
         var proofs = new List<ReviewAssertionEvidenceDto>();
         foreach (var test in tests.Take(ReviewRepeatFilterPolicy.MaximumAssertionControls))
         {
-            var filter = ReviewRepeatFilterPolicy.ExactTestFilter(test);
+            var required = command.RequiredTests is not null;
+            var filter = ReviewRepeatFilterPolicy.ExactTestFilter(test, allowTheoryRows: required);
             var fingerprint = ReviewTestFailureAttribution.AssertionFingerprint(AttemptRoot, command.StepId, test, first.Process);
             ReviewCommandEvidenceDto? repeat = null, control = null;
             string? repeatFingerprint = null;
@@ -2856,7 +2926,7 @@ public sealed class RemoteReviewWorkspace
             else if (first.Signal is not null || clean.Signal is not null
                 || first.Process.ExitCode is not (> 0 and < 124) || clean.Process.ExitCode is not (> 0 and < 124))
                 reason = "mixed run did not complete normally";
-            else if (ReviewTestFailureAttribution.IsBackendTestCommand(command) && backendChanged != true)
+            else if (!required && ReviewTestFailureAttribution.IsBackendTestCommand(command) && backendChanged != true)
                 reason = "backend diff does not establish a changed backend";
             else if (filter is null || fingerprint is null)
                 reason = "exact test identity or assertion fingerprint unavailable";
@@ -2882,7 +2952,8 @@ public sealed class RemoteReviewWorkspace
                         else if (measured.BlockedByBuild || repeat is null
                             || measured.Execution.Signal is not null
                             || measured.Execution.Process.ExitCode is not (> 0 and < 124)
-                            || !ParsedTestFailures(measured.Execution.Process).SequenceEqual([test], StringComparer.Ordinal))
+                            || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
+                                : !ParsedTestFailures(measured.Execution.Process).SequenceEqual([test], StringComparer.Ordinal)))
                             reason = "candidate exact-test repeat did not complete with only the selected failure";
                         else if (fingerprint != repeatFingerprint)
                             reason = "candidate exact-test repeat has a different assertion fingerprint";
@@ -2897,7 +2968,9 @@ public sealed class RemoteReviewWorkspace
                             // Class repeats accept method-level observations; an exact control must preserve the case.
                             var exactOutput = string.Join('\n', baseline.Execution.Process.StdOut.Split('\n')
                                 .Where(line => !line.Contains(test + "(", StringComparison.Ordinal)));
-                            var observed = ReviewTargetedRerunPolicy.ObservedPassingFailures(exactOutput, [test]);
+                            var observed = required && control is not null
+                                ? ReviewRequiredTestPolicy.ObservedExactCase(control, test, "Passed") ? [test] : Array.Empty<string>()
+                                : ReviewTargetedRerunPolicy.ObservedPassingFailures(exactOutput, [test]);
                             if (control is not null)
                                 control = control with
                                 {
@@ -3408,7 +3481,8 @@ public sealed class RemoteReviewWorkspace
         if (!ReviewMeasurementPolicy.MayReuseResult(sources) || sources is not { Count: > 0 }) return reusable;
         await PruneVerifyCacheAsync(ct);
         var now = _utcNow();
-        foreach (var command in plannedCommands.Where(item => !ReviewCommandKinds.IsAgent(item.ExecutionKind)))
+        foreach (var command in plannedCommands.Where(item => item.RequiredTests is null
+                     && !ReviewCommandKinds.IsAgent(item.ExecutionKind)))
         {
             var key = VerifyCacheKey(command);
             var entry = await ReviewVerifyResultCache.ReadAsync(
@@ -4404,7 +4478,7 @@ public sealed class RemoteReviewWorkspace
                 summary = $"Remote aspect '{command.Aspect}' returned {status}.";
             if (!string.IsNullOrWhiteSpace(marker.Detail))
                 summary += $" Detail: {marker.Detail}";
-            return new ReviewVerdictDto(
+            return ReviewFindingIdentity.ReadReply(new ReviewVerdictDto(
                 command.Aspect,
                 status,
                 AspectVerdictMarkerParser.ClassificationWithMalformed(
@@ -4417,7 +4491,7 @@ public sealed class RemoteReviewWorkspace
                 UsesDossierCheckout = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase),
                 PreviousEvidenceChecked = marker.PreviousEvidenceChecked,
                 PreviousRecheck = marker.PreviousRecheck,
-            };
+            }, result.StdOut);
         }
         return new ReviewVerdictDto(
             command.Aspect,
@@ -4569,6 +4643,9 @@ public sealed class RemoteReviewWorkspace
 
     internal static IReadOnlyList<string> ParsedTestFailures(ProcessResult result)
     {
+        if (result.ReviewTestRun is { IncompleteReason: null } run)
+            return run.Cases.Where(test => test.Outcome == "Failed").Select(test => test.Name)
+                .Distinct(StringComparer.Ordinal).ToArray();
         if (result.Success) return [];
         var failures = new HashSet<string>(StringComparer.Ordinal);
         var fileFailures = new HashSet<string>(StringComparer.Ordinal);

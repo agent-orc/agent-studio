@@ -338,14 +338,16 @@ public sealed class TaskIntegrationStatusService
                 .Select(key => reaches.TryGetValue(key!, out var reach)
                     ? $"{key!.Root}:{key.Branch}:{reach.PublishedHead ?? "missing"}"
                     : $"{key!.Root}:{key.Branch}:unavailable"));
+            var integrationSha = CurrentIntegrationSha(classified, card, reaches);
             result[job.TaskKey] = classified with
             {
                 TargetRefFingerprint = fingerprint,
+                ContainingPublishedTip = classified.Status == IntegrationStatuses.Integrated ? integrationSha : null,
                 Verification = IntegrationStatuses.IsMerged(classified.Status)
                     ? ResolveVerification(
                         job,
                         classified,
-                        CurrentIntegrationSha(classified, card, reaches),
+                        integrationSha,
                         classified.IntegrationBranch,
                         CurrentReviewSubject(job)?.ResultSha ?? classified.Sha,
                         BranchHistory(classified, card, reaches), memoizeVerification)

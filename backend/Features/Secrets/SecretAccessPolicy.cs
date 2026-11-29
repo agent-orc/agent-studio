@@ -24,6 +24,7 @@ public static partial class SecretAccessPolicy
     public const string GitHubAppPrivateKeyName = "AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY";
     public const string GitHubAppClientSecretName = "AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET";
     public const string GitHubPublishAppPrivateKeyName = "AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY";
+    public const string GitHubProvisioningTokenName = "AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN";
 
     /// <summary>
     /// Root material only the platform itself reads: the GitHub App key can mint a
@@ -33,6 +34,7 @@ public static partial class SecretAccessPolicy
     /// </summary>
     public static bool IsPlatformOnly(string? name)
         => name is GitHubAppPrivateKeyName or GitHubAppClientSecretName or GitHubPublishAppPrivateKeyName
+            or GitHubProvisioningTokenName
             or "quality-studio/api-token" or "quality-studio/signing-key";
 
     public static SecretAccessDecision ForWorkload(SecretReference reference, SecretWorkload workload, string? purpose)

@@ -1,30 +1,50 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
+import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import { NotificationService } from '@studio/ui/services/notification.service';
+import { catchError, of, switchMap, tap } from 'rxjs';
+import { copyTextToClipboard } from '../../../services/clipboard.util';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../services/task-reference-chat.provider';
 import { TaskReferenceNavigationService } from '../../../services/task-reference-navigation.service';
 import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { DossierReferenceNavigationService } from '../../../services/dossier-reference-navigation.service';
 import { resolveDossierReference } from '../../../services/dossier-reference.util';
+import { withProjectHubRoute } from '../../project-detail/route';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { magazineHref } from '../../studio-shell/services/studio-route';
+import type { MagazineLocation } from '../../studio-shell/studio-shell.types';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
 export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
 export interface MagazineSource { kind: string; ref: string }
-export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean }
-export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor }
+export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean; leadImportance?: number | null }
+export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor; items?: readonly MagazineEditorialItem[] }
+interface MagazineEditorialItem {
+  id: string;
+  headline: string;
+  importance: number;
+  howDerived: string;
+  evidence: readonly string[];
+  proposal: string;
+  needsOwner: boolean;
+}
 export interface MagazineHistory { revisions: { revision: number; at: string; author: MagazineAuthor; title: string }[] }
 export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [MarkdownViewComponent, BatchPanelComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MagazineViewComponent implements OnDestroy {
   readonly scope = input.required<string>();
   readonly label = input<string>('Magazine');
+  readonly slug = input<string>();
+  readonly revision = input<number>();
+  readonly fromProjectHub = input(false);
   readonly children = input<readonly MagazineChild[]>([]);
   readonly projects = input<readonly MagazineChild[]>([]);
   private readonly http = inject(HttpClient);
@@ -32,10 +52,13 @@ export class MagazineViewComponent implements OnDestroy {
   private readonly tasks = inject(TaskReferenceNavigationService);
   private readonly dossier = inject(DossierCatalogueService);
   private readonly dossierNav = inject(DossierReferenceNavigationService);
+  private readonly notifications = inject(NotificationService);
+  private readonly magazineRoot = viewChild<ElementRef<HTMLElement>>('magazineRoot');
+  private readonly articleTitle = viewChild<ElementRef<HTMLElement>>('articleTitle');
   private readonly bodyHost = viewChild<ElementRef<HTMLElement>>('bodyHost');
   private readonly batchPanel = viewChild<BatchPanelComponent>('batchPanel');
   readonly batchTarget = signal<string | null>(null);
-  readonly batchProject = computed(() => this.projects().find(project => project.scope === this.scope()) ?? null);
+  readonly scopeProject = computed(() => this.projects().find(project => project.scope === this.scope()) ?? null);
   readonly closeBatch = () => this.batchTarget.set(null);
   readonly articles = signal<MagazineSummary[]>([]);
   readonly article = signal<MagazineArticle | null>(null);
@@ -49,8 +72,19 @@ export class MagazineViewComponent implements OnDestroy {
   constructor() {
     effect(onCleanup => {
       const scope = this.scope();
-      this.article.set(null); this.history.set(null); this.busy.set(true); this.error.set(false);
+      const slug = this.slug();
+      const revision = this.revision();
+      this.article.set(null);
+      this.history.set(null);
+      this.articles.set([]);
+      this.batchTarget.set(null);
+      this.busy.set(true);
+      this.error.set(false);
       try { this.revisionSeen.set(JSON.parse(localStorage.getItem('magazine-seen') || '{}')); } catch { this.revisionSeen.set({}); }
+      if (slug) {
+        onCleanup(this.loadArticle(scope, slug, revision));
+        return;
+      }
       const subscription = this.http.get<{ articles: MagazineSummary[] }>('/api/magazine', { params: new HttpParams().set('scope', scope) }).subscribe({
         next: result => { this.articles.set(result.articles ?? []); this.busy.set(false); },
         error: () => { this.error.set(true); this.busy.set(false); },
@@ -73,6 +107,12 @@ export class MagazineViewComponent implements OnDestroy {
       const panel = this.batchPanel();
       if (id && panel) panel.openBatch(id);
     });
+    afterRenderEffect({ write: () => {
+      const title = this.articleTitle()?.nativeElement;
+      if (!title) return;
+      this.magazineRoot()?.nativeElement.scrollIntoView({ block: 'start' });
+      title.focus({ preventScroll: true });
+    } });
   }
 
   ngOnDestroy(): void { this.observer?.disconnect(); }
@@ -94,20 +134,45 @@ export class MagazineViewComponent implements OnDestroy {
     const seen = this.revisionSeen()[`${article.scope}/${article.slug}`];
     return seen == null ? 'New' : seen < article.revision ? 'Updated' : null;
   }
-  open(summary: MagazineSummary, revision?: number): void {
-    const scope = encodeURIComponent(summary.scope), slug = encodeURIComponent(summary.slug);
-    const params = revision ? { params: new HttpParams().set('revision', revision) } : {};
-    this.http.get<MagazineArticle>(`/api/magazine/${scope}/${slug}`, params).subscribe({ next: article => {
-      this.article.set(article);
-      if (!revision) {
-        const seen = { ...this.revisionSeen(), [`${summary.scope}/${summary.slug}`]: article.currentRevision };
-        this.revisionSeen.set(seen);
-        try { localStorage.setItem('magazine-seen', JSON.stringify(seen)); } catch { /* private browsing */ }
-      }
-    }, error: () => this.error.set(true) });
-    this.http.get<MagazineHistory>(`/api/magazine/${scope}/${slug}/history`).subscribe({ next: history => this.history.set(history), error: () => this.history.set(null) });
+  articleLink(location: MagazineLocation): string {
+    const fromProjectHub = this.fromProjectHub() && location.scope === this.scope();
+    return magazineHref({ ...location, fromProjectHub: fromProjectHub ? true : undefined }, window.location.hash);
   }
-  back(): void { this.article.set(null); this.history.set(null); }
+  listLink(): string {
+    const scope = this.scope();
+    if (this.fromProjectHub() && this.scopeProject()) {
+      return withProjectHubRoute(window.location.hash, scope.slice('project:'.length), 'magazine');
+    }
+    return magazineHref({ scope }, window.location.hash);
+  }
+  async copyRevisionLink(article: MagazineArticle): Promise<void> {
+    const url = new URL(window.location.pathname + magazineHref(article), window.location.origin);
+    if (await copyTextToClipboard(url.href)) this.notifications.success('Revision link copied');
+    else this.notifications.error('Could not copy the revision link');
+  }
+  private loadArticle(scope: string, slug: string, revision?: number): () => void {
+    const path = `/api/magazine/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`;
+    const params = revision === undefined ? {} : { params: new HttpParams().set('revision', revision) };
+    const subscription = this.http.get<MagazineArticle>(path, params).pipe(
+      tap(article => {
+        this.article.set(article);
+        this.busy.set(false);
+        if (revision === undefined) {
+          const seen = { ...this.revisionSeen(), [`${scope}/${slug}`]: article.currentRevision };
+          this.revisionSeen.set(seen);
+          try { localStorage.setItem('magazine-seen', JSON.stringify(seen)); } catch { /* private browsing */ }
+        }
+      }),
+      switchMap(() => this.http.get<MagazineHistory>(`${path}/history`).pipe(catchError(() => of(null)))),
+    ).subscribe({
+      next: history => this.history.set(history),
+      error: () => {
+        this.error.set(true);
+        this.busy.set(false);
+      },
+    });
+    return () => subscription.unsubscribe();
+  }
   openScope(child: MagazineChild): void {
     if (child.scope.startsWith('project:')) {
       this.tabs.open({ kind: 'hub', projectName: child.label, section: 'magazine' });
@@ -116,21 +181,24 @@ export class MagazineViewComponent implements OnDestroy {
   sourceLink(source: MagazineSource): boolean {
     if (source.kind === 'card') return this.tasks.openReference(source.ref);
     if (source.kind === 'dossier') {
-      const reference = resolveDossierReference(source.ref, this.dossier.index(), this.batchProject()?.label ?? null);
+      const reference = resolveDossierReference(source.ref, this.dossier.index(), this.scopeProject()?.label ?? null);
       if (reference) { this.dossierNav.openDossier(reference); return true; }
     }
-    if (source.kind === 'batch') {
-      if (this.projects().some(project => project.scope === this.scope())) {
-        this.batchTarget.set(source.ref);
-        return true;
-      }
+    if (source.kind === 'batch' && this.scopeProject()) {
+      this.batchTarget.set(source.ref);
+      return true;
     }
     return false;
   }
   sourceResolved(source: MagazineSource): boolean {
     if (source.kind === 'card') return this.tasks.markdownReferences().some(ref => ref.label.toUpperCase() === source.ref.toUpperCase());
-    if (source.kind === 'dossier') return !!resolveDossierReference(source.ref, this.dossier.index(), this.batchProject()?.label ?? null);
-    return source.kind === 'batch' && this.projects().some(project => project.scope === this.scope());
+    if (source.kind === 'dossier') return !!resolveDossierReference(source.ref, this.dossier.index(), this.scopeProject()?.label ?? null);
+    return source.kind === 'batch' && this.scopeProject() !== null;
+  }
+  evidenceSource(evidence: string, sources: readonly MagazineSource[]): MagazineSource | undefined {
+    const ref = evidence.trim();
+    const cited = sources.find(source => source.ref === ref && this.sourceResolved(source));
+    return cited ?? [{ kind: 'card', ref }, { kind: 'dossier', ref }].find(source => this.sourceResolved(source));
   }
   private scheduled = false;
   private scheduleLinkify(): void {
@@ -156,7 +224,7 @@ export class MagazineViewComponent implements OnDestroy {
       const matches: { start: number; end: number; action: () => void }[] = [];
       for (const match of source.matchAll(pattern)) {
         const token = match[0];
-        const dossier = resolveDossierReference(token, this.dossier.index(), this.batchProject()?.label ?? null);
+        const dossier = resolveDossierReference(token, this.dossier.index(), this.scopeProject()?.label ?? null);
         if (dossier) matches.push({ start: match.index, end: match.index + token.length, action: () => this.dossierNav.openDossier(dossier) });
         else if (this.tasks.markdownReferences().some(ref => ref.label.toUpperCase() === token.toUpperCase())) matches.push({ start: match.index, end: match.index + token.length, action: () => this.tasks.openReference(token) });
         else if (token.startsWith('batch-')) {

@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -7,7 +8,9 @@ namespace AgentRunner;
 /// <summary>Runs the blocking command on behalf of one coding attempt without exposing runner credentials.</summary>
 internal sealed class AuthorCheckCommandHost : IAsyncDisposable
 {
-    private sealed record Command(Guid RequestId, string Name, string[] Additions, bool Reconnect);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record Command(Guid RequestId, string Name, string[] Additions, bool Reconnect,
+        AuthorCheckTestClass? TestClass, int? TimeoutSeconds);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DirectoryInfo _directory;
     private readonly Socket _listener;
@@ -17,7 +20,7 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
 
     public string SocketPath { get; }
 
-    private AuthorCheckCommandHost(TaskServerClient client, AuthorCheckParent parent, string worktree, CancellationToken ct)
+    internal AuthorCheckCommandHost(TaskServerClient client, AuthorCheckParent parent, string worktree, CancellationToken ct)
     {
         _directory = Directory.CreateTempSubdirectory("studio-check-");
         SocketPath = Path.Combine(_directory.FullName, "command.sock");
@@ -94,10 +97,14 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             var payload = new byte[count];
             await stream.ReadExactlyAsync(payload, inputTimeout.Token);
             var command = JsonSerializer.Deserialize<Command>(payload, Json);
-            if (command is null || command.Name != AuthorCheckProtocol.Name || command.Additions is null
+            if (command is null || command.Additions is null
                 || command.RequestId == Guid.Empty || command.Additions.Length > 64
-                || command.Additions.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 1024))
-                throw new InvalidDataException("The pilot accepts only the named build and explicit file additions.");
+                || command.Additions.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 1024)
+                || (command.Reconnect && (command.Additions.Length > 0 || command.TestClass is not null
+                    || command.TimeoutSeconds is not null)))
+                throw new InvalidDataException("The author-check request or explicit file selection is invalid.");
+            if (AuthorCheckProtocol.SelectionError(command.Name, command.TestClass, command.TimeoutSeconds) is { } error)
+                throw new InvalidDataException(error);
 
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             wait.CancelAfter(TimeSpan.FromMinutes(35));
@@ -112,12 +119,14 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             }
             await JsonSerializer.SerializeAsync(stream, new { receipt }, Json, _stop.Token);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException
+        catch (Exception ex) when (ex is IOException or InvalidDataException or SocketException or JsonException or OperationCanceledException
                                    or TaskServerException or HttpRequestException or InvalidOperationException
                                    or System.ComponentModel.Win32Exception)
         {
             if (_stop.IsCancellationRequested) return;
             var message = ex is InvalidDataException ? ex.Message
+                : ex is JsonException ? "The author-check request contains invalid or unsupported fields."
+                : ex is TaskServerException { StatusCode: 400 } rejected ? rejected.Message
                 : ex is TaskServerException server ? server.ErrorCode ?? "server-request-failed" : "command-host-unavailable";
             try { await JsonSerializer.SerializeAsync(stream, new { error = message }, Json, _stop.Token); }
             catch (Exception failure) when (failure is IOException or SocketException or OperationCanceledException) { }
@@ -134,11 +143,22 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             if (command.Reconnect)
                 return await client.AuthorCheckReceiptAsync(parent, requestKey, ct);
             var profile = await client.AuthorCheckProfileAsync(parent, ct);
+            AuthorCheckSelection? selection = null;
+            if (profile.PlanRevision is { } revision)
+            {
+                var limit = Math.Min(profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds);
+                if (command.TimeoutSeconds > limit)
+                    throw new InvalidDataException($"Execution timeout exceeds the approved plan limit of {limit} seconds.");
+                selection = new(AuthorCheckProtocol.PlanDigest(revision, command.Name),
+                    AuthorCheckProtocol.ProfileDigest(profile), command.TestClass, command.TimeoutSeconds);
+            }
+            else if (command.Name != AuthorCheckProtocol.Name || command.TestClass is not null || command.TimeoutSeconds is not null)
+                throw new InvalidDataException("The remote profile approves only the pilot solution build.");
             var capture = Directory.CreateDirectory(Path.Combine(_directory.FullName, command.RequestId.ToString("N")));
             try
             {
                 var snapshot = await AuthorCheckGit.CaptureAsync(worktree, capture.FullName, profile.Base, command.Additions, ct);
-                var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot);
+                var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot, selection);
                 var bundle = Path.Combine(capture.FullName, "source.bundle");
                 try { return await client.SubmitAuthorCheckAsync(submission, bundle, ct); }
                 catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or TaskCanceledException))

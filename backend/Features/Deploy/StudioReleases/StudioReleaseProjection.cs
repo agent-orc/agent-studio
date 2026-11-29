@@ -1,4 +1,15 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.Deploy;
+
+[JsonConverter(typeof(JsonStringEnumConverter<StudioReleaseAvailability>))]
+public enum StudioReleaseAvailability
+{
+    [JsonStringEnumMemberName("complete")] Complete,
+    [JsonStringEnumMemberName("partial")] Partial,
+    [JsonStringEnumMemberName("warming")] Warming,
+    [JsonStringEnumMemberName("unavailable")] Unavailable,
+}
 
 public sealed record StudioReleaseCard(string Key, string Title, string? Type, string Href,
     IReadOnlyList<string> Shas, DateTime? IntegratedAtUtc, string? IntegrationSha = null);
@@ -11,6 +22,7 @@ public sealed record StudioReleasesView(string Project, string RunningRevision, 
     IReadOnlyList<StudioReleaseCard> Pending, IReadOnlyList<StudioReleaseEntry> Releases,
     IReadOnlyDictionary<string, StudioCardLiveState> CardStates, string? Detail = null)
 {
+    public StudioReleaseAvailability Availability { get; init; } = StudioReleaseAvailability.Complete;
     public string? Branch { get; init; }
     public string? Tip { get; init; }
     public IReadOnlyList<WaitingDelivery> Waiting { get; init; } = [];
@@ -71,8 +83,11 @@ public static class StudioReleaseProjection
             }
             else states[card.Key] = new("unknown");
         }
-        return new(project, running, now,
+        return new StudioReleasesView(project, running, now,
             pending.OrderBy(card => card.IntegratedAtUtc ?? DateTime.MaxValue).ThenBy(card => card.Key).ToArray(),
-            entries, states, incomplete ? "Some deliveries could not be resolved from the available Git history." : null);
+            entries, states, incomplete ? "Some deliveries could not be resolved from the available Git history." : null)
+        {
+            Availability = incomplete ? StudioReleaseAvailability.Partial : StudioReleaseAvailability.Complete,
+        };
     }
 }
