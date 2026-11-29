@@ -808,13 +808,27 @@ the existing authority scheduler while its two-retry budget remains. A scheduled
 retry counts as an owner. Once the budget is spent, escalation names the review
 classification and summary.
 
+The monolith exhaustion reason carries the final infrastructure
+classification, the failed phase when supported, and attempt-chain evidence.
+For a classification without a known phase, a command can supply the phase
+when its diagnosis matches the terminal classification and all matching
+commands agree. Other command failures remain in the attempt evidence.
+Exact checkout proof requires the result HEAD and its measured tree. A report
+with only the expected SHA can still be a pre-checkout failure. Source and baseline failures give
+their own recovery conditions. Ancestry is only used by a park with an
+ancestry condition, including existing historical markers. Preparation,
+verification and unclassified failures identify review infrastructure recovery.
+
 The watchdog park uses the `environmental` category with the
 `auto-review-stranded` cause detail and records the completed run time, last
 review outcome and retry state. Its recall
 condition checks whether the immutable delivery is still available for review.
-On an unchanged parked card, `POST /api/tasks/{jobId}/review/retry` moves the
-same delivery back to Auto Review and mints a fresh ReviewAttempt. The card also
-links the intervention receipt. Its Undo restores Auto Review only while the
+The scheduled recall sweep can retry the first matching watchdog park for a
+delivery when the immutable run is ready and an applicable retry budget remains.
+The sweep uses the existing retry operation, which checks the park receipt and
+task write before restoring Auto Review and starting a new ReviewAttempt.
+`POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
 when the card remains without an owner. After Undo, the watchdog waits one full
