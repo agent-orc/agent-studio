@@ -12,6 +12,8 @@ internal static partial class ReviewTestReportPolicy
     internal static bool Missing(ReviewCommandDto command, ProcessResult result, bool setupChanged = false)
     {
         if (!command.CompareToBaseline || ReviewBaselineModes.IsExitStatus(command.BaselineMode)) return false;
+        if (command.RequiredTests is { } required)
+            return ReviewRequiredTestPolicy.Missing(required, result.ReviewTestRun, result.ExitCode, signal: null) is not null;
         if (ExplicitEmptyGuardSelection(command, result)) return false;
         // A successful custom command can prove its exit status without using
         // one of the test reporters we parse. Keep incomplete known runners

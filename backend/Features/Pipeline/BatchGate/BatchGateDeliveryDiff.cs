@@ -26,15 +26,15 @@ internal sealed record BatchGateDeliveryDiff(IReadOnlyList<string> Paths, int Li
     }
 
     /// <summary>Changed paths and lines, or null when the diff cannot be computed.</summary>
-    public static BatchGateDeliveryDiff? Read(GitService git, string repo, string branch,
-        string? resultSha)
+    public static BatchGateDeliveryDiff? ReadAtTip(GitService git, string repo, string tip,
+        string resultSha)
     {
-        var mergeBase = MergeBase(git, repo, branch, resultSha);
+        var mergeBase = git.GetMergeBase(repo, tip, resultSha);
         if (mergeBase is null) return null;
-        var paths = git.ChangedPathsAgainstMergeBase(repo, mergeBase, resultSha!);
+        var paths = git.ChangedPathsAgainstMergeBase(repo, mergeBase, resultSha);
         if (paths is null) return null;
         // Both endpoints are commit SHAs, so the range cache cannot go stale.
-        var lines = git.GetFilesChangedInRangeAtRoot(repo, mergeBase, resultSha!)
+        var lines = git.GetFilesChangedInRangeAtRoot(repo, mergeBase, resultSha)
             .Sum(change => change.Added + change.Removed);
         return new BatchGateDeliveryDiff(paths, lines);
     }

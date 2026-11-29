@@ -1655,13 +1655,23 @@ names the gate and the count, and the card lists which files and why from
 `withheld-commit-candidates.json`; see the
 [commit / push doctrine](../../operations/git/commit-push-doctrine.md).
 
-`ParkedCardRecallSweep` re-evaluates those conditions on a timer and through
-`GET /api/parked-cards`. A card whose precondition is provably gone is REPORTED -
-one `parked_blocker_resolved` timeline row plus a `recallable` status on
-`TaskInfo.ParkedBlocker` - and is never re-queued: "no auto rerun" stays the
-decision of whoever parked the card, and re-queueing remains the operator lane
-move that opens a fresh review-attempt epoch. A condition no probe can decide is
-reported as `undeterminable` rather than optimistically as resolved.
+`ParkedCardRecallSweep` evaluates those conditions on a timer and through
+`GET /api/parked-cards`. It records a `parked_blocker_resolved` timeline row
+and projects `recallable` when a probe proves recovery. A condition without
+enough evidence reads `undeterminable`.
+
+The timer can restore the first unchanged Auto Review watchdog park for an
+immutable delivery. It requires a `review-retry-available` verdict, the
+exact intervention receipt, and a remaining infrastructure retry budget when
+applicable. The timer submits these facts through the AI Operator gateway.
+With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
+stays parked until the engine returns a recall decision. The authority
+rechecks the blocker, receipt and delivery before applying it through Retry review.
+A pending intent, pickup hold, or explicit question keeps the park
+under its existing owner. Legacy ancestry and human-owned parks remain
+report-only, as does the GET route. The normal lane change and review attempt
+records audit a successful restore. Retry review and Undo remain available
+under their usual fences.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a
@@ -1933,6 +1943,36 @@ It shows each completion headline and full reason, plus the count ready to
 accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
+
+#### Acceptance candidates (AGT-4290)
+
+Send `includeCandidates: true` to the same readiness POST for a scoped
+candidate report. A project sweep includes Human Review and Ready cards with
+a queued round. Named items can also inspect a card whose window has closed.
+Each item includes the current attempt, brief and result, the containing
+published tip, verification evidence, the completion disposition, the
+receiving owner, and any pending claim. The cutoff is unknown while a claim
+can still happen. A lease receipt or observed entry into Progress supplies
+the cutoff when pickup wins.
+
+The acceptance observer publishes `acceptance-rail.candidate-changed` through
+the project-scoped operator decision feed on task, review, verification and
+publication changes. It reconciles at startup and once a minute to recover
+missed inputs. Available candidates go to the acceptance rail where its
+existing policy permits automatic acceptance. Queued Ready rounds go to the
+human operator. A verification gap identifies the tree to attest or awaits
+covering post-merge green. A content gap requests a verdict for the current
+brief.
+
+Consumers recheck a feed observation by sending its `opportunityId` as the
+named item's `expectedOpportunityId` on the readiness POST. The returned ID
+identifies the current published occurrence when it matches the fresh preview.
+The preview can show available evidence while publication is pending, with no
+handoff ID. A claim or changed evidence invalidates the handoff, and the feed
+records the closure. When the same evidence becomes eligible again, the
+observer publishes a new ID.
+Acceptance continues through the existing move path and its own admission
+checks. Both the candidate read and the observer submit zero moves.
 
 ## Task-tab refinement projection
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
@@ -14,18 +14,12 @@ const task = {
 };
 const card = { key: 'DEMO-1', title: task.title, type: 'bug', href: '#/tasks/DEMO-1', integratedAtUtc: '2026-11-26T03:00:00Z' };
 
-test('Releases shows waiting deliveries, history, and the card live state in both themes and widths', async ({ page }) => {
-  test.setTimeout(120000);
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  page.on('console', message => { if (message.text().includes('NG0955')) errors.push(message.text()); });
-  let live = false;
-  await page.clock.setFixedTime(new Date('2026-11-26T12:00:00Z'));
+async function mockStudio(page: Page, isLive = () => false) {
   await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
+    const live = isLive();
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (path.endsWith('/auth/status')) return json({ profile: 'local', authenticated: true, bootstrapRequired: false, user: null });
     if (path === '/api/usage/cockpit') return json({ snapshotVersion: 1, workspaceId: 'WS-1', timeZone: 'UTC', weekStart: 1, generatedAt: '2026-11-26T12:00:00Z', calendar: { timeZone: 'UTC', weekStart: 1, dayStartUtc: '2026-11-26T00:00:00Z', dayEndUtc: '2026-11-27T00:00:00Z', weekStartUtc: '2026-11-23T00:00:00Z', weekEndUtc: '2026-11-30T00:00:00Z' }, clis: [], cost: null, runs: [], slots: [], sources: {} });
@@ -44,7 +38,7 @@ test('Releases shows waiting deliveries, history, and the card live state in bot
     if (path.endsWith('/board')) return json({ backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [task], archive: [] });
     if (path.endsWith('/studio-releases/cards/DEMO-1')) return json({ state: live ? 'live' : 'integrated-not-live', revision: live ? SHA : null, sinceUtc: live ? '2026-11-26T11:00:00Z' : null });
     if (path.endsWith('/studio-releases')) return json({ project: PROJECT, runningRevision: live ? SHA : 'b'.repeat(40),
-      computedAtUtc: '2026-11-26T12:00:00Z', detail: null, pending: live ? [] : [card],
+      computedAtUtc: '2026-11-26T12:00:00Z', availability: 'complete', detail: null, pending: live ? [] : [card],
       releases: [{ occurrenceId: 'a-first', revision: 'b'.repeat(40), atUtc: '2026-11-26T01:00:00Z', observed: false, running: false, cards: [] },
       { occurrenceId: 'b-first', revision: SHA, atUtc: '2026-11-26T02:00:00Z', observed: false, running: false,
         cards: [{ ...card, key: 'DEMO-2', title: 'Show the delivery revision', type: 'feature', href: '#/tasks/DEMO-2' }] },
@@ -92,6 +86,17 @@ test('Releases shows waiting deliveries, history, and the card live state in bot
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({ v: 1,
       tabs: [{ kind: 'hub', projectName: project, section: 'studio-releases' }], activeKey: `hub:${project}` }));
   }, { project: PROJECT });
+}
+
+test('Releases shows waiting deliveries, history, and the card live state in both themes and widths', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('console', message => { if (message.text().includes('NG0955')) errors.push(message.text()); });
+  let live = false;
+  await page.clock.setFixedTime(new Date('2026-11-26T12:00:00Z'));
+  await mockStudio(page, () => live);
   await page.goto('/#/projects/PROJ-1/studio-releases');
   const releases = page.getByTestId('studio-releases');
   await expect(releases).toBeVisible({ timeout: 30000 });
@@ -142,4 +147,90 @@ test('Releases shows waiting deliveries, history, and the card live state in bot
     .toEqual(['a-first', 'b-first', 'a-rollback', 'b-return']);
   if (results) await releases.screenshot({ path: join(results, 'releases-b-return--mocked.png') });
   expect(errors).toEqual([]);
+});
+
+test('Releases counts only complete observations and recovers on a later poll', async ({ page }) => {
+  test.setTimeout(120000);
+  const now = '2026-11-26T12:00:00Z';
+  const release = { occurrenceId: 'deploy:first', revision: SHA, atUtc: now, observed: false, running: true, cards: [] };
+  const baseline = { ...release, occurrenceId: 'deploy:baseline', revision: 'b'.repeat(40),
+    atUtc: '2026-11-26T11:00:00Z', running: false };
+  const base = { project: PROJECT, runningRevision: SHA, computedAtUtc: now, pending: [], releases: [] };
+  const warming = { ...base, runningRevision: 'unknown', availability: 'warming', detail: 'Release facts are warming up.' };
+  const unavailable = { ...base, availability: 'unavailable', detail: 'Release facts are unavailable. The background refresh will retry.' };
+  const partial = { ...base, availability: 'partial', detail: 'Some deliveries could not be resolved from the available Git history.', releases: [baseline, release] };
+  const empty = { ...base, availability: 'complete', detail: null };
+  const recovered = { ...empty, pending: [card], releases: [release] };
+  let snapshot: typeof warming | typeof partial | typeof empty | typeof recovered = warming;
+  let httpStatus = 200;
+  await page.clock.install({ time: new Date(now) });
+  await mockStudio(page);
+  await page.route('**/api/projects/*/studio-releases', route => route.fulfill({ status: httpStatus, json: snapshot }));
+  await page.goto('/#/projects/PROJ-1/studio-releases');
+
+  const releases = page.getByTestId('studio-releases');
+  const status = releases.getByRole('status');
+  const pendingHeading = releases.getByRole('heading', { name: /^Integrated, not yet live/ });
+  const historyHeading = releases.getByRole('heading', { name: /^Deployment history/ });
+  const pendingEmpty = releases.getByText('No waiting deliveries in the latest release facts.');
+  const historyEmpty = releases.getByText('No deployments recorded yet.');
+  const pendingCards = releases.getByTestId('studio-release-pending');
+  const historyRows = releases.getByTestId('studio-release-entry');
+  const expectUnknown = async (detail: string) => {
+    await expect(status).toHaveText(detail, { timeout: 30_000 });
+    await expect(pendingHeading).toHaveText('Integrated, not yet live Unknown');
+    await expect(historyHeading).toHaveText('Deployment history Unknown');
+    await expect(pendingEmpty).toHaveCount(0);
+    await expect(historyEmpty).toHaveCount(0);
+  };
+  const nextPoll = () => page.clock.fastForward(30_000);
+
+  await expectUnknown(warming.detail);
+  snapshot = recovered;
+  await nextPoll();
+  await expect(pendingHeading).toHaveText('Integrated, not yet live 1');
+  await expect(historyRows).toHaveCount(1);
+
+  snapshot = unavailable;
+  await nextPoll();
+  await expectUnknown(unavailable.detail);
+  await expect(pendingCards).toHaveCount(0);
+  await expect(historyRows).toHaveCount(0);
+
+  snapshot = partial;
+  await nextPoll();
+  await expectUnknown(partial.detail);
+  await expect(historyRows).toHaveCount(2);
+  await expect(historyRows.last().getByText('No deliveries attributed in this recorded interval.')).toHaveCount(0);
+  const results = process.env.JOB_RESULTS_DIR;
+  if (results) {
+    for (const [width, theme] of [[390, 'light'], [1440, 'dark']] as const) {
+      await page.setViewportSize({ width, height: 900 });
+      await setTheme(page, theme);
+      await releases.screenshot({ path: join(results, `releases-partial-${width}-${theme}--mocked.png`) });
+    }
+  }
+
+  snapshot = empty;
+  await nextPoll();
+  await expect(pendingHeading).toHaveText('Integrated, not yet live 0');
+  await expect(historyHeading).toHaveText('Deployment history 0');
+  await expect(pendingEmpty).toBeVisible();
+  await expect(historyEmpty).toBeVisible();
+  await expect(status).toHaveCount(0);
+
+  httpStatus = 503;
+  await nextPoll();
+  await expect(status).toHaveText('Release records could not be loaded. Retrying in 30 seconds.');
+  await expect(pendingHeading).toHaveCount(0);
+  await expect(historyHeading).toHaveCount(0);
+
+  httpStatus = 200;
+  snapshot = recovered;
+  await nextPoll();
+  await expect(pendingHeading).toHaveText('Integrated, not yet live 1');
+  await expect(historyHeading).toHaveText('Deployment history 1');
+  await expect(pendingCards).toContainText(card.title);
+  await expect(historyRows).toContainText('Running');
+  await expect(status).toHaveCount(0);
 });

@@ -88,6 +88,12 @@ internal static class TaskEndpointHelpers
                 code = "batch-gate-evidence-missing",
                 hint = "The current delivery has no batch gate, integrated fallback, or published containment evidence. Verify its published branch and retry the move.",
             }),
+        MoveJobStatus.IntegrationFailed when outcome.UncoveredPublication is { } uncovered => Results.Conflict(new
+        {
+            error = outcome.Message,
+            code = "integration-dead-end",
+            uncoveredPublication = uncovered,
+        }),
         MoveJobStatus.IntegrationFailed when outcome.ContentReview is { } content => Results.Conflict(new
         {
             error = outcome.Message,
@@ -175,7 +181,8 @@ internal static class TaskEndpointHelpers
         // so the field stays absent on cards where nothing is happening.
         var summary = runners.SummaryService.GetState(job.TaskKey);
         TaskTokenSummary? tokens = null;
-        if (tokensByJobId != null && tokensByJobId.TryGetValue(job.TaskKey, out var t) && t.TotalTokens > 0)
+        if (tokensByJobId != null && tokensByJobId.TryGetValue(job.TaskKey, out var t)
+            && (t.TotalTokens > 0 || t.StatusCommandsByRun is { Count: > 0 }))
         {
             tokens = new RunModelPricing(pricing).Apply(t, exec?.Model ?? job.Model);
         }

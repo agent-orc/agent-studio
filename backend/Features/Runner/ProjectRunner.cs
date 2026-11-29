@@ -3679,6 +3679,7 @@ public class ProjectRunner
                 TriggeredBy = plan.TriggerMetadata.TriggeredBy,
                 TriggerReason = plan.TriggerMetadata.TriggerReason,
                 TriggerSource = plan.TriggerMetadata.TriggerSource,
+                ReviewFindingIds = plan.TriggerMetadata.ReviewFindingIds,
                 Cli = cli.CliType,
                 Model = execution.Model ?? runModel,
                 ThinkingLevel = execution.ThinkingLevel ?? runThinkingLevel,
@@ -4853,7 +4854,8 @@ public class ProjectRunner
     /// errors), accept the NeedsInput state and notify the user via the
     /// chat - the same fallback the manual path uses.
     /// </summary>
-    private async Task RunOrchestratorDecisionAsync(TaskInfo info, string jobId, AgentOutcome outcome)
+    private async Task RunOrchestratorDecisionAsync(
+        TaskInfo info, string jobId, AgentOutcome outcome, IReadOnlyList<CliOutputLine> output)
     {
         try
         {
@@ -4921,10 +4923,9 @@ public class ProjectRunner
 
             var promptPath = Path.Combine(info.FolderPath, "prompt.md");
             var promptText = DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath));
-            var lastAgentText = outcome.Summary ?? "(no agent summary captured)";
             var attachmentsList = BuildAttachmentsList(info.FolderPath);
 
-            var orchestratorPrompt = BuildOrchestratorPrompt(_prompts, info, promptText, lastAgentText, attachmentsList);
+            var orchestratorPrompt = BuildOrchestratorPrompt(_prompts, info, promptText, outcome, output, attachmentsList);
             // AGT-1812: project override -> workspace default; null keeps the
             // existing session-model / platform-default fallback chain below.
             var modelOverride = _orchestratorDefaults?.ResolveModelOverride(info.ProjectName)
@@ -4944,7 +4945,7 @@ public class ProjectRunner
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {
-                var resumePrompt = BuildOrchestratorResumePrompt(_prompts, info, lastAgentText, attachmentsList);
+                var resumePrompt = BuildOrchestratorResumePrompt(_prompts, info, outcome, output, attachmentsList);
                 // Rejection-recovery lives on the runner (ResumeWithFallbackAsync)
                 // so the per-job and global-chat orchestrator paths cannot drift
                 // apart again - see docs/system/contracts/code-patterns.md "orchestrator-resume-with-fallback".
@@ -5203,6 +5204,33 @@ public class ProjectRunner
         }
     }
 
+    internal static string BuildOrchestratorResumePrompt(
+        RuntimePromptService prompts, TaskInfo info, AgentOutcome outcome,
+        IReadOnlyList<CliOutputLine> output, string attachmentsList)
+        => BuildOrchestratorResumePrompt(
+            prompts, info, GetOrchestratorAssistantMessage(outcome, output), attachmentsList, outcome.Summary);
+
+    internal static string BuildOrchestratorPrompt(
+        RuntimePromptService prompts, TaskInfo info, string promptText, AgentOutcome outcome,
+        IReadOnlyList<CliOutputLine> output, string attachmentsList)
+        => BuildOrchestratorPrompt(
+            prompts, info, promptText, GetOrchestratorAssistantMessage(outcome, output), attachmentsList, outcome.Summary);
+
+    private static string? GetOrchestratorAssistantMessage(AgentOutcome outcome, IReadOnlyList<CliOutputLine> output)
+        => string.IsNullOrWhiteSpace(outcome.NeedsInputMessage)
+            ? AgentOutcomeAnalyzer.ExtractFinalAssistantMessage(output)
+            : outcome.NeedsInputMessage;
+
+    private static string FormatOrchestratorAssistantMessage(string? text)
+        => string.IsNullOrWhiteSpace(text)
+            ? "No assistant question was captured for this run."
+            : "> " + text.ReplaceLineEndings("\n").Replace("\n", "\n> ", StringComparison.Ordinal);
+
+    private static string FormatOrchestratorClassifierSummary(string? summary)
+        => string.IsNullOrWhiteSpace(summary)
+            ? "(none recorded)"
+            : summary.ReplaceLineEndings(" ");
+
     /// <summary>
     /// Tighter prompt for an orchestrator session that already has the
     /// project's boot context loaded. We only re-send the current
@@ -5215,7 +5243,9 @@ public class ProjectRunner
     /// context lives in an image.
     /// </para>
     /// </summary>
-    internal static string BuildOrchestratorResumePrompt(RuntimePromptService prompts, TaskInfo info, string lastAgentText, string attachmentsList)
+    internal static string BuildOrchestratorResumePrompt(
+        RuntimePromptService prompts, TaskInfo info, string? lastAgentText, string attachmentsList,
+        string? classifierSummary = null)
     {
         var attachmentsBlock = AttachmentsHasFiles(attachmentsList)
             ? "\n\n" + prompts.Render(DecisionAttachmentsResumeTemplate, new Dictionary<string, string?>
@@ -5226,7 +5256,8 @@ public class ProjectRunner
             ["task_title"] = info.Title,
             ["task_id"] = info.Id,
             ["attachments_block"] = attachmentsBlock,
-            ["last_agent_text"] = lastAgentText,
+            ["last_agent_text"] = FormatOrchestratorAssistantMessage(lastAgentText),
+            ["classifier_summary"] = FormatOrchestratorClassifierSummary(classifierSummary),
         }).TrimEnd('\r', '\n');
     }
 
@@ -5245,7 +5276,9 @@ public class ProjectRunner
     /// context lives in an image.
     /// </para>
     /// </summary>
-    internal static string BuildOrchestratorPrompt(RuntimePromptService prompts, TaskInfo info, string promptText, string lastAgentText, string attachmentsList)
+    internal static string BuildOrchestratorPrompt(
+        RuntimePromptService prompts, TaskInfo info, string promptText, string? lastAgentText,
+        string attachmentsList, string? classifierSummary = null)
     {
         var attachmentsBlock = AttachmentsHasFiles(attachmentsList)
             ? "\n\n" + prompts.Render(DecisionAttachmentsOneshotTemplate, new Dictionary<string, string?>
@@ -5257,7 +5290,8 @@ public class ProjectRunner
             ["task_title"] = info.Title,
             ["task_description"] = string.IsNullOrWhiteSpace(promptText) ? "(empty)" : promptText,
             ["attachments_block"] = attachmentsBlock,
-            ["last_agent_text"] = lastAgentText,
+            ["last_agent_text"] = FormatOrchestratorAssistantMessage(lastAgentText),
+            ["classifier_summary"] = FormatOrchestratorClassifierSummary(classifierSummary),
         }).TrimEnd('\r', '\n');
     }
 
@@ -7186,7 +7220,7 @@ public class ProjectRunner
             if (LocalStopRequested(jobId)) return;
             if (ShouldHandleNeedsInputUnattended(outcome.Kind, capturedIntent, _mode, activeInfo))
             {
-                _ = Task.Run(() => RunOrchestratorDecisionAsync(activeInfo!, jobId, outcome));
+                _ = Task.Run(() => RunOrchestratorDecisionAsync(activeInfo!, jobId, outcome, liveOutputSnapshot));
                 return;
             }
 
@@ -8910,7 +8944,10 @@ public class ProjectRunner
                     : RunTriggers.ReviewFinding,
                 "pipeline",
                 decision.Note ?? "Review findings require another coding run.",
-                ReviewTriggerSource(decision.FollowUpText)),
+                ReviewTriggerSource(decision.FollowUpText))
+            {
+                ReviewFindingIds = AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.RoutedFindingIds(decision.FollowUpText),
+            },
             ReissuePromptAssignment = assignment,
         };
     }

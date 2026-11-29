@@ -168,32 +168,28 @@ internal static partial class ReviewTestFailureAttribution
         var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
         {
-            var line = StripConsoleFraming(lines[index]);
+            var line = AnsiEscape().Replace(lines[index], "");
+            // VSTest prefixes each captured line, including blank lines. Its
+            // payload can look exactly like another test result or a summary.
+            if (inSiblingOutput && line.StartsWith(' ')) continue;
+            inSiblingOutput = false;
+            line = XunitPrefix().Replace(line, "");
             var heading = line.Trim();
-            // VSTest indents captured output, including summary-like text and
-            // blank lines. A run summary starts at column zero.
-            if (TestRunSummary().IsMatch(inSiblingOutput ? line.TrimEnd() : heading))
+            if (TestRunSummary().IsMatch(heading))
             {
                 afterSummary = true;
-                inSiblingOutput = false;
-            }
-            else if (line is "" or "\r")
-            {
-                inSiblingOutput = false;
             }
             else if (!afterSummary && TestResultHeading().IsMatch(heading))
             {
                 // A failed sibling has its own stack diagnostic.
                 if (!IsNonFailingResult(heading)) break;
-                inSiblingOutput = false;
             }
             else if (!afterSummary && (heading is "Standard Output Messages:" or "Standard Error Messages:"
                 or "Debug Traces Messages:" or "Additional Information Messages:"))
             {
                 inSiblingOutput = true;
             }
-            else if (!inSiblingOutput && (heading == "Stack Trace:"
-                || StackSource().IsMatch(line) || StackFrame().IsMatch(line)))
+            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
             {
                 return true;
             }

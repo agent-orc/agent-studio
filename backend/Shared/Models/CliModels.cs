@@ -106,6 +106,7 @@ public record ContinueJobQueuedInfo
 /// </summary>
 public record PendingIntent
 {
+    public string? IntentId { get; init; }
     public int Version { get; init; } = 1;
     /// <summary>The queued follow-up explicitly keeps an already running attempt alive.</summary>
     public string RunIntent { get; init; } = "steer";
