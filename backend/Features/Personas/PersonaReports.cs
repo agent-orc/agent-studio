@@ -12,7 +12,7 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     public IReadOnlyList<string> Coverage { get; init; } = [];
 }
 
-/// <summary>Application-owned, immutable reports keyed by occurrence.</summary>
+/// <summary>Application-owned reports keyed by occurrence. A fleet stub can receive its completed report.</summary>
 public sealed class PersonaReportStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -49,16 +49,9 @@ public sealed class PersonaReportStore
             var report = new PersonaReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
                 receipt.PersonaId, receipt.RoleId, receipt.Key, descriptor.Report.Template,
                 "stub", receipt.Reason ?? "persona-admission-refused", now, open, [],
-                receipt.TriggerRefs, week.Sum(r => r.Tokens),
+                receipt.TriggerRefs, week.Sum(r => r.BudgetTokens),
                 week.Count(r => r.State != PersonaOccurrenceStates.Waiting));
-            reports.Add(report);
-            if (PathFor(workspaceId) is { } path)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(temp, JsonSerializer.Serialize(reports, Json));
-                File.Move(temp, path, true);
-            }
+            Save(workspaceId, [.. reports, report]);
             return report;
         }
     }
@@ -71,14 +64,15 @@ public sealed class PersonaReportStore
         {
             var reports = Load(workspaceId);
             var existing = reports.FirstOrDefault(r => r.OccurrenceKey == receipt.Key);
-            if (existing is not null) return existing;
+            if (existing is not null && !(FleetOperatorPolicy.Is(activation) && existing.State == "stub"))
+                return existing;
             var template = PersonaReportTemplates.Find(activation.Descriptor.Report.Template);
             var kinds = grounds.Sources.Select(s => s.Kind).Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
             var coverage = template?.Anchors.Select(anchor => anchor + ":" +
                 (grounds.Sources.Any(s => s.Summary.Contains(anchor.Replace('-', ' '), StringComparison.OrdinalIgnoreCase)
                     || s.Summary.Contains(anchor, StringComparison.OrdinalIgnoreCase))
                     ? "observed" : "no-evidence")).ToArray() ?? [];
-            var report = new PersonaReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
+            var report = new PersonaReportRecordV1(existing?.Id ?? ("prp_" + Guid.CreateVersion7().ToString("N")),
                 activation.PersonaId, activation.RoleId ?? activation.Descriptor.Id, receipt.Key,
                 activation.Descriptor.Report.Template,
                 receipt.WindowEndUtc <= activation.ShadowUntil ? "shadow" : "published", "completed", now,
@@ -88,19 +82,21 @@ public sealed class PersonaReportStore
                 grounds.Sources.Select(s => s.Ref).ToArray(),
                 template?.SourceKinds.Where(kind => !kinds.Contains(kind)).ToArray() ?? [],
                 receipt.Tokens, 1) { Coverage = coverage };
-            reports.Add(report);
-            Persist(workspaceId, reports);
+            Save(workspaceId, [.. reports.Where(row => row.OccurrenceKey != receipt.Key), report]);
             return report;
         }
     }
 
-    private void Persist(string workspaceId, List<PersonaReportRecordV1> reports)
+    private void Save(string workspaceId, List<PersonaReportRecordV1> reports)
     {
-        if (PathFor(workspaceId) is not { } path) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(reports, Json));
-        File.Move(temp, path, true);
+        if (PathFor(workspaceId) is { } path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(reports, Json));
+            File.Move(temp, path, true);
+        }
+        _states[workspaceId] = reports;
     }
 
     private List<PersonaReportRecordV1> Load(string workspaceId)

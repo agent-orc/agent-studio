@@ -62,6 +62,22 @@ public sealed class PersonaLeaseRunnerTests
     }
 
     [Fact]
+    public void Evidence_only_usage_requires_all_four_meter_columns()
+    {
+        const string partial = """{"type":"result","result":"{}","usage":{"input_tokens":10,"output_tokens":3}}""";
+        const string complete = """
+            {"type":"result","result":"{}","usage":{"input_tokens":10,"output_tokens":3,"cache_read_input_tokens":7,"cache_creation_input_tokens":2}}
+            """;
+        var missing = RemoteProjectChatRunner.ParseClaude(new ProcessResult(0, partial, ""), "model", requireMeter: true);
+        var metered = RemoteProjectChatRunner.ParseClaude(new ProcessResult(0, complete, ""), "model", requireMeter: true);
+
+        Assert.Null(missing.TokenUsage);
+        Assert.NotNull(metered.TokenUsage);
+        Assert.Equal((10, 3, 7, 2), (metered.TokenUsage.InputTokens, metered.TokenUsage.OutputTokens,
+            metered.TokenUsage.CacheReadTokens, metered.TokenUsage.CacheCreationTokens));
+    }
+
+    [Fact]
     public void Persona_child_environment_drops_deploy_credentials_but_keeps_provider_auth()
     {
         var environment = new Dictionary<string, string>
