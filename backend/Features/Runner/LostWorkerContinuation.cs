@@ -110,36 +110,41 @@ public static class ContinuationBaseStore
     public static bool Save(string folderPath, ContinuationBaseRecord record)
     {
         lock (Sync)
-        try
         {
-            Directory.CreateDirectory(folderPath);
-            File.WriteAllText(
-                Path.Combine(folderPath, FileName),
-                JsonSerializer.Serialize(record, Json));
-            return true;
-        }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return false;
+            string? temporary = null;
+            try
+            {
+                Directory.CreateDirectory(folderPath);
+                var path = Path.Combine(folderPath, FileName);
+                temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temporary, JsonSerializer.Serialize(record, Json));
+                File.Move(temporary, path, overwrite: true);
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (temporary is not null)
+                {
+                    try { File.Delete(temporary); }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        SilentCatch.Note(exception, "continuation base temporary file cleanup");
+                    }
+                }
+            }
         }
     }
 
-    /// <summary>Only verified mechanical salvage can advance a retained delivery.</summary>
-    public static bool SaveAttemptResult(string folderPath, ContinuationBaseRecord record,
-        ContinuationBaseRecord? verifiedPredecessor = null)
+    /// <summary>Ordinary attempt results leave a retained integration delivery in place.</summary>
+    public static bool SaveAttemptResult(string folderPath, ContinuationBaseRecord record)
     {
         lock (Sync)
-        {
-            var current = Read(folderPath);
-            if (verifiedPredecessor is not null)
-                return current != verifiedPredecessor || Save(folderPath, record with
-                {
-                    Reason = verifiedPredecessor.Reason,
-                    RetainUntilIntegrated = true,
-                });
-            return current is { RetainUntilIntegrated: true } || Save(folderPath, record);
-        }
+            return Read(folderPath) is { RetainUntilIntegrated: true } || Save(folderPath, record);
     }
 
     /// <summary>Compare the live base and lane under the same lock used by base writers and consumers.</summary>
