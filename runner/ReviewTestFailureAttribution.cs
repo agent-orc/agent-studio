@@ -105,7 +105,10 @@ internal static partial class ReviewTestFailureAttribution
                     if (!stack) return null;
                     if (heading.StartsWith("Passed ", StringComparison.Ordinal)
                         || heading.StartsWith("Skipped ", StringComparison.Ordinal))
-                        continue;
+                    {
+                        if (HasUnframedStackAfterSibling(raw, index + 1)) return null;
+                        break;
+                    }
                     if (TestRunSummary().IsMatch(heading)
                         && raw.Skip(index + 1).Any(item => ConsoleHeading(item) == "Stack Trace:"))
                         return null;
@@ -161,6 +164,23 @@ internal static partial class ReviewTestFailureAttribution
                 Encoding.UTF8.GetBytes(stepId + "\n" + test + "\n" + identity))).ToLowerInvariant();
         }
         return null;
+    }
+
+    private static bool HasUnframedStackAfterSibling(string[] lines, int start)
+    {
+        // A sibling's framed stdout can contain stack text. A bare stack
+        // continuation leaves the selected assertion's end ambiguous.
+        for (var index = start; index < lines.Length; index++)
+        {
+            var heading = ConsoleHeading(lines[index]);
+            if (heading == "Standard Output Messages:" || TestResultHeading().IsMatch(heading)
+                || TestRunSummary().IsMatch(heading))
+                break;
+            if (heading == "Stack Trace:"
+                || StackSource().IsMatch(XunitPrefix().Replace(AnsiEscape().Replace(lines[index], ""), "")))
+                return true;
+        }
+        return false;
     }
 
     private static string ConsoleHeading(string line)

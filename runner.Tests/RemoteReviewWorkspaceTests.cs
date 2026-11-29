@@ -463,6 +463,9 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     [InlineData("\n\n")]
     [InlineData("\n[xUnit.net 00:00:02] Finished: Product.Tests\n")]
     [InlineData("\n  Passed Product.Tests.B [1 ms]\n")]
+    [InlineData("\n  Passed Product.Tests.B [1 ms]\nsibling wrote a different value\n")]
+    [InlineData("\n  Skipped Product.Tests.B [1 ms]\n  Skipped because a dependency was absent\n")]
+    [InlineData("\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.B() in /review/repository/test.cs:line 11\n")]
     public void Assertion_fingerprints_ignore_stack_footer_framing(string footer)
     {
         const string diagnostic = "  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.True() Failure\n"
@@ -490,6 +493,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
 
     [Theory]
     [InlineData("matching", "ProductFailure")]
+    [InlineData("passing-sibling-output", "ProductFailure")]
     [InlineData("different", "ReviewInfra")]
     [InlineData("different-duration", "ReviewInfra")]
     [InlineData("different-whitespace", "ReviewInfra")]
@@ -572,6 +576,9 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
               [ 'CONTROL' = different-whitespace ] && actual='a  b'
               printf '  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.Equal() Failure: expected 204, actual %s\n' "$actual"
               printf '  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 10\n' "$PWD"
+              if [ 'CONTROL' = passing-sibling-output ]; then
+                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n sibling diagnostic\n'
+              fi
               case "$PWD" in
                 *clean-repeat-*) other=C; [ 'CONTROL' = repeat-aborted ] && printf 'Test Run Aborted\n';;
                 *) other=B; [ 'CONTROL' = initial-aborted ] && printf 'Test Run Aborted\n';;

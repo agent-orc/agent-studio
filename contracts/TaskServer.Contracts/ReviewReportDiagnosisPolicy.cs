@@ -92,15 +92,12 @@ public static class ReviewReportDiagnosisPolicy
             var backendUnchanged = invocation.Contains("backend.Tests/", StringComparison.OrdinalIgnoreCase)
                 && request.Workspace.ChangedPaths is { } changedPaths
                 && !changedPaths.Any(path => path.Replace('\\', '/').StartsWith("backend/", StringComparison.Ordinal));
-            var candidateAssertions = (command.InitialFailures ?? []).Concat(command.NewFailures ?? [])
-                .Except(command.PreExistingFailures ?? [], StringComparer.Ordinal).ToArray();
             var requiresAssertionProof = command.AssertionEvidence.Count > 0
                 || ((!backendUnchanged || command.Diagnosis?.ChargesCard == true)
                     && !ReviewBaselineModes.IsExitStatus(plan?.Commands
                         .FirstOrDefault(step => step.StepId == command.StepId)?.BaselineMode)
                     && (clean is not null || !blockedByBaselineBuild)
-                    && (clean is null ? candidateAssertions.Length > 0
-                        : ReviewRepeatFilterPolicy.RequiresAssertionProof(command, clean)));
+                    && ReviewRepeatFilterPolicy.RequiresAssertionProof(command, clean));
             if (command.AssertionEvidence.Count > ReviewRepeatFilterPolicy.MaximumAssertionControls
                 || (requiresAssertionProof && !command.AssertionEvidence.Any(proof =>
                     ReviewRepeatFilterPolicy.HasCompleteAssertionProof(proof, command, request.Commands))))
@@ -108,10 +105,10 @@ public static class ReviewReportDiagnosisPolicy
                 unproven ??= "DiagnosisEvidenceInvalid";
                 // Check before disposition shortcuts: losing proof cannot make
                 // a reproduced candidate-only assertion non-blocking either.
-                var assertions = candidateAssertions.Concat(command.AssertionEvidence.Select(proof => proof.Test))
-                    .Distinct(StringComparer.Ordinal);
-                var reason = $"Incomplete exact-test assertion evidence for {command.StepId}: "
-                    + string.Join(", ", assertions) + ".";
+                var assertions = ReviewRepeatFilterPolicy.CandidateOnlyFailures(command).ToArray();
+                var reason = assertions.Length == 0
+                    ? $"Incomplete exact-test assertion evidence for {command.StepId}. No original candidate-only failure was recorded."
+                    : $"Incomplete exact-test assertion evidence for {command.StepId}: {string.Join(", ", assertions)}.";
                 var incomplete = new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.FirstOccurrence, 0.2,
                     (command.Diagnosis?.Evidence ?? []).Append(reason)
                         .Distinct(StringComparer.Ordinal).ToArray());
