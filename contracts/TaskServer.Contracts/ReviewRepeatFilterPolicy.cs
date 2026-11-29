@@ -41,9 +41,17 @@ public static class ReviewRepeatFilterPolicy
 
     public const int MaximumAssertionControls = 3;
 
-    public static bool RequiresAssertionProof(ReviewCommandEvidenceDto candidate, ReviewCommandEvidenceDto repeat)
+    internal static IEnumerable<string> CandidateOnlyFailures(ReviewCommandEvidenceDto candidate)
+        => (candidate.InitialFailures ?? candidate.NewFailures ?? [])
+            .Except(candidate.PreExistingFailures ?? [], StringComparer.Ordinal);
+
+    public static bool RequiresAssertionProof(ReviewCommandEvidenceDto candidate, ReviewCommandEvidenceDto? repeat)
     {
         if (repeat is { ExitCode: 0, Signal: null }) return false;
+        var candidateOnly = CandidateOnlyFailures(candidate).ToArray();
+        if (repeat is null)
+            return candidateOnly.Length > 0
+                || (candidate.Diagnosis?.ChargesCard == true && candidate.NewFailures is { Count: > 0 });
         // NewFailures can include failures first seen in the repeat. Reconstruct
         // the original set from partitions only when it was not recorded.
         var initial = (candidate.InitialFailures ?? (candidate.NewFailures ?? [])
@@ -61,13 +69,11 @@ public static class ReviewRepeatFilterPolicy
             && candidate.InitialFailures is not null
             && (candidate.NewFailures ?? []).Except(initial, StringComparer.Ordinal).Any())
             return true;
-        var mixedBaseline = dotnetTest && candidate.BaselineExitCode is > 0
-            && initial.Except(candidate.PreExistingFailures ?? [], StringComparer.Ordinal).Any();
+        var mixedBaseline = dotnetTest && candidate.BaselineExitCode is > 0 && candidateOnly.Length > 0;
         if (repeated is null or { Count: 0 } || (mixedBaseline && candidate.Diagnosis?.ChargesCard == true))
             return mixedBaseline;
         return (mixedBaseline || !initial.ToHashSet(StringComparer.Ordinal).SetEquals(repeated))
-            && initial.Intersect(repeated, StringComparer.Ordinal)
-                .Except(candidate.PreExistingFailures ?? [], StringComparer.Ordinal).Any();
+            && candidateOnly.Intersect(repeated, StringComparer.Ordinal).Any();
     }
 
     public static bool HasCompleteAssertionProof(

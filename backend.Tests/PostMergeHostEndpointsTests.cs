@@ -1,8 +1,13 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.Runner;
+using AgentStudio.Security;
+using Microsoft.AspNetCore.Mvc.Testing;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -10,8 +15,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
-using AspNetTesting = Microsoft.AspNetCore.Mvc.Testing;
-using RunnerAccess = AgentStudio.Security;
 
 namespace AgentStudio.Tests;
 
@@ -19,6 +22,170 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 {
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 22, 3, 0, 0, TimeSpan.Zero));
     private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-endpoints-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public async Task OnlyAnEligibleCodingHostCanWriteAndTheNextHostTakesOverAfterRelease()
+    {
+        await using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root, ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test",
+            }));
+            builder.ConfigureServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+            });
+        });
+        var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false };
+        using var startup = factory.CreateClient(options);
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+        var projects = factory.Services.GetRequiredService<WorkspaceRegistry>();
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var administrator = security.Bootstrap(new("first.owner", "correct horse battery staple!", null)).User;
+        foreach (var name in new[] { "one", "two" })
+        {
+            var path = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+            registry.Update(project.Id, new UpdateProjectRequest { RepositoryUrl = $"https://example.invalid/{name}.git" },
+                projects, actor: administrator);
+            settings.SetIntegrationBranch(name, "develop");
+            settings.SetTestingStrategy(name, TestingStrategies.Fast);
+        }
+
+        var one = registry.FindByIdOrDisplayName("one")!;
+        var hosts = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        using var first = Host("host-first", ["*"]);
+        using var second = Host("host-second", [one.Id]);
+        using var excluded = Host("host-excluded", ["*"], enabled: false);
+        const string route = "/api/runner/post-merge/projects";
+        var claimRoute = $"{route}/one/claim";
+        var runsRoute = $"{route}/one/runs";
+        Assert.Equal("one", Assert.Single((await second.GetFromJsonAsync<PostMergeProjectTarget[]>(route))!).Project);
+        Assert.Empty((await excluded.GetFromJsonAsync<PostMergeProjectTarget[]>(route))!);
+
+        var now = _clock.GetUtcNow();
+        var tip = new string('a', 40);
+        var request = new PostMergeClaimRequest("https://example.invalid/one.git", "develop", tip, 0, 0.1);
+        using (var outOfScope = await second.PostAsJsonAsync($"{route}/two/claim", request))
+            Assert.Equal(HttpStatusCode.NotFound, outOfScope.StatusCode);
+        using (var noAccess = await first.PostAsJsonAsync(claimRoute, request with { ReadTip = "" }))
+            Assert.Equal(HttpStatusCode.NoContent, noAccess.StatusCode);
+        using (var busy = await second.PostAsJsonAsync(claimRoute, request with { OccupiedSlots = 1 }))
+            Assert.Equal(HttpStatusCode.NoContent, busy.StatusCode);
+        using (var disabled = await excluded.PostAsJsonAsync(claimRoute, request))
+            Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+
+        // Either host may win the race. Only the winner receives a grant.
+        var offers = await Task.WhenAll(first.PostAsJsonAsync(claimRoute, request), second.PostAsJsonAsync(claimRoute, request));
+        using var firstOffer = offers[0];
+        using var secondOffer = offers[1];
+        Assert.Equal(1, offers.Count(response => response.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(1, offers.Count(response => response.StatusCode == HttpStatusCode.NoContent));
+        var firstWon = firstOffer.StatusCode == HttpStatusCode.OK;
+        var owner = firstWon ? first : second;
+        var peer = firstWon ? second : first;
+        var grant = await offers.Single(response => response.StatusCode == HttpStatusCode.OK).Content.ReadFromJsonAsync<PostMergeGrant>();
+        owner.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant!.Id);
+        var observation = new PostMergeWindowObservation(tip, now.AddMinutes(-30), now, 30, null);
+        using (var observed = await owner.PostAsJsonAsync($"{route}/one/window", observation))
+            Assert.Equal(HttpStatusCode.NoContent, observed.StatusCode);
+        using (var refused = await peer.PostAsJsonAsync($"{route}/one/close-window", new PostMergeWindowClosure(tip, now, "stale")))
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var running = new PostMergeRunRecord("first-window", "one", "window", tip, null, null, null, 1,
+            ["test"], [], "running", now, null) { ExecutionHost = "client-supplied" };
+        using (var started = await owner.PostAsJsonAsync(runsRoute, running)) started.EnsureSuccessStatusCode();
+        using (var refused = await peer.PostAsJsonAsync(claimRoute, request))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        using (var refused = await owner.PostAsJsonAsync(claimRoute, request with { PlacementOnly = true }))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        var terminal = running with { Status = "green", FinishedAtUtc = now, Verdicts = [new("test", 0, false)] };
+        using (var posted = await owner.PostAsJsonAsync(runsRoute, terminal)) posted.EnsureSuccessStatusCode();
+        using (var replay = await owner.PostAsJsonAsync(runsRoute, terminal)) replay.EnsureSuccessStatusCode();
+        using (var released = await owner.PostAsync($"{route}/one/grant?release=true", null))
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+
+        using var next = await peer.PostAsJsonAsync(claimRoute, request with { ReadTip = new string('b', 40) });
+        next.EnsureSuccessStatusCode();
+        var nextGrant = await next.Content.ReadFromJsonAsync<PostMergeGrant>();
+        Assert.NotEqual(grant.Id, nextGrant!.Id);
+        using (var late = await owner.PostAsJsonAsync($"{route}/one/window", observation))
+            Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        Assert.Equal(firstWon ? "host-first" : "host-second", Assert.Single(store.Read(one.Id).Runs).ExecutionHost);
+
+        peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, nextGrant.Id);
+        using (var released = await peer.PostAsync($"{route}/one/grant?release=true", null))
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        var dueTip = new string('b', 40);
+        var due = observation with { TipSha = dueTip };
+        using (var observationOffer = await peer.PostAsJsonAsync(claimRoute,
+                   request with { ReadTip = dueTip, PlacementOnly = true }))
+        {
+            observationOffer.EnsureSuccessStatusCode();
+            var observationGrant = (await observationOffer.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            Assert.True(observationGrant.PlacementOnly);
+            peer.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, observationGrant.Id);
+            using var observed = await peer.PostAsJsonAsync($"{route}/one/window", due);
+            Assert.Equal(HttpStatusCode.NoContent, observed.StatusCode);
+            using var placedWithoutGate = await peer.PostAsJsonAsync($"{route}/one/placement", due);
+            placedWithoutGate.EnsureSuccessStatusCode();
+            Assert.Equal("run", (await placedWithoutGate.Content.ReadFromJsonAsync<PostMergePlacement>())!.Executor);
+            using var released = await peer.PostAsync($"{route}/one/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+        hosts.Register("gate", new RegisterRunnerRequest("gate", "idle-gate", "gate-instance", "1", TaskServerProtocol.Current,
+            [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,
+             CapabilityProtocol.GitFetch, CapabilityProtocol.RepositoryAccess]));
+        using var busyOffer = await peer.PostAsJsonAsync(claimRoute, request with { ReadTip = dueTip, OccupiedSlots = 1 });
+        Assert.Equal(HttpStatusCode.OK, busyOffer.StatusCode);
+        var placementGrant = (await busyOffer.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+        Assert.True(placementGrant.PlacementOnly);
+        peer.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+        peer.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, placementGrant.Id);
+        using (var renewed = await peer.PostAsync($"{route}/one/grant", null))
+        {
+            renewed.EnsureSuccessStatusCode();
+            Assert.Equal(placementGrant, await renewed.Content.ReadFromJsonAsync<PostMergeGrant>());
+        }
+        using (var observed = await peer.PostAsJsonAsync($"{route}/one/window", due))
+            Assert.Equal(HttpStatusCode.NoContent, observed.StatusCode);
+        using (var refused = await peer.PostAsJsonAsync(runsRoute, running with { Id = "busy-window", TipSha = dueTip }))
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        using (var refused = await peer.PostAsJsonAsync($"{route}/one/close-window", new PostMergeWindowClosure(dueTip, now, "busy")))
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        using var placed = await peer.PostAsJsonAsync($"{route}/one/placement", due);
+        placed.EnsureSuccessStatusCode();
+        var placement = await placed.Content.ReadFromJsonAsync<PostMergePlacement>();
+        Assert.Equal("gate", placement!.Executor);
+        var gateClaim = factory.Services.GetRequiredService<MonolithGateStore>().Claim(new("gate", "gate-instance"));
+        Assert.Equal("claimed", gateClaim.Status);
+        Assert.Equal(placement.SubjectId, gateClaim.Subject!.SubjectId);
+        Assert.Equal(dueTip, gateClaim.Subject.ExpectedSha);
+
+        HttpClient Host(string machine, string[] bindings, bool enabled = true)
+        {
+            var enrollment = security.EnrollRunner(security.CreateEnrollment(
+                new RunnerEnrollmentRequest(machine, null, null, null, bindings)).Code);
+            var id = enrollment.Runner.Id;
+            const string instance = "instance-1";
+            hosts.Register(id, new RegisterRunnerRequest(machine, machine, instance, "1", TaskServerProtocol.Current,
+                [ReviewCapabilities.CodingExecutor], BootstrapMaxParallelism: 1));
+            hosts.AdvertiseCapabilities(id, new CapabilityAdvertisementRequest(id, instance,
+                CapabilityProtocol.CurrentSchemaVersion, _clock.GetUtcNow().UtcDateTime, 120, 1,
+                [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
+                 new(CapabilityProtocol.CodingPostMerge, "executor", enabled ? "ready" : "disabled")]));
+            var client = factory.CreateClient(options);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrollment.Secret);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, instance);
+            return client;
+        }
+    }
 
     [Fact]
     public async Task DiscoveryUsesRegisteredBranchesExcludesStrictAndExposesStarvedWindow()
@@ -82,6 +249,9 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(1, receiptState!.Runs[^1].FlakyCount);
         Assert.Equal(6, receiptState.Runs[^1].StartOccupiedSlots);
         Assert.Equal(0.4, receiptState.Runs[^1].StartLoadPerCore);
+        var history = await client.GetFromJsonAsync<PostMergeRunSummary[]>("/api/projects/one/post-merge-runs");
+        Assert.Equal("second", history![0].Id);
+        Assert.Null(history[0].ExecutionHost);
         var states = await client.GetFromJsonAsync<DevelopStateSummary[]>("/api/develop-states");
         var pending = states!.Single(state => state.Project == "one").PendingWindow;
         var summary = states.Single(state => state.Project == "one");
@@ -209,20 +379,65 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task PosixShardReceiptPreservesALeadingBackslashInADirectoryName()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var path = Path.Combine(_root, "one");
+        Directory.CreateDirectory(path);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>()
+            .EnsureProjectForStorage(path, "one", DefaultWorkspace.Id, _clock);
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        const string route = "/api/runner/post-merge/projects/one/runs";
+        const string command = "dotnet test tests.csproj --no-build";
+        var envelope = new PostMergeEnvelopeFingerprint("a", "b", "worker", null, 2, null, "tests=auto", null, null);
+        var running = new PostMergeRunRecord("posix", "one", "nightly", new string('a', 40), null,
+            null, null, 1, [command], [], "running", _clock.GetUtcNow(), null)
+        {
+            Envelope = envelope,
+            SuiteSelection = new(["tests"], [], []) { SuiteCommands = new Dictionary<string, string> { ["tests"] = command } },
+        };
+        using (var started = await client.PostAsJsonAsync(route, running)) started.EnsureSuccessStatusCode();
+
+        PostMergeRunRecord Receipt(string directory, string separator = "/", string firstIndex = "0") => running with
+        {
+            Status = "green",
+            FinishedAtUtc = _clock.GetUtcNow(),
+            Envelope = envelope with { ShardPlan = "tests=2" },
+            Verdicts =
+            [
+                new($"{command} --settings '{directory}{separator}shard-{firstIndex}.runsettings'", 0, false) { SuiteId = "tests" },
+                new($"{command} --settings '{directory}{separator}shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+            ],
+        };
+        const string runDirectory = @"/\runner/post-merge-posix";
+        foreach (var invalid in new[]
+                 {
+                     Receipt(runDirectory, separator: @"\"),
+                     Receipt(runDirectory, firstIndex: "00"),
+                     Receipt("//host/post-merge-posix"),
+                 })
+        {
+            using var response = await client.PostAsJsonAsync(route, invalid);
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            var state = store.Read(project.Id);
+            Assert.Null(state.LastGreenSha);
+            Assert.Equal(running.Id, state.ActiveRun?.Id);
+        }
+        var valid = Receipt(runDirectory);
+        using (var accepted = await client.PostAsJsonAsync(route, valid)) accepted.EnsureSuccessStatusCode();
+        using (var replay = await client.PostAsJsonAsync(route, valid)) replay.EnsureSuccessStatusCode();
+        var settled = store.Read(project.Id);
+        Assert.Equal(running.TipSha, settled.LastGreenSha);
+        Assert.Null(settled.ActiveRun);
+        Assert.Equal(valid.Verdicts, Assert.Single(settled.Runs).Verdicts);
+    }
+
+    [Fact]
     public async Task TerminalCoverageConflictsLeaveTheClaimAvailableForAnExactLegacyReceipt()
     {
-        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            { ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*" }));
-            builder.ConfigureServices(services =>
-            {
-                TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
-                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
-            });
-        });
+        using var factory = CreateIsolatedFactory();
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         var path = Path.Combine(_root, "one");
@@ -272,34 +487,64 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         using var conflict = await client.PostAsJsonAsync(route, terminal with { Reason = "changed receipt" });
         Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
-        // A receipt accepted before distinct-plan validation remains replayable.
-        var legacy = terminal with { Commands = ["build", "build"],
-            Verdicts = [new("build", 0, false), new("build", 0, false)] };
-        var persisted = store.Read(project.Id) with { Runs = [legacy] };
-        File.WriteAllText(Path.Combine(_root, "post-merge", project.Id + ".json"),
-            System.Text.Json.JsonSerializer.Serialize(persisted, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
-        using (var changed = await client.PostAsJsonAsync(route, legacy with { Reason = "changed legacy receipt" }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, changed.StatusCode);
-        using (var fresh = await client.PostAsJsonAsync(route, legacy with { Id = "new-receipt" }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, fresh.StatusCode);
-        Assert.Equal(terminal.TipSha, store.Read(project.Id).LastGreenSha);
-        Assert.Single(store.Read(project.Id).Runs);
+        // Receipts written before command evidence validation remain replayable.
+        const string testCommand = "dotnet test tests.csproj --no-build";
+        var sharded = terminal with
+        {
+            Commands = [testCommand],
+            Envelope = new PostMergeEnvelopeFingerprint("a", "b", "worker", null, 2, null, "tests=2", null, null),
+            SuiteSelection = new(["tests"], [], []) { SuiteCommands = new Dictionary<string, string> { ["tests"] = testCommand } },
+            Verdicts =
+            [
+                new(testCommand + " --settings '/tmp/post-merge-coverage/shard-00.runsettings'", 0, false) { SuiteId = "tests" },
+                new(testCommand + " --settings '/tmp/post-merge-coverage/shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+            ],
+        };
+        var legacyReceipts = new[]
+        {
+            (terminal with { Commands = ["build", "build"],
+                Verdicts = [new("build", 0, false), new("build", 0, false)] }, System.Net.HttpStatusCode.Conflict),
+            (terminal with { Commands = ["build", " "] }, System.Net.HttpStatusCode.BadRequest),
+            (terminal with { Verdicts = [terminal.Verdicts[0], new(" ", 0, false)] }, System.Net.HttpStatusCode.BadRequest),
+            (sharded, System.Net.HttpStatusCode.Conflict),
+            (sharded with { Verdicts =
+                [
+                    new(testCommand + " --settings '//host/post-merge-coverage/shard-0.runsettings'", 0, false) { SuiteId = "tests" },
+                    new(testCommand + " --settings '//host/post-merge-coverage/shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+                ] }, System.Net.HttpStatusCode.Conflict),
+        };
+        foreach (var (legacy, rejection) in legacyReceipts)
+        {
+            var persisted = store.Read(project.Id) with { Runs = [legacy] };
+            var statePath = Path.Combine(_root, "post-merge", project.Id + ".json");
+            File.WriteAllText(statePath,
+                System.Text.Json.JsonSerializer.Serialize(persisted, System.Text.Json.JsonSerializerOptions.Web));
+            using (var replay = await client.PostAsJsonAsync(route, legacy)) replay.EnsureSuccessStatusCode();
+            using (var changed = await client.PostAsJsonAsync(route, legacy with { Reason = "changed legacy receipt" }))
+                Assert.Equal(rejection, changed.StatusCode);
+            using (var fresh = await client.PostAsJsonAsync(route, legacy with { Id = "new-receipt" }))
+                Assert.Equal(rejection, fresh.StatusCode);
+            var stored = store.Read(project.Id);
+            Assert.Null(stored.ActiveRun);
+            Assert.Equal(terminal.TipSha, stored.LastGreenSha);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(legacy),
+                System.Text.Json.JsonSerializer.Serialize(Assert.Single(stored.Runs)));
+        }
     }
 
     [Fact]
     public async Task Networked_post_merge_routes_apply_project_binding_before_reading_or_writing()
     {
-        using var factory = NetworkedHost();
+        using var factory = CreateIsolatedFactory(networked: true);
         var one = Register(factory.Services, "alpha");
         var two = Register(factory.Services, "beta");
-        using var bound = RunnerClient(factory, "bound", [one.Id], [RunnerAccess.RunnerScopes.Claim, RunnerAccess.RunnerScopes.Completion]);
-        using var all = RunnerClient(factory, "all", [RunnerAccess.RunnerProjectBinding.AllProjects], [RunnerAccess.RunnerScopes.Claim]);
+        using var bound = RunnerClient(factory, "bound", [one.Id], [RunnerScopes.Claim, RunnerScopes.Completion]);
+        using var all = RunnerClient(factory, "all", [RunnerProjectBinding.AllProjects], [RunnerScopes.Claim]);
         const string collection = "/api/runner/post-merge/projects";
         var allowed = $"{collection}/{one.ShortCode}";
         var foreign = $"{collection}/{two.DisplayName}";
         var store = factory.Services.GetRequiredService<PostMergeRunStore>();
-        factory.Services.GetRequiredService<AgentStudio.Runner.MonolithGateStore>();
+        factory.Services.GetRequiredService<MonolithGateStore>();
         var now = _clock.GetUtcNow();
         var pending = new PostMergeWindowObservation(new string('b', 40), now.AddHours(-1), now, 30, "waiting");
         store.ObserveWindow(two.Id, pending);
@@ -310,27 +555,27 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             1, ["test"], [], "running", now, null);
 
         using (var response = await bound.GetAsync(foreign))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         using (var response = await bound.PostAsJsonAsync(foreign + "/placement", pending))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         using (var response = await bound.PostAsJsonAsync(foreign + "/close-window", closing))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         using (var response = await bound.PostAsJsonAsync(foreign + "/window", pending with { ObservedAtUtc = now.AddMinutes(1) }))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         using (var response = await bound.PostAsync(foreign + "/escalation-check", null))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         using (var response = await bound.PostAsJsonAsync(foreign + "/runs", run))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(original, File.ReadAllText(stateFile));
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, ".gate-subjects")));
 
-        bound.DefaultRequestHeaders.Add("X-Post-Merge-Instance", "test-instance");
-        all.DefaultRequestHeaders.Add("X-Post-Merge-Instance", "test-instance");
+        bound.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+        all.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
         Assert.Equal(one.Id, Assert.Single((await bound.GetFromJsonAsync<PostMergeProjectTarget[]>(collection))!).ProjectId);
         Assert.Equal(new[] { one.Id, two.Id }.Order(),
             (await all.GetFromJsonAsync<PostMergeProjectTarget[]>(collection))!.Select(project => project.ProjectId).Order());
-        bound.DefaultRequestHeaders.Remove("X-Post-Merge-Instance");
-        all.DefaultRequestHeaders.Remove("X-Post-Merge-Instance");
+        bound.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.InstanceHeader);
+        all.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.InstanceHeader);
 
         using (var response = await bound.GetAsync(allowed))
             response.EnsureSuccessStatusCode();
@@ -341,12 +586,12 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     [Fact]
     public async Task Networked_receipts_require_the_current_gate_executor()
     {
-        using var factory = NetworkedHost();
+        using var factory = CreateIsolatedFactory(networked: true);
         var project = Register(factory.Services, "alpha");
-        string[] scopes = [RunnerAccess.RunnerScopes.Claim, RunnerAccess.RunnerScopes.Completion];
+        string[] scopes = [RunnerScopes.Claim, RunnerScopes.Completion];
         using var executor = RunnerClient(factory, "executor", [project.Id], scopes, out var executorId, gateExecutor: true);
         using var peer = RunnerClient(factory, "peer", [project.Id], scopes);
-        using var reader = RunnerClient(factory, "reader", [project.Id], [RunnerAccess.RunnerScopes.Claim]);
+        using var reader = RunnerClient(factory, "reader", [project.Id], [RunnerScopes.Claim]);
         var services = factory.Services;
         var now = _clock.GetUtcNow();
         var tip = new string('a', 40);
@@ -363,26 +608,26 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         var queued = File.ReadAllText(stateFile);
 
         using (var response = await executor.PostAsJsonAsync(route, running))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         using (var response = await reader.PostAsJsonAsync(route, running))
-            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal(queued, File.ReadAllText(stateFile));
 
-        var gate = services.GetRequiredService<AgentStudio.Runner.MonolithGateStore>()
+        var gate = services.GetRequiredService<MonolithGateStore>()
             .Claim(new(executorId, "test-instance"));
         Assert.Equal(subject, gate.Subject?.SubjectId);
         using (var response = await executor.PostAsJsonAsync(route, running with { TipSha = new string('b', 40) }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         using (var response = await peer.PostAsJsonAsync(route, running))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(queued, File.ReadAllText(stateFile));
 
         using (var response = await executor.PostAsJsonAsync(route, running)) response.EnsureSuccessStatusCode();
         var active = File.ReadAllText(stateFile);
         using (var response = await peer.PostAsJsonAsync(route, terminal))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         using (var response = await executor.PostAsJsonAsync(route, terminal with { Verdicts = [] }))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(active, File.ReadAllText(stateFile));
 
         using (var response = await executor.PostAsJsonAsync(route, terminal)) response.EnsureSuccessStatusCode();
@@ -390,18 +635,20 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         var finished = File.ReadAllText(stateFile);
         _clock.Advance(TimeSpan.FromMinutes(5));
         using (var response = await executor.PostAsJsonAsync(route, terminal))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(finished, File.ReadAllText(stateFile));
         Assert.Equal(tip, store.Read(project.Id).LastGreenSha);
         Assert.Single(store.Read(project.Id).Runs);
     }
 
-    private AspNetTesting.WebApplicationFactory<Program> NetworkedHost() => new TestHostFactory().WithWebHostBuilder(builder =>
+    private WebApplicationFactory<Program> CreateIsolatedFactory(bool networked = false) => new TestHostFactory().WithWebHostBuilder(builder =>
     {
         builder.UseEnvironment("Test");
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["TaskRepository"] = _root, ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test",
+            ["TaskRepository"] = _root,
+            ["Security:Profile"] = networked ? "networked" : "local",
+            ["AllowedHosts"] = networked ? "studio.test" : "*",
         }));
         builder.ConfigureServices(services =>
         {
@@ -414,7 +661,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     private ProjectRecord Register(IServiceProvider services, string name)
     {
         var registry = services.GetRequiredService<ProjectRegistry>();
-        var security = services.GetRequiredService<RunnerAccess.AccessSecurityStore>();
+        var security = services.GetRequiredService<AccessSecurityStore>();
         var owner = security.ListUsers().SingleOrDefault()
             ?? security.Bootstrap(new("owner", "fixture password " + Guid.NewGuid().ToString("N"), null)).User;
         var path = Path.Combine(_root, name);
@@ -426,16 +673,16 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         return registered;
     }
 
-    private static HttpClient RunnerClient(AspNetTesting.WebApplicationFactory<Program> factory, string name, string[] projects, string[] scopes)
+    private static HttpClient RunnerClient(WebApplicationFactory<Program> factory, string name, string[] projects, string[] scopes)
         => RunnerClient(factory, name, projects, scopes, out _);
 
-    private static HttpClient RunnerClient(AspNetTesting.WebApplicationFactory<Program> factory, string name,
+    private static HttpClient RunnerClient(WebApplicationFactory<Program> factory, string name,
         string[] projects, string[] scopes, out string runnerId, bool gateExecutor = false)
     {
-        var security = factory.Services.GetRequiredService<RunnerAccess.AccessSecurityStore>();
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         var runner = security.EnrollRunner(security.CreateEnrollment(new(name, scopes, null, null, projects)).Code);
         runnerId = runner.Runner.Id;
-        var hosts = factory.Services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>();
+        var hosts = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
         var clock = factory.Services.GetRequiredService<TimeProvider>();
         string[] capabilities = gateExecutor
             ? [GateCapabilities.Executor, GateCapabilities.GitMaterialization, GateCapabilities.PostMerge,
@@ -446,9 +693,9 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         if (!gateExecutor)
             hosts.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, "test-instance",
                 CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 120, 1,
-                [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"), new("coding:post-merge", "executor", "ready")]));
-        var client = factory.CreateClient(new AspNetTesting.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
-        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", runner.Secret);
+                [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"), new(CapabilityProtocol.CodingPostMerge, "executor", "ready")]));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
         return client;
     }
 

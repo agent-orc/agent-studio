@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
@@ -50,13 +51,23 @@ public sealed class ProjectTestSelectionGuardTests
         var root = RepositoryRoot.Find();
         var read = ProjectDefinitionReader.ReadWorkspace(root);
         Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
-        // Until the next deploy the repository keeps its legacy definition.
-        // Police the activation candidate without enabling a field older hosts refuse.
         var candidate = ProjectDefinitionReader.Parse(File.ReadAllText(Path.Combine(root,
             "testdata/project-test-selection.project.yml")));
         Assert.True(candidate.IsValid, string.Join("; ", candidate.Issues.Select(issue => issue.Message)));
-        var definition = read.Definition!.TestSelection.Count > 0 ? read.Definition : candidate.Definition!;
+        var live = read.Definition!;
+        var definition = candidate.Definition!;
         Assert.NotEmpty(definition.TestSelection);
+        // The activation candidate may only add the map and its documentation check.
+        const string docsCommand = "node scripts/check-public-docs.mjs";
+        var expected = live.TestSelection.Count > 0 ? live : live with
+        {
+            Commands = live.Commands with { Test = [.. live.Commands.Test, docsCommand] },
+            TestSuites = [.. live.TestSuites, new ProjectTestSuite(
+                "docs-check", ProjectTestSuiteCategories.Routine, 10, docsCommand)],
+            TestSelection = definition.TestSelection,
+        };
+        Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(definition));
+
         // Git's inventory ignores node_modules, build outputs and temporary evidence.
         using var process = Process.Start(new ProcessStartInfo("git", ["ls-files", "-z"])
         {
@@ -74,6 +85,7 @@ public sealed class ProjectTestSelectionGuardTests
         Assert.False(ProjectTestSelectionPolicy.Select(definition, ["frontend/src/app/app.ts"]).Full,
             "An unassigned command must be mapped, rather than silently reverting every gate to full.");
         Assert.All(definition.TestSuites.Where(suite => suite.Category == ProjectTestSuiteCategories.Routine),
-            suite => Assert.Contains(definition.TestSelection, row => row.Suites.Contains(suite.Id)));
+            suite => Assert.Contains(definition.TestSelection, row => !row.Suites.Contains("*")
+                && row.Suites.Contains(suite.Id)));
     }
 }

@@ -6,6 +6,13 @@ Project and workspace model totals use the same `ModelUsageFold` bucket. `Pipeli
 
 The fixed receipts and bus fixture in [`TokenUsageCharacterizationTests`](../../../backend.Tests/TokenUsageCharacterizationTests.cs) locks project, workspace, pipeline, ad-hoc, and timeline numbers across the refactor. [`TokenPricingOwnershipTests`](../../../backend.Tests/Architecture/TokenPricingOwnershipTests.cs) guards the sole TokenEconomy owner and the injected pricing path.
 
+The runner token summary refresh publishes the shared cache from the complete
+watched project list for an unrestricted reader. Scoped readers receive a live
+total for their visible projects. The cached endpoint returns HTTP 204 to scoped
+readers and when a complete snapshot for the current watched project list is
+unavailable. An upgrade starts with a cache miss until the first complete
+refresh writes a snapshot with a recorded project scope.
+
 ## Model Calls
 
 Token Usage also contains a project-scoped Model Calls explorer for response
@@ -35,6 +42,29 @@ script with `--help` for preparation and upload options. Set
 `MODEL_CALL_IMPORT_TOKEN` through the existing credential handling path for
 upload. The project must be writable. An older batch can be replayed after
 a correction without rolling the correction back.
+
+Producers with exact process evidence can include a `waitEvidence` object
+on a completed `wait` or `status` response with a stable `responseAlias`.
+Its `operation` is `status` or `log`. The `observedStepDigest` identifies
+the observed job and step. The `evidenceRevisionDigest` identifies the
+unchanged state read by the response. Both digests are lowercase SHA-256
+hex strings derived from opaque identifiers. Supply this evidence only
+when the invocation performed no new work and produced no new evidence.
+
+The efficiency duty uses `waitCounts=true` on the window query to read
+observed response totals, classified waits, repeated waits and example
+response IDs. A repeat needs a strictly earlier response for the same task,
+operation, observed step and evidence revision. Legacy wait and status
+labels without these links stay unclassified for this goal. The separately
+recorded turn and session usage totals supply spend evidence. Complete
+installation invocation coverage needs a response capture source.
+
+In a Studio that owns its local task and persona APIs, set
+`InstallationPersonas:ModelCallLedgerUrl` to the trusted Task Server URL
+and use the existing `TaskServer:AuthToken` or `TaskServer:AuthTokenFile`
+settings for a credential with project read access. The ledger must use
+the same project IDs as Studio. This setting enables the model-call reads
+without changing task or authentication ownership.
 
 ## Source and precedence
 
