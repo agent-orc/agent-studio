@@ -832,26 +832,32 @@ public sealed class TaskIndexCache
     /// </summary>
     public void PublishRoutingFromFolder(string folder, Func<TaskInfo?> read)
     {
-        long observedVersion;
-        lock (_lock) observedVersion = _coreFolderVersions.GetValueOrDefault(folder);
-        var info = read();
         var published = false;
         try
         {
-            lock (_corePublicationLock)
+            while (true)
             {
-                // A later publication, a watcher marker (often the echo of
-                // this very write) or a refresh prune may have moved the
-                // version while this folder was being read. The durable
-                // write has already landed, so skipping would leave the old
-                // routing in the core fact and the board (AGT-3723). Re-read
-                // under the lock: no older result can replace a newer card.
-                bool moved;
-                lock (_lock) moved = _coreFolderVersions.GetValueOrDefault(folder) != observedVersion;
-                if (moved) info = read();
-                if (info is null) return;
-                PublishRoutingMutation(info);
-                published = true;
+                (long Version, TaskInfo? Fact) observed;
+                lock (_lock) observed = (_coreFolderVersions.GetValueOrDefault(folder),
+                    _coreFactsByFolder.GetValueOrDefault(folder));
+                var info = read();
+                lock (_corePublicationLock)
+                {
+                    // A publication or watcher marker can move while the card is
+                    // being read. Check the fact too, since a refresh prunes
+                    // version markers. Retry outside the lock so a read can repair
+                    // legacy metadata without taking a folder lock inside it.
+                    lock (_lock)
+                    {
+                        if (_coreFolderVersions.GetValueOrDefault(folder) != observed.Version
+                            || !ReferenceEquals(_coreFactsByFolder.GetValueOrDefault(folder), observed.Fact))
+                            continue;
+                    }
+                    if (info is null) return;
+                    PublishRoutingMutation(info);
+                    published = true;
+                    return;
+                }
             }
         }
         finally
@@ -991,17 +997,38 @@ public sealed class TaskIndexCache
         }
     }
 
-    /// <summary>Read and publish under one ordering lock, including watcher reads.</summary>
-    public void PublishCoreFromFolder(string folder, Func<TaskInfo?> read)
+    internal readonly record struct FolderRead(TaskInfo? Info, Action? Repair = null);
+
+    // Order the read with publication. A legacy repair takes the folder lock,
+    // so run it outside this lock and discard the facts read before it.
+    private void PublishFolderRead(Func<FolderRead> read, Action<TaskInfo?> publish)
+    {
+        Action repair;
+        lock (_corePublicationLock)
+        {
+            var result = read();
+            if (result.Repair is null)
+            {
+                publish(result.Info);
+                return;
+            }
+            repair = result.Repair;
+        }
+
+        repair();
+        lock (_corePublicationLock) publish(read().Info);
+    }
+
+    /// <summary>Publish a current folder read, including watcher reads.</summary>
+    internal void PublishCoreFromFolder(string folder, Func<FolderRead> read)
     {
         TaskInfo? previous;
         lock (_lock) _coreFactsByFolder.TryGetValue(folder, out previous);
         var pending = previous is null ? Array.Empty<string>() : BeginCorePublication(previous);
         try
         {
-            lock (_corePublicationLock)
+            PublishFolderRead(read, info =>
             {
-                var info = read();
                 if (info is null) RemoveCoreByFolder(folder);
                 else PublishCore(info);
                 // A later incremental refresh must read this folder even when
@@ -1011,7 +1038,7 @@ public sealed class TaskIndexCache
                     if (_incremental) _pendingFolderPaths.Add(Path.Combine(folder, "task.json"));
                     if (_refreshCompletion is not null) ++_invalidationGen;
                 }
-            }
+            });
         }
         finally { EndCorePublication(pending); }
     }
@@ -1022,16 +1049,15 @@ public sealed class TaskIndexCache
         return () => EndCorePublication(keys);
     }
 
-    public void MoveCoreFromFolder(string sourceFolder, string targetFolder, Func<TaskInfo?> read)
+    internal void MoveCoreFromFolder(string sourceFolder, string targetFolder, Func<FolderRead> read)
     {
         TaskInfo? source;
         lock (_lock) _coreFactsByFolder.TryGetValue(sourceFolder, out source);
         var pending = source is null ? Array.Empty<string>() : BeginCorePublication(source);
         try
         {
-            lock (_corePublicationLock)
+            PublishFolderRead(read, target =>
             {
-                var target = read();
                 // PublishCore replaces the old folder for this task in one
                 // facts publication. Removing first exposed a brief 404.
                 if (target is not null) PublishCore(target, sourceFolder);
@@ -1040,7 +1066,7 @@ public sealed class TaskIndexCache
                     RemoveCoreByFolder(sourceFolder);
                     RemoveCoreByFolder(targetFolder);
                 }
-            }
+            });
         }
         finally { EndCorePublication(pending); }
     }

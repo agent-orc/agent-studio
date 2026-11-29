@@ -147,8 +147,11 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
     public void Unavailable(string detail)
     {
         // Stale containment is unsafe after a rollback or a newly integrated delivery.
-        Volatile.Write(ref _view, new(Source ?? "", identity.Commit, clock.GetUtcNow().UtcDateTime,
-            [], [], new Dictionary<string, StudioCardLiveState>(), detail));
+        Volatile.Write(ref _view, new StudioReleasesView(Source ?? "", identity.Commit, clock.GetUtcNow().UtcDateTime,
+            [], [], new Dictionary<string, StudioCardLiveState>(), detail)
+        {
+            Availability = StudioReleaseAvailability.Unavailable,
+        });
     }
 
     private static bool SameRevision(string left, string right)
