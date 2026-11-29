@@ -1,9 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Personas;
 
@@ -31,7 +33,13 @@ public sealed record PersonaDescriptorV1(
     PersonaReportV1 Report,
     IReadOnlyList<string> Floors,
     bool? StartsActive = null,
-    PersonaDispatchV1? Dispatch = null);
+    PersonaDispatchV1? Dispatch = null)
+{
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RequiredCapabilities { get; init; }
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, JsonElement>? Extensions { get; init; }
+}
 
 public sealed record PersonaDispatchStrategyV1(string Id, string Revision);
 public sealed record PersonaDispatchV1(PersonaDispatchStrategyV1 Strategy,
@@ -125,6 +133,7 @@ public static class PersonaDescriptorJson
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
@@ -189,7 +198,11 @@ public static partial class PersonaDescriptorValidator
         var errors = new List<string>();
         void Check(bool ok, string message) { if (!ok) errors.Add(message); }
 
-        Check(d.SchemaVersion == 1, "schemaVersion must be 1.");
+        Check(RuntimeAssetContracts.Persona.FormatMajors.Contains(d.SchemaVersion), "schemaVersion must be 1.");
+        if (d.RequiredCapabilities is { } requirements)
+            for (var index = 0; index < requirements.Count; index++)
+                if (RuntimeAssetContracts.Persona.UnsupportedRequirement(requirements[index]) is { } message)
+                    errors.Add($"requiredCapabilities[{index}]: {message}");
         Check(d.Id is { Length: <= 64 } && Slug().IsMatch(d.Id), "id must be a lowercase slug of at most 64 characters.");
         Check(d.Revision is not null && RevisionPattern().IsMatch(d.Revision), "revision must be year.month.sequence.");
         Check(d.Title is { Length: >= 1 and <= 80 }, "title must have 1 to 80 characters.");

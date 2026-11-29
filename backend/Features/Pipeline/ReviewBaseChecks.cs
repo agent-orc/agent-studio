@@ -8,7 +8,7 @@ namespace AgentStudio.Pipeline;
 /// <summary>Repository-owned fixed checks, narrowed from declared routine invocations.</summary>
 internal static class ReviewBaseChecks
 {
-    internal const string InventoryPath = ".agent-studio/review-base.json";
+    internal const string InventoryPath = RuntimeAssetContracts.ReviewPath;
     internal const string Scope = "review-base";
 
     private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes,
@@ -22,11 +22,23 @@ internal static class ReviewBaseChecks
         if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition) return selection;
         if (new FileInfo(path).Length > 64_000)
             throw new InvalidDataException($"{InventoryPath} exceeds 64000 bytes.");
-        var checks = JsonSerializer.Deserialize<Check[]>(File.ReadAllText(path), new JsonSerializerOptions
+        using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var rows = document.RootElement;
+        if (rows.ValueKind != JsonValueKind.Array)
+        {
+            RuntimeAssetContracts.Review.ValidateJsonObject(rows, "checks");
+            if (!rows.TryGetProperty("checks", out rows) || rows.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException($"{InventoryPath} $.checks must be an array.");
+        }
+        var checks = rows.Deserialize<Check[]>(new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
+            AllowDuplicateProperties = false,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        }) ?? throw new InvalidDataException($"{InventoryPath} must contain an array.");
+            RespectNullableAnnotations = true,
+        })!;
+        if (checks.Any(check => check is null))
+            throw new InvalidDataException($"{InventoryPath} contains a null check.");
         if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { } definition)
@@ -161,7 +173,7 @@ internal static class ReviewBaseChecks
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
         => (command.WorkingSubdir, ExistingFilter.Replace(command.Command, string.Empty).Trim(), command.Shell);
 
-    private static bool SafeName(string name) => Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
+    private static bool SafeName(string name) => !string.IsNullOrEmpty(name) && Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
 
     private static bool SafePath(string path) => path == "*" || (!string.IsNullOrWhiteSpace(path)
         && !path.StartsWith('/') && !path.Contains('\\') && !path.Split('/').Contains("..")

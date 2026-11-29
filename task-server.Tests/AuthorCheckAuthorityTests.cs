@@ -580,6 +580,22 @@ public sealed class AuthorCheckAuthorityTests
     }
 
     [Fact]
+    public async Task Approved_host_copy_reports_unknown_requirements_before_reading_the_bundle()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, _, _, _) = await StartAsync(directory.Path);
+        ApprovePlan(settings, directory.Path, "\nrequiredCapabilities: [future.executor]\n");
+        var profile = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
+        using var body = new MemoryStream(Bundle);
+        var error = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.SubmitAuthorCheckAsync(
+            Named(parent, profile, "build"), "coding-principal", body, default));
+        Assert.Equal("author-check-plan-unavailable", error.Code);
+        Assert.Contains("requiredCapabilities[0]", error.Message);
+        Assert.Contains("future.executor", error.Message);
+        Assert.Equal(0, body.Position);
+    }
+
+    [Fact]
     public async Task Rejects_unapproved_inputs_before_reading_a_bundle()
     {
         using var directory = new TempDirectory();
