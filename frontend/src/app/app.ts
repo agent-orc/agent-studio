@@ -1979,6 +1979,12 @@ export class App implements OnInit, OnDestroy {
       case 'decision-desk':
         this.studioTabState.open({ kind: 'decision-desk' });
         break;
+      case 'magazine': {
+        const canonical = studioRouteForTab(route);
+        if (canonical) replaceStudioRoute(canonical);
+        this.studioTabState.open(route);
+        break;
+      }
       case 'chat-history': {
         // Retired tab: the session list lives in the sidebar Chats panel.
         // Open it and put the URL back on the surface the editor shows.

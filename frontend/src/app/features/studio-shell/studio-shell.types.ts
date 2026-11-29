@@ -20,7 +20,17 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
 export interface FeedTab { kind: 'feed'; }
 export interface DecisionDeskTab { kind: 'decision-desk' }
-export interface MagazineTab { kind: 'magazine'; scope: string; label: string }
+
+export interface MagazineLocation {
+  scope: string;
+  slug?: string;
+  revision?: number;
+  /** Return to the Project Hub's Magazine list for an article opened there. */
+  fromProjectHub?: true;
+}
+
+/** One editor tab per scope, showing its list or an article. */
+export interface MagazineTab extends MagazineLocation { kind: 'magazine'; label?: string }
 
 /**
  * Which project scope a task tab was opened in (AGT-2692).

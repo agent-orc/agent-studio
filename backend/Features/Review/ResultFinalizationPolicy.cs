@@ -36,6 +36,16 @@ public static class ResultSummaryPendingReasons
     public const string GenerationInFlight = "generation-in-flight";
 }
 
+public enum ResultSummaryDeferralKind
+{
+    Quota,
+    HostAvailability,
+    LoadThrottle,
+}
+
+/// <summary>An admission hold, before a provider call, with the earliest known retry time.</summary>
+public sealed record ResultSummaryDeferral(ResultSummaryDeferralKind Kind, DateTime? RetryAtUtc = null);
+
 /// <summary>
 /// What the acknowledgement carries for one delivered remote result:
 /// whether <c>status.md</c> joins the workspace evidence commit, the wire
@@ -75,6 +85,15 @@ public static class ResultFinalizationPolicy
     public const string SupersededResult = "The run result changed during summary generation.";
 
     private const string ExhaustedBudget = "summary retry budget exhausted";
+
+    internal static readonly TimeSpan AdmissionAttentionDelay = TimeSpan.FromMinutes(15);
+
+    internal static string AdmissionOwnerAction(ResultSummaryDeferralKind kind) => kind switch
+    {
+        ResultSummaryDeferralKind.Quota => "Check the summary provider's quota and restore an eligible model route.",
+        ResultSummaryDeferralKind.HostAvailability => "Bring a host online that accepts the summary model.",
+        _ => "Check the summary host and relieve sustained load.",
+    };
 
     /// <summary>
     /// Decide whether the acknowledgement path may spend time on the summary.

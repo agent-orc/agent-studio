@@ -65,6 +65,8 @@ public sealed record VerifyCommand(
 
     /// <summary>Human-readable selection provenance persisted with the gate.</summary>
     public string? SelectionReason { get; init; }
+
+    public ReviewTestSelectionDto? RequiredTests { get; init; }
 }
 
 /// <summary>The derived verify plan plus where it came from (for logs / the verdict).</summary>

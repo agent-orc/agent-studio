@@ -3,6 +3,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Review;
 using AgentStudio.Shared;
+using AgentStudio.Tasks;
 using AgentStudio.Watcher;
 
 namespace AgentStudio.Operator;
@@ -43,7 +44,8 @@ public static class OperatorDecisionFacts
             var card = CardKey(task);
             var evidence = new[] { new OperatorEvidenceLink("card", TaskHref(task)) };
             if (task.State == TaskStates.Escalated
-                && !AgentStudio.Tasks.ParkedBlockerCatalog.IsMachineOwnedQuarantine(task.ParkedBlocker?.BlockerType))
+                && !ParkedBlockerCatalog.IsMachineOwnedQuarantine(task.ParkedBlocker?.BlockerType)
+                && (task.PendingIntent is not null || !ParkedBlockerCatalog.IsMachineReviewPark(task.ParkedBlocker)))
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.EscalationOpened,
                     Key(OperatorDecisionTypes.EscalationOpened, task.ProjectName, card, Stamp(task.EnteredLaneAt)),
                     task.ProjectName, card,
@@ -119,7 +121,9 @@ public static class OperatorDecisionFacts
     /// children (manifests naming it as parent) are still forming or running.
     /// </summary>
     public static IReadOnlyList<OperatorDecisionFact> FromBatches(
-        IReadOnlyList<(BatchGateManifest Manifest, BatchGateState? State)> batches)
+        IReadOnlyList<(BatchGateManifest Manifest, BatchGateState? State)> batches,
+        Func<BatchGateManifest, BatchFlightClaim?>? liveFlight = null,
+        Func<BatchGateState, BatchGateRunVerdict?>? latestVerdict = null)
     {
         var facts = new List<OperatorDecisionFact>();
         var children = batches.Where(item => item.Manifest.ParentBatchId is not null)
@@ -134,19 +138,28 @@ public static class OperatorDecisionFacts
                 new OperatorEvidenceLink("batch-gate-state", ProjectHref(project, "batch-gate/state")),
                 new OperatorEvidenceLink("batch-gate-report", ProjectHref(project, "batch-gate/report")),
             };
+            var running = children[manifest.BatchId]
+                .Where(child => child.State is null || RunningPhases.Contains(child.State.Phase)).ToArray();
+            var flight = liveFlight?.Invoke(manifest);
+            if (flight is not null && flight.BatchId != manifest.BatchId
+                && running.All(child => child.Manifest.BatchId != flight.BatchId)) flight = null;
+            var verdict = latestVerdict?.Invoke(state);
+            var measured = verdict is null ? "" : $" Run {verdict.BatchRunId} measured {verdict.Classification} "
+                + $"at {Stamp(verdict.CompletedAtUtc.UtcDateTime)}."
+                + (verdict.BaseCheck is { } check ? $" Base check {check}." : "");
+            var owner = flight is null ? "" : $" Batch gate flight {flight.BatchId} owns {flight.Stage}. "
+                + $"Progress due at {Stamp(flight.StageDeadlineUtc.UtcDateTime)}.";
             facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.BatchRed,
                 Key(OperatorDecisionTypes.BatchRed, manifest.BatchId, Stamp(state.RecordedAtUtc.UtcDateTime)),
                 project, cards.Length == 1 ? cards[0] : null,
-                $"Batch {manifest.BatchId} is red: {FirstText(state.Reason) ?? "gate verdict red"}.",
+                $"Batch {manifest.BatchId} is red: {FirstText(state.Reason) ?? "gate verdict red"}.{measured}{owner}",
                 state.RecordedAtUtc.UtcDateTime, evidence, cards) { BatchId = manifest.BatchId });
-            var running = children[manifest.BatchId]
-                .Where(child => child.State is null || RunningPhases.Contains(child.State.Phase)).ToArray();
             if (running.Length == 0) continue;
             facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.BatchIsolating,
                 Key(OperatorDecisionTypes.BatchIsolating, manifest.BatchId, Stamp(state.RecordedAtUtc.UtcDateTime)),
                 project, cards.Length == 1 ? cards[0] : null,
                 $"Batch {manifest.BatchId} isolates its red members in {running.Length} diagnostic "
-                    + (running.Length == 1 ? "batch." : "batches."),
+                    + (running.Length == 1 ? "batch." : "batches.") + owner,
                 running.Min(child => child.Manifest.ClosedAtUtc).UtcDateTime, evidence, cards));
         }
         return facts;

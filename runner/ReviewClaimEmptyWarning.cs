@@ -3,47 +3,41 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 /// <summary>
-/// Turns an unclaimable review claim or a required host-separation wait into
-/// an operator warning. Identical reasons are rate limited so polling does not
-/// flood the journal.
+/// Logs changes in empty review claim reasons and periodically repeats a
+/// reason while it persists.
 /// </summary>
 internal sealed class ReviewClaimEmptyWarning
 {
     public static readonly TimeSpan RepeatInterval = TimeSpan.FromMinutes(15);
 
-    private string? _lastSignature;
+    private (string Reason, string? AdmissionReason, string Missing)? _lastSignature;
     private DateTime _lastLoggedAt;
 
     public string? Next(ReviewClaimResponse claim, DateTime nowUtc)
     {
-        if (string.Equals(claim.Status, "empty", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(claim.Reason, ReviewClaimEmptyReasons.DifferentHostRequired, StringComparison.Ordinal))
+        if (!string.Equals(claim.Status, "empty", StringComparison.OrdinalIgnoreCase))
         {
-            var signature = $"{claim.Reason}:{claim.Message}";
-            if (string.Equals(signature, _lastSignature, StringComparison.Ordinal)
-                && nowUtc - _lastLoggedAt < RepeatInterval)
-                return null;
-            _lastSignature = signature;
-            _lastLoggedAt = nowUtc;
-            return $"review claim waiting: reason={claim.Reason}; {claim.Message}";
+            _lastSignature = null;
+            return null;
         }
-        if (!string.Equals(claim.Status, "empty", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(
-                claim.Reason,
-                ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
-                StringComparison.Ordinal))
-            return null;
 
-        var missing = string.Join(",", claim.MissingCapabilities ?? []);
-        var unclaimableSignature = $"{claim.Reason}:{missing}";
-        if (string.Equals(unclaimableSignature, _lastSignature, StringComparison.Ordinal)
-            && nowUtc - _lastLoggedAt < RepeatInterval)
+        var reason = claim.Reason ?? "unspecified";
+        var missing = string.Join(",", (claim.MissingCapabilities ?? []).Order(StringComparer.Ordinal));
+        var signature = (reason, claim.AdmissionReason, missing);
+        if (_lastSignature == signature && nowUtc - _lastLoggedAt < RepeatInterval)
             return null;
-        _lastSignature = unclaimableSignature;
+        _lastSignature = signature;
         _lastLoggedAt = nowUtc;
 
+        var admission = claim.AdmissionReason is { Length: > 0 } detail
+            ? $" admissionReason={detail}"
+            : "";
+        var message = string.IsNullOrWhiteSpace(claim.Message) ? "" : $" {claim.Message}";
+        if (reason != ReviewClaimEmptyReasons.UnclaimablePlanRequirements)
+            return $"review claim waiting: reason={reason}{admission}{message}";
+
         var oldest = claim.UnclaimableAttempts?.FirstOrDefault();
-        return $"review claim warning: reason={claim.Reason} missing={missing} "
+        return $"review claim warning: reason={reason}{admission} missing={missing} "
                + $"unclaimableAttempts={claim.UnclaimableAttempts?.Count ?? 0} "
                + $"oldestAttempt={oldest?.AttemptId ?? "unknown"} oldestTask={oldest?.TaskKey ?? "unknown"}; "
                + "put the missing toolchain on this review unit's PATH and restart it, "

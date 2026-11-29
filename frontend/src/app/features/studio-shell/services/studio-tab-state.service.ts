@@ -453,7 +453,14 @@ export class StudioTabStateService {
       case 'decision-desk':
         return { kind: 'decision-desk' };
       case 'magazine':
-        return { kind: 'magazine', scope: tab.scope, label: tab.label };
+        return {
+          kind: 'magazine',
+          scope: tab.scope,
+          ...(tab.label ? { label: tab.label } : {}),
+          ...(tab.slug ? { slug: tab.slug } : {}),
+          ...(tab.slug && tab.revision !== undefined ? { revision: tab.revision } : {}),
+          ...(tab.slug && tab.scope.startsWith('project:') && tab.fromProjectHub === true ? { fromProjectHub: true } : {}),
+        };
       case 'task': {
         const scope = normalizeTaskTabScope(tab.scope);
         return { kind: 'task', taskKey: tab.taskKey, ...(scope ? { scope } : {}) };

@@ -107,7 +107,9 @@ public sealed record ReviewCommandDto(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     SelectionResult? ModelSelection = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? RequiresCheckoutReads = null);
+    bool? RequiresCheckoutReads = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReviewTestSelectionDto? RequiredTests = null);
 
 public sealed record ReviewPlanDto(
     IReadOnlyList<ReviewCommandDto> Commands,
@@ -198,7 +200,11 @@ public sealed record ReviewSubjectDto(
     string? CodingHostId,
     string ReviewPolicyHash,
     ReviewPlanDto Plan,
-    DateTime CreatedAt);
+    DateTime CreatedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewFindingClaim>? OpenFindings { get; init; }
+}
 
 public sealed record ReviewAttemptDto(
     string AttemptId,
@@ -485,7 +491,17 @@ public sealed record ReviewCommandEvidenceDto(
     public IReadOnlyList<TestQuarantineHit> QuarantinedFailures { get; init; } = [];
     /// <summary>Bounded exact-test controls for candidate-only assertions in a mixed failing run.</summary>
     public IReadOnlyList<ReviewAssertionEvidenceDto> AssertionEvidence { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewTestRunEvidenceDto? TestRun { get; init; }
 }
+
+public sealed record ReviewTestSelectionDto(string Filter, IReadOnlyList<string> Classes);
+
+public sealed record ReviewTestCaseEvidenceDto(string Class, string Name, string Outcome);
+
+public sealed record ReviewTestRunEvidenceDto(
+    string Filter, string Head, string Tree, string? TrxSha256,
+    IReadOnlyList<ReviewTestCaseEvidenceDto> Cases, string? IncompleteReason);
 
 /// <summary>
 /// Evidence levels for a passing clean repeat (AGT-3650). A test-name proof
@@ -686,6 +702,11 @@ public sealed record ReviewVerdictDto(
     DeliveryFailureDiagnosisResult? Diagnosis = null,
     string? CarriedOverFrom = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewFindingRecheck>? FindingRechecks { get; init; }
+
     /// <summary>The executor supplied checkout access instructions, including when running an older frozen plan.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool UsesDossierCheckout { get; init; }
@@ -833,6 +854,8 @@ public sealed record ReviewReportRequest(
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewFindingRound? FindingRound { get; init; }
 }
 
 /// <summary>

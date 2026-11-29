@@ -515,7 +515,7 @@
         @if (activeTab(); as tab) {
           @if (tab.kind === 'magazine') {
             @if (magazineComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: tab.label, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
+              <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: magazineLabel(tab), slug: tab.slug, revision: tab.revision, fromProjectHub: tab.fromProjectHub ?? false, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
             }
           }
         }

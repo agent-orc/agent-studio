@@ -157,9 +157,9 @@ public static class PostMergeRunEndpoints
             return Results.NoContent();
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
-        app.MapPost("/api/runner/post-merge/projects/{project}/runs", (string project,
+        app.MapPost("/api/runner/post-merge/projects/{project}/runs", async (string project,
             PostMergeRunRecord run, ProjectRegistry registry, PostMergeRunStore store,
-            PostMergeIncidentService incidents, HttpContext context, TimeProvider clock) =>
+            PostMergeIncidentService incidents, HttpContext context, TimeProvider clock, IBatchGateSubjectAuthority gates) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
@@ -172,9 +172,9 @@ public static class PostMergeRunEndpoints
                 || run.StartOccupiedSlots < 0
                 || run.StartLoadPerCore is { } load && (!double.IsFinite(load) || load < 0)
                 || run.Commands.Count > 64 || run.Verdicts.Count > 64
-                || run.Commands.Any(string.IsNullOrWhiteSpace)
-                || run.Status == "running" && run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count
-                || run.Verdicts.Any(verdict => verdict is null || string.IsNullOrWhiteSpace(verdict.Command)
+                || run.Status == "running" && (PostMergeRunStore.HasBlankCommandEvidence(run)
+                    || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
+                || run.Verdicts.Any(verdict => verdict is null
                     || verdict.SuiteId is { } suiteId && (string.IsNullOrWhiteSpace(suiteId) || suiteId.Length > 128)
                     || verdict.FailureMessages?.Count > 64
                     || verdict.FailureMessages?.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 256
@@ -200,6 +200,15 @@ public static class PostMergeRunEndpoints
             var fence = 0L;
             if (owner is not null && (owner.Length != 32 || !owner.All(Uri.IsHexDigit)
                 || !long.TryParse(fenceText, out fence) || fence < 0)) return Results.BadRequest();
+            var grant = context.Items[typeof(PostMergeWindowGrant)] as PostMergeWindowGrant;
+            if (grant is null && RunnerProjectBinding.Runner(context) is { } runner
+                && (store.Read(record.Id).GateSubjectId != run.Id
+                    || await gates.GetAsync(run.Id, context.RequestAborted) is not { } gate
+                    || gate.Subject.Kind != GateSubjectKinds.PostMerge
+                    || !run.TipSha.Equals(gate.Subject.ExpectedSha, StringComparison.OrdinalIgnoreCase)
+                    || gate.Subject.Plan.PostMerge?.Kind != run.Kind
+                    || gate.ActiveHost is null || gate.Attempts.LastOrDefault()?.ExecutorId != runner.RunnerId))
+                return Results.Conflict(new { error = "A current post-merge assignment is required." });
             var operation = context.Request.Headers["X-Post-Merge-Operation"].FirstOrDefault();
             if (operation is not null)
             {
@@ -213,7 +222,7 @@ public static class PostMergeRunEndpoints
             }
             var safe = run with
             {
-                ExecutionHost = context.Items[typeof(PostMergeWindowGrant)] is PostMergeWindowGrant grant ? grant.HostId : run.ExecutionHost,
+                ExecutionHost = grant?.HostId ?? run.ExecutionHost,
                 Verdicts = run.Verdicts.Select(verdict => verdict with
                 { OutputTail = verdict.OutputTail is null ? null : CredentialRedactor.Redact(verdict.OutputTail),
                     FailureMessages = verdict.FailureMessages?.ToDictionary(pair => pair.Key,
@@ -222,6 +231,8 @@ public static class PostMergeRunEndpoints
                 { LogExcerpt = CredentialRedactor.Redact(run.Failure.LogExcerpt) },
             };
             var state = store.Record(record.Id, safe, owner, fence, clock.GetUtcNow());
+            if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
+                return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)
                 context.Response.Headers["X-Post-Merge-Fence"] = custody.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (state is not null) incidents.Apply(record, safe);
