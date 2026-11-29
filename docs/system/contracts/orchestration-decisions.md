@@ -1188,8 +1188,10 @@ charge continue to count at the legacy charges (one core for coding and post,
 two for review, six for an old unweighted gate). Existing weighted gate and
 post grants retain their recorded charges. A remote author check reserves its
 fixed executor profile's charge as post work and still observes the pilot's
-protected-work limits. A post-merge gate in grant mode
-keeps room for a merge when one is absent.
+protected-work limits. A profiled host admits a post-merge gate only if the
+physical host already has an active merge gate or has CPU headroom and a
+shared enrollment slot, where configured, for both gates. This applies in
+both gate admission modes and counts a live merge on a sibling host.
 
 Lease expiry alone does not release an unsettled physical reservation. Review
 reclaim carries the original charge and gate containment can release an

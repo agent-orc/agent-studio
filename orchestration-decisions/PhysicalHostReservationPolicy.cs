@@ -5,7 +5,7 @@ namespace AgentStudio.OrchestrationDecisions;
 public enum ReservationRole { Coding, Review, Post, Gate }
 
 public sealed record HostReservationOccupancy(
-    int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores);
+    int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores, bool HasActiveMergeGate);
 
 public sealed record PhysicalHostReservationDecision(
     HostEnvelopeAdmission Admission, PhysicalHostGrant? Grant = null);
@@ -29,7 +29,8 @@ public static class PhysicalHostReservationPolicy
         string principalId,
         string? principalHostId,
         string hostId,
-        int? requestedHalfCores = null)
+        int? requestedHalfCores = null,
+        string? gateSubjectKind = null)
     {
         var physical = capacity?.PhysicalReservation is not null;
         if (role is ReservationRole.Coding or ReservationRole.Review)
@@ -45,9 +46,11 @@ public static class PhysicalHostReservationPolicy
 
         if (physical)
         {
-            var shared = SharedSlots(physicalEnrolment, role, occupied);
+            var reserveForMerge = role == ReservationRole.Gate && gateSubjectKind == GateSubjectKinds.PostMerge
+                && !occupied.HasActiveMergeGate;
+            var shared = SharedSlots(physicalEnrolment, role, occupied, reserveForMerge);
             return shared.Admitted
-                ? DecidePhysical(capacity!, appliedVersion, role, occupied, requestedHalfCores: requestedHalfCores)
+                ? DecidePhysical(capacity!, appliedVersion, role, occupied, reserveForMerge, requestedHalfCores)
                 : new(shared);
         }
 
@@ -64,11 +67,6 @@ public static class PhysicalHostReservationPolicy
         return new(HostEnvelopeAdmission.Open);
     }
 
-    public static bool MayReservePostMerge(RuntimeCapacitySettingsDto capacity,
-        long? appliedVersion, HostReservationOccupancy occupied, IReadOnlyCollection<string> activeKinds)
-        => activeKinds.Contains(GateSubjectKinds.Merge, StringComparer.Ordinal)
-           || DecidePhysical(capacity, appliedVersion, ReservationRole.Gate, occupied, reserveForMerge: true).Admission.Admitted;
-
     public static bool HoldsUnsettledReview(string status, bool physical)
         => physical && status != "queued";
 
@@ -80,8 +78,8 @@ public static class PhysicalHostReservationPolicy
         long? appliedVersion,
         ReservationRole role,
         HostReservationOccupancy occupied,
-        bool reserveForMerge = false,
-        int? requestedHalfCores = null)
+        bool reserveForMerge,
+        int? requestedHalfCores)
     {
         var profile = capacity.PhysicalReservation!;
         if (appliedVersion != capacity.AllocationVersion)
@@ -108,15 +106,17 @@ public static class PhysicalHostReservationPolicy
     }
 
     private static HostEnvelopeAdmission SharedSlots(HostEnrolmentDto? physicalEnrolment,
-        ReservationRole role, HostReservationOccupancy occupied)
+        ReservationRole role, HostReservationOccupancy occupied, bool reserveForMerge)
     {
         if (physicalEnrolment is null) return HostEnvelopeAdmission.Open;
         if (physicalEnrolment.Status == HostEnrolmentStatuses.Removed)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.HostRemoved, "Physical host was removed.");
-        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates;
+        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates + (reserveForMerge ? 1 : 0);
         if (slots >= physicalEnrolment.Envelope.TotalSlots)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.SlotBudgetFull,
-                $"Physical host '{physicalEnrolment.HostId}' shared slot budget is full.");
+                reserveForMerge
+                    ? $"Physical host '{physicalEnrolment.HostId}' must keep a shared slot for merge gates."
+                    : $"Physical host '{physicalEnrolment.HostId}' shared slot budget is full.");
         var roleCap = role switch
         {
             ReservationRole.Coding => physicalEnrolment.Envelope.CodingSlots,

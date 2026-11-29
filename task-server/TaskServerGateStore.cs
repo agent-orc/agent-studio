@@ -349,6 +349,7 @@ public sealed partial class TaskServerStore
             string? quotaReason = null;
             var activeKinds = new List<string>();
             var executorKinds = new List<string>();
+            HostEnvelopeAdmission? physicalPostMergeAdmission = null;
             await using (var command = Command(connection, """
                 SELECT s.subject_kind, a.executor_id FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
                  WHERE a.host_id = $host AND a.state IN ('claimed','materializing','running','reporting','cleaning');
@@ -425,14 +426,19 @@ public sealed partial class TaskServerStore
                         { quotaReason = "Gate host slot is occupied."; continue; }
                         gateAdmission = GateGrantAdmission.Slot();
                     }
-                    else if (candidate.Subject.Kind == GateSubjectKinds.PostMerge)
+                    if (candidate.Subject.Kind == GateSubjectKinds.PostMerge)
                     {
-                        var mergeAvailable = physical
-                            ? PhysicalHostReservationPolicy.MayReservePostMerge(
-                                capacity!, request.RuntimeCapacityAppliedVersion, occupied, activeKinds)
-                            : PostMergeSchedulingPolicy.MayReservePostMergeGrant(
-                                allocation!.MaxParallelism, occupiedGrants, activeKinds);
-                        if (!mergeAvailable) continue;
+                        if (physical)
+                        {
+                            physicalPostMergeAdmission ??= (await EvaluateHostReservationAsync(connection, transaction,
+                                hostId, request.ExecutorId, ReservationRole.Gate, request.RuntimeCapacityAppliedVersion,
+                                capacity, occupied, ct, gateSubjectKind: candidate.Subject.Kind)).Admission;
+                            if (!physicalPostMergeAdmission.Admitted)
+                            { quotaReason = physicalPostMergeAdmission.Message; continue; }
+                        }
+                        else if (usesGrant && !PostMergeSchedulingPolicy.MayReservePostMergeGrant(
+                            allocation!.MaxParallelism, occupiedGrants, activeKinds))
+                            continue;
                     }
                     var projectName = candidate.ProjectName;
                     // Verification gates belong to the operator lane of a monolith
