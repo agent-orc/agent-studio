@@ -2414,17 +2414,34 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.False(report.RetryScheduled);
     }
 
-    [Fact]
-    public async Task Cited_semantic_block_uses_shared_grade_even_without_delivery_diagnosis()
+    [Theory]
+    [InlineData(false, "RemoteAspectVerdict", "ProductFailure", "ReviewFinding", false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Confirmed, "ProductFailure", "ReviewFinding", false, false)]
+    [InlineData(true, "RemoteAspectVerdict", "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Rechecked, "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "Pass", CodeQualityReviewPolicy.Uncorroborated, false, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "ProductFailure", "ReviewFinding", true, false)]
+    [InlineData(true, CodeQualityReviewPolicy.Independent, "Pass", CodeQualityReviewPolicy.Uncorroborated, true, true)]
+    public async Task Cited_semantic_block_uses_shared_grade_even_without_delivery_diagnosis(
+        bool currentPrompt, string classification, string expectedOutcome, string expectedClassification,
+        bool previousRechecked, bool repeatPriorDefect)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
         await store.InitializeAsync();
+        const string previousEvidence = "docs/concept/workbench.json ResolveDefaultWorkspace";
+        const string previousSummary = "A new workbench opens with the wrong default workspace.";
+        const string previousGap = "The default workspace must match the active project.";
+        var prompt = currentPrompt ? CodeQualityReviewPolicy.ProtocolHeading : "Review the delivered implementation.";
+        if (classification is CodeQualityReviewPolicy.Rechecked or CodeQualityReviewPolicy.Independent)
+            prompt = CodeQualityReviewPolicy.WithPreviousFinding(prompt, "previous-review", new ReviewVerdictDto(
+                "code-quality", "block", CodeQualityReviewPolicy.Confirmed, previousSummary,
+                previousEvidence, previousGap));
         var plan = new ReviewPlanDto(
             [new ReviewCommandDto(
                 "aspect-code-quality", "code-quality", "codex", [],
                 ExecutionKind: ReviewCommandKinds.AgentAspect,
-                Prompt: "Review the delivered implementation.",
+                Prompt: prompt,
                 CliType: "codex", Model: "gpt-5.4-mini")],
             ["code-quality"], IntegrationRef: "refs/heads/develop");
         await SeedReviewSubjectAsync(store, plan: plan);
@@ -2441,17 +2458,24 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 ChangedPaths = ["docs/concept/workbench.json"],
             },
             Verdicts = [new ReviewVerdictDto(
-                "code-quality", "block", "RemoteAspectVerdict",
-                "Implementation contradicts the required behavior.",
-                EvidenceChecked: "docs/concept/workbench.json",
-                Missing: "the required behavior")],
+                "code-quality", "block", classification,
+                repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
+                EvidenceChecked: repeatPriorDefect ? previousEvidence + " new workbench branch" : "docs/concept/workbench.json",
+                Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
+            {
+                PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,
+                PreviousRecheck = previousRechecked ? "A newly opened workbench uses the active project." : null,
+            }],
         };
 
         var report = await store.ReportReviewAsync(
             claim.Attempt!.AttemptId, request, "review-a", default);
 
-        Assert.Equal("ProductFailure", report.Outcome);
-        Assert.Equal("ReviewFinding", report.FailureClassification);
+        Assert.Equal(expectedOutcome, report.Outcome);
+        Assert.Equal(expectedClassification, report.FailureClassification);
+        var replay = await store.ReportReviewAsync(claim.Attempt.AttemptId, request, "review-a", default);
+        Assert.Equal(report.Outcome, replay.Outcome);
+        Assert.Equal(report.FailureClassification, replay.FailureClassification);
     }
 
     [Theory]

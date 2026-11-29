@@ -33,6 +33,7 @@ public sealed class AuthorCheckWorkerTests
     [InlineData(true, false, null)]
     [InlineData(true, true, null)]
     [InlineData(false, false, "write")]
+    [InlineData(true, false, "write")]
     [InlineData(true, false, "rename")]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
         bool restart, bool settlementAlreadyCommitted, string? checkpointFailure)
@@ -41,7 +42,8 @@ public sealed class AuthorCheckWorkerTests
         using var root = new TemporaryDirectory();
         var repo = Directory.CreateDirectory(Path.Combine(root.Path, "repo")).FullName;
         var capture = Directory.CreateDirectory(Path.Combine(root.Path, "capture")).FullName;
-        var workDirectory = Path.Combine(root.Path, "attempt-1");
+        var staging = Directory.CreateDirectory(Path.Combine(root.Path, "post-work")).FullName;
+        var workDirectory = Path.Combine(staging, "attempt-1");
         var checkpoint = workDirectory + ".settlement.json";
         var obstruction = checkpointFailure switch
         {
@@ -98,8 +100,6 @@ public sealed class AuthorCheckWorkerTests
                         if (restart) shutdown.Cancel();
                         return new(HttpStatusCode.ServiceUnavailable);
                     }
-                    if (obstruction is not null)
-                        Directory.Delete(obstruction);
                     return settlementAlreadyCommitted
                         ? new(HttpStatusCode.Conflict)
                         : JsonResponse(new AuthorCheckReceipt("ac_check", "failed", snapshot.Tree, "plan", snapshot.Bytes));
@@ -121,7 +121,22 @@ public sealed class AuthorCheckWorkerTests
             Assert.Equal(0, contained);
             if (checkpointFailure == "rename")
                 Assert.True(File.Exists(checkpoint + ".tmp"));
-            await new AuthorCheckWorker(client, Options(runtime), repo, clock).RecoverAsync(lease, workDirectory, default);
+            var recoveredWorker = new AuthorCheckWorker(client, Options(runtime), repo, clock);
+            await File.WriteAllTextAsync(PostWorkDaemon.ClaimPath(root.Path),
+                System.Text.Json.JsonSerializer.Serialize(lease));
+            using var stopPolling = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var authority = new RecoveryAuthority(() =>
+            {
+                Assert.Null(PostWorkDaemon.ReadPersistedClaim(root.Path));
+                stopPolling.Cancel();
+            });
+            var daemon = new PostWorkDaemon(authority, new ProcessPostWorkStepExecutor(_ => { }),
+                "executor", () => "instance", root.Path, 30, TimeSpan.FromMilliseconds(10), _ => { })
+            {
+                AuthorCheckWorker = recoveredWorker,
+            };
+            await daemon.RunAsync(stopPolling.Token);
+            Assert.True(authority.Polled);
         }
         else
             await worker.RunAsync(work, "grant", lease, workDirectory, default);
@@ -138,7 +153,31 @@ public sealed class AuthorCheckWorkerTests
         });
         Assert.Equal(settlementAlreadyCommitted ? 1 : 0, contained);
         Assert.False(Directory.Exists(workDirectory));
-        Assert.Empty(Directory.GetFiles(root.Path, "*.settlement.json*"));
+        Assert.Empty(Directory.GetFiles(staging, "*.settlement.json*"));
+        if (obstruction is not null)
+            Assert.True(Directory.Exists(obstruction));
+    }
+
+    private sealed class RecoveryAuthority(Action onPoll) : IPostWorkAuthorityPort
+    {
+        public bool Polled { get; private set; }
+
+        public Task<long> AllocationVersionAsync(CancellationToken ct)
+        {
+            onPoll();
+            Polled = true;
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(1L);
+        }
+
+        public Task<PostWorkClaimResponse> ClaimAsync(PostWorkClaimRequest request, CancellationToken ct)
+            => throw new InvalidOperationException("Unexpected claim during recovery.");
+
+        public Task<PostWorkLease> RenewAsync(string attemptId, PostWorkRenewRequest request, CancellationToken ct)
+            => throw new InvalidOperationException("Unexpected renewal during recovery.");
+
+        public Task<PostWorkSubject> ReportAsync(string attemptId, SubmitPostWorkReportRequest request, CancellationToken ct)
+            => throw new InvalidOperationException("Unexpected post-work report during recovery.");
     }
 
     private static PostWorkHostOptions Options(string runtime)

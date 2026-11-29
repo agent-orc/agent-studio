@@ -387,6 +387,27 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4429-older-brief-offer">
+          <td>2026-11-28</td>
+          <td><code>AGT-4429</code><br><span class="small">older-brief-offer-refusal</span></td>
+          <td>No CLI crashed. A completed remote run reached Escalated with a retained older-brief delivery. The decision route twice refused the current completed attempt.</td>
+          <td>The decision route queried the workspace key, while the claim was recorded under the card's public key. The continue queue also appended the next instruction to the authored prompt.</td>
+          <td>The operator recovered by queueing a new round. The decision route now uses the claim identity, and a queued instruction travels through the next claim while the active run keeps its brief.</td>
+        </tr>
+        <tr id="case-agt-4429-review-checkout-fallback-claim">
+          <td>2026-11-29</td>
+          <td><code>AGT-4429</code><br><span class="small">review-checkout-fallback-claim</span></td>
+          <td>A checkout-reading review configured for Claude stalled later claims when its Codex fallback lacked checkout-read proof on the claiming host.</td>
+          <td>The claim checked checkout-read proof for the primary route when model selection refused to launch. It lost the fallback's checkout-read rejection.</td>
+          <td>The claim fixture leaves the checkout-reading attempt pending and hands out the next eligible review in the same poll.</td>
+        </tr>
+        <tr id="case-agt-4429-review-checkout-proof-scope">
+          <td>2026-11-28</td>
+          <td><code>AGT-4429</code><br><span class="small">review-checkout-proof-scope</span></td>
+          <td>Ordinary reviews stayed queued on hosts without a working Codex read-only command sandbox.</td>
+          <td>The claim policy interpreted a missing checkout-read declaration as a requirement for every Codex aspect.</td>
+          <td>The claim fixtures hand out ordinary Codex aspects as before and route checkout-reading aspects to Claude when its route is eligible.</td>
+        </tr>
         <tr id="case-agt-4429-review-command-output">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">review-command-output</span></td>
@@ -3669,6 +3690,20 @@
             A fresh conflict claim with no base fails preparation before launch. The operator
             restored the incident's saved merge as a single delivery commit.</td>
         </tr>
+        <tr id="case-integration-conflict-verification-timeout">
+          <td>2026-11-28</td>
+          <td><code>AGT-4476</code><br><span class="small">integration-conflict-verification-timeout</span></td>
+          <td>Sixteen resumed conflict rounds ended as <code>MechanicalFallback</code>
+            with <code>resume-duration-ceiling</code>. In sampled rounds, Git checks finished
+            in seconds, and builds or other verification were still running at the cutoff.</td>
+          <td>The conflict instructions asked for ordinary delivery verification inside a
+            bounded resolution round, including for document-only conflicts.</td>
+          <td>The round checks the edited paths and hands the merge to the platform.
+            A fallback publishes an already resolved merge. The server retries custody
+            if it cannot verify a changed result against the retained pin, even when
+            the reattached runner could not read the preparation record. Regular review
+            and integration verify the published delivery.</td>
+        </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>
           <td><code>AGT-4369</code><br><span class="small">post-merge-temp-budget</span></td>
@@ -3814,6 +3849,13 @@
           <td>No CLI crashed. Synthetic regressions reproduced collisions when assertion messages resembled console metadata or identical messages came from different source lines. A mixed report could also reach <code>Pass</code> after its exact-test proof was removed and its diagnosis became environment or integration-branch debt.</td>
           <td>Fingerprint extraction discarded message content and assertion locations. Grading required the control proof only for a product diagnosis and checked integration-branch debt earlier.</td>
           <td>Complete diagnostic blocks retain message content and assertion source locations; ambiguous blocks remain incomplete. The proof check runs before disposition shortcuts and removes unsupported product verdicts. Missing or invalid controls reach <code>ReviewInfra</code>, while matching assertions retain <code>ProductFailure</code>. Repeat bounds, per-tree envelopes and lane transitions are unchanged.</td>
+        </tr>
+        <tr id="case-code-quality-uncorroborated-review-claim">
+          <td>2026-11-28</td>
+          <td><code>AGT-4413</code><br><span class="small">code-quality-uncorroborated-review-claim</span></td>
+          <td>No CLI crashed. AGT-4326 round 3 settled as a code-quality block and exhausted its review budget. The next review omitted the claim with the cited parser unchanged. No coding start was explicitly linked to round 3.</td>
+          <td>A plausible defect could remain unresolved in the review record. An uncited code-quality block could also reopen as an actionable concern.</td>
+          <td>In the replay, uncorroborated findings settle as concerns for human review. The delivery reviews reproduced unrelated citations clearing or reopening the prior claim and an independent label bypassing the recheck. A follow-up blocker requires the previous citation in full and a current observation. A different defect also needs its own delivery citation. Unresolved verdicts retain the previous finding and source for human review.</td>
         </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
