@@ -10,6 +10,7 @@ public sealed record ProcessResult(
     int? Signal = null)
 {
     public bool Success => ExitCode == 0;
+    internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
 }
 
 /// <summary>

@@ -98,6 +98,8 @@ case "${PW_E2E_PROFILE:-standard}" in
     export Security__TrustedProxyAddresses=127.0.0.1
     export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
     if [[ "${PW_E2E_PROFILE}" == networked-checkout ]]; then
+      source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+      e2e_networked_https_key_prepare
       source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
       first_run_prepare
     fi

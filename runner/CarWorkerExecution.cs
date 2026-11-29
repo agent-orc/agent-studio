@@ -81,7 +81,8 @@ internal static class CarWorkerExecution
         Action<ProcessStartInfo>? prepareLinuxProcess = null,
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
-        TaskCleanContextLease? borrowedCleanContext = null)
+        TaskCleanContextLease? borrowedCleanContext = null,
+        StatusCommandGuard? statusGuard = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
@@ -101,7 +102,7 @@ internal static class CarWorkerExecution
         {
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
-                spec.CodexImageEnabled, spec.CodexWebEnabled),
+                spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
@@ -421,7 +422,8 @@ internal static class CarWorkerExecution
         IReadOnlyDictionary<string, string>? testEnvironmentOverrides = null,
         bool unattendedCoding = false,
         bool codexImageEnabled = false,
-        bool codexWebEnabled = false) : ICliProcessSpawner
+        bool codexWebEnabled = false,
+        StatusCommandGuard? statusGuard = null) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -446,6 +448,7 @@ internal static class CarWorkerExecution
                 }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
+            statusGuard?.Apply(startInfo, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
             if (inner is not null) return inner.Spawn(startInfo);

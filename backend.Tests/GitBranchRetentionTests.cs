@@ -347,14 +347,15 @@ public sealed class GitBranchRetentionServiceTests : IDisposable
         RunGit(repo, "worktree", "add", "-q", checkedPath, "task/checked");
 
         var configuration = Configuration(repo);
-        var git = GitFor(repo, configuration);
+        var git = GitFor(configuration, out var scanner);
         var registry = new AgentStudio.Registry.ProjectRegistry(
             configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance);
         var retention = new GitBranchRetentionService(
             git,
             registry,
             configuration,
-            NullLogger<GitBranchRetentionService>.Instance);
+            NullLogger<GitBranchRetentionService>.Instance,
+            tasks: scanner, attempts: NewAuthority(configuration));
         return (repo, retention);
     }
 
@@ -368,12 +369,21 @@ public sealed class GitBranchRetentionServiceTests : IDisposable
             ["WatchPaths:0:Path"] = Path.Combine(repo, ".orchestrator", "jobs"),
         }).Build();
 
-    private GitService GitFor(string repo, IConfiguration? configuration = null)
+    private GitService GitFor(string repo) => GitFor(Configuration(repo), out _);
+
+    private static AttemptAuthorityService NewAuthority(IConfiguration configuration)
     {
-        configuration ??= Configuration(repo);
+        Directory.CreateDirectory(configuration["TaskRepository"]!);
+        Directory.CreateDirectory(configuration["WatchPaths:0:Path"]!);
+        return new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
+    }
+
+    private static GitService GitFor(
+        IConfiguration configuration, out TaskScannerService scanner)
+    {
         var summary = new SummaryGenerationService(
             NullLogger<SummaryGenerationService>.Instance, configuration);
-        var scanner = new TaskScannerService(
+        scanner = new TaskScannerService(
             configuration, NullLogger<TaskScannerService>.Instance, summary);
         return new GitService(NullLogger<GitService>.Instance, scanner, configuration);
     }

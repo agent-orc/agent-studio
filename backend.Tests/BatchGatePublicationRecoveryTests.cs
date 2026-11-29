@@ -123,6 +123,175 @@ public sealed class BatchGatePublicationRecoveryTests : BatchGatePilotServiceTes
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Successful_recovery_settles_once_with_prior_failures_across_restarts(int failures)
+    {
+        using var factory = BuildFactory();
+        _ = factory.CreateClient();
+        EnableBatchGate(factory, 2);
+        var first = SeedMember(factory, "RECOVERED-A", "docs/a.md");
+        var second = SeedMember(factory, "RECOVERED-B", "docs/b.md");
+        _gate.Batch = request => Green(request.ExpectedSha);
+        var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+        pilot.AfterRemotePushForTesting = () => throw new IOException("Interrupted after push.");
+        try { await pilot.TickAsync(CancellationToken.None); }
+        catch (IOException ex) { SilentCatch.Note(ex, "Expected simulated publication interruption."); }
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var manifest = Assert.Single(store.ListManifests());
+        AssertPhase(store, manifest.BatchId, BatchPhase.Publishing);
+
+        BatchGateDurableWrites.ObserverForTesting = (path, stage) =>
+        {
+            if (Path.GetFileName(path) == "remote-verified.json" && stage == BatchGateWriteStage.Starting)
+                throw new IOException("Temporary storage outage.");
+        };
+        try
+        {
+            for (var attempt = 1; attempt <= failures; attempt++) await Recover(pilot);
+        }
+        finally { BatchGateDurableWrites.ObserverForTesting = null; }
+        var failed = Assert.IsType<BatchPublicationRecovery>(store.ReadPublicationRecovery(manifest.BatchId));
+        Assert.Equal(failures, failed.Attempts);
+        Assert.False(failed.Settled);
+
+        await Recover(pilot);
+        AssertPhase(store, manifest.BatchId, BatchPhase.Published);
+        AssertLane(first.Key, TaskStates.HumanReview);
+        AssertLane(second.Key, TaskStates.HumanReview);
+        Assert.Empty(store.ListPending());
+
+        await Recover(pilot);
+        var firstSettlement = store.ReadPublicationRecovery(manifest.BatchId);
+        for (var sweep = 0; sweep < 3; sweep++) await Recover(pilot);
+        factory.Dispose();
+        using var restarted = BuildFactory();
+        _ = restarted.CreateClient();
+        await Recover(restarted.Services.GetRequiredService<BatchGatePilotService>());
+        var restartedStore = restarted.Services.GetRequiredService<BatchGateStore>();
+        var settlement = Assert.IsType<BatchPublicationRecovery>(restartedStore.ReadPublicationRecovery(manifest.BatchId));
+        Assert.Equal("terminal-published", settlement.Reason);
+        Assert.Equal(failures, settlement.Attempts);
+        Assert.True(settlement.Settled);
+        Assert.Equal(firstSettlement, settlement);
+        var folder = Path.Combine(store.BatchDirectory(manifest.BatchId), "publication-recovery");
+        Assert.Equal(failures + 1, Directory.GetFiles(folder, "*.json").Length);
+        Assert.DoesNotContain("publication-recovery-settled", _errors.ToString());
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Legacy_success_supersedes_false_exhaustion_after_restart(int failures)
+    {
+        string batchId;
+        string folder;
+        using (var factory = BuildFactory())
+        {
+            _ = factory.CreateClient();
+            EnableBatchGate(factory, 2);
+            SeedMember(factory, "LEGACY-A", "docs/a.md");
+            SeedMember(factory, "LEGACY-B", "docs/b.md");
+            _gate.Batch = request => Green(request.ExpectedSha);
+            await factory.Services.GetRequiredService<BatchGatePilotService>().TickAsync(CancellationToken.None);
+            var store = factory.Services.GetRequiredService<BatchGateStore>();
+            batchId = Assert.Single(store.ListManifests()).BatchId;
+            AssertPhase(store, batchId, BatchPhase.Published);
+            Assert.Empty(store.ListPending());
+            folder = Path.Combine(store.BatchDirectory(batchId), "publication-recovery");
+            Directory.CreateDirectory(folder);
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            File.WriteAllText(Path.Combine(folder, "0000.json"), JsonSerializer.Serialize(
+                new BatchPublicationRecovery(0, "terminal-published", _clock, true), json));
+            for (var attempt = 1; attempt < 3; attempt++)
+            {
+                var at = _clock.AddSeconds(attempt <= failures ? attempt - 3 : attempt);
+                File.WriteAllText(Path.Combine(folder, FormattableString.Invariant($"{attempt:D4}.json")),
+                    JsonSerializer.Serialize(new BatchPublicationRecovery(attempt, "IOException", at, false), json));
+            }
+            File.WriteAllText(Path.Combine(folder, "0003.json"), JsonSerializer.Serialize(
+                new BatchPublicationRecovery(3, "publication-recovery-attempts-exhausted", _clock.AddSeconds(3), true),
+                json));
+        }
+
+        var errorsBeforeRestart = _errors.ToString();
+        using var restarted = BuildFactory();
+        _ = restarted.CreateClient();
+        var restartedStore = restarted.Services.GetRequiredService<BatchGateStore>();
+        var pilot = restarted.Services.GetRequiredService<BatchGatePilotService>();
+        for (var sweep = 0; sweep < 3; sweep++) await Recover(pilot);
+        Assert.Equal(new BatchPublicationRecovery(failures, "terminal-published", _clock, true),
+            restartedStore.ReadPublicationRecovery(batchId));
+        Assert.Equal(4, Directory.GetFiles(folder, "*.json").Length);
+        Assert.Equal(errorsBeforeRestart, _errors.ToString());
+    }
+
+    [Fact]
+    public async Task Failed_exhaustion_receipt_is_retried_after_restart_without_a_fourth_recovery_attempt()
+    {
+        using var factory = BuildFactory();
+        _ = factory.CreateClient();
+        EnableBatchGate(factory, 2);
+        SeedMember(factory, "EXHAUSTED-A", "docs/a.md");
+        SeedMember(factory, "EXHAUSTED-B", "docs/b.md");
+        _gate.Batch = request => Green(request.ExpectedSha);
+        var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+        pilot.AfterRemotePushForTesting = () => throw new IOException("Interrupted after push.");
+        try { await pilot.TickAsync(CancellationToken.None); }
+        catch (IOException ex) { SilentCatch.Note(ex, "Expected simulated publication interruption."); }
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var batchId = Assert.Single(store.ListManifests()).BatchId;
+        var settlementPath = Path.Combine(store.BatchDirectory(batchId), "publication-recovery", "0004.json");
+        var recoveryAttempts = 0;
+        var settlementWriteFailures = 0;
+        var failSettlementWrite = true;
+        BatchGateDurableWrites.ObserverForTesting = (path, stage) =>
+        {
+            if (stage != BatchGateWriteStage.Starting) return;
+            if (Path.GetFileName(path) == "remote-verified.json")
+            {
+                recoveryAttempts++;
+                throw new IOException("Temporary remote verification write failure.");
+            }
+            if (path == settlementPath && failSettlementWrite)
+            {
+                settlementWriteFailures++;
+                throw new IOException("Temporary exhaustion receipt write failure.");
+            }
+        };
+        try
+        {
+            for (var sweep = 0; sweep < 3; sweep++) await Recover(pilot);
+            var checkpoint = Assert.IsType<BatchPublicationRecovery>(store.ReadPublicationRecovery(batchId));
+            Assert.Equal(3, checkpoint.Attempts);
+            Assert.False(checkpoint.Settled);
+            Assert.Equal(1, settlementWriteFailures);
+            Assert.DoesNotContain("publication-recovery-settled", _errors.ToString());
+
+            factory.Dispose();
+            using var restarted = BuildFactory();
+            _ = restarted.CreateClient();
+            var restartedPilot = restarted.Services.GetRequiredService<BatchGatePilotService>();
+            var restartedStore = restarted.Services.GetRequiredService<BatchGateStore>();
+            await Recover(restartedPilot);
+            Assert.Equal(checkpoint, restartedStore.ReadPublicationRecovery(batchId));
+            Assert.Equal(2, settlementWriteFailures);
+            failSettlementWrite = false;
+            await Recover(restartedPilot);
+            var settlement = Assert.IsType<BatchPublicationRecovery>(restartedStore.ReadPublicationRecovery(batchId));
+            Assert.Equal(3, settlement.Attempts);
+            Assert.Equal("publication-recovery-attempts-exhausted", settlement.Reason);
+            Assert.True(settlement.Settled);
+            AssertPhase(restartedStore, batchId, BatchPhase.Publishing);
+            await Recover(restartedPilot);
+            Assert.Equal(settlement, restartedStore.ReadPublicationRecovery(batchId));
+            Assert.Equal(3, recoveryAttempts);
+            Assert.Equal(1, _errors.ToString().Split("publication-recovery-settled").Length - 1);
+        }
+        finally { BatchGateDurableWrites.ObserverForTesting = null; }
+    }
+
+    [Theory]
     [InlineData(BatchPhase.Abandoned)]
     [InlineData(BatchPhase.Red)]
     [InlineData(BatchPhase.Published)]
