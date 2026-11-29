@@ -60,6 +60,7 @@ public sealed partial class MergeIntoDevelopRunner
 
     /// <summary>Interval of the wait's log line and readiness check.</summary>
     internal TimeSpan HostCredentialRetryInterval { get; set; } = TimeSpan.FromSeconds(30);
+    internal Func<string, string, string, IReadOnlyList<string>?> ReadPublicationPaths { get; set; }
     internal Action? AfterGateReceiptForTesting { get; set; }
     internal Action? AfterGateRollbackForTesting { get; set; }
     private readonly TimeProvider _gateTime;
@@ -133,6 +134,7 @@ public sealed partial class MergeIntoDevelopRunner
         _projectRegistry = projectRegistry;
         _gateTime = timeProvider ?? TimeProvider.System;
         _git = git;
+        ReadPublicationPaths = git.ChangedPathsAgainstMergeBase;
         _pipelineLog = pipelineLog;
         _logger = logger;
         _pushQueue = pushQueue;
@@ -1497,15 +1499,17 @@ public sealed partial class MergeIntoDevelopRunner
         var preMergeTip = _git.GetFirstParent(repoRoot, gatedSha);
         var changedPaths = string.IsNullOrWhiteSpace(preMergeTip)
             ? null
-            : _git.ChangedPathsAgainstMergeBase(repoRoot, preMergeTip, gatedSha);
+            : ReadPublicationPaths(repoRoot, preMergeTip, gatedSha);
         var settings = ProjectSettingsFor(project);
         var postMergeMode = PostMergeModeService.Effective(_postMergeMode, project, settings)
             == IntegrationTestModes.PostMerge
             && !IsReleaseBranch(integrationBranch);
         var testingStrategy = TestingStrategies.Resolve(settings);
         var fastPostMerge = postMergeMode && TestingStrategies.Normalize(testingStrategy) == TestingStrategies.Fast;
-        var guardTree = fastPostMerge && changedPaths is not null
-            && IntegrationBackendGuardCheck.Applies(_configuration, repoRoot, changedPaths)
+        // Unknown scope cannot clear the scanner obligation or authorize
+        // compile-only reuse. The missing-source verdict below owns rollback.
+        var guardTree = fastPostMerge && IntegrationBackendGuardCheck.IsEnabled(_configuration)
+            && (changedPaths is null || IntegrationBackendGuardCheck.AppliesTo(repoRoot, changedPaths))
                 ? _git.GetCommitTree(repoRoot, gatedSha) ?? string.Empty : null;
         IntegrationGateJournal.RecordMergeResult(jobFolderPath, gatedSha, preMergeTip, guardTree);
         var gateApplies = guardTree is not null || PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
@@ -1668,18 +1672,7 @@ public sealed partial class MergeIntoDevelopRunner
         BuildTestGateResult gate;
         if (changedPaths is null)
         {
-            gate = new BuildTestGateResult(
-                BuildTestGateVerdict.Fail,
-                null,
-                0,
-                string.Empty,
-                "The pre-develop gate could not derive the exact merge-result changed-file set.",
-                false,
-                false)
-            {
-                ExpectedSha = gatedSha,
-                FailureKind = BuildTestGateFailureKind.MissingSource,
-            };
+            gate = UnresolvedPublicationPaths(gatedSha);
         }
         else if (reuse.Reused && guardTree is null)
         {
@@ -1841,6 +1834,14 @@ public sealed partial class MergeIntoDevelopRunner
               "the unverified merge is still on the local integration branch and needs manual repair.";
         return (MergeIntoIntegrationResult.Of(outcome, error: error) with { GateExecuted = executed }, gate);
     }
+
+    private static BuildTestGateResult UnresolvedPublicationPaths(string sha)
+        => new(BuildTestGateVerdict.Fail, null, 0, string.Empty,
+            "The pre-develop gate could not derive the exact publication changed-file set.", false, false)
+        {
+            ExpectedSha = sha,
+            FailureKind = BuildTestGateFailureKind.MissingSource,
+        };
 
     private void CompleteGateRollback(string folder, string owner)
     {

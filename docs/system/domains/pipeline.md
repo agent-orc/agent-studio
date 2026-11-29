@@ -5405,13 +5405,16 @@ The AGT-4484 pilot is off by default. An owner can set
 and restart it to enable the two backend scanner classes in the Fast
 post-merge strategy. Unset the variable or set it to `false` to revert. The
 gate workers need the same release. The exact publication diff selects the
-pilot for backend, backend test, or shared .NET input changes. The existing
-post-merge verification schedule continues to apply.
+pilot for backend, backend test, or shared .NET input changes. If that diff
+cannot be resolved, the gate refuses publication. The existing post-merge
+verification schedule continues to apply.
 
 The pre-develop gate runs both classes on its checked-out tree with
 `--no-build`. A train can supply the build outputs only inside the worker's
 leased warm checkout, with the same tree, toolchain and all currently owed
 build commands. A missing artifact takes the build path in that gate. The
+worker discards an unreadable build marker. If the marker cannot be removed,
+the gate uses an isolated checkout, including when the pilot is off. The
 existing verdict cache can reuse a result when the tree, resolved command
 plan and toolchain match and the receipt proves both scanner classes
 completed. The integration rollback journal requires that evidence for its

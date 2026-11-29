@@ -27,9 +27,11 @@ internal static class IntegrationBackendGuardCheck
     internal static readonly VerifyCommand TestProjectBuild = new(VerifyEcosystem.DotNet, VerifyCommandKind.Build, "",
         $"dotnet build {Project} --no-restore");
 
-    internal static bool Applies(IConfiguration? configuration, string repository, IReadOnlyList<string> paths)
-        => configuration?.GetValue<bool>(ConfigKey) == true && File.Exists(Path.Combine(repository, Project))
-            && paths.Any(TouchesBackend);
+    internal static bool IsEnabled(IConfiguration? configuration)
+        => configuration?.GetValue<bool>(ConfigKey) == true;
+
+    internal static bool AppliesTo(string repository, IReadOnlyList<string> paths)
+        => File.Exists(Path.Combine(repository, Project)) && paths.Any(TouchesBackend);
 
     private static bool TouchesBackend(string path)
         => path.StartsWith("backend.Tests/", StringComparison.Ordinal)
@@ -86,22 +88,30 @@ internal static class IntegrationBackendGuardCheck
 
     internal sealed record BuildArtifact(string Tree, string ToolchainIdentity, IReadOnlyList<string> Commands);
 
-    internal static BuildArtifact? TakeArtifact(string workspace)
+    internal static BuildArtifact? TakeArtifact(string workspace, bool allowReuse)
     {
         var path = MarkerPath(workspace);
-        if (!File.Exists(path)) return null;
         try
         {
-            return HasAssembly(workspace) ? JsonSerializer.Deserialize<BuildArtifact>(File.ReadAllText(path)) : null;
+            return allowReuse && File.Exists(path) && HasAssembly(workspace)
+                ? JsonSerializer.Deserialize<BuildArtifact>(File.ReadAllText(path))
+                : null;
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             SilentCatch.Note(ex, "Fast integration build marker is unreadable");
             return null;
         }
         finally
         {
-            File.Delete(path);
+            try
+            {
+                File.Delete(path);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A cold checkout has no build directory yet.
+            }
         }
     }
 

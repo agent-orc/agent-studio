@@ -163,6 +163,56 @@ public sealed class PostMergeTrainTests : IDisposable
     }
 
     [Fact]
+    public async Task UnknownPublicationPathsRefuseTrainCompileReuseAndRollBack()
+    {
+        var fixture = CreateFixture(enableBackendPilot: true);
+        const string job = "AGT-9301";
+        const string nextJob = "AGT-9302";
+        fixture.Deliver(job, "backend/Scanner.cs");
+        fixture.Deliver(nextJob, "src/ordinary.txt");
+        var folder = fixture.JobFolder(job);
+        var plan = await fixture.Runner.PlanPostMergeTrainAsync("Fixture", fixture.Repo, "develop",
+            [new(job, folder, null), new(nextJob, fixture.JobFolder(nextJob), null)], CancellationToken.None);
+        Assert.NotNull(plan);
+        Assert.Equal(PostMergeTrainStatuses.Covered, plan.Entries[0].Status);
+        var anchor = fixture.Tip("develop");
+        fixture.Runner.ReadPublicationPaths = (_, _, _) => null;
+
+        var outcome = await fixture.Runner.RunAsync("Fixture", job, folder, fixture.Repo,
+            "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, outcome.Outcome);
+        Assert.Contains("changed-file set", outcome.Error);
+        Assert.Equal(anchor, fixture.Tip(GitService.IntegrationLaneRef("develop")));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Single(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    public async Task UnknownPublicationPathsRefuseCompileReceiptForContainedUnpublishedDelivery()
+    {
+        var fixture = CreateFixture(enableBackendPilot: true);
+        const string job = "AGT-9303";
+        fixture.Deliver(job, "backend/Scanner.cs");
+        var folder = fixture.JobFolder(job);
+        var candidate = fixture.Tip($"task/{job}");
+        var lane = GitService.IntegrationLaneRef("develop");
+        Git(fixture.Repo, "update-ref", lane, candidate);
+        IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep,
+            new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 10, "", "compile passed", true, false)
+            { ExpectedSha = candidate, TestedSha = candidate });
+        fixture.Runner.ReadPublicationPaths = (_, _, _) => null;
+
+        var outcome = await fixture.Runner.RunAsync("Fixture", job, folder, fixture.Repo,
+            "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, outcome.Outcome);
+        Assert.Contains("changed-file set", outcome.Error);
+        Assert.Equal(candidate, fixture.Tip(lane));
+        Assert.Empty(fixture.Gate.Requests);
+    }
+
+    [Fact]
     public async Task ARedCombinedCompileFindsTheCardByAddingThemOneAtATime()
     {
         var members = new[] { "A", "B", "C", "D", "E" }

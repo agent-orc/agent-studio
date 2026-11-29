@@ -568,6 +568,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         string? guardTree = null;
         var guardArtifact = "cold";
         var useTrainArtifact = false;
+        var warmWorkspace = request.WarmIntegrationWorkspace;
         IntegrationBackendGuardCheck.BuildArtifact? priorBuild = null;
         var selfHealed = false;
         var preparationCacheRetryPerformed = false;
@@ -639,9 +640,24 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (completed is null && request.RequireExactSubject)
             {
                 checkoutWatch.Restart();
+                if (warmWorkspace)
+                {
+                    try
+                    {
+                        priorBuild = IntegrationBackendGuardCheck.TakeArtifact(WarmWorkspacePath(repositoryPath),
+                            allowReuse: request.BackendGuardTree is not null && request.UseBackendGuardBuild);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // An ordinary build could change the assembly while leaving
+                        // the old proof in place. Use a separate checkout this time.
+                        warmWorkspace = false;
+                        _logger.LogWarning(ex, "Warm integration build marker could not be removed. Using an isolated checkout.");
+                    }
+                }
                 var prepared = await PrepareExactWorkspaceAsync(
                     repositoryPath, request.ExpectedSha, request.SubjectRef, gateRunId,
-                    infrastructureTimeout, ct, request.SourcePaths, request.WarmIntegrationWorkspace).ConfigureAwait(false);
+                    infrastructureTimeout, ct, request.SourcePaths, warmWorkspace).ConfigureAwait(false);
                 checkoutMs = checkoutWatch.ElapsedMilliseconds;
                 if (prepared.Lease is null)
                 {
@@ -702,18 +718,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (workspace is not null && TestQuarantineFile.Read(workspace).Entries.Count > 0)
                 request = request with { DisableVerdictCache = true };
 
-            if (completed is null && request.WarmIntegrationWorkspace)
-            {
-                try
-                {
-                    priorBuild = IntegrationBackendGuardCheck.TakeArtifact(workspace!);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    completed = InfrastructureFailure(BuildTestGateFailureKind.Environment,
-                        "The warm integration build marker could not be cleared.", ex.Message);
-                }
-            }
             if (completed is null && (request.BackendGuardTree is not null || request.CaptureBackendGuardBuild))
             {
                 var tree = await RunGitAsync(workspace!, ["rev-parse", "HEAD^{tree}"], infrastructureTimeout, ct)
@@ -900,7 +904,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     var commands = scannerCommands ?? ComposeRenderGate.Append(
                         staged.Commands.Where(c => ShouldRunForChange(c, changedFiles)).ToList(),
                         composeRender);
-                    if (request.CaptureBackendGuardBuild && request.WarmIntegrationWorkspace)
+                    if (request.CaptureBackendGuardBuild && warmWorkspace)
                         toolchainIdentity = ProbeBackendGuardToolchain([.. commands, IntegrationBackendGuardCheck.Command],
                             workspace!, toolchainIdentity);
                     if (request.NarrowCheck is { } narrow)
@@ -1042,7 +1046,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
 
             if (workspaceLease is not null)
             {
-                if (completed?.Verdict == BuildTestGateVerdict.Ok && request.WarmIntegrationWorkspace)
+                if (completed?.Verdict == BuildTestGateVerdict.Ok && warmWorkspace)
                 {
                     var clean = await RunGitAsync(workspace!, ["diff", "--quiet", "HEAD", "--"],
                         infrastructureTimeout, ct).ConfigureAwait(false);

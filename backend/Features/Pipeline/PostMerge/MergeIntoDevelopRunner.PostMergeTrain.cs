@@ -79,7 +79,8 @@ public sealed partial class MergeIntoDevelopRunner
                     _git.PinPostMergeTrain(developerRoot, branch, sha);
                     var (timeout, timeoutSource) = ResolveGateTimeout(project, _preDevelopTimeout);
                     var changed = _git.ChangedPathsAgainstMergeBase(developerRoot, baseSha, sha) ?? [];
-                    var captureBuild = IntegrationBackendGuardCheck.Applies(_configuration, developerRoot, changed);
+                    var captureBuild = IntegrationBackendGuardCheck.IsEnabled(_configuration)
+                        && IntegrationBackendGuardCheck.AppliesTo(developerRoot, changed);
                     var gate = await compileGate.RunAsync(
                         new BuildTestGateRequest(developerRoot, sha, "merge-into-develop-train-compile")
                         {
