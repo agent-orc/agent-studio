@@ -7,7 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, wr
 import http from 'node:http';
 import path from 'node:path';
 import { SessionClient, totp } from '../../scripts/release/product-scenario/session.mjs';
-import { deployNextJob } from './deploy-job.mjs';
+import { deployFixtureJob, deployHostId, queuedFixtureJob } from './deploy-job.mjs';
 import { serveGit, startWorker } from './worker.mjs';
 import { ProductApi } from '../../scripts/release/product-scenario/studio-api.mjs';
 
@@ -79,14 +79,14 @@ export async function installation() {
       const address = 'http://127.0.0.1:' + server.address().port;
       const healthUrl = address + (kind === 'production' ? '/health.txt' : '/');
       targets[kind] = { address, healthUrl, files };
-      json(path.join(declarations, kind + '.json'), { id: kind, name: kind, kind, targetHostId: 'scenario-host',
+      json(path.join(declarations, kind + '.json'), { id: kind, name: kind, kind, targetHostId: deployHostId,
         template: 'static', destination: path.join(workspace, kind), healthUrl, address, approval: 'person', secretRefs: [] });
     }
     appendFileSync(path.join(repo, '.agent-studio/project.yml'), '\ndelivery:\n  fullSuite: off\n');
     git('add', '.'); git('commit', '-qm', 'Declare two local static environments');
     git('push', '-q', 'origin', 'develop');
     releaseToken = await enroll('scenario-gate', 'runner.release');
-    deployToken = await enroll('scenario-host', 'runner.deploy');
+    deployToken = await enroll(deployHostId, 'runner.deploy');
     return owner.environments(projectName);
   }
   async function publish(revision, cardKey) {
@@ -143,15 +143,16 @@ export async function installation() {
     const health = await fetch(target.healthUrl);
     return health.status;
   }
-  const deployNext = () => deployNextJob((route, data) => runnerRequest(deployToken, route, data), applyDeployment);
-  async function deploy(kind, artifact) {
-    const result = await deployNext();
-    assert.ok(result, 'Studio offered no deployment job for scenario-host');
-    assert.equal(result.environment, kind);
-    assert.equal(result.artifact, artifact);
+  const deployJob = jobId => deployFixtureJob((route, data) => runnerRequest(deployToken, route, data), applyDeployment, jobId);
+  async function deploy(environmentId, artifact, operation) {
+    const view = await owner.environments(projectName);
+    const job = queuedFixtureJob(view, environmentId, [artifact], operation);
+    assert.ok(job, `Studio queued no matching job for ${environmentId} and ${artifact}`);
+    const result = await deployJob(job.id);
+    assert.ok(result, `Studio did not grant deployment job ${job.id}`);
     return result;
   }
-  return { user, owner, session, credentials, targets, loginTime, initProject, declare, publish, deploy, deployNext,
+  return { user, owner, session, credentials, targets, loginTime, initProject, declare, publish, deploy, deployJob,
     get project() { return project; }, get group() { return group; },
     async startCoding() {
       for (const role of ['coding', 'review']) workers.push(await startWorker({ workspace, studio, project, session, remote }, role));

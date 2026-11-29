@@ -211,7 +211,7 @@ public static class ProjectOperatorDashboardEndpoints
             if (DeployClaimRefusal(context, request.HostId, configuration, security) is { } refused) return refused;
             // F4: a run host deploys only the projects its credential is bound to.
             var job = environments.Claim(request.HostId, requireVerifiedRelease: true,
-                project => RunnerProjectBinding.Allows(context, project, projects));
+                project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);
