@@ -6204,7 +6204,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         const string reviewer = "review-classification";
         const string instance = "review-classification-host:4243";
         const string citedPath = "backend/Features/Runner/ProjectRunner.cs";
-        SeedTask(TaskStates.AutoReview, TaskKey, "Aspect classification", "Build and verify.");
+        SeedTask(TaskStates.AutoReview, TaskKey, "Aspect classification", "Build and verify.",
+            cliType: "codex", model: "gpt-6-sol");
         var now = DateTime.UtcNow;
         using var factory = BuildFactory(authorityNow: () => now);
         using var http = factory.CreateClient();
@@ -6225,7 +6226,15 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Workspace = passing.Workspace with { ChangedPaths = [citedPath] },
             Verdicts = [new Contract.ReviewVerdictDto(
                 "code-quality", "block", classification, summary,
-                citedPath, "Preserve pending state.")],
+                citedPath, "Preserve pending state.")
+            {
+                FindingClaims =
+                [
+                    new(citedPath + " Recover", "Preserve pending state.", summary, citedPath + ":24"),
+                    new(citedPath + " Recover", "Preserve pending state.",
+                        "Recovery duplicates the pending write.", citedPath + ":30"),
+                ],
+            }],
         };
 
         var response = await client.ReportReviewAsync(claim.Attempt!.AttemptId, request, CancellationToken.None);
@@ -6243,8 +6252,53 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         }
         else
         {
-            Assert.Contains(summary, File.ReadAllText(followUp));
-            Assert.Equal(RunTriggers.ReviewFinding, ReviewConcernRoundStore.Read(task.FolderPath)!.RoundKind);
+            var prompt = File.ReadAllText(followUp);
+            Assert.Contains(summary, prompt);
+            var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId).Entry!;
+            var ids = settled.Report.FindingRound!.OpenFindings.Select(item => item.Id!).ToArray();
+            Assert.Equal(2, ids.Distinct(StringComparer.Ordinal).Count());
+            var ledger = ReviewConcernRoundStore.Read(task.FolderPath)!;
+            Assert.Equal(RunTriggers.ReviewFinding, ledger.RoundKind);
+            Assert.Equal(ids, Contract.ReviewFindingRoundPrompt.RoutedFindingIds(prompt));
+            var replay = await client.ReportReviewAsync(claim.Attempt.AttemptId, request, CancellationToken.None);
+            Assert.Equal(response.ReportId, replay.ReportId);
+            Assert.Equal(prompt, File.ReadAllText(followUp));
+
+            var cleanup = await client.CleanupReviewAsync(claim.Attempt.AttemptId,
+                new Contract.ReviewCleanupRequest(reviewer, instance, claim.Lease!.LeaseId, claim.Lease.Fence,
+                    "classification-cleanup", true, AuthorityEpoch: claim.Lease.AuthorityEpoch), CancellationToken.None);
+            Assert.Equal("cleaned", cleanup.Status);
+
+            using var coding = new RClient(http, RunnerId);
+            await RegisterCodingRunnerAsync(coding, http);
+            await AssignRemoteAsync(http);
+            await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+            var codingClaim = await ClaimWithSuccessfulPreflightAsync(coding,
+                new RClaim(RunnerId, ProjectName, "coding-host", 4242, "codex",
+                    IdempotencyKey: "classification-fix-claim"));
+            Assert.Equal(RClaimStatus.Claimed, codingClaim.Status);
+            var codingLease = codingClaim.Lease!;
+            var active = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+            var start = Assert.Single(TaskSessionLog.ReadSessionEventsInFolder(active.FolderPath));
+            Assert.Equal(codingLease.AttemptId, start.RunAttemptId);
+            Assert.Equal(ids, start.ReviewFindingIds);
+
+            const string usage = """{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":40,"output_tokens":30}}""";
+            await coding.IngestLogsAsync(new RLogIngest(codingClaim.TaskKey!, [new RCliLine(start.Ts, "stdout", usage)],
+                RunnerId: RunnerId, LeaseId: codingLease.LeaseId, FencingToken: codingLease.FencingToken,
+                AttemptId: codingLease.AttemptId, Fence: codingLease.FencingToken,
+                AuthorityEpoch: codingLease.AuthorityEpoch, IdempotencyKey: "classification-fix-usage"), CancellationToken.None);
+            var receipts = factory.Services.GetRequiredService<RemoteTokenReceiptService>();
+            Assert.True(receipts.PersistFromLog(active, start.RunAttemptId!, RunnerId).Persisted);
+            Assert.True(receipts.PersistFromLog(active, start.RunAttemptId!, RunnerId).Persisted);
+            using var taskJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(active.FolderPath, "task.json")));
+            var usageSummary = taskJson.RootElement.GetProperty("tokenSummary");
+            var receipt = Assert.Single(usageSummary.GetProperty("Entries").EnumerateArray(), item =>
+                item.GetProperty("ParticipantId").GetString()!.StartsWith(
+                    $"agent:remote-runner:{start.RunAttemptId}:usage:", StringComparison.Ordinal));
+            Assert.Equal(150, receipt.GetProperty("InputTokens").GetInt64()
+                + receipt.GetProperty("OutputTokens").GetInt64() + receipt.GetProperty("CacheReadTokens").GetInt64());
+            Assert.Equal(150, usageSummary.GetProperty("TotalTokens").GetInt64());
         }
     }
 
@@ -7117,6 +7171,117 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!.State);
         Assert.Equal(0, scheduler.RunOnce());
         Assert.Single(authority.GetTaskProjection(TaskKey).ReviewAttempts);
+    }
+
+    [Fact]
+    public async Task Target_merge_conflict_settles_without_retry_and_queues_the_integration_round()
+    {
+        const string reviewRunnerId = "review-runner-target-conflict";
+        const string reviewInstance = "review-target-conflict:4243";
+        const string frozenIntegrationBranch = "release/next";
+        var clock = new FakeTimeProvider(WallClockNow());
+        SeedTask(TaskStates.AutoReview, TaskKey, "Target merge conflict", "Build and verify.", publicKey: TaskKey);
+        using var factory = BuildFactory(authorityNow: () => clock.GetUtcNow().UtcDateTime, clock: clock).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                var hosted = services.Single(item => item.ImplementationType == typeof(RemoteReviewSettlementReconciler));
+                services.Remove(hosted);
+                services.AddSingleton<RemoteReviewSettlementReconciler>();
+            }));
+        using var http = factory.CreateClient();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var task = scanner.FindJob(TaskKey, _watchPath)!;
+        var review = SeedReviewAttempt(factory.Services, includeResultEnvelope: true,
+            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
+        var envelope = Assert.IsType<Contract.ImmutableResultEnvelope>(authority.GetRun(review.SourceRunAttemptId)?.ResultEnvelope);
+        ReviewSubjectStore.Write(task.FolderPath, new ReviewSubjectRecord
+        {
+            TaskKey = TaskKey,
+            Project = ProjectName,
+            RunAttemptId = review.SourceRunAttemptId,
+            AttemptChainId = review.SourceRunAttemptId,
+            ResultSha = review.Subject.ExpectedResultSha,
+            ImmutableResultRef = envelope.ImmutableRemoteRef,
+            CompletedAtUtc = clock.GetUtcNow(),
+        });
+        await RegisterReviewExecutorAsync(http, reviewRunnerId, reviewInstance);
+        using var client = new RClient(http, reviewRunnerId, usesDurableTaskServer: true);
+        var claim = await client.ClaimReviewAsync(new Contract.ReviewClaimRequest(reviewRunnerId, reviewInstance, 120),
+            CancellationToken.None);
+        var conflict = new Contract.ReviewTargetMergeConflictDto(new string('9', 40), ["src/overlap.cs", " "]);
+        var report = InfrastructureReport(claim, reviewRunnerId, reviewInstance, "review-target-merge-conflict");
+        report = report with
+        {
+            Outcome = Contract.ReviewOutcomeKinds.DeliveryMergeConflict,
+            FailureClassification = null,
+            Summary = conflict.Summary(),
+            Workspace = report.Workspace with
+            {
+                IntegrationRef = "refs/heads/" + frozenIntegrationBranch,
+                IntegrationTipSha = conflict.IntegrationTipSha,
+            },
+            TargetMergeConflict = conflict,
+        };
+
+        var response = await client.ReportReviewAsync(review.AttemptId, report, CancellationToken.None);
+        Assert.Equal(Contract.ReviewOutcomeKinds.DeliveryMergeConflict, response.Outcome);
+        Assert.False(response.RetryScheduled);
+        var replay = await client.ReportReviewAsync(review.AttemptId, report, CancellationToken.None);
+        Assert.Equal(response.ReportSha256, replay.ReportSha256);
+        Assert.False(replay.RetryScheduled);
+        Assert.False(authority.HasScheduledReviewInfrastructureRetry(review.AttemptId));
+        Assert.Single(authority.GetTaskProjection(TaskKey).ReviewAttempts);
+        Assert.True(authority.IsReviewedDeliveryCurrent(review.AttemptId));
+
+        var ledger = await http.GetFromJsonAsync<JsonElement>(
+            $"/api/tasks/{TaskKey}/timeline?watchPath={Uri.EscapeDataString(_watchPath)}");
+        var conflictRow = Assert.Single(ledger.EnumerateArray(), row => row.GetProperty("kind").GetString()
+            == TimelineEventKinds.ReviewTargetMergeConflict);
+        Assert.Equal(conflict.Summary(), conflictRow.GetProperty("summary").GetString());
+
+        var reconciler = factory.Services.GetRequiredService<RemoteReviewSettlementReconciler>();
+        var status = reconciler.Reconcile(task);
+        var ready = scanner.FindJob(TaskKey, _watchPath)!;
+        Assert.True(ready.State == TaskStates.Ready, $"Reconciliation {status}, card lane {ready.State}.");
+        reconciler.Reconcile(ready);
+        var queued = Assert.Single(ReadTimeline(TaskStates.Ready), row => row.GetProperty("kind").GetString()
+            == TimelineEventKinds.IntegrationRecoveryQueued);
+        var details = queued.GetProperty("details");
+        Assert.Equal(conflict.IntegrationTipSha, details.GetProperty("integrationTipSha").GetString());
+        Assert.Equal(frozenIntegrationBranch, details.GetProperty("integrationBranch").GetString());
+        Assert.Equal(string.Join(", ", conflict.Files), details.GetProperty("conflictedFiles").GetString());
+        Assert.Contains("src/overlap.cs", queued.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public async Task Card_timeline_explains_legacy_target_merge_conflicts_from_settled_reports()
+    {
+        const string reviewRunnerId = "review-runner-legacy-conflict";
+        const string reviewInstance = "review-legacy-conflict:4243";
+        var integrationTip = new string('9', 40);
+        var clock = new FakeTimeProvider(WallClockNow());
+        SeedTask(TaskStates.AutoReview, TaskKey, "Legacy target merge conflict", "Build and verify.");
+        using var factory = BuildFactory(authorityNow: () => clock.GetUtcNow().UtcDateTime, clock: clock);
+        using var http = factory.CreateClient();
+        var review = SeedReviewAttempt(factory.Services, includeResultEnvelope: true);
+        await RegisterReviewExecutorAsync(http, reviewRunnerId, reviewInstance);
+        using var client = new RClient(http, reviewRunnerId, usesDurableTaskServer: true);
+        var claim = await client.ClaimReviewAsync(new Contract.ReviewClaimRequest(reviewRunnerId, reviewInstance, 120),
+            CancellationToken.None);
+        var report = InfrastructureReport(claim, reviewRunnerId, reviewInstance, "legacy-target-merge-conflict",
+            "BaselineUnavailable", $"Target merge could not be measured: Auto-merging src/old.cs\n"
+            + "CONFLICT (add/add): Merge conflict in src/old.cs\nAutomatic merge failed; fix conflicts.\n"
+            + $" [review-diagnosis base={integrationTip}; ref=refs/heads/develop; step=verify-1]");
+        Assert.Equal("ReviewInfra", (await client.ReportReviewAsync(review.AttemptId, report, CancellationToken.None)).Outcome);
+
+        var ledger = await http.GetFromJsonAsync<JsonElement>(
+            $"/api/tasks/{TaskKey}/timeline?watchPath={Uri.EscapeDataString(_watchPath)}");
+        var conflict = Assert.Single(ledger.EnumerateArray(), row => row.GetProperty("kind").GetString()
+            == TimelineEventKinds.ReviewTargetMergeConflict);
+        Assert.Equal(review.AttemptId, conflict.GetProperty("runId").GetString());
+        Assert.Equal(new Contract.ReviewTargetMergeConflictDto(integrationTip, ["src/old.cs"]).Summary(),
+            conflict.GetProperty("summary").GetString());
     }
 
     [Fact]

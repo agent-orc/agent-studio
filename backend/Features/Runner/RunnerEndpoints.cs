@@ -293,22 +293,20 @@ public static class RunnerEndpoints
                 return Results.Ok(tokens.LifetimeSummary(projectName, entry.Path));
             });
 
-        // Workspace-wide token aggregate: same shape as TokenSummary but
-        // folded across every watched project. Used by the status-bar
-        // usage modal so the user sees a single "tokens consumed across
-        // the whole workspace" number on hover. Persisted to disk so
-        // the modal renders last-known totals immediately on app start.
+        // The status-bar usage modal shows totals for the reader's visible
+        // projects. An unrestricted refresh also publishes the workspace cache.
         runnerGroup.MapGet("/token-summary-aggregate",
             (HttpContext context, TaskScannerService scanner, ITokenAggregator tokens,
                 AgentStudio.Registry.ProjectRegistry registry) =>
             {
+                if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+                    || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
+                    return Results.Ok(tokens.RefreshWorkspaceAggregate());
+
                 var projects = scanner.GetWatchPaths()
-                    .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
-                                      || ProjectAccessAuthorization.Allows(human.User, project.Name, registry))
-                    .Select(e => (e.Name, e.Path))
-                    .ToList();
-                var agg = tokens.WorkspaceAggregate(projects);
-                return Results.Ok(agg);
+                    .Where(project => ProjectAccessAuthorization.Allows(human.User, project.Name, registry))
+                    .Select(project => (project.Name, project.Path));
+                return Results.Ok(tokens.WorkspaceAggregate(projects));
             });
 
         // Cache-only aggregate: returns the on-disk snapshot without

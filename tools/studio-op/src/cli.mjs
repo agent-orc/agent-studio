@@ -15,9 +15,7 @@ export const VERSION = '1.0.0';
 export const CONFIG_FILE = 'studio-op.json';
 export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
-const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume'], log: ['append'], magazine: ['publish'], routing: ['set-step'] };
-// These groups also run without a subcommand: `log` reads, `routing` shows.
-const BARE_GROUPS = new Set(['log', 'routing']);
+const GROUPS = { auth: ['status'], deploy: ['plan'], host: ['drain', 'status', 'resume'], log: ['append'], magazine: ['publish'], routing: ['drill', 'set-step'] };
 
 /** Splits argv into the command name and its arguments. */
 function commandOf(argv) {
@@ -25,7 +23,8 @@ function commandOf(argv) {
   if (!first || first.startsWith('--')) return { name: null, rest: argv };
   if (GROUPS[first]) {
     if (GROUPS[first].includes(second)) return { name: `${first} ${second}`, rest: argv.slice(2) };
-    if (BARE_GROUPS.has(first)) return { name: first, rest: argv.slice(1) };
+    if (first === 'log' || (first === 'routing' && (!second || second.startsWith('--'))))
+      return { name: first, rest: argv.slice(1) };
     return { name: `${first} ${second ?? ''}`.trim(), rest: argv.slice(2) };
   }
   return { name: first, rest: argv.slice(1) };

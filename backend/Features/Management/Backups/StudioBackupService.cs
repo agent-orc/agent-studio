@@ -9,6 +9,15 @@ namespace AgentStudio.Management;
 
 public sealed record BackupWarning(string Code, string Severity, string Message);
 
+public sealed record BackupRetentionResult(int Matched, int Removed, int Keep, int Retained, string? VerifiedFallbackId)
+{
+    public string RetentionSummary
+        => $"Retention keeps {Retained} local {(Retained == 1 ? "archive" : "archives")}"
+           + (VerifiedFallbackId is null
+               ? $" within the requested count of {Keep}."
+               : $", including restore-verified fallback {VerifiedFallbackId} outside the requested count of {Keep}.");
+}
+
 public sealed record BackupOverviewItem(
     string Id, string CreatedAt, long SizeBytes, string Sha256, int FileCount,
     string Verification, string OffHost, int UnsettledFiles);
@@ -183,34 +192,47 @@ public sealed class StudioBackupService
         finally { _upload.Release(); }
     }
 
-    /// <summary>Keeps the newest <paramref name="keep"/> local archives. Retention at the off-host target is configured there.</summary>
-    public (int Matched, int Removed) ApplyRetention(int? keep, bool dryRun, string trigger)
+    /// <summary>Keeps the newest local archives and, if needed, one extra restore-verified archive.</summary>
+    public BackupRetentionResult ApplyRetention(int? keep, bool dryRun, string trigger)
     {
         var options = Options;
         var count = Math.Clamp(keep ?? options.RetentionCount, 1, 500);
         var catalog = new BackupCatalog(options.Directory);
-        var surplus = catalog.List().Skip(count).ToArray();
-        if (dryRun) return (surplus.Length, 0);
+        if (dryRun) return RetainLocalArchives(catalog, count, options.RetentionCount, trigger, dryRun: true);
         _run.Wait();
+        try { return RetainLocalArchives(catalog, count, options.RetentionCount, trigger); }
+        finally { _run.Release(); }
+    }
+
+    private BackupRetentionResult RetainLocalArchives(BackupCatalog catalog, int keep, int configured, string trigger,
+        bool dryRun = false, bool afterCapture = false)
+    {
+        var records = catalog.List();
+        var newestVerified = records.FirstOrDefault(record => record.Verification?.Outcome == "verified");
+        var fallbackId = newestVerified is not null && !records.Take(keep).Any(record => record.Id == newestVerified.Id)
+            ? newestVerified.Id
+            : null;
+        var surplus = records.Skip(keep).Where(record => record.Id != fallbackId).ToArray();
+        var result = new BackupRetentionResult(surplus.Length, 0, keep, records.Count - surplus.Length, fallbackId);
+        if (dryRun || (afterCapture && surplus.Length == 0)) return result;
+
         try
         {
-            surplus = catalog.List().Skip(count).ToArray();
-            try
-            {
-                foreach (var record in surplus) catalog.Delete(record.Id);
-                if (surplus.Length > 0 || catalog.List().Count > 0)
-                    catalog.WriteState(catalog.ReadState() with { LastRetentionAt = _clock.GetUtcNow().ToString("O") });
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Audit(BackupAudit.Record(trigger, BackupAudit.Retention, BackupAudit.Failed, null, ex.Message,
-                    new { keep = count, configured = options.RetentionCount }));
-                throw;
-            }
-            AuditRetention(trigger, count, options.RetentionCount, surplus);
-            return (surplus.Length, surplus.Length);
+            foreach (var record in surplus) catalog.Delete(record.Id);
+            if (records.Count > 0)
+                catalog.WriteState(catalog.ReadState() with { LastRetentionAt = _clock.GetUtcNow().ToString("O") });
         }
-        finally { _run.Release(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Audit(BackupAudit.Record(trigger, BackupAudit.Retention, BackupAudit.Failed, null, ex.Message,
+                new { keep, configured }));
+            throw;
+        }
+
+        Audit(BackupAudit.Record(trigger, BackupAudit.Retention, BackupAudit.Succeeded, null,
+            $"Removed {surplus.Length} local {(surplus.Length == 1 ? "archive" : "archives")}. {result.RetentionSummary}",
+            new { keep, configured, removed = surplus.Select(record => record.Id).ToArray(), verifiedFallbackId = fallbackId }));
+        return result with { Removed = surplus.Length };
     }
 
     /// <summary>One scheduler tick: back up when due, retry pending uploads, verify when due.</summary>
@@ -464,13 +486,7 @@ public sealed class StudioBackupService
             Audit(BackupAudit.Record(trigger, BackupAudit.Create, BackupAudit.Succeeded, record.Id,
                 $"Created encrypted backup {record.Id} ({record.FileCount} files, {record.SizeBytes} bytes).",
                 new { record.FileCount, record.SizeBytes, record.Sha256, durationMilliseconds = watch.ElapsedMilliseconds }));
-            var surplus = catalog.List().Skip(options.RetentionCount).ToArray();
-            foreach (var old in surplus) catalog.Delete(old.Id);
-            if (surplus.Length > 0)
-            {
-                catalog.WriteState(catalog.ReadState() with { LastRetentionAt = _clock.GetUtcNow().ToString("O") });
-                AuditRetention(trigger, options.RetentionCount, options.RetentionCount, surplus);
-            }
+            RetainLocalArchives(catalog, options.RetentionCount, options.RetentionCount, trigger, afterCapture: true);
             return record;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -686,11 +702,6 @@ public sealed class StudioBackupService
             }
         }
     }
-
-    private void AuditRetention(string trigger, int keep, int configured, IReadOnlyList<BackupRecord> removed)
-        => Audit(BackupAudit.Record(trigger, BackupAudit.Retention, BackupAudit.Succeeded, null,
-            $"Removed {removed.Count} local {(removed.Count == 1 ? "backup" : "backups")}; newest {keep} retained (configured {configured}).",
-            new { keep, configured, removed = removed.Select(item => item.Id).ToArray() }));
 
     /// <summary>The newest archive whose verification did not fail.</summary>
     public static BackupRecord? NewestGood(IReadOnlyList<BackupRecord> records)

@@ -80,7 +80,7 @@ public sealed class ModelCallEndpointTests
             Assert.Equal("AGT-1", card.Key);
             Assert.Equal(aggregate.Totals, card.Totals);
             var partial = (await owner.GetFromJsonAsync<ModelCallWindow>(partialRun))!;
-            Assert.Equal(new ModelCallTotals(9, 411, 0, 1, 70, 47, 83, 0, 411, 8, null, 211), partial.Totals);
+            Assert.Equal(new ModelCallTotals(9, 411, 0, 1, 70, 47, 83, 0, 411, 8, null, 211, 8), partial.Totals);
             Assert.Equal(first.Totals.Tokens + partial.Totals.Tokens, aggregate.Totals.Tokens);
             Assert.Equal(first.Totals.UnpricedTokens + partial.Totals.UnpricedTokens, aggregate.Totals.UnpricedTokens);
             var runs = (await owner.GetFromJsonAsync<ModelCallWindow>($"{reads}/query?{window}&card=AGT-1"))!;
@@ -141,6 +141,58 @@ public sealed class ModelCallEndpointTests
             Assert.Equal(140, revised.Tokens);
             Assert.Equal(140, revised.KnownTokens);
         }
+    }
+
+    [Fact]
+    public async Task Wait_counts_require_exact_ordered_evidence_and_ignore_legacy_and_duplicate_exports()
+    {
+        using var directory = new TempDirectory();
+        var credential = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var start = new DateTimeOffset(2026, 11, 29, 8, 0, 0, TimeSpan.Zero);
+        var at = start.ToUnixTimeMilliseconds();
+        var clock = new ManualTimeProvider(start.AddMinutes(1));
+        const string project = "ledger-project";
+        const string import = $"/api/v1/management/model-calls/{project}/historical-import";
+        var query = $"/api/v1/projects/{project}/model-calls/query?fromMs={at}&untilMs={at + 10}&waitCounts=true";
+        var wait = new ModelCallWaitEvidence("log", new string('a', 64), new string('b', 64));
+        await using var factory = new Factory(directory.Path, credential, Guid.NewGuid().ToString("N"), clock);
+        using var owner = Client(factory, credential);
+        await PostAsync(owner, "/api/v1/workspaces", new CreateWorkspaceRequest("Ledger", "ledger-workspace"));
+        await PostAsync(owner, "/api/v1/projects", new CreateProjectRequest("ledger-workspace", "Ledger", "AGT", project));
+        await PostAsync(owner, $"/api/v1/projects/{project}/tasks", new CreateTaskRequest("Card", TaskKey: "AGT-1"));
+        await PostAsync(owner, $"/api/v1/projects/{project}/tasks", new CreateTaskRequest("Other card", TaskKey: "AGT-2"));
+        HistoricalModelCall Call(int ordinal, long offset, ModelCallWaitEvidence? evidence, string card = "AGT-1") =>
+            new(card, 1, ordinal, at + offset, 1, "wait", null, null, 10, 0, 2, null,
+                new string((char)('1' + ordinal), 64), WaitEvidence: evidence);
+        var repeated = Call(2, 1, wait);
+        var batch = new HistoricalModelCallBatch(new string('c', 64),
+            [Call(1, -1, wait), repeated,
+                Call(3, 1, wait with { Operation = "status" }), Call(4, 1, wait with { Operation = "status" }),
+                Call(5, 2, wait with { EvidenceRevisionDigest = new string('d', 64) }),
+                Call(6, 3, wait, "AGT-2"), Call(7, 4, null), Call(8, 10, wait)]);
+        Assert.Equal(8, (await ImportAsync(owner, import, batch)).Inserted);
+        Assert.Equal(8, (await ImportAsync(owner, import, batch)).Replayed);
+        using (var duplicate = await owner.PostAsJsonAsync(import, batch with { Fingerprint = new string('e', 64), Calls = [repeated] }))
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        var observed = (await owner.GetFromJsonAsync<ModelCallWindow>(query))!;
+        Assert.Equal(6, observed.Totals.Calls);
+        Assert.Equal(5, observed.WaitCounts!.ClassifiedWaits);
+        Assert.Equal(1, observed.WaitCounts.RepeatedWaits);
+        Assert.Equal(2, observed.WaitCounts.Evidence.Count);
+        var detail = await owner.GetFromJsonAsync<ModelCallDetail>($"/api/v1/projects/{project}/model-calls/{observed.WaitCounts.Evidence[0]}");
+        var prior = await owner.GetFromJsonAsync<ModelCallDetail>($"/api/v1/projects/{project}/model-calls/{observed.WaitCounts.Evidence[1]}");
+        Assert.Equal(repeated.Ordinal, detail!.Ordinal);
+        Assert.Equal(1, prior!.Ordinal);
+        Assert.Equal(wait, detail.WaitEvidence);
+        Assert.Equal(wait, prior.WaitEvidence);
+
+        var corrected = repeated with { Revision = 2, WaitEvidence = null };
+        Assert.Equal(1, (await ImportAsync(owner, import, batch with { Calls = [corrected] })).Revised);
+        Assert.Equal(1, (await ImportAsync(owner, import, batch with { Calls = [repeated] })).Replayed);
+        var after = (await owner.GetFromJsonAsync<ModelCallWindow>(query))!;
+        Assert.Equal(4, after.WaitCounts!.ClassifiedWaits);
+        Assert.Equal(0, after.WaitCounts.RepeatedWaits);
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> factory, string? credential)
