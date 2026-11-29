@@ -161,13 +161,13 @@ public sealed class RemoteResultFinalizationService
             if (entry.Inline is { IsCompletedSuccessfully: true } inline
                 && inline.Result.Deferral is { } inlineDeferral)
             {
-                Defer(task, entry, inline.Result, inlineDeferral, asOfUtc, isRetry: false);
+                if (Defer(task, entry, inline.Result, inlineDeferral, asOfUtc, isRetry: false)) recovered++;
                 continue;
             }
 
             if (entry.NextAttemptUtc > asOfUtc)
             {
-                RecordAdmissionAttention(task, entry);
+                if (SettleAdmissionAttention(task, entry)) recovered++;
                 continue;
             }
 
@@ -190,7 +190,9 @@ public sealed class RemoteResultFinalizationService
             if (!outcome.Generated)
             {
                 if (outcome.Deferral is { } deferral)
-                    Defer(task, entry, outcome, deferral, asOfUtc, isRetry: true);
+                {
+                    if (Defer(task, entry, outcome, deferral, asOfUtc, isRetry: true)) recovered++;
+                }
                 else if (ResultFinalizationPolicy.IsUnretryable(outcome.Error))
                     Drop(task, entry, "unretryable-summary");
                 else
@@ -303,7 +305,7 @@ public sealed class RemoteResultFinalizationService
         }
     }
 
-    private void Defer(TaskInfo task, PendingEntry entry, ResultFinalizationOutcome outcome,
+    private bool Defer(TaskInfo task, PendingEntry entry, ResultFinalizationOutcome outcome,
         ResultSummaryDeferral deferral, DateTime asOfUtc, bool isRetry)
     {
         var sameEvidence = HasSameEvidence(entry, outcome.EvidenceDigest);
@@ -312,7 +314,7 @@ public sealed class RemoteResultFinalizationService
         if (chargedAttempt && attempts >= MaxRetries)
         {
             Drop(task, entry, "retry-budget-exhausted");
-            return;
+            return false;
         }
 
         var updated = WithDeferral(entry with
@@ -324,7 +326,7 @@ public sealed class RemoteResultFinalizationService
             AdmissionWait = outcome.Attempt == 0 && sameEvidence ? entry.AdmissionWait : null,
         }, deferral, asOfUtc);
         Update(task, entry, updated);
-        if (AdmissionAttentionDue(updated, asOfUtc)) RecordAdmissionAttention(task, updated);
+        return AdmissionAttentionDue(updated, asOfUtc) && SettleAdmissionAttention(task, updated);
     }
 
     private PendingEntry WithDeferral(PendingEntry entry, ResultSummaryDeferral deferral, DateTime nowUtc)
@@ -345,37 +347,52 @@ public sealed class RemoteResultFinalizationService
         => entry.AdmissionWait is { OwnerActionRecorded: false } wait
             && asOfUtc - wait.StartedAtUtc >= ResultFinalizationPolicy.AdmissionAttentionDelay;
 
-    private void RecordAdmissionAttention(TaskInfo task, PendingEntry entry)
+    private bool SettleAdmissionAttention(TaskInfo task, PendingEntry entry)
     {
-        lock (_pendingLock)
+        bool recovered;
+        try
         {
-            if (!_pending.TryGetValue(entry.TaskKey, out var active) || !ReferenceEquals(active, entry)
-                || entry.AdmissionWait is not { OwnerActionRecorded: false } wait
-                || !Directory.Exists(task.FolderPath)) return;
+            recovered = _summaries.TrySettleAdmissionWait(task, entry.EvidenceDigest, published =>
+            {
+                lock (_pendingLock)
+                {
+                    if (!_pending.TryGetValue(entry.TaskKey, out var active) || !ReferenceEquals(active, entry)
+                        || entry.AdmissionWait is not { OwnerActionRecorded: false } wait
+                        || !Directory.Exists(task.FolderPath)) return false;
 
-            var startedAt = wait.StartedAtUtc.ToString("O", CultureInfo.InvariantCulture);
-            var action = ResultFinalizationPolicy.AdmissionOwnerAction(wait.Kind);
-            var details = new Dictionary<string, string>
-            {
-                ["status"] = entry.Reason,
-                ["ownerAction"] = action,
-                ["admissionWaitStartedAtUtc"] = startedAt,
-                ["dueAtUtc"] = entry.NextAttemptUtc.ToString("O", CultureInfo.InvariantCulture),
-            };
-            try
-            {
-                // Recover the receipt if the timeline write succeeded before the pending marker was saved.
-                if (_timeline.ReadAll(task.FolderPath).Any(row => row.Kind == TimelineEventKinds.ResultSummaryPending
-                        && row.Details?.GetValueOrDefault("admissionWaitStartedAtUtc") == startedAt)
-                    || _timeline.Append(task.FolderPath, TimelineEventKinds.ResultSummaryPending, TimelineActors.System,
-                        $"Summary is still pending. {action} Automatic retries remain scheduled.", details: details))
-                    Save(task, entry with { AdmissionWait = wait with { OwnerActionRecorded = true } });
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(ex, "Could not record Result summary owner action for {TaskKey}", task.TaskKey);
-            }
+                    if (published) return Remove(task, entry);
+                    RecordAdmissionAttention(task, entry, wait);
+                    return false;
+                }
+            });
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not check Result summary admission wait for {TaskKey}", task.TaskKey);
+            return false;
+        }
+
+        if (recovered) CommitRecoveredSummary(task);
+        return recovered;
+    }
+
+    private void RecordAdmissionAttention(TaskInfo task, PendingEntry entry, AdmissionWait wait)
+    {
+        var startedAt = wait.StartedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+        var action = ResultFinalizationPolicy.AdmissionOwnerAction(wait.Kind);
+        var details = new Dictionary<string, string>
+        {
+            ["status"] = entry.Reason,
+            ["ownerAction"] = action,
+            ["admissionWaitStartedAtUtc"] = startedAt,
+            ["dueAtUtc"] = entry.NextAttemptUtc.ToString("O", CultureInfo.InvariantCulture),
+        };
+        // Recover the receipt if the timeline write succeeded before the pending marker was saved.
+        if (_timeline.ReadAll(task.FolderPath).Any(row => row.Kind == TimelineEventKinds.ResultSummaryPending
+                && row.Details?.GetValueOrDefault("admissionWaitStartedAtUtc") == startedAt)
+            || _timeline.Append(task.FolderPath, TimelineEventKinds.ResultSummaryPending, TimelineActors.System,
+                $"Summary is still pending. {action} Automatic retries remain scheduled.", details: details))
+            Save(task, entry with { AdmissionWait = wait with { OwnerActionRecorded = true } });
     }
 
     private void Reschedule(TaskInfo task, PendingEntry entry, string? reason, DateTime asOfUtc, string? digest)

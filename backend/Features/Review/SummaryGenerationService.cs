@@ -428,6 +428,26 @@ public sealed class SummaryGenerationService
     internal static bool HasValidResult(string folder)
         => ReadValidResult(folder, Path.Combine(folder, "status.md")) is not null;
 
+    // Keep the publication check and its decision together. If a writer owns
+    // the gate, let the next scheduler tick check the settled pair.
+    internal bool TrySettleAdmissionWait(TaskInfo info, string? evidenceDigest, Func<bool, bool> settle)
+    {
+        var gate = _generationLocks.GetOrAdd(info.TaskKey, _ => new SemaphoreSlim(1));
+        if (!gate.Wait(0)) return false;
+        try
+        {
+            var folder = info.FolderPath;
+            var published = evidenceDigest is not null
+                && ReadValidResult(folder, Path.Combine(folder, "status.md"))?.Assessment.EvidenceVersion?.Digest
+                    == evidenceDigest;
+            return settle(published);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     private static PublishedResult? ReadValidResult(string folder, string path)
     {
         if (!File.Exists(path) || !BoundedFileRead.TryReadAllText(path, BoundedFileRead.EvidenceTextBytes, out var markdown)
