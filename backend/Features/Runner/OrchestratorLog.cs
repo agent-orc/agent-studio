@@ -1,29 +1,34 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Persistence;
 
 namespace AgentStudio.Runner;
 
 /// <summary>
-/// Per-project chronological log of orchestrator activity: decisions made,
-/// actions taken, observations recorded, user interventions. Lives next
-/// to the watched project's job tree as
-/// <c>&lt;watchPath&gt;/.orchestrator/orchestrator.jsonl</c>. One JSONL line
-/// per entry; tolerant to torn writes (a torn line is one lost entry, not
-/// a corrupted document). The frontend reads this directly to render the
-/// orchestrator feed in the project detail view.
-///
-/// <para>
-/// This is the foundation for the larger orchestrator-as-CLI vision:
-/// today the entries here are written by the runner itself (queued
-/// follow-ups, watchdog escalations, recovery fallbacks). Phase D and
-/// later will add a dedicated orchestrator process that writes its own
-/// reasoning into the same file with the same shape, so the feed is one
-/// timeline regardless of who took the action.
-/// </para>
+/// The per-project chronological log of orchestrator activity. A project may
+/// still have the legacy <c>.orchestrator/orchestrator.jsonl</c> until it rolls
+/// over or is collected as workspace evidence. The published history is
+/// <c>.orchestrator-journal/index-v1</c> and the numbered JSONL byte segments
+/// it references, outside the transition batch's runtime exclusions.
 /// </summary>
+/// <remarks>
+/// The index contains the last published segment number as a decimal integer.
+/// Read <c>0000000001.jsonl</c> through that number in order as one UTF-8 byte
+/// stream. A record can span segments. Indexed history takes precedence over
+/// any legacy file left behind by an interrupted migration.
+/// </remarks>
 public class OrchestratorLog
 {
+    internal const string JournalDirectory = ".orchestrator-journal";
+    internal const string LegacyRelativePath = ".orchestrator/orchestrator.jsonl";
+    private const string IndexName = "index-v1";
+    private const string IndexTempRelativePath = ".orchestrator/orchestrator-journal-index.tmp";
+    private static readonly object[] JournalGates = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+
     private readonly ILogger<OrchestratorLog> _logger;
+    private readonly long _maximumFileBytes;
+    private readonly string? _workspaceRoot;
 
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -37,27 +42,52 @@ public class OrchestratorLog
         PropertyNameCaseInsensitive = true
     };
 
-    public OrchestratorLog(ILogger<OrchestratorLog> logger)
+    public OrchestratorLog(ILogger<OrchestratorLog> logger, IConfiguration? configuration = null)
     {
         _logger = logger;
+        _maximumFileBytes = MaximumArtifactFileBytes(configuration);
+        _workspaceRoot = configuration?["TaskRepository"];
     }
 
+    internal static long MaximumArtifactFileBytes(IConfiguration? configuration) => Math.Clamp(
+        configuration?.GetValue<long?>("WorkspaceArtifacts:MaximumFileBytes") ?? 5L * 1024 * 1024,
+        1L, 95L * 1024 * 1024);
+
     /// <summary>
-    /// Append a single entry to the project's orchestrator log. Best-effort:
-    /// a write failure is logged and swallowed so the log never blocks a
-    /// runtime decision.
+    /// Append a single entry. A write failure is logged and returned to the
+    /// caller so the journal never terminates a runtime decision.
     /// </summary>
     public bool Append(string watchPath, OrchestratorLogEntry entry)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return false;
         try
         {
-            var path = ResolvePath(watchPath);
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-            var line = JsonSerializer.Serialize(entry, WriteOpts) + Environment.NewLine;
-            File.AppendAllText(path, line, Encoding.UTF8);
-            return true;
+            var line = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
+            lock (JournalGates[GateIndex(watchPath)])
+            {
+                var directory = Path.Combine(watchPath, JournalDirectory);
+                var legacy = Path.Combine(watchPath, LegacyRelativePath);
+                var last = ReadIndex(directory);
+                if (last == 0 && !IsWorkspaceProject(watchPath)
+                    && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate))
+                    return true;
+
+                if (last == 0 && File.Exists(legacy))
+                {
+                    PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
+                    last = ReadIndex(directory);
+                }
+
+                if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open))
+                    return true;
+
+                using var pending = new MemoryStream();
+                if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
+                pending.Write(line);
+                pending.Position = 0;
+                PublishSegments(watchPath, directory, last, pending, _maximumFileBytes);
+                return true;
+            }
         }
         catch (Exception ex)
         {
@@ -66,35 +96,236 @@ public class OrchestratorLog
         }
     }
 
-    /// <summary>
-    /// Read all entries for a project, oldest first. Tolerant to torn
-    /// trailing lines: a line that fails to parse is skipped.
-    /// </summary>
+    /// <summary>Read all published entries, oldest first, skipping malformed lines.</summary>
     public List<OrchestratorLogEntry> Read(string watchPath)
     {
         var result = new List<OrchestratorLogEntry>();
         if (string.IsNullOrWhiteSpace(watchPath)) return result;
-        var path = ResolvePath(watchPath);
-        if (!File.Exists(path)) return result;
-        foreach (var line in File.ReadLines(path, Encoding.UTF8))
+        lock (JournalGates[GateIndex(watchPath)])
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            try
+            var directory = Path.Combine(watchPath, JournalDirectory);
+            var last = ReadIndex(directory);
+            var legacy = Path.Combine(watchPath, LegacyRelativePath);
+            if (last == 0 && !File.Exists(legacy)) return result;
+
+            using var reader = new StreamReader(last == 0 ? File.OpenRead(legacy) : new SegmentStream(directory, last));
+            while (reader.ReadLine() is { } line)
             {
-                var entry = JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts);
-                if (entry != null) result.Add(entry);
-            }
-            catch (Exception __ex)
-            {
-                SilentCatch.Note(__ex, "OrchestratorLog: Best-effort: skip torn / malformed lines.");
-                // Best-effort: skip torn / malformed lines.
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    var entry = JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts);
+                    if (entry != null) result.Add(entry);
+                }
+                catch (JsonException ex)
+                {
+                    SilentCatch.Note(ex, "OrchestratorLog: skip torn or malformed lines.");
+                }
             }
         }
         return result;
     }
 
-    private static string ResolvePath(string watchPath) =>
-        Path.Combine(watchPath, ".orchestrator", "orchestrator.jsonl");
+    /// <summary>
+    /// Publish the legacy bytes as a complete set before removing their source.
+    /// Callers hold the journal gate through staging and the Git commit, which
+    /// may reread working-tree content for a path-scoped commit.
+    /// </summary>
+    internal static bool PrepareForEvidence(string watchPath, long limit, bool migrateSmall)
+    {
+        var directory = Path.Combine(watchPath, JournalDirectory);
+        var legacy = Path.Combine(watchPath, LegacyRelativePath);
+        var last = ReadIndex(directory);
+        RemoveUnpublishedSegments(directory, last);
+        var temporary = Path.Combine(watchPath, IndexTempRelativePath);
+        if (File.Exists(temporary)) File.Delete(temporary);
+        if (last != 0)
+        {
+            if (File.Exists(legacy))
+            {
+                AtomicJsonFileWriter.FlushDirectory(Path.Combine(directory, IndexName));
+                File.Delete(legacy);
+            }
+            return true;
+        }
+
+        if (!File.Exists(legacy) || (!migrateSmall && new FileInfo(legacy).Length <= limit))
+            return false;
+
+        using (var source = File.OpenRead(legacy)) PublishSegments(watchPath, directory, 0, source, limit);
+        File.Delete(legacy);
+        return true;
+    }
+
+    private static void PublishSegments(string watchPath, string directory, int last, Stream source, long limit)
+    {
+        Directory.CreateDirectory(directory);
+        RemoveUnpublishedSegments(directory, last);
+        var next = WriteSegments(directory, last, source, limit);
+        var temporary = Path.Combine(watchPath, IndexTempRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(temporary)!);
+        using (var stream = File.Create(temporary))
+        {
+            stream.Write(Encoding.UTF8.GetBytes(next.ToString(CultureInfo.InvariantCulture)));
+            stream.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
+        }
+        var index = Path.Combine(directory, IndexName);
+        File.Move(temporary, index, overwrite: true);
+        AtomicJsonFileWriter.FlushDirectory(index);
+    }
+
+    private bool IsWorkspaceProject(string watchPath)
+    {
+        if (string.IsNullOrWhiteSpace(_workspaceRoot)) return false;
+        var relative = Path.GetRelativePath(_workspaceRoot, watchPath);
+        return relative != "." && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            && !Path.IsPathRooted(relative);
+    }
+
+    internal static IDisposable LockJournals(IEnumerable<string> watchPaths) =>
+        new JournalLock(watchPaths.Select(GateIndex).Distinct().Order().ToArray());
+
+    private static int GateIndex(string watchPath) =>
+        StringComparer.OrdinalIgnoreCase.GetHashCode(Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath)))
+        & (JournalGates.Length - 1);
+
+    private sealed class JournalLock(int[] indices) : IDisposable
+    {
+        private readonly int _count = Enter(indices);
+
+        private static int Enter(int[] indices)
+        {
+            foreach (var index in indices) Monitor.Enter(JournalGates[index]);
+            return indices.Length;
+        }
+
+        public void Dispose()
+        {
+            for (var i = _count - 1; i >= 0; i--) Monitor.Exit(JournalGates[indices[i]]);
+        }
+    }
+
+    private static int ReadIndex(string directory)
+    {
+        var path = Path.Combine(directory, IndexName);
+        if (!File.Exists(path)) return 0;
+        if (int.TryParse(File.ReadAllText(path), NumberStyles.None, CultureInfo.InvariantCulture, out var last)
+            && last > 0)
+            return last;
+        throw new InvalidDataException($"Invalid orchestrator journal index at {path}");
+    }
+
+    private static string SegmentPath(string directory, int number) =>
+        Path.Combine(directory, number.ToString("D10", CultureInfo.InvariantCulture) + ".jsonl");
+
+    private static bool TryAppendWithinLimit(string path, byte[] line, long limit, FileMode mode)
+    {
+        if (line.Length > limit) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var stream = new FileStream(path, mode, FileAccess.ReadWrite, FileShare.Read);
+        var length = stream.Length;
+        var needsNewline = NeedsNewline(stream);
+        if (length + line.Length + (needsNewline ? 1 : 0) > limit) return false;
+        try
+        {
+            if (needsNewline) stream.WriteByte((byte)'\n');
+            stream.Write(line);
+            stream.Flush();
+            return true;
+        }
+        catch (IOException)
+        {
+            stream.SetLength(length);
+            throw;
+        }
+    }
+
+    private static bool NeedsNewline(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return NeedsNewline(stream);
+    }
+
+    private static bool NeedsNewline(Stream stream)
+    {
+        if (stream.Length == 0) return false;
+        stream.Seek(-1, SeekOrigin.End);
+        var lastByte = stream.ReadByte();
+        return lastByte != '\n' && lastByte != '\r';
+    }
+
+    private static int WriteSegments(string directory, int last, Stream source, long limit)
+    {
+        var buffer = new byte[(int)Math.Min(64 * 1024, limit)];
+        // The first segment also represents an empty legacy journal.
+        do
+        {
+            using var segment = File.Create(SegmentPath(directory, checked(++last)));
+            var remaining = limit;
+            while (remaining > 0)
+            {
+                var count = source.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                if (count == 0) break;
+                segment.Write(buffer, 0, count);
+                remaining -= count;
+            }
+            segment.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
+        } while (source.Position < source.Length);
+        return last;
+    }
+
+    private static void RemoveUnpublishedSegments(string directory, int last)
+    {
+        while (last < int.MaxValue)
+        {
+            var path = SegmentPath(directory, ++last);
+            if (!File.Exists(path)) break;
+            File.Delete(path);
+        }
+    }
+
+    private sealed class SegmentStream(string directory, int last) : Stream
+    {
+        private long _next = 1;
+        private Stream? _segment;
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            while (count != 0)
+            {
+                if (_segment is null)
+                {
+                    if (_next > last) break;
+                    var path = SegmentPath(directory, (int)_next++);
+                    // An artifact checkout may be missing refused segments.
+                    // Break any record spanning the gap before resuming.
+                    _segment = File.Exists(path) ? File.OpenRead(path) : new MemoryStream("\0\n"u8.ToArray());
+                }
+                var read = _segment.Read(buffer, offset, count);
+                if (read != 0) return read;
+                _segment.Dispose();
+                _segment = null;
+            }
+            return 0;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _segment?.Dispose();
+            base.Dispose(disposing);
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }
 
 /// <summary>
