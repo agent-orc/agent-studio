@@ -273,7 +273,12 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
     order.push(node);
     const frame = kind === 'machine' || kind === 'vm' || kind === 'group' || kind === 'boundary';
     const disks = performance?.disks ?? [];
-    const locations = [...new Map((source.facts?.dataLocations ?? []).map(location => [location.id, location])).values()];
+    const locationsById = new Map<string, StructureDataLocation>();
+    for (const location of source.facts?.dataLocations ?? []) {
+      // Keep an observed location when another presentation of it reports absence.
+      if (location.exists || !locationsById.get(location.id)?.exists) locationsById.set(location.id, location);
+    }
+    const locations = [...locationsById.values()];
     if (!frame) { node.disks = source.facts?.device?.filesystems.map(fs => ({
       mount: fs.path, purpose: fs.purpose, usedBytes: fs.totalBytes - fs.freeBytes, freeBytes: fs.freeBytes, totalBytes: fs.totalBytes,
     })) ?? disks; node.locations = locations; }

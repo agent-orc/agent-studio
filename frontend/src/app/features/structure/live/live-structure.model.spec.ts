@@ -111,6 +111,25 @@ describe('live structure scene (AGT-4024)', () => {
     }
   });
 
+  it.each(['before', 'after'] as const)('keeps present locations when absent duplicates appear %s them', position => {
+    const data = structuredClone(multiHostBackupFixture);
+    for (const hostId of ['machine:studio-server', 'machine:storage-host']) {
+      const locations = data.nodes.find(item => item.id === hostId)!.facts!.dataLocations!;
+      const absent = { ...locations[0], exists: false, sizeBytes: null, sizeComplete: false, backupCovered: false, coverage: 'none' as const };
+      if (position === 'before') locations.unshift(absent);
+      else locations.push(absent);
+    }
+
+    const s = buildLiveScene(data, liveSourcesFixture);
+    const studio = node('machine:studio-server#storage', s);
+    const storage = node('machine:storage-host#storage', s);
+    expect(s.backup).toMatchObject({ covered: 1, locations: 2 });
+    expect(nodeFacts(studio, s).find(fact => fact.key === 'coverage')?.values[0]).toBe('1 of 1 data locations');
+    expect(nodeFacts(storage, s).find(fact => fact.key === 'coverage')?.values[0]).toBe('0 of 1 data locations');
+    expect(s.warnings.filter(warning => warning.id.endsWith('#uncovered')).map(warning => [warning.node.id, warning.title]))
+      .toEqual([[storage.id, '1 data location has no copy']]);
+  });
+
   it('counts backup and both as covered, and keeps git-only and unobserved locations out of the no-copy warnings', () => {
     const s = buildLiveScene({ ...liveStructureFixture, nodes: liveStructureFixture.nodes.map(item => item.id === 'machine:studio-server'
       ? { ...item, facts: { ...item.facts, dataLocations: item.facts?.dataLocations?.map(location => {
