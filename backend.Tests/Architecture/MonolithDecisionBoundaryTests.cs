@@ -38,6 +38,7 @@ public sealed class MonolithDecisionBoundaryTests
         ["CauseBreakerHostedService"] = "CauseBreakerService",
         ["GateEnvironmentRetryHostedService"] = "GateEnvironmentRetryService",
         ["OperatorSweepHostedService"] = "OperatorSweepService",
+        ["ParkedCardRecallSweepHostedService"] = "ParkedCardRecallSweep",
         ["RunLivenessMonitorHostedService"] = "RunLivenessMonitor",
         ["StaleProgressSweepHostedService"] = "StaleProgressArchiver",
         ["StallInterventionHostedService"] = "StallInterventionService",

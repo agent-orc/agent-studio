@@ -282,6 +282,21 @@ The remaining work belongs to the following cards or slices.
 - A **later GP-1 source follow-up** owns official provider price feeds.
   The current receipt labels the gap and uses the historical catalogue.
 
+### Installation Quality lead controls
+
+The installation Owner reads Quality lead receipts with
+`GET /api/personas/installation/duties/integration-tests`. Use the
+signed-in console helper above with a fresh step-up to send
+`POST /api/personas/installation/duties/integration-tests/activate`.
+
+To stop the duty, run
+`await modelWatchRequest('/api/personas/installation/duties/integration-tests/stop')`.
+This `POST` requires the installation Owner session and CSRF token. A
+fresh step-up is unnecessary. The status read then shows
+`state: "inactive"` and a null `nextRunUtc`. Prior receipts and existing
+research drafts remain available. The integration gate continues to own
+integration decisions.
+
 ## Dynamic placement host agent, DP-S2
 
 Selected working decision: dynamic placement D2 option A, one supervised host
@@ -1546,6 +1561,11 @@ unreported claim expires with its lease and is queued again.
   fenced session entry, and returns the task to Ready. The next claim reads
   that reason, qualifies its fresh route before execution, and carries the
   recorded result ref and SHA as its continuation base when available.
+  Prepared mechanical conflicts skip project preparation and run a Git
+  check of the edited paths. The runner publishes through its existing
+  fenced teardown on normal exit or timeout. A fresh mechanical attempt
+  that picks up the exact saved resolution and has no remaining conflict
+  reports that resolution and hands the checkout back for delivery.
 - Review fix rounds (AGT-3056, AGT-W65 D17 A) continue on the delivery the
   review graded. The review-plane finding round, the `fix-rounds` sweep and
   an operator continue after a `ProductFailure` record the reviewed fenced

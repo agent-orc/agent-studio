@@ -727,9 +727,42 @@ public sealed class DeliveryFailureDiagnosisTests
         Assert.Equal(expected, settled.Outcome);
         Assert.Equal(requiresProof ? DeliveryFailureDiagnosis.FirstOccurrence : classification,
             Assert.Single(settled.Verdicts).Diagnosis?.Classification);
+        Assert.DoesNotContain("Product.Tests.C", Assert.Single(settled.Verdicts).Summary);
         Assert.Equal(candidate.InitialFailures, Assert.Single(settled.Commands, item => item.WorkspaceRole == "candidate").InitialFailures);
         Assert.Equal(clean.InitialFailures, Assert.Single(settled.Commands, item => item.WorkspaceRole == "clean-repeat").InitialFailures);
         Assert.Equal(expected, AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(settled, plan).Outcome);
+    }
+
+    [Theory]
+    [InlineData(DeliveryFailureDiagnosis.Environment, "DiagnosisMissing")]
+    [InlineData(DeliveryFailureDiagnosis.Product, "DiagnosisEvidenceInvalid")]
+    public void Missing_clean_repeat_does_not_make_a_repeat_only_failure_an_original_assertion(
+        string classification, string expectedFailure)
+    {
+        var candidate = FailedCommand("verify-no-repeat", classification, false) with
+        {
+            FileName = "dotnet", Arguments = ["test", "runner.Tests/Synthetic.csproj"],
+            BaselineSha = "base", BaselineExitCode = 1,
+            InitialFailures = ["Product.Tests.Shared"],
+            NewFailures = ["Product.Tests.RepeatOnly"], PreExistingFailures = ["Product.Tests.Shared"],
+            Diagnosis = new(classification, 0.9,
+                [ReviewUnattributedTestFailurePolicy.EvidencePrefix + "failure sets vary"]),
+        };
+        var report = EmptyReport("Pass") with
+        {
+            Commands = [candidate],
+            Verdicts = [new("build-tests", classification == DeliveryFailureDiagnosis.Product ? "block" : "concerns", classification,
+                "failure sets vary", "command:verify-no-repeat", Diagnosis: candidate.Diagnosis)],
+        };
+        var plan = new ReviewPlanDto([new("verify-no-repeat", "build-tests", "dotnet", candidate.Arguments,
+            CompareToBaseline: true)], []);
+
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(report, plan);
+
+        Assert.Equal("ReviewInfra", settled.Outcome);
+        Assert.Equal(expectedFailure, settled.FailureClassification);
+        Assert.DoesNotContain("Product.Tests.RepeatOnly", Assert.Single(settled.Verdicts).Summary);
+        Assert.Equal("ReviewInfra", AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(settled, plan).Outcome);
     }
 
     [Theory]
