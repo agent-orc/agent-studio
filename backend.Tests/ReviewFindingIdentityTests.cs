@@ -52,6 +52,37 @@ public sealed class ReviewFindingIdentityTests
         Assert.DoesNotContain(omittedId, prompt);
     }
 
+    [Theory]
+    [InlineData("ProductFailure", "Parser still selects the wrong test.", false)]
+    [InlineData("ProductFailure", "runner/OtherParser.cs:41", false)]
+    [InlineData("Pass", Parser + ":41", false)]
+    [InlineData("ProductFailure", Parser + ":41", true)]
+    public void Explicit_recurrence_requires_a_block_with_changed_path_evidence(
+        string outcome, string evidence, bool confirmed)
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var original = Assert.Single(first.OpenFindings);
+
+        var next = Settle(first, outcome, [], [new(original.Id!, "still-present", evidence)]);
+
+        var round = Assert.IsType<ReviewFindingRound>(next.FindingRound);
+        var verdict = Assert.Single(next.Verdicts);
+        if (confirmed)
+        {
+            var recurrence = original with { Evidence = evidence };
+            Assert.Equal(new ReviewFindingRecheck(original.Id!, "still-present", evidence), Assert.Single(round.Rechecks));
+            Assert.Equal(recurrence, Assert.Single(round.OpenFindings));
+            Assert.Equal(recurrence, Assert.Single(verdict.FindingClaims!));
+        }
+        else
+        {
+            Assert.Equal(new ReviewFindingRecheck(original.Id!, "not-rechecked"), Assert.Single(round.Rechecks));
+            Assert.Equal(original, Assert.Single(round.OpenFindings));
+            Assert.Null(verdict.FindingClaims);
+        }
+    }
+
     [Fact]
     public void Carried_over_verdict_and_infra_report_cannot_close_an_open_finding()
     {

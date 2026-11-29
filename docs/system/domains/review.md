@@ -653,14 +653,42 @@ Run-history consumers, including Result-summary round ledgers, use the contract
 field names `trigger`, `triggeredBy`, `triggerReason`, and `triggerSource` from
 `run-record.schema.json`; they do not derive a trigger from legacy `intent`.
 
+### Remote Code Quality finding records
+
 Remote Code Quality reports an independent claim for each blocker. The server
 assigns a card-scoped ID from the cited subject, stable contract and specific
 violation. Reviewers record line numbers and observations in evidence, so
 updated evidence preserves the ID of the same violation. Different violations
-of the same contract have distinct IDs. A delivered review records an explicit
-`still-present`, `addressed` or `withdrawn` disposition with evidence for each
-rechecked claim. An omitted or carried-over claim is `not-rechecked` and stays
-open. Infra attempts leave the last delivered finding record in place.
+of the same contract have distinct IDs.
+
+Put each record on its own line before the standard `[[ASPECT_VERDICT: ...]]`
+sentinel. Use the literal prefix, one space, then one JSON object. Each required
+field is a nonblank string of at most 500 characters with no control characters.
+Keep each record within 4,096 characters. Malformed records are ignored.
+
+- `REVIEW_FINDING` requires `subject` (repository-relative path and stable symbol
+  when available), `contract` (the invariant), `violation` (the specific defect
+  and its consequence), and `evidence` (a changed path with a line or diff
+  citation). Repeat the same `subject`, `contract`, and `violation` with current
+  evidence to confirm an exact recurrence.
+- `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
+  the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
+  `evidence` (the observation supporting the disposition). For `still-present`,
+  use a current changed-path citation and a cited `block` aspect verdict.
+  Use `addressed` for a fix and `withdrawn` for a refuted claim.
+
+```text
+REVIEW_FINDING {"subject":"runner/ReviewParser.cs ReadAssertion","contract":"Preserve failed test identity.","violation":"A passing sibling contaminates the diagnostic fingerprint.","evidence":"runner/ReviewParser.cs:42"}
+REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","disposition":"addressed","evidence":"runner/ReviewParser.cs:19 now preserves the selected heading."}
+[[ASPECT_VERDICT: status=block; summary=Sibling output changes the fingerprint.; evidence_checked=runner/ReviewParser.cs; missing=Isolate the selected diagnostic.]]
+[[TASK_DONE]]
+```
+
+Omit unchecked items. A `still-present` recheck with insufficient evidence
+leaves the finding open with its previous evidence unless a valid finding
+record confirms it. Settlement marks these unconfirmed or omitted claims and
+carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
+finding record in place.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed
@@ -668,6 +696,8 @@ in their fix prompt in `reviewFindingIds` on monolith session events and
 `findingIds` on standalone continuation-consumption receipts. Join on the run
 attempt or run ID. A single run can reference several findings and carries one
 measured token total. Legacy verdicts retain their existing follow-up format.
+
+### Verification after a review-driven coding round
 
 After a review-driven coding round, deterministic build, test, and lint steps
 always execute. `ScopedReviewPolicy` reruns the aspect that raised the finding.

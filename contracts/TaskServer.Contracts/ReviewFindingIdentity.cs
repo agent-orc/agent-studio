@@ -73,7 +73,7 @@ public static class ReviewFindingIdentity
         var open = (previous?.OpenFindings ?? []).ToDictionary(item => item.Id!, StringComparer.Ordinal);
         var delivered = outcome is "Pass" or "ProductFailure" or "IntegrationBranchDefect";
         var current = new Dictionary<string, ReviewFindingClaim>(StringComparer.Ordinal);
-        var explicitRechecks = new Dictionary<string, ReviewFindingRecheck>(StringComparer.Ordinal);
+        var resolutions = new Dictionary<string, ReviewFindingRecheck>(StringComparer.Ordinal);
         var verdicts = report.Verdicts.Select(verdict =>
         {
             var clean = verdict with { FindingClaims = null, FindingRechecks = null };
@@ -105,10 +105,15 @@ public static class ReviewFindingIdentity
                     continue;
                 var item = group.First();
                 var evidence = item.Evidence!.Trim();
-                explicitRechecks.TryAdd(item.Id, item with { Evidence = evidence });
-                if (item.Disposition == "still-present" && blocking
-                    && ReviewDiffEvidencePolicy.CitesChangedPath(evidence, changedPaths))
-                    claims.Add(open[item.Id] with { Evidence = evidence });
+                if (item.Disposition == "still-present")
+                {
+                    if (blocking && ReviewDiffEvidencePolicy.CitesChangedPath(evidence, changedPaths))
+                        claims.Add(open[item.Id] with { Evidence = evidence });
+                }
+                else
+                {
+                    resolutions.TryAdd(item.Id, item with { Evidence = evidence });
+                }
             }
 
             var unique = claims.Where(item => current.TryAdd(item.Id!, item)).ToArray();
@@ -120,13 +125,11 @@ public static class ReviewFindingIdentity
 
         var rechecks = open.Keys.Select(id => current.TryGetValue(id, out var finding)
             ? new ReviewFindingRecheck(id, "still-present", finding.Evidence)
-            : explicitRechecks.GetValueOrDefault(id) ?? new ReviewFindingRecheck(id, "not-rechecked")).ToArray();
+            : resolutions.GetValueOrDefault(id) ?? new ReviewFindingRecheck(id, "not-rechecked")).ToArray();
         foreach (var item in rechecks)
         {
             if (item.Disposition is "addressed" or "withdrawn")
                 open.Remove(item.Id);
-            else if (item.Disposition == "still-present")
-                open[item.Id] = open[item.Id] with { Evidence = item.Evidence! };
         }
         foreach (var item in current) open[item.Key] = item.Value;
         return report with { Verdicts = verdicts, FindingRound = new(open.Values.ToArray(), rechecks) };
