@@ -139,6 +139,25 @@ public sealed class MonolithOrchestrationApplier(
             SettleAgentRoundHandoff(task, occurrence, deliverySettlement);
             return;
         }
+        if (decision?.Action == TransitionAction.IntegrationConflictRound)
+        {
+            var review = authority.GetReview(occurrence.AuthorityAttemptId)
+                ?? throw new InvalidDataException("The review that reported the conflict was not found.");
+            var entry = RemoteReviewSettlementJournal.Read(task.FolderPath, review.AttemptId).Entry
+                ?? throw new InvalidDataException("The review conflict settlement was not found.");
+            await services.GetRequiredService<ReviewTargetMergeConflictHandoff>()
+                .ApplyAsync(task, review, entry, () => true, ct);
+            task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+            if (!ReviewTargetMergeConflictHandoff.WasHandled(timeline.ReadAll(task.FolderPath), review.AttemptId))
+            {
+                if (task.State != occurrence.ExpectedSourceState)
+                    throw new OrchestrationSourceStateMismatchException(task.State);
+                throw new OrchestrationApplicationRefusedException("The review conflict handoff lost its delivery generation.");
+            }
+            EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);
+            scanner.PublishCoreFromKnownFolder(task.FolderPath);
+            return;
+        }
         if (task.State != occurrence.ExpectedSourceState && !priorEngineMove)
             throw new OrchestrationSourceStateMismatchException(task.State);
         DecisionChoiceV1? activeChoice = null;

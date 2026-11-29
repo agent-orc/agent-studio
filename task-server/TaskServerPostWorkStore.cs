@@ -185,9 +185,10 @@ public sealed partial class TaskServerStore
     public async Task<PostWorkSubject?> GetPostWorkSubjectAsync(string subjectIdOrKey, CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
-        return await ReadPostWorkSubjectAsync(connection, null,
+        var subject = await ReadPostWorkSubjectAsync(connection, null,
             subjectIdOrKey.StartsWith("pw_", StringComparison.Ordinal) ? "idempotency_key" : "id",
             subjectIdOrKey, ct);
+        return subject?.CohortPhase == AuthorCheckProtocol.Kind ? null : subject;
     }
 
     public async Task<BackendPassDecision> BeginBackendPassAsync(
@@ -203,6 +204,11 @@ public sealed partial class TaskServerStore
             if (subject is null)
             {
                 decision = new BackendPassDecision(PostWorkMode != PostWorkModes.Canary, "subject-unknown");
+                return;
+            }
+            if (subject.CohortPhase == AuthorCheckProtocol.Kind)
+            {
+                decision = new BackendPassDecision(false, "author-check-advisory");
                 return;
             }
             var now = UtcNow;
@@ -243,6 +249,8 @@ public sealed partial class TaskServerStore
         {
             var subject = await ReadPostWorkSubjectAsync(connection, transaction, "idempotency_key", idempotencyKey, ct)
                 ?? throw new KeyNotFoundException("Post-work subject was not found.");
+            if (subject.CohortPhase == AuthorCheckProtocol.Kind)
+                throw new TaskServerConflictException("author-check-advisory", "Author checks cannot complete a backend pass.");
             var attempt = await ReadPostWorkAttemptByLeaseAsync(connection, transaction, request.LeaseId, ct);
             if (attempt is null || attempt.Kind != PostWorkExecutorKinds.Backend
                 || attempt.InstanceId != request.BackendInstanceId || attempt.Fence != request.Fence)
@@ -310,7 +318,8 @@ public sealed partial class TaskServerStore
             var acknowledged = capacity is not null
                                && request.RuntimeCapacityAppliedVersion == capacity.AllocationVersion;
             var occupied = await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct);
-            var grantFree = capacity is not null && occupied < capacity.MaxParallelism;
+            var grantFree = capacity is not null && occupied < capacity.MaxParallelism
+                && await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct, reserved: 1);
             var candidates = new List<PostWorkSubject>();
             await using (var command = Command(connection, """
                 SELECT id FROM post_work_subjects
@@ -373,21 +382,31 @@ public sealed partial class TaskServerStore
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
             var (attempt, subject) = await ReadFencedPostWorkAttemptAsync(connection, transaction, attemptId, ct);
+            if (subject.CohortPhase == AuthorCheckProtocol.Kind)
+            {
+                if (!boundExecutor)
+                    throw new TaskServerConflictException("author-check-identity", "A bound pilot principal is required.");
+                var (check, _) = await ReadOwnedAuthorCheckAsync(connection, transaction, attemptId, request.Authority, ct);
+                if (await CurrentAuthorCheckExpiryAsync(connection, transaction, check, attempt, ct) is not { } checkExpiry)
+                    return;
+                await RenewAsync(checkExpiry);
+                return;
+            }
             var refusal = PostWorkAuthorityPolicy.RefuseFencedCall(request.Authority, attempt.State,
                 attempt.ExecutorId, attempt.InstanceId, attempt.LeaseId, attempt.Fence, subject.LastFence,
                 attempt.AuthorityEpoch, attempt.ExpiresAt, UtcNow);
             if (refusal is not null)
                 throw new TaskServerConflictException(refusal, "Post-work lease is no longer current.");
-            if (subject.CohortPhase == AuthorCheckProtocol.Kind && !boundExecutor)
-                throw new TaskServerConflictException("author-check-identity", "A bound pilot principal is required.");
-            var expiry = subject.CohortPhase == AuthorCheckProtocol.Kind
-                ? await AuthorCheckRenewalExpiryAsync(connection, transaction, subject.SubjectId, ct)
-                : UtcNow.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
-            await ExecuteAsync(connection, "UPDATE post_work_attempts SET expires_at = $expiry WHERE id = $id;",
-                ct, transaction, ("$expiry", Iso(expiry)), ("$id", attemptId));
-            lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId);
+            await RenewAsync(UtcNow.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds)));
+
+            async Task RenewAsync(DateTime expiry)
+            {
+                await ExecuteAsync(connection, "UPDATE post_work_attempts SET expires_at = $expiry WHERE id = $id;",
+                    ct, transaction, ("$expiry", Iso(expiry)), ("$id", attemptId));
+                lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId);
+            }
         }, ct);
-        return lease!;
+        return lease ?? throw AuthorCheckInactive();
     }
 
     public async Task<PostWorkSubject> ReportPostWorkAsync(

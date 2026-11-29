@@ -287,6 +287,8 @@ public sealed class EngineApplierEffectProbe(
             && occurrence.Run.StageResults is { Count: > 0 },
         EngineApplierEffectKind.ReviewInputHandoff => handoff is not null,
         EngineApplierEffectKind.AgentRoundHandoff => agentRound is not null,
+        EngineApplierEffectKind.ReviewConflictHandled => ReviewTargetMergeConflictHandoff.WasHandled(
+            timeline.ReadAll(task.FolderPath), occurrence.AuthorityAttemptId),
         _ => false,
     };
 

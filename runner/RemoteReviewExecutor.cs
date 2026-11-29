@@ -676,7 +676,10 @@ public sealed class RemoteReviewExecutor
                     AuthorityEpoch: lease.AuthorityEpoch,
                     BriefSha256: slot.Claim.Subject?.Plan.BriefSha256,
                     SkippedAspects: slot.Claim.Subject?.Plan.SkippedAspects,
-                    SuiteSelection: SuiteCoverage(slot.Claim.Subject?.Plan.SuiteSelection, evidence.Commands)));
+                    SuiteSelection: SuiteCoverage(slot.Claim.Subject?.Plan.SuiteSelection, evidence.Commands))
+                {
+                    TargetMergeConflict = evidence.TargetMergeConflict,
+                });
                 if (slot.ReducedReportSubmitted)
                     request = ReviewReportArtifactBudget.Reduce(request);
                 var submittedAt = DateTime.UtcNow;

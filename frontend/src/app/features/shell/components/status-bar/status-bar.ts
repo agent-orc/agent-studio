@@ -17,7 +17,7 @@ import {
   setVisibleInterval,
   type VisibleIntervalHandle,
 } from '../../../../utils/visible-interval';
-import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, formatUsedPct } from '../../../usage-cockpit';
+import { UsageCockpitService, UsageAlarmStatusComponent, buildCliChipView, buildCostChipView, findWindow, formatUsedPct } from '../../../usage-cockpit';
 import type { UsageCli } from '../../../usage-cockpit';
 import { usageCliKey, usageCliName } from '../../../usage-cockpit/usage-detail.util';
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
@@ -80,30 +80,43 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     || (this.usage.snapshot()?.runs ?? []).some(run => run.effectiveCli === cli.cliId)));
   readonly usageKey = usageCliKey;
   usageView(cli: UsageCli) {
-    const view = buildCliChipView(cli.cliId, cli, browserTimeZone(), this.usageClock(), [], [], this.usage.readFailed());
-    return { ...view, name: usageCliName(cli, this.usage.snapshot()?.clis ?? []) };
+    const timeZone = browserTimeZone();
+    const now = this.usageClock();
+    const view = buildCliChipView(cli.cliId, cli, timeZone, now, [], [], this.usage.readFailed());
+    const name = usageCliName(cli, this.usage.snapshot()?.clis ?? []);
+    const windows = this.footerWindows(cli, timeZone, now, view.weekly.tag, view.fable.tag);
+    const age = view.state === 'stale' || cli.probeFailedAt ? this.age(cli.fetchedAt) : '';
+    const ariaLabel = nameWithVisibleText([
+      name, windows.length ? '' : 'Usage unavailable',
+      ...windows.map(window => `${window.text} ${window.reset}`),
+      cli.probeFailedAt ? 'Probe failed' : '', age,
+    ].join(' '), view.ariaLabel);
+    const tooltip = [
+      name, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
+      view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
+    ].join('\n');
+    return { name, state: view.state, windows, age, ariaLabel, tooltip };
   }
-  footerWindows(cli: UsageCli) {
+
+  private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {
+    const weekly = findWindow(cli.windows, 'weekly');
+    const session = findWindow(cli.windows, 'session');
+    const fable = findWindow(cli.windows, 'fable');
     return cli.windows.filter(window => window.usedPct !== null).map(window => {
-      const label = window.label.toLowerCase();
-      const tag = label.includes('fable') ? 'Fable' : label.includes('spark') ? window.label
-        : label.includes('week') ? 'WK' : label.includes('5h') || label.includes('5-hour') ? 'Session' : window.label;
-      const reset = formatZonedTime(window.resetAtUtc, browserTimeZone());
-      const left = Date.parse(window.resetAtUtc ?? '') - this.usageClock();
+      const label = window.label.trim().toLowerCase();
+      // The selector can promote a lone model window to the weekly role. Keep its provider label.
+      let tag = window.label;
+      if (window === weekly && (label === 'weekly' || label === 'weekly (all models)')) tag = weeklyTag;
+      if (window === session && ['5h', '5-hour', 'current session (5h)'].includes(label)) tag = 'Session';
+      if (window === fable) tag = fableTag;
+
+      const reset = formatZonedTime(window.resetAtUtc, timeZone);
+      const left = Date.parse(window.resetAtUtc ?? '') - now;
       const remaining = left <= 0 ? 'reset due' : left < 3_600_000
         ? `in ${Math.ceil(left / 60_000)} min` : `in ${Math.round(left / 3_600_000)} h`;
-      return { id: window.id, text: `${tag} ${formatUsedPct(window.usedPct)}`, reset: reset ? `resets ${reset} (${remaining})` : 'reset unknown' };
+      const resetText = reset ? `${reset} (${remaining})` : window.resetLabel?.trim();
+      return { id: window.id, text: `${tag} ${formatUsedPct(window.usedPct)}`, reset: resetText ? `resets ${resetText}` : 'reset unknown' };
     });
-  }
-  /** Visible subscription text also leads the accessible name. */
-  usageName(cli: UsageCli): string {
-    const v = this.usageView(cli);
-    return nameWithVisibleText([
-      v.name, cli.windows.some(w => w.usedPct !== null) ? '' : 'Usage unavailable',
-      ...this.footerWindows(cli).map(w => `${w.text} ${w.reset}`),
-      cli.probeFailedAt ? 'Probe failed' : '',
-      v.state === 'stale' || cli.probeFailedAt ? this.age(cli.fetchedAt) : '',
-    ].join(' '), v.ariaLabel);
   }
   costView() { return buildCostChipView(this.usage.snapshot()?.cost ?? null, Date.now(), [], this.usage.readFailed()); }
   age(iso: string | null | undefined): string {
@@ -113,10 +126,6 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} min old`;
     if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)} h old`;
     return `${Math.floor(elapsed / 86_400_000)} d old`;
-  }
-  usageTooltip(cli: UsageCli): string {
-    const view = this.usageView(cli);
-    return `${view.name}\n${view.detail}\n${this.footerWindows(cli).map(w => `${w.text}: ${w.reset}`).join('\n')}\n${view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.'}`;
   }
   readonly hostProblems = computed(() => {
     const problems = new Map<string, string[]>();
