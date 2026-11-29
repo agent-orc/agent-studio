@@ -65,6 +65,8 @@ public sealed record GitHubAppInstallation(
     DateTime AdoptedAtUtc,
     string AdoptedBy);
 
+public sealed record GitHubAppProvisioningCoverage(long? InstallationId, bool Covered);
+
 /// <param name="Visibility">
 /// <c>private</c> or <c>public</c> as GitHub reports it for a repository an
 /// adopted installation lists; null while GitHub has not said.
@@ -103,6 +105,14 @@ public sealed record GitHubAppStatus(
 public sealed record GitHubAppFlowStep(string? NextUrl, string? Message, GitHubAppStatus Status);
 
 public sealed record RepositoryCredentialsRequest(string? Access);
+
+public static class RepositoryCredentialErrors
+{
+    public const string HostKeyRequired = "host-key-required";
+    public const string HostKeyWriteDenied = "host-key-write-access-denied";
+    public const string NoAccess = "repository-access-required";
+    public const string WriteDenied = "write-access-denied";
+}
 
 /// <summary>One short-lived token scoped to exactly one repository.</summary>
 public sealed record RepositoryCredential(

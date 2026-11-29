@@ -272,7 +272,7 @@ public class TaskScannerService : ITaskScanner
     {
         if (_indexCache is null) return;
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
-        _indexCache.PublishCoreFromFolder(folder, () => ScanJobFolder(folder, entry, state, bypassMemo: true));
+        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state));
     }
 
     /// <summary>Publish a routing edit to both resident projections after its durable write.</summary>
@@ -330,7 +330,7 @@ public class TaskScannerService : ITaskScanner
             {
                 Name = projectName, Path = watchPath
             };
-            return ScanJobFolder(targetFolder, entry, state, bypassMemo: true);
+            return ReadFolderForPublication(targetFolder, entry, state);
         });
     }
 
@@ -808,7 +808,19 @@ public class TaskScannerService : ITaskScanner
 
     public virtual TaskInfo? ScanJobFolder(string jobDir, WatchPathEntry entry, string state,
         bool bypassMemo = false)
-        => ScanJobFolder(jobDir, entry, state, bypassMemo, rereadIfMoved: true);
+    {
+        var info = ReadJobFolder(jobDir, entry, state, bypassMemo, rereadIfMoved: true, out var repair);
+        if (!repair.Needed) return info;
+
+        RepairJobFolder(jobDir, repair);
+        return ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: true, out _);
+    }
+
+    private TaskIndexCache.FolderRead ReadFolderForPublication(string jobDir, WatchPathEntry entry, string state)
+    {
+        var info = ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: true, out var repair);
+        return new(info, repair.Needed ? () => RepairJobFolder(jobDir, repair) : null);
+    }
 
     /// <summary>The scanner's own file and directory stamp, without parsing a card.</summary>
     internal object? CaptureFolderStamp(string folder)
@@ -824,9 +836,10 @@ public class TaskScannerService : ITaskScanner
             taskJson.LastWriteTimeUtc, DateTime.UtcNow, TaskFolderMemoPolicy.DefaultTimestampGranularity);
     }
 
-    private TaskInfo? ScanJobFolder(string jobDir, WatchPathEntry entry, string state,
-        bool bypassMemo, bool rereadIfMoved)
+    private TaskInfo? ReadJobFolder(string jobDir, WatchPathEntry entry, string state,
+        bool bypassMemo, bool rereadIfMoved, out FolderRepair repair)
     {
+        repair = default;
         var jobJsonPath = Path.Combine(jobDir, "task.json");
         // One stat for existence + length + mtime. FileInfo caches the probe, so
         // the archive and live memos below reuse it without re-hitting the disk.
@@ -869,6 +882,7 @@ public class TaskScannerService : ITaskScanner
             var folderId = Path.GetFileName(jobDir);
             var isFlatLayout = IsFlatLayoutJobDir(jobDir);
             var resolvedId = folderId;
+            var ownerClientId = ReadOwnerClientId(raw);
             if (isFlatLayout)
             {
                 // New layout: folder name is the stable key, while task.json.id
@@ -889,10 +903,10 @@ public class TaskScannerService : ITaskScanner
                     && id.GetString() is { Length: > 0 } jsonId
                     && jsonId != folderId)
                 {
+                    repair = repair with { DivergentId = jsonId };
                     _logger.LogWarning(
-                        "Job folder '{Dir}' has divergent id '{JsonId}' in task.json - rewriting to match folder name '{FolderId}'.",
+                        "Job folder '{Dir}' has divergent id '{JsonId}' in task.json. Expected folder name '{FolderId}'.",
                         jobDir, jsonId, folderId);
-                    TaskJsonFile.UpdateField(jobDir, "id", folderId, _logger);
                 }
             }
 
@@ -906,6 +920,7 @@ public class TaskScannerService : ITaskScanner
             // corrupt. Do not surface a lane-less card; the index rebuild/migrator
             // path logs the underlying bad task.json separately.
             if (string.IsNullOrWhiteSpace(resolvedState)) return null;
+            repair = repair with { MissingOwner = ownerClientId is null };
 
             // Slim hydration for the terminal 7-archive lane. The per-folder cost
             // of a scan is dominated by three disk walks - the recursive
@@ -924,7 +939,7 @@ public class TaskScannerService : ITaskScanner
                 ? File.GetLastWriteTime(jobJsonPath)
                 : GetLastActivityTime(jobDir);
 
-            var ownerClientId = ResolveOwnerClientId(raw, jobDir);
+            ownerClientId ??= DefaultClientIdentity.Id;
             var (commitChain, legacyCommit) = ReadCommitChain(raw);
 
             var info = new TaskInfo
@@ -1044,24 +1059,22 @@ public class TaskScannerService : ITaskScanner
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
-            // Re-stat: a self-heal this scan performed itself (the divergent-id
-            // repair, the ownerClientId migration) or a writer racing it moved
-            // the folder after the facts above were read, last activity among
-            // them. Memoized under the new fingerprint, those facts would be
-            // served as current until the folder moved again; read it once more.
+            // A concurrent write can move the fingerprint after the facts were
+            // read. Read it once more so those facts are never memoized under
+            // the new fingerprint.
             taskJsonInfo.Refresh();
             if (ComputeLiveFingerprint(jobDir, taskJsonInfo) != fingerprint)
             {
                 _liveFolders.TryRemove(jobDir, out _);
                 _archivedFolders.TryRemove(jobDir, out _);
                 return rereadIfMoved
-                    ? ScanJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: false)
+                    ? ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: false, out repair)
                     : info;
             }
             // A write that recent is the one case the fingerprint cannot
             // represent, so it is memoized only once it has aged past the
             // TaskFolderMemoPolicy granule.
-            var memoizable = TaskFolderMemoPolicy.IsMemoizable(
+            var memoizable = !repair.Needed && TaskFolderMemoPolicy.IsMemoizable(
                 taskJsonInfo.LastWriteTimeUtc, DateTime.UtcNow, _folderMemoTimestampGranularity);
             if (isArchive)
             {
@@ -1480,28 +1493,50 @@ public class TaskScannerService : ITaskScanner
         return false;
     }
 
-    /// <summary>
-    /// Returns the job's <c>ownerClientId</c>, migrating legacy task.json
-    /// files (which predate the field) by writing <see cref="DefaultClientIdentity.Id"/>
-    /// back to disk so the next scan finds a non-null value.
-    /// </summary>
-    private string ResolveOwnerClientId(JsonElement raw, string jobDir)
+    private readonly record struct FolderRepair(bool MissingOwner, string? DivergentId)
     {
-        if (raw.TryGetProperty("ownerClientId", out var owner)
-            && owner.ValueKind == JsonValueKind.String
-            && owner.GetString() is { Length: > 0 } existing)
+        public bool Needed => MissingOwner || DivergentId is not null;
+    }
+
+    private static string? ReadOwnerClientId(JsonElement raw) =>
+        raw.TryGetProperty("ownerClientId", out var owner)
+        && owner.ValueKind == JsonValueKind.String
+        && owner.GetString() is { Length: > 0 } existing
+            ? existing
+            : null;
+
+    private void RepairJobFolder(string jobDir, FolderRepair repair)
+    {
+        lock (TaskJsonFile.SyncRoot(jobDir))
         {
-            return existing;
+            try
+            {
+                // Recheck the predicates against the latest card. A routing
+                // writer may have committed while the scan waited for this lock.
+                var raw = JsonSerializer.Deserialize<JsonElement>(
+                    File.ReadAllText(Path.Combine(jobDir, "task.json")), TaskJsonFile.ReadOpts);
+                var fields = new Dictionary<string, object>();
+                if (repair.DivergentId is not null
+                    && raw.TryGetProperty("id", out var id)
+                    && id.ValueKind == JsonValueKind.String
+                    && id.GetString() == repair.DivergentId)
+                    fields["id"] = Path.GetFileName(jobDir);
+                var stampOwner = repair.MissingOwner && ReadOwnerClientId(raw) is null;
+                if (stampOwner) fields["ownerClientId"] = DefaultClientIdentity.Id;
+
+                if (fields.Count > 0 && TaskJsonFile.UpdateFields(jobDir, fields, _logger) && stampOwner)
+                    _logger.LogInformation("Migrated job folder '{Dir}' to ownerClientId='{Owner}'",
+                        jobDir, DefaultClientIdentity.Id);
+            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
+            {
+                _logger.LogDebug(ex, "Task folder '{Dir}' moved before its metadata repair", jobDir);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to repair task.json metadata in {Dir}", jobDir);
+            }
         }
-        // Migration: stamp the default identity on legacy jobs so attribution is
-        // non-null everywhere. Idempotent against re-scans because subsequent
-        // reads find the value above. The stamp is the one write on this read
-        // path, so it is also the one that can lose a race with a lane writer:
-        // report it only when it actually landed, and let the unwritten case fall
-        // through to the same default the next scan will try to stamp again.
-        if (TaskJsonFile.UpdateField(jobDir, "ownerClientId", DefaultClientIdentity.Id, _logger))
-            _logger.LogInformation("Migrated job folder '{Dir}' to ownerClientId='{Owner}'", jobDir, DefaultClientIdentity.Id);
-        return DefaultClientIdentity.Id;
     }
 
     /// <summary>

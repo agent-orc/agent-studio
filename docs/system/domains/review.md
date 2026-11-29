@@ -37,6 +37,27 @@ delivery.
 Version: 2026-11-28
 Status: System-of-record map for Remote Review material, semantic verdicts, and grading.
 
+## Required fast-review tests (AGT-4483)
+
+Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
+For a .NET delivery, the fast review freezes one bounded VSTest command for
+these classes in the declared backend test assembly. Its guard and affected
+filters exclude the cases that command covers. The plan retains the rest of
+an affected filter, including classes with the same short name in another
+namespace. Existing `ReviewBase` trait checks and the standalone engine
+contract remain in the plan. An unavailable delivery diff retains the required
+command. A known documentation-only diff keeps its usual plan.
+
+The runner records the filter, checkout and tree, VSTest report digest, and
+individual case outcomes. Every required class must have an executed case.
+Missing, aborted, empty or mismatched evidence leaves the measurement
+incomplete. A red run uses the same selection on the merge base and in a clean
+candidate repeat. Candidate-only assertions use the existing bounded controls.
+For a theory, the exact method filter selects its rows and the receipts must
+show the same row failing on the candidate and passing on the base. Inherited
+failures retain the integration-branch decision. The integration and deployment
+verification settings continue to govern their existing checks.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
@@ -71,12 +92,18 @@ Assertion fingerprints require the exact test heading, a complete diagnostic
 block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
-stack source locations are normalized. Missing locations or ambiguous output
-remain incomplete evidence. Report grading requires retained controls before
+stack source locations are normalized. Passing and skipped sibling output stays
+outside the selected diagnostic, including indented result headings, summaries
+and stack frames inside captured output. A detached stack can still make the
+diagnostic ambiguous after an output separator, another test result or a run
+summary. Missing locations and ambiguous output remain incomplete evidence.
+Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
-scope. A clean repeat that passed keeps its existing disposition.
+scope. Grading uses the original candidate failure set when it is available.
+A failure first seen in the clean repeat cannot supply an original assertion.
+A clean repeat that passed keeps its existing disposition.
 
 When a deterministic command is red on a stale merge base and the fetched target
 has advanced, the review host measures the command on a clean target checkout.
@@ -803,13 +830,27 @@ the existing authority scheduler while its two-retry budget remains. A scheduled
 retry counts as an owner. Once the budget is spent, escalation names the review
 classification and summary.
 
+The monolith exhaustion reason carries the final infrastructure
+classification, the failed phase when supported, and attempt-chain evidence.
+For a classification without a known phase, a command can supply the phase
+when its diagnosis matches the terminal classification and all matching
+commands agree. Other command failures remain in the attempt evidence.
+Exact checkout proof requires the result HEAD and its measured tree. A report
+with only the expected SHA can still be a pre-checkout failure. Source and baseline failures give
+their own recovery conditions. Ancestry is only used by a park with an
+ancestry condition, including existing historical markers. Preparation,
+verification and unclassified failures identify review infrastructure recovery.
+
 The watchdog park uses the `environmental` category with the
 `auto-review-stranded` cause detail and records the completed run time, last
 review outcome and retry state. Its recall
 condition checks whether the immutable delivery is still available for review.
-On an unchanged parked card, `POST /api/tasks/{jobId}/review/retry` moves the
-same delivery back to Auto Review and mints a fresh ReviewAttempt. The card also
-links the intervention receipt. Its Undo restores Auto Review only while the
+The scheduled recall sweep can retry the first matching watchdog park for a
+delivery when the immutable run is ready and an applicable retry budget remains.
+The sweep uses the existing retry operation, which checks the park receipt and
+task write before restoring Auto Review and starting a new ReviewAttempt.
+`POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
 when the card remains without an owner. After Undo, the watchdog waits one full
@@ -838,6 +879,15 @@ verdict, it returns the card to Auto Review and requests a fresh review at
 once. A delivery conflict queues the existing integration recovery round,
 which steers the next coding attempt against `develop` and records the round
 on the timeline.
+
+When the target merge used to measure a repaired baseline has unmerged paths,
+the executor stops before running controls on that target. It reports
+`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+report releases the review slot without scheduling another review of that
+delivery. The settlement reconciler or the Engine applies the existing bounded
+integration conflict round with the branch from the frozen review plan and the
+tip from the same merge. The card timeline also renders paths and tip from
+older settled target merge conflicts.
 
 
 ### Review after a merge-only round (AGT-3968)
@@ -2368,8 +2418,13 @@ records a lane timeline entry and requests fresh review.
 A pending canonical review's sealed requirements and live host capability
 advertisements are authoritative for verification placement. With a standalone
 Task Server, the configured authority supplies the inventory; the local registry
-is not an empty-fleet fallback. A failed inventory read records unknown
-feasibility under the same deadline. A matching review
+is not an empty-fleet fallback. The orchestrator shares remote inventory reads
+across cards and concurrent post-processing for 30 seconds, including failed
+reads. Each card evaluates host heartbeat and advertisement freshness at the
+current time and revalidates the pending review plan after the read. At the
+deadline, a cached absence requires confirmation from the Task Server before
+quarantine or optional-command removal. A failed confirmation keeps the review
+pending with its original deadline until inventory is available. A matching review
 host claims the same immutable result through the existing review admission;
 this preflight never grants a lease or manufactures verification evidence.
 Expired advertisements, stale heartbeats and drained or unhealthy capabilities
