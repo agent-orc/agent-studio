@@ -70,7 +70,11 @@ internal sealed record DotNetIndexedFile(
     IReadOnlySet<string> Tokens,
     IReadOnlyDictionary<string, IReadOnlyList<string>> ProcessReferences,
     IReadOnlySet<string> MachineBoundTypes,
-    IReadOnlySet<string> AttributedTestClasses);
+    IReadOnlySet<string> AttributedTestClasses,
+    IReadOnlyList<DotNetReviewTestClass> ReviewClasses);
+
+internal sealed record DotNetReviewTestClass(string Name, string? QualifiedName,
+    IReadOnlyList<string> Categories, IReadOnlyList<string[]> TestCategories, bool MayInheritTests);
 
 /// <summary>Per test project evidence of a reference selection.</summary>
 public sealed record DotNetReferenceSelectionAudit
@@ -109,7 +113,8 @@ internal sealed record DotNetReferenceOutcome(
 internal sealed record DotNetFastReviewCandidates(
     string TestProject,
     IReadOnlyList<string> MandatoryClasses,
-    IReadOnlyDictionary<string, string[]> OptionalClassFiles);
+    IReadOnlyDictionary<string, string[]> OptionalClassFiles,
+    IReadOnlyList<DotNetReviewTestClass> ReviewClasses);
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -149,21 +154,44 @@ internal static class DotNetSourceScanner
         @"[\[,]\s*(?:Xunit\.)?(?:Skippable)?(?:Fact|Theory)(?:Attribute)?\s*[\]\(,]",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex CategoryAttribute = new(
+        @"\bTrait(?:Attribute)?\s*\(\s*""Category""\s*,\s*""(?<category>[^""]+)""\s*\)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex Namespace = new(
+        @"(?m)^[ \t]*namespace\s+(?<name>[A-Za-z_][\w.]*)\s*[;{]", RegexOptions.CultureInvariant);
+
+    private static readonly Regex AttributeSection = new(
+        @"(?m)^[ \t]*(?:\[[^\]\r\n]*\]\s*)+", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ClassBodyStart = new(@"[{};]", RegexOptions.CultureInvariant);
+
     public static DotNetIndexedFile Scan(string relativePath, string text)
     {
         var declarations = TopLevelTypeDeclaration.Matches(text)
             .Select(match => (
                 match.Index,
+                End: match.Index + match.Length,
                 Name: match.Groups["name"].Value,
                 Attributes: match.Groups["attributes"].Value,
                 IsClass: match.Groups["kind"].Value == "class",
                 Runnable: !Regex.IsMatch(match.Groups["modifiers"].Value, @"\b(?:abstract|static)\b")))
             .ToList();
         var attributed = new HashSet<string>(StringComparer.Ordinal);
+        var testCategories = new Dictionary<int, List<string[]>>();
+        var sections = AttributeSection.Matches(text).Cast<Match>().ToArray();
+        var sectionIndex = 0;
         foreach (Match attribute in TestAttribute.Matches(text))
         {
             var owner = declarations.LastOrDefault(declaration => declaration.Index < attribute.Index);
-            if (owner.Name is not null) attributed.Add(owner.Name);
+            if (owner.Name is null) continue;
+            attributed.Add(owner.Name);
+            if (!testCategories.TryGetValue(owner.Index, out var tests))
+                testCategories[owner.Index] = tests = [];
+            while (sectionIndex < sections.Length && sections[sectionIndex].Index + sections[sectionIndex].Length <= attribute.Index)
+                sectionIndex++;
+            tests.Add(sectionIndex < sections.Length && sections[sectionIndex].Index <= attribute.Index
+                ? Categories(sections[sectionIndex].Value) : []);
         }
         var testClasses = declarations
             .Where(declaration => declaration.IsClass && declaration.Runnable
@@ -180,6 +208,24 @@ internal static class DotNetSourceScanner
                 .ToList()))
             .Where(entry => entry.Projects.Count > 0)
             .ToDictionary(entry => entry.Name, entry => (IReadOnlyList<string>)entry.Projects, StringComparer.Ordinal);
+        var namespaces = Namespace.Matches(text);
+        var reviewClasses = declarations.Where(declaration => declaration.IsClass && declaration.Runnable
+                && testClasses.Contains(declaration.Name))
+            .Select(declaration =>
+            {
+                var body = ClassBodyStart.Match(text, declaration.End);
+                var header = body.Success ? text[declaration.End..body.Index] : "";
+                var inherits = header.Contains(':') && header[(header.IndexOf(':') + 1)..].Split(',')
+                    .Any(type => type.Trim() is not ("IDisposable" or "IAsyncDisposable" or "IAsyncLifetime"));
+                var qualifiedName = namespaces.Count switch
+                {
+                    0 => declaration.Name,
+                    1 when namespaces[0].Index < declaration.Index => namespaces[0].Groups["name"].Value + "." + declaration.Name,
+                    _ => null,
+                };
+                return new DotNetReviewTestClass(declaration.Name, qualifiedName, Categories(declaration.Attributes),
+                    testCategories.GetValueOrDefault(declaration.Index) ?? [], inherits);
+            }).ToArray();
         return new DotNetIndexedFile(
             relativePath,
             declarations.Select(declaration => declaration.Name).Distinct(StringComparer.Ordinal).ToList(),
@@ -190,8 +236,12 @@ internal static class DotNetSourceScanner
                 .Where(declaration => MachineBoundAttribute.IsMatch(declaration.Attributes))
                 .Select(declaration => declaration.Name)
                 .ToHashSet(StringComparer.Ordinal),
-            attributed);
+            attributed,
+            reviewClasses);
     }
+
+    private static string[] Categories(string attributes) => CategoryAttribute.Matches(attributes)
+        .Select(match => match.Groups["category"].Value).ToArray();
 
     /// <summary>
     /// Identifier tokens of the raw text. Comments and strings are not
@@ -659,6 +709,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                 conventions.Add("ConnectorNegativeMatrixTests");
 
             DotNetTestIndex index;
+            var reviewInventoryComplete = _overlayFailure is null && missing.Length == 0;
             try
             {
                 index = _options.IndexMemo is null ? BuildIndex(project)
@@ -669,6 +720,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                 SilentCatch.Note(ex, "DotNetReferenceSelectionPlanner: fast review identifier index");
                 reasons.Add($"fast .NET review: test index unavailable for {project}; post-merge verification required");
                 index = new DotNetTestIndex([]);
+                reviewInventoryComplete = false;
             }
 
             var files = index.Files.Values.Where(file => !_requested.Contains(file.Path)).Concat(own).ToArray();
@@ -712,7 +764,8 @@ internal sealed class DotNetReferenceSelectionPlanner
                 }
             }
             result.Add(new(project, mandatory, optional.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal)));
+                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal),
+                reviewInventoryComplete ? files.SelectMany(file => file.ReviewClasses).ToArray() : []));
         }
         return result;
     }

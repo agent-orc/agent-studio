@@ -48,6 +48,15 @@ namespace. Existing `ReviewBase` trait checks and the standalone engine
 contract remain in the plan. An unavailable delivery diff retains the required
 command. A known documentation-only diff keeps its usual plan.
 
+When the planner can prove that a selected .NET class is wholly excluded by
+its command filter, it removes that class selector. A slice with no remaining
+selectors is omitted. The fixed guard and review-base commands retain their
+coverage, and machine-bound tests follow the declared suite's filter. A
+successful VSTest command that explicitly reports no match for its filter
+records `EmptyTestSelection` as not applicable and includes the filter in its
+verdict. A silent exit still needs a report. Required classes still need
+completed case receipts.
+
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.
 Missing, aborted, empty or mismatched evidence leaves the measurement
@@ -848,6 +857,9 @@ delivery when the immutable run is ready and an applicable retry budget remains.
 The sweep uses the existing retry operation, which checks the park receipt and
 task write before restoring Auto Review and starting a new ReviewAttempt.
 `POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+It also recognizes an exhausted `TestReportUnavailable` park backed by the
+current delivery's accepted infrastructure report. Its successor freezes a
+fresh plan for the same result SHA.
 The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
