@@ -426,6 +426,9 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Skipped Product.Tests.C [1 ms]\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n sibling output\nTest Run Failed.\n   at Product.Tests.A()")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.B()\n\n   at Product.Tests.A()")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n   at Product.Tests.B()\nTest Run Failed.\n   at Product.Tests.A()")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n   at Product.Tests.B()\n  Skipped Product.Tests.C [1 ms]\n   at Product.Tests.A()")]
     public void Assertion_fingerprints_require_unambiguous_diagnostics_and_source_location(string suffix)
         => Assert.Null(ReviewTestFailureAttribution.AssertionFingerprint("/review", "verify", "Product.Tests.A",
             new(1, "  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.True() Failure\n" + suffix, "")));
@@ -470,6 +473,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     [InlineData("\n  Skipped Product.Tests.B [1 ms]\n  Skipped because a dependency was absent\n")]
     [InlineData("\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.B() in /review/repository/test.cs:line 11\n")]
     [InlineData("\n  Passed Product.Tests.B [1 ms]\n  Standard Error Messages:\n   at Product.Tests.B()\n")]
+    [InlineData("\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n \n   at Product.Tests.B() in /review/repository/test.cs:line 11\n\n")]
+    [InlineData("\n  Skipped Product.Tests.B [1 ms]\n  Standard Error Messages:\n Total tests: 1\n   at Product.Tests.B()\n")]
     [InlineData("\n  Passed Product.Tests.B [1 ms]\n  Failed Product.Tests.C [1 ms]\n  Error Message:\nAssert.False() Failure\n  Stack Trace:\n   at Product.Tests.C()\n")]
     public void Assertion_fingerprints_ignore_stack_footer_framing(string footer)
     {
@@ -590,7 +595,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
               printf '  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.Equal() Failure: expected 204, actual %s\n' "$actual"
               printf '  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 10\n' "$PWD"
               if [ 'CONTROL' = passing-sibling-output ]; then
-                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n sibling diagnostic\n'
+                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n   at Product.Tests.Passing() in %s/test.cs:line 20\n\n' "$PWD"
               fi
               if [ 'CONTROL' = ambiguous-stack-after-sibling ]; then
                 printf '  Passed Product.Tests.Passing [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 11\n' "$PWD"

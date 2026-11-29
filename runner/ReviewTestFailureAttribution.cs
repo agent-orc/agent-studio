@@ -170,9 +170,15 @@ internal static partial class ReviewTestFailureAttribution
         {
             var line = StripConsoleFraming(lines[index]);
             var heading = line.Trim();
-            if (TestRunSummary().IsMatch(heading))
+            // VSTest indents captured output, including summary-like text and
+            // blank lines. A run summary starts at column zero.
+            if (TestRunSummary().IsMatch(inSiblingOutput ? line.TrimEnd() : heading))
             {
                 afterSummary = true;
+                inSiblingOutput = false;
+            }
+            else if (line is "" or "\r")
+            {
                 inSiblingOutput = false;
             }
             else if (!afterSummary && TestResultHeading().IsMatch(heading))

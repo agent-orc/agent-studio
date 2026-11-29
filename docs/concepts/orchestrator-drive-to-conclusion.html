@@ -3836,6 +3836,13 @@
           <td>The sibling check stopped at the next result or summary before looking for the detached stack.</td>
           <td>The parser checks for an unframed stack across passing and skipped results and run summaries. Ambiguous diagnostics reach <code>ReviewInfra</code>. Framed sibling output still permits matching proof to reach <code>ProductFailure</code>.</td>
         </tr>
+        <tr id="case-review-summary-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-summary-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed run-summary text and a stack frame, and the mixed-run fixture reached <code>ReviewInfra</code>.</td>
+          <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
+          <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
+        </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
           <td><code>AGT-4373</code><br><span class="small">codex-usage-window-model-wait</span></td>
