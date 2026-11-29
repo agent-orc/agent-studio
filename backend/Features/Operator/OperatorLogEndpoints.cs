@@ -1,6 +1,8 @@
+using System.Text.Json;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
+using AgentStudio.TaskServer;
 
 namespace AgentStudio.Operator;
 
@@ -8,6 +10,24 @@ public static class OperatorLogEndpoints
 {
     public static void MapOperatorLogEndpoints(this WebApplication app)
     {
+        var cases = app.MapGroup("/api/projects/{project}/operator-cases").WithMetadata(new OperatorCaseRoute());
+        cases.MapGet("", (HttpContext context, string project, string? family, string? provenance) =>
+            DispatchCaseAsync(context, new(project, "list", Family: family, Provenance: provenance)))
+            .RequirePermission(IamPermissions.ProjectRead);
+        cases.MapGet("/export", (HttpContext context, string project, string? family, string? provenance) =>
+            DispatchCaseAsync(context, new(project, "export", Family: family, Provenance: provenance)))
+            .RequirePermission(IamPermissions.ProjectRead);
+        cases.MapGet("/{caseId:guid}", (HttpContext context, string project, Guid caseId) =>
+            DispatchCaseAsync(context, new(project, "read", caseId))).RequirePermission(IamPermissions.ProjectRead);
+        cases.MapPost("", (HttpContext context, string project, JsonElement body) =>
+            DispatchCaseAsync(context, new(project, "create", Body: body))).RequirePermission(IamPermissions.ProjectCardsWrite);
+        cases.MapPost("/{caseId:guid}/revisions", (HttpContext context, string project, Guid caseId, JsonElement body) =>
+            DispatchCaseAsync(context, new(project, "revisions", caseId, body))).RequirePermission(IamPermissions.ProjectCardsWrite);
+        cases.MapPost("/{caseId:guid}/reviews", (HttpContext context, string project, Guid caseId, JsonElement body) =>
+            DispatchCaseAsync(context, new(project, "reviews", caseId, body))).RequirePermission(IamPermissions.ProjectCardsReview);
+        cases.MapPost("/{caseId:guid}/hold", (HttpContext context, string project, Guid caseId, JsonElement body) =>
+            DispatchCaseAsync(context, new(project, "hold", caseId, body))).RequirePermission(IamPermissions.ProjectCardsWrite);
+
         app.MapPost("/api/operator/log", async (HttpContext context, OperatorLogRequest request,
             OperatorCoordinationStore store, ProjectRegistry projects, CancellationToken ct) =>
         {
@@ -32,7 +52,8 @@ public static class OperatorLogEndpoints
                 && !ProjectAccessAuthorization.AllowsTasks(context, [project],
                     IamPermissions.ProjectRead, projects))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            var entries = (await store.ReadAsync(project, after ?? 0, ct))
+            var canonical = projects.FindByIdOrDisplayName(project)?.Id;
+            var entries = (await store.ReadAsync(project, after ?? 0, ct, canonical))
                 .Where(entry => entry.Project == "*"
                     ? context.Items[AccessSecurityMiddleware.HumanPrincipalItem]
                         is HumanPrincipal { User.Role: StudioRoles.Owner }
@@ -42,6 +63,39 @@ public static class OperatorLogEndpoints
         }).RequirePermission(IamPermissions.ProjectRead);
     }
 
+    private static async Task<IResult> DispatchCaseAsync(HttpContext context, OperatorCaseRequest request)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var projects = context.RequestServices.GetRequiredService<ProjectRegistry>();
+        var permission = CasePermission(request.Operation);
+        if (request.Project is "*" or TaskServerStore.UnscopedProjectToken)
+            return Results.BadRequest(new { error = "project-required" });
+        if (!ProjectAccessAuthorization.AllowsTasks(context, [request.Project], permission, projects))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        var human = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal;
+        var account = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] as ServiceAccountPrincipal;
+        var owner = account is null && (human is null || human.User.Role == StudioRoles.Owner);
+        if (request.Operation == "hold" && !owner)
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        var project = projects.FindByIdOrDisplayName(request.Project) ?? projects.FindByShortCode(request.Project);
+        var store = context.RequestServices.GetRequiredService<OperatorCoordinationStore>();
+        if (project is null && !store.UsesTaskServer) return Results.NotFound(new { error = "project-not-found" });
+        var identity = store.UsesTaskServer
+            ? projects.FindByShortCode(request.Project)?.DisplayName ?? request.Project
+            : project!.Id;
+        return await store.DispatchCaseAsync(
+            request, project?.WorkspaceId ?? "", identity, OperatorEndpoints.Actor(context), owner, context.RequestAborted);
+    }
+
+    private static string CasePermission(string operation) => operation switch
+    {
+        "list" or "export" or "read" => IamPermissions.ProjectRead,
+        "reviews" => IamPermissions.ProjectCardsReview,
+        _ => IamPermissions.ProjectCardsWrite,
+    };
+
     private static bool CanWrite(HttpContext context)
         => context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal
             || context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
@@ -49,3 +103,5 @@ public static class OperatorLogEndpoints
             || context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is null
                 && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is null;
 }
+
+internal sealed class OperatorCaseRoute;

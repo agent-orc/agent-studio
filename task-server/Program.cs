@@ -123,6 +123,9 @@ builder.Services.AddStudioP2Services();
 builder.Services.AddHostedService<TaskServerInvariantReconciliationService>();
 builder.Services.AddHostedService<ResultRefGcHostedService>();
 builder.Services.AddHostedService<RetentionSchedulerHostedService>();
+builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
+    () => sp.GetRequiredService<TaskServerStore>().WritableOperatorCases,
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();

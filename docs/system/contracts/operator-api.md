@@ -104,3 +104,29 @@ Eject stays the member action during isolation:
 `POST /api/projects/{project}/batch-gate/members/{taskKey}/eject` answers
 `202` and the batch gate ejects the member on its next pass. Read the
 flight with `GET /api/projects/{project}/batch-gate/state`.
+
+## Operator shadow cases
+
+The case API records what was known, what was advised, what happened, and what later evidence supports. Use the Studio routes under `/api/projects/{project}/operator-cases` or connect directly to the selected Task Server at `/api/v1/studio/projects/{project}/operator-cases`. Every route requires one project. Studio uses project read for retrieval, card write for recording, and card review for outcomes and annotations. Legal holds require the Owner. Task Server requires an authenticated Studio principal with the matching task scope in bearer mode. A direct Studio session also supplies project membership and human role. A bare Studio principal is installation-scoped and needs management scope for holds.
+
+| Method and suffix | Result |
+|---|---|
+| `POST` | Open the case and return its first receipt. |
+| `GET` | List case summaries in this project. |
+| `GET /{caseId}` | Read the ordered revisions and current comparisons. |
+| `GET /export` | Export versioned JSON in creation order, then case ID order. |
+| `POST /{caseId}/revisions` | Record advice or an actual action. |
+| `POST /{caseId}/reviews` | Record a reviewed outcome or reviewer annotation. |
+| `POST /{caseId}/hold` | Place or release a legal hold with a reason. |
+
+List and export accept exact `family` and `provenance` filters. The [v1 export schema](../../app/schemas/operator-case-export.schema.json) also describes write payloads. A prospective case requires a frozen snapshot with a cutoff at or before case creation. A retrospective case requires a source label and can explicitly omit unavailable facts. The case ID is stable for the project, family, source occurrence and subject generation. A new generation opens a distinct case.
+
+Each append supplies the current `expectedRevision` and a client `idempotencyKey`. Use a fresh key for each new operation. The same actor and key with the same sanitized payload return the original receipt, even after another revision or expiry. A competing expected revision or reuse of a key with a different payload returns `409`. Receipts record the time at the authority. Prospective advice must be persisted before the action's claimed occurrence time, and an append cannot move a known action's time. A historical action belongs to a retrospective case.
+
+For example, open a prospective case before acting, with `snapshot.facts` containing the observed load and `snapshot.cutoffUtc` marking when those facts were available. Append advice with decision `act`, operation `stop-test-loop`, arguments identifying the loop, and its receiving owner. After stopping the loop, append an `acted` human action with its occurrence time and either a receipt ID or a manual attestation. Then append an outcome with observation time, summary and an independent metric reference, such as a load measurement collected after the stop. A diagnosis reached later goes in the outcome evidence or a reviewer annotation. The frozen facts stay as recorded.
+
+One active candidate links automatically. Use `adviceRevision` on an action and `actionRevision` on an outcome when multiple candidates exist. The API accepts explicit `no-action`, `deferred` and `missing` action dispositions. Use `supersedesRevision` to correct an active revision of the same kind. Reviews of an action version stay with that version. An annotation names its `targetRevision`, and the authority records the reviewer.
+
+A comparison stays `pending` until an outcome is reviewed. Matching operations and normalized argument digests, matching no-action records, and equivalent deferrals are `exact`. A reviewer may mark a differing pair `compatible` or insufficiently comparable evidence `incomparable`. A reviewed mismatch defaults to `different`, a known action lacking advice is `missed`, and a missing action is `incomparable`. Outcome references must be separate from the frozen inputs, advice references and action receipts. The API records these references and attestations as submitted. A comparison's eligibility flag describes usable prospective pairing evidence. Retrospective cases always have that flag cleared.
+
+The existing operator log shows a short case audit reference. Secret-shaped text is masked before storage, and additional fields are preserved in the sanitized payload. Unheld detail expires 90 days after case creation and an hourly authority sweep compacts it. Held detail stays available until the hold is released. The case summary, revision receipts, links and audit references remain available through the scoped API.
