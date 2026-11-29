@@ -76,7 +76,23 @@ public sealed class PostMergeRunStore
             var state = ReadLocked(projectId);
             if (state.PendingWindow?.ObservedAtUtc > observation.ObservedAtUtc
                 || state.ActiveRun?.TipSha == observation.TipSha) return;
-            WriteLocked(projectId, state with { PendingWindow = observation });
+            var verification = new PostMergeVerification(observation.TipSha, "window")
+                .IncludeNightly(state.NightlyRequiredTipSha);
+            WriteLocked(projectId, state with { PendingWindow = observation,
+                NightlyRequiredTipSha = verification.NightlyTipSha });
+        }
+    }
+
+    internal PostMergeProjectState RequireVerification(string projectId, PostMergeVerification requested)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var required = requested.IncludeNightly(state.NightlyRequiredTipSha);
+            if (required.NightlyTipSha == state.NightlyRequiredTipSha) return state;
+            state = state with { NightlyRequiredTipSha = required.NightlyTipSha };
+            WriteLocked(projectId, state);
+            return state;
         }
     }
 
@@ -97,7 +113,18 @@ public sealed class PostMergeRunStore
 
     public void SetGateSubject(string projectId, string? subjectId)
     {
-        lock (_gate) WriteLocked(projectId, ReadLocked(projectId) with { GateSubjectId = subjectId });
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId) with { GateSubjectId = subjectId },
+            replaceGateCreation: true);
+    }
+
+    internal CreateGateSubjectRequest? ReadGateCreation(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.GateCreation;
+    }
+
+    internal void BeginGateCreation(string projectId, CreateGateSubjectRequest request)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), gateCreation: request, replaceGateCreation: true);
     }
 
     public void CloseWindow(string projectId, string reason, DateTimeOffset now, string? expectedTip = null)
@@ -189,6 +216,9 @@ public sealed class PostMergeRunStore
                     LastGreenSha = run.Status == "green" ? run.TipSha : state.LastGreenSha,
                     LastWindowTipSha = MonolithTransitionAdapter.PostMergeCustodyAdvancesWindow(run.Status, run.Kind)
                         ? run.TipSha : state.LastWindowTipSha,
+                    NightlyRequiredTipSha = state.NightlyRequiredTipSha is { } requiredTip
+                        && new PostMergeVerification(requiredTip, "nightly").IsMeasuredBy(run)
+                            ? null : state.NightlyRequiredTipSha,
                     ActiveRun = null,
                     FlakyHistory = [.. (state.FlakyHistory ?? [])
                         .Where(item => item.AtUtc >= run.FinishedAtUtc.Value.AddDays(-14)),
@@ -334,7 +364,7 @@ public sealed class PostMergeRunStore
     }
 
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -366,7 +396,8 @@ public sealed class PostMergeRunStore
 
     private void WriteLocked(string projectId, PostMergeProjectState state,
         PostMergeCustody? custody = null, bool replaceCustody = false,
-        PostMergeWindowGrant? grant = null, bool replaceGrant = false)
+        PostMergeWindowGrant? grant = null, bool replaceGrant = false,
+        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
@@ -375,6 +406,8 @@ public sealed class PostMergeRunStore
         var previous = ReadMetadata(path);
         document["grant"] = JsonSerializer.SerializeToNode(replaceGrant ? grant : previous?.Grant, Json);
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
+        if ((replaceGateCreation ? gateCreation : previous?.GateCreation) is { } creation)
+            document["gateCreation"] = JsonSerializer.SerializeToNode(creation, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
             var since = previous?.PendingWindow is { AdmissionReason.Length: > 0 } prior && prior.TipSha == pending.TipSha

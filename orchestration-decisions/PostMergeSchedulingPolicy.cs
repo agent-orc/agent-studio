@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>Post-merge admission facts, independent of host queues and transports.</summary>
@@ -38,6 +40,22 @@ public static class PostMergeSchedulingPolicy
 
     /// <summary>Tie-breaker at the same creation instant, after age in PostMergeQueueOrder.</summary>
     public static int QueuePriority(string? kind) => kind == "post-merge" ? 1 : 0;
+}
+
+/// <summary>The exact tip and verification strength required of a post-merge measurement.</summary>
+public readonly record struct PostMergeVerification(string TipSha, string Kind)
+{
+    public string? NightlyTipSha => Kind == "nightly" ? TipSha : null;
+
+    public PostMergeVerification IncludeNightly(string? outstandingTipSha)
+        => outstandingTipSha is null ? this : this with { Kind = "nightly" };
+
+    public bool IsCoveredBy(PostMergeVerification candidate)
+        => string.Equals(TipSha, candidate.TipSha, StringComparison.OrdinalIgnoreCase)
+           && (Kind == candidate.Kind || candidate.Kind == "nightly");
+
+    public bool IsMeasuredBy(PostMergeRunRecord run)
+        => run.Status is "green" or "red" && IsCoveredBy(new(run.TipSha, run.Kind));
 }
 
 /// <summary>

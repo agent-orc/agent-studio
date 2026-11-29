@@ -58,6 +58,135 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task NightlyUpgradesAQueuedWindowOnTheSameTip()
+    {
+        var (scheduler, project, _, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        var window = new PostMergeGateWork(project.DisplayName, "develop", "window");
+        var initial = await scheduler.PlaceAsync(project, tip, window, default);
+        var nightly = await scheduler.PlaceAsync(project, tip, window with { Kind = "nightly" }, default);
+        var repeatedWindow = await scheduler.PlaceAsync(project, tip, window, default);
+
+        Assert.NotEqual(initial.SubjectId, nightly.SubjectId);
+        Assert.Equal(nightly.SubjectId, repeatedWindow.SubjectId);
+        Assert.Equal(1, authority.Cancelled);
+        Assert.Equal("nightly", authority.Created.Last().Plan.PostMerge!.Kind);
+    }
+
+    [Theory]
+    [InlineData(GateStates.Queued)]
+    [InlineData(GateStates.Materializing)]
+    public async Task OverdueWindowMovesNightlyVerificationToTheNewTip(string phase)
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        var original = await scheduler.PlaceAsync(project, new string('a', 40), work, default);
+        authority.Phase = phase;
+        var nextTip = new string('b', 40);
+        var now = _clock.GetUtcNow();
+        store.ObserveWindow(project.Id, new(nextTip, now.AddHours(-1), now, 30, "busy"));
+
+        await scheduler.MaintainAsync(default);
+
+        Assert.NotEqual(original.SubjectId, store.Read(project.Id).GateSubjectId);
+        Assert.Equal(1, authority.Cancelled);
+        var replacement = authority.Created.Last();
+        Assert.Equal(nextTip, replacement.ExpectedSha);
+        Assert.Equal("nightly", replacement.Plan.PostMerge!.Kind);
+    }
+
+    [Fact]
+    public async Task NightlyDeferredBehindRunningWindowResumesAfterRestartAndAdmissionEnds()
+    {
+        _clock.SetUtcNow(new DateTimeOffset(2026, 11, 28, 6, 14, 0, TimeSpan.Zero));
+        var (scheduler, project, _, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "window");
+        var window = await scheduler.PlaceAsync(project, tip, work, default);
+        authority.Phase = GateStates.Running;
+        var deferred = await scheduler.PlaceAsync(project, tip, work with { Kind = "nightly" }, default);
+        Assert.Equal("gate", deferred.Executor);
+        Assert.Null(deferred.SubjectId);
+        Assert.Single(authority.Created);
+        Assert.Equal(0, authority.Cancelled);
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        var (restarted, _, store, _) = Fixture(true, true, existingAuthority: authority);
+        Assert.Null(store.Read(project.Id).PendingWindow);
+        RecordMeasurement(store, project, window.SubjectId!, tip, "window", "green");
+        authority.Phase = GateStates.Passed;
+        await restarted.MaintainAsync(default);
+
+        Assert.Equal(2, authority.Created.Count);
+        Assert.Equal(tip, authority.Created.Last().ExpectedSha);
+        Assert.Equal("nightly", authority.Created.Last().Plan.PostMerge!.Kind);
+    }
+
+    [Fact]
+    public async Task NightlyCreationReplaysTheSameRequestAfterALostResponse()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        authority.LoseCreateResponse = true;
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        await Assert.ThrowsAsync<IOException>(() => scheduler.PlaceAsync(project, tip, work, default));
+        Assert.Null(store.Read(project.Id).GateSubjectId);
+        Assert.Single(authority.Created);
+
+        _clock.Advance(TimeSpan.FromHours(5));
+        var (restarted, _, reopened, _) = Fixture(true, true, existingAuthority: authority);
+        await restarted.MaintainAsync(default);
+
+        Assert.Equal("subject-1", reopened.Read(project.Id).GateSubjectId);
+        Assert.Single(authority.Created);
+    }
+
+    [Theory]
+    [InlineData("green")]
+    [InlineData("red")]
+    public async Task OnlyAMatchingNightlyMeasurementDischargesTheObligation(string terminalStatus)
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var oldTip = new string('a', 40);
+        var nextTip = new string('b', 40);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        var original = await scheduler.PlaceAsync(project, oldTip, work, default);
+        authority.Phase = GateStates.Running;
+        var now = _clock.GetUtcNow();
+        store.ObserveWindow(project.Id, new(nextTip, now, now, 30, "new tip"));
+        RecordMeasurement(store, project, original.SubjectId!, oldTip, "nightly", "green");
+        authority.Phase = GateStates.Passed;
+        await scheduler.MaintainAsync(default);
+        var next = authority.Created.Last();
+        Assert.Equal(nextTip, next.ExpectedSha);
+        Assert.Equal("nightly", next.Plan.PostMerge!.Kind);
+
+        RecordMeasurement(store, project, store.Read(project.Id).GateSubjectId!, nextTip, "nightly", "inconclusive");
+        authority.Phase = GateStates.Cancelled;
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(3, authority.Created.Count);
+
+        RecordMeasurement(store, project, store.Read(project.Id).GateSubjectId!, nextTip, "nightly", terminalStatus);
+        authority.Phase = GateStates.Passed;
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(3, authority.Created.Count);
+        Assert.Null(store.Read(project.Id).GateSubjectId);
+    }
+
+    private void RecordMeasurement(PostMergeRunStore store, ProjectRecord project, string id, string tip,
+        string kind, string status)
+    {
+        const string command = "verify";
+        var now = _clock.GetUtcNow();
+        var started = new PostMergeRunRecord(id, project.DisplayName, kind, tip, null, null, null, 0,
+            [command], [], "running", now, null);
+        Assert.NotNull(store.Record(project.Id, started));
+        var terminal = started with { Status = status, FinishedAtUtc = now,
+            Verdicts = status == "inconclusive" ? [] : [new(command, status == "green" ? 0 : 1, false)] };
+        Assert.NotNull(store.Record(project.Id, terminal));
+    }
+
+    [Fact]
     public async Task NoConnectedHostClosesTheWindowWithAnExplicitReason()
     {
         var (scheduler, project, store, _) = Fixture(false, false);
@@ -547,18 +676,20 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         }
     }
 
-    private (PostMergeGateScheduler, ProjectRecord, PostMergeRunStore, Authority) Fixture(bool gate, bool coding, bool repository = true)
+    private (PostMergeGateScheduler, ProjectRecord, PostMergeRunStore, Authority) Fixture(bool gate, bool coding,
+        bool repository = true, Authority? existingAuthority = null)
     {
         Directory.CreateDirectory(_root);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             { ["TaskRepository"] = _root }).Build();
         var projects = new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance);
         var project = projects.EnsureProjectForStorage(_root, "fixture", DefaultWorkspace.Id, _clock);
-        if (repository) project = projects.AddUrl(project.Id, "repo", "https://example.invalid/product.git");
+        if (repository && existingAuthority is null)
+            project = projects.AddUrl(project.Id, "repo", "https://example.invalid/product.git");
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, configuration);
         settings.SetTestingStrategy(project.DisplayName, TestingStrategies.Fast);
         var store = new PostMergeRunStore(Path.Combine(_root, "post-merge"));
-        var authority = new Authority { Hosts = new(gate, coding) };
+        var authority = existingAuthority ?? new Authority { Hosts = new(gate, coding) };
         return (new(authority, store, projects, settings, _clock), project, store, authority);
     }
 
@@ -568,17 +699,29 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         public PostMergeHostAvailability Hosts { get; init; } = new(false, false);
         public List<CreateGateSubjectRequest> Created { get; } = [];
         public string Phase { get; set; } = GateStates.Queued;
+        public bool LoseCreateResponse { get; set; }
         public int Cancelled { get; private set; }
         private GateStatus? _status;
         public Task<PostMergeHostAvailability> PostMergeHostsAsync(CancellationToken ct) => Task.FromResult(Hosts);
         public Task<GateStatus> CreateAsync(CreateGateSubjectRequest request, CancellationToken ct)
         {
+            if (_status?.Subject.SourceRunId == request.SourceRunId)
+            {
+                Assert.Equal(Created.Last().DispatchDeadline, request.DispatchDeadline);
+                Assert.Equal(Created.Last().PlanHash, request.PlanHash);
+                return Task.FromResult(_status with { Phase = Phase });
+            }
             Created.Add(request);
             var subject = new GateSubject("subject-" + Created.Count, request.TaskId, request.SourceRunId,
                 request.RepositoryId, request.RepositoryUrl, request.ExpectedSha, request.ResultRef, null, null,
                 request.PlanHash, request.PolicyHash, "1", request.TestSelectionAuditDigest, request.Plan,
                 DateTime.UnixEpoch, request.DispatchDeadline, 2, Kind: request.Kind);
             _status = new GateStatus(subject, [], null, 0, null, Phase, 0, null, null, null, false);
+            if (LoseCreateResponse)
+            {
+                LoseCreateResponse = false;
+                throw new IOException("gate response lost after creation");
+            }
             return Task.FromResult(_status);
         }
         public Task<GateStatus?> GetAsync(string id, CancellationToken ct)
