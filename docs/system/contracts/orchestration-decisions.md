@@ -1172,3 +1172,15 @@ The gate authority serializes conditional
 cancellation against the worker's transition to `running` immediately before
 tests. Run-host promotion keeps the worker test envelope and load receipts.
 This changes verification placement, never the project's testing strategy.
+
+
+## Author-check admission and lifecycle (AGT-4458)
+
+`AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
+reserve and terminal status from Task Server facts. The Task Server evaluates
+these facts inside its write transaction and persists the decision with the
+check. A terminal advisory receipt can coexist with an occupied grant while
+containment is unconfirmed. The execution adapter confirms containment for
+that exact attempt and fence. At the independently enforced hard deadline the
+server can return the grant without treating the worker as a verifier. Author
+checks use their own post-work kind, with no review, gate, or lane action.

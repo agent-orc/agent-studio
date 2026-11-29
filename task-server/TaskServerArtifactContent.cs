@@ -8,7 +8,8 @@ public sealed partial class TaskServerStore
     public async Task<ArtifactContentDto?> GetArtifactContentAsync(
         string runId,
         string artifactId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeAuthorCheckLogs = true)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
@@ -17,8 +18,9 @@ public sealed partial class TaskServerStore
               FROM artifacts a
               JOIN runs r ON r.id = a.run_id
               JOIN tasks t ON t.id = r.task_id
-             WHERE a.run_id = $run AND a.id = $artifact;
-            """, ("$run", runId), ("$artifact", artifactId));
+             WHERE a.run_id = $run AND a.id = $artifact
+               AND ($includeChecks = 1 OR a.name NOT LIKE 'results/agent-check/%');
+            """, ("$run", runId), ("$artifact", artifactId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         if (reader.GetInt64(7) != 0)

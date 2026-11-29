@@ -1642,7 +1642,8 @@ public sealed partial class TaskServerStore
                 transaction,
                 capabilityRunner.HostId,
                 ct);
-            if (occupiedHostSlots >= runtimeCapacity.MaxParallelism)
+            if (occupiedHostSlots >= runtimeCapacity.MaxParallelism
+                || !await AuthorCheckHostHasRoomAsync(connection, transaction, capabilityRunner.HostId, ct, reserved: 1))
             {
                 response = new ClaimResponse(
                     "empty",
@@ -2926,6 +2927,8 @@ public sealed partial class TaskServerStore
         string runId, ArtifactIngestRequest request, byte[] content, string actorId, CancellationToken ct)
     {
         RequireWritable();
+        if (request.Name.StartsWith("results/agent-check/", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The author-check log namespace is reserved for fenced author-check receipts.");
         ArtifactDto? result = null;
         var actualSha = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
         if (!string.Equals(actualSha, request.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -2984,14 +2987,17 @@ public sealed partial class TaskServerStore
         return result!;
     }
 
-    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(string runId, CancellationToken ct)
+    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(
+        string runId, CancellationToken ct, bool includeAuthorCheckLogs = true)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence,
                    source_path, pointer_only
-              FROM artifacts WHERE run_id = $run ORDER BY created_at, id;
-            """, ("$run", runId));
+              FROM artifacts WHERE run_id = $run
+               AND ($includeChecks = 1 OR name NOT LIKE 'results/agent-check/%')
+             ORDER BY created_at, id;
+            """, ("$run", runId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<ArtifactDto>();
         while (await reader.ReadAsync(ct)) result.Add(ReadArtifact(reader));

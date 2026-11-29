@@ -29,14 +29,15 @@ public sealed class AuthorCheckWorkerTests
     }
 
     [Theory]
-    [InlineData(false, false, null)]
-    [InlineData(true, false, null)]
-    [InlineData(true, true, null)]
-    [InlineData(false, false, "write")]
-    [InlineData(true, false, "write")]
-    [InlineData(true, false, "rename")]
+    [InlineData(false, false, null, false)]
+    [InlineData(true, false, null, false)]
+    [InlineData(true, true, null, false)]
+    [InlineData(false, false, "write", false)]
+    [InlineData(true, false, "write", false)]
+    [InlineData(true, false, "rename", false)]
+    [InlineData(false, false, null, true)]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
-        bool restart, bool settlementAlreadyCommitted, string? checkpointFailure)
+        bool restart, bool settlementAlreadyCommitted, string? checkpointFailure, bool namedPlan)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var root = new TemporaryDirectory();
@@ -67,7 +68,7 @@ public sealed class AuthorCheckWorkerTests
             #!/bin/sh
             cd "$(dirname "$0")"
             case "$1" in
-                run) printf 'start\n' >> starts; printf 'fixture build failed\n'; exit 1 ;;
+                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; printf 'fixture build failed\n'; exit 1 ;;
                 ps) if [ ! -e cleanup-retried ]; then touch cleanup-retried; exit 1; fi ;;
             esac
             """);
@@ -77,7 +78,8 @@ public sealed class AuthorCheckWorkerTests
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, now, now.AddSeconds(30), 1, 4);
         var work = new AuthorCheckWork(snapshot, new("repository", prerequisite, "check.sln", Options(runtime).Image!,
-            10, 4, 512), "plan", now.AddMinutes(2));
+            10, 4, 512, namedPlan ? new("revision", [new("dotnet-restore", "check.sln"), new("dotnet-format", "check.sln")]) : null),
+            "plan", now.AddMinutes(2));
         var reports = new List<AuthorCheckSettlement>();
         var contained = 0;
         using var shutdown = new CancellationTokenSource();
@@ -142,6 +144,12 @@ public sealed class AuthorCheckWorkerTests
             await worker.RunAsync(work, "grant", lease, workDirectory, default);
 
         Assert.Equal(new[] { "start" }, await File.ReadAllLinesAsync(Path.Combine(root.Path, "starts")));
+        var args = await File.ReadAllLinesAsync(Path.Combine(root.Path, "argv"));
+        var expected = namedPlan
+            ? new[] { "dotnet-restore", "./check.sln", "dotnet-format", "./check.sln" }
+            : new[] { "dotnet-build", "./check.sln" };
+        Assert.Equal(expected, args[^expected.Length..]);
+        Assert.Contains("--network=none", args);
         Assert.Equal(2, reports.Count);
         Assert.Equal(reports[0].Authority, reports[1].Authority);
         Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
@@ -156,6 +164,58 @@ public sealed class AuthorCheckWorkerTests
         Assert.Empty(Directory.GetFiles(staging, "*.settlement.json*"));
         if (obstruction is not null)
             Assert.True(Directory.Exists(obstruction));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timeout_and_shutdown_stop_source_import_and_remove_grant_staging(bool shutdownDuringImport)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var root = new TemporaryDirectory();
+        var staging = Path.Combine(root.Path, "attempt-1");
+        var clock = new FakeTimeProvider();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
+            "host", 1, 1, now, now.AddSeconds(30), 1, 4);
+        var work = new AuthorCheckWork(new("base", "commit", "tree", "digest", 1),
+            new("repository", "base", "check.sln", Options("/bin/true").Image!, 1, 4, 512), "plan",
+            now.AddSeconds(30), now.AddSeconds(1));
+        var imports = 0;
+        var contained = 0;
+        AuthorCheckSettlement? result = null;
+        using var shutdown = new CancellationTokenSource();
+        using var http = new HttpClient(new Handler(async (request, ct) =>
+        {
+            switch (request.RequestUri!.Segments[^1])
+            {
+                case "source":
+                    imports++;
+                    if (shutdownDuringImport) shutdown.Cancel();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    throw new InvalidOperationException("Source import should have been interrupted.");
+                case "settle":
+                    Assert.False(Directory.Exists(staging));
+                    result = await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>(cancellationToken: ct);
+                    return JsonResponse(new AuthorCheckReceipt("ac_check", "timed-out", "tree", "plan", 1));
+                case "contained":
+                    Assert.False(Directory.Exists(staging));
+                    contained++;
+                    return JsonResponse(true);
+                default:
+                    throw new InvalidOperationException("Unexpected author-check request.");
+            }
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, "executor", usesDurableTaskServer: true);
+
+        var worker = new AuthorCheckWorker(client, Options("/bin/true"), root.Path, clock);
+        await worker.RunAsync(work, "grant", lease, staging, shutdown.Token);
+
+        Assert.Equal(1, imports);
+        Assert.False(Directory.Exists(staging));
+        Assert.Empty(Directory.GetFiles(root.Path));
+        Assert.Equal(shutdownDuringImport ? 1 : 0, contained);
+        Assert.Equal(shutdownDuringImport ? null : "timed-out", result?.Status);
     }
 
     private sealed class RecoveryAuthority(Action onPoll) : IPostWorkAuthorityPort
@@ -186,10 +246,12 @@ public sealed class AuthorCheckWorkerTests
     private static HttpResponseMessage JsonResponse<T>(T value)
         => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
+        public Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : this((request, _) => respond(request)) { }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            => respond(request);
+            => respond(request, ct);
     }
 
     private sealed class TemporaryDirectory(string parent = "/tmp") : IDisposable

@@ -94,10 +94,10 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             var payload = new byte[count];
             await stream.ReadExactlyAsync(payload, inputTimeout.Token);
             var command = JsonSerializer.Deserialize<Command>(payload, Json);
-            if (command is null || command.Name != AuthorCheckProtocol.Name || command.Additions is null
+            if (command is null || !AuthorCheckProtocol.IsName(command.Name) || command.Additions is null
                 || command.RequestId == Guid.Empty || command.Additions.Length > 64
                 || command.Additions.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 1024))
-                throw new InvalidDataException("The pilot accepts only the named build and explicit file additions.");
+                throw new InvalidDataException("The remote command requires a check name and explicit file additions.");
 
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             wait.CancelAfter(TimeSpan.FromMinutes(35));

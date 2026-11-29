@@ -814,11 +814,11 @@ public static class TaskServerEndpoints
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
         runs.MapGet("/{runId}/artifacts", async (string runId, TaskServerStore store, CancellationToken ct)
-            => await InvokeAsync(() => store.ListArtifactsAsync(runId, ct)))
+            => await InvokeAsync(() => store.ListArtifactsAsync(runId, ct, includeAuthorCheckLogs: false)))
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
         runs.MapGet("/{runId}/artifacts/{artifactId}/content", async (
             string runId, string artifactId, TaskServerStore store, CancellationToken ct)
-            => await InvokeNullableAsync(() => store.GetArtifactContentAsync(runId, artifactId, ct)))
+            => await InvokeNullableAsync(() => store.GetArtifactContentAsync(runId, artifactId, ct, includeAuthorCheckLogs: false)))
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 
         var gates = api.MapGroup("/gates")

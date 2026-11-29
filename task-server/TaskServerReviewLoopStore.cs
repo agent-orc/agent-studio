@@ -189,6 +189,7 @@ public sealed partial class TaskServerStore
                 SELECT id FROM artifacts
                  WHERE run_id = $run AND lower(sha256) = lower($digest)
                    AND content IS NOT NULL AND archived = 0
+                   AND name NOT LIKE 'results/agent-check/%'
                  ORDER BY created_at, id LIMIT 1;
                 """, ct, transaction, ("$run", runId), ("$digest", envelope.SourceBundleDigest)),
                 CultureInfo.InvariantCulture);

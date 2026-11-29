@@ -3147,7 +3147,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             Options.Create(new TaskServerOptions { DataDirectory = dataDirectory }),
             timeProvider ?? TimeProvider.System);
 
-    private static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
+    internal static async Task<ReviewSubjectDto> SeedReviewSubjectAsync(
         TaskServerStore store,
         string title = "Task",
         bool policyDifferentHost = false,
@@ -3155,7 +3155,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         ReviewPlanDto? plan = null,
         string? codingPrincipal = null,
         string? fullPrompt = null,
-        string? authoredVersion = null)
+        string? authoredVersion = null,
+        (string Id, string Url)? registeredRepository = null)
     {
         var workspaces = await store.ListWorkspacesAsync(default);
         var workspace = workspaces.FirstOrDefault()
@@ -3182,6 +3183,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 [ReviewCapabilities.CodingExecutor]),
             "test",
             default);
+        if (registeredRepository is { } registered)
+            await store.RecordProjectRepositoryProbeAsync(project.ProjectId, codingId,
+                new(registered.Url, registered.Url, true, true, false), default);
         var coding = await store.ClaimAsync(
             new ClaimRequest(codingId, codingInstance), codingId, default, codingPrincipal);
         var resultRef = FencedGitRefs.ImmutableResult(
@@ -3189,14 +3193,14 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             coding.Lease!.Fence,
             ResultSha);
         var envelope = new ImmutableResultEnvelope(
-            RepositoryId,
+            registeredRepository?.Id ?? RepositoryId,
             coding.Run.RunId,
             new string('1', 40),
             ResultSha,
             resultRef,
             null,
             new string('2', 64),
-            RepositoryUrl: RepositoryUrl);
+            RepositoryUrl: registeredRepository?.Url ?? RepositoryUrl);
         var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
         await store.AcknowledgeResultHandoffAsync(
             coding.Run.RunId,
@@ -3227,7 +3231,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             default);
         return await store.CreateReviewSubjectAsync(
             new CreateReviewSubjectRequest(
-                task.TaskId, coding.Run.RunId, RepositoryId, RepositoryUrl, ResultSha,
+                task.TaskId, coding.Run.RunId, registeredRepository?.Id ?? RepositoryId,
+                registeredRepository?.Url ?? RepositoryUrl, ResultSha,
                 resultRef, null, null, codingHost,
                 "policy-v1", plan ?? Plan(policyDifferentHost), $"subject-{task.TaskId}"),
             "orchestrator",
@@ -3255,7 +3260,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             RequireDifferentHostFailureDomain: differentHost);
     }
 
-    private static async Task RegisterReviewerAsync(
+    internal static async Task RegisterReviewerAsync(
         TaskServerStore store,
         string id,
         string instance,

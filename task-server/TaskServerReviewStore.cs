@@ -338,6 +338,12 @@ public sealed partial class TaskServerStore
                     with { AdmissionReason = envelopeAdmission.Reason };
                 return;
             }
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, executor.HostId, ct))
+            {
+                response = ReviewClaimEmptyResponses.Empty(ReviewClaimEmptyReasons.NoAvailableSlot,
+                    "The physical host has no free review slot.");
+                return;
+            }
             if (RequiresHostProjectPolicy
                 && await ReadHostProjectPolicyAsync(connection, transaction, executor.HostId, ct) is null)
             {

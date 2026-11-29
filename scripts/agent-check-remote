@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Block for the opted-in remote build and print its advisory receipt."""
+"""Block for the opted-in named remote check and print its advisory receipt."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ import uuid
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["build"])
+    parser.add_argument("check", metavar="CHECK")
     parser.add_argument("--remote", required=True, action="store_true")
     parser.add_argument("--add", action="append", default=[], metavar="PATH")
     parser.add_argument("--request-id", type=uuid.UUID)
@@ -20,7 +20,7 @@ def main():
     if args.reconnect and (args.request_id is None or args.add):
         parser.error("--reconnect requires --request-id and uses the original file selection")
     request_id = args.request_id or uuid.uuid4()
-    print(f"agent-check build | request {request_id}", flush=True)
+    print(f"agent-check {args.check} | request {request_id}", flush=True)
     address = os.environ.get("STUDIO_AUTHOR_CHECK_SOCKET")
     if not address:
         print("unavailable | this coding attempt has no remote author-check command host")
