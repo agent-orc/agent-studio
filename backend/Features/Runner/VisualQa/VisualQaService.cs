@@ -40,8 +40,8 @@ public sealed record VisualQaResult(
         new VisualQaVerdict(VisualQaVerdictStatus.Acceptable, "Visual QA is not applicable.", []),
         new VisualQaDecision(VisualQaAction.ProceedToHumanReview, "Visual QA is not applicable."),
         [], [], null, null,
-        PipelineStepModelDefaults.SupportModel,
-        PipelineStepModelDefaults.SupportThinkingLevel,
+        PipelineStepModelDefaults.QualityModel,
+        PipelineStepModelDefaults.QualityThinkingLevel,
         0, 0);
 }
 
@@ -148,24 +148,12 @@ public sealed class VisualQaService : IVisualQaService
             .ToArray();
 
         var projectSettings = _settings.Get(request.Task.ProjectName);
-        var modelResolution = PipelineStepConfigResolver.ResolveModelWithSource(
-            projectSettings,
-            PipelineCatalogue.UiVisualVerdictStepId,
-            PipelineStepModelDefaults.SupportModel);
-        var model = modelResolution.Model;
+        var settings = PipelineTypeSettings.ForTask(projectSettings, request.Task);
+        var step = PipelineCatalogue.FindStep(PipelineCatalogue.UiVisualVerdictStepId)!;
+        var ((cli, model, thinking), modelSource) = PipelineStepModelDefaults.ResolveRoute(settings, step, _configuration);
         OrchestratorTokenUsage? reviewUsage = null;
         DateTime? reviewStartedAt = null;
         long reviewDurationMs = 0;
-        var cli = PipelineStepConfigResolver.ResolveCliType(
-                      projectSettings,
-                      PipelineCatalogue.UiVisualVerdictStepId)
-                  ?? PipelineStepModelDefaults.DefaultCli;
-        var thinking = PipelineStepConfigResolver.ResolveThinkingLevel(
-                           projectSettings,
-                           PipelineCatalogue.UiVisualVerdictStepId,
-                           cli,
-                           model)
-                       ?? PipelineStepModelDefaults.SupportThinkingLevel;
         var priorRetries = CountPriorAutomaticRetries(visualRoot);
 
         VisualQaVerdict verdict;
@@ -287,7 +275,7 @@ public sealed class VisualQaService : IVisualQaService
             round,
             priorRetries,
             reviewUsage,
-            modelResolution.Source,
+            modelSource,
             reviewStartedAt,
             reviewDurationMs);
     }

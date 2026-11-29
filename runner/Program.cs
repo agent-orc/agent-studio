@@ -620,6 +620,9 @@ static void PrintUsage()
           --worker-envelope 0     Start detached workers without a per-worker
                                   cgroup                  (RUNNER_WORKER_ENVELOPE)
           --poll-seconds <n>      Empty-queue poll delay       (RUNNER_POLL_SECONDS, default 5)
+          --work-container-git-read-task <TASK-KEY>
+                                  Run the Git-read checkout canary for this coding claim
+                                                               (RUNNER_WORK_CONTAINER_GIT_READ_TASK)
           --server-request-timeout-seconds <n>
                                   Per-request Task Server cap  (RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS, default 60)
           --idle-watchdog-minutes <n>

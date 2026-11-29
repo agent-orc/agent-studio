@@ -148,7 +148,7 @@ public sealed record RoleImageManifest(int SchemaVersion, Dictionary<string, Rol
                     {
                         if (++links > 40) throw new InvalidDataException("Runtime capability has too many symbolic links.");
                         var buffer = new byte[4096];
-                        var length = ReadLinkAt(next.DangerousGetHandle().ToInt32(), "", buffer, (nuint)buffer.Length);
+                        var length = LinuxFileMetadata.ReadLink(next.DangerousGetHandle().ToInt32(), "", buffer, (nuint)buffer.Length);
                         if (length <= 0 || length >= buffer.Length) throw new InvalidDataException("Runtime capability link is invalid.");
                         var target = System.Text.Encoding.UTF8.GetString(buffer, 0, (int)length);
                         if (target.StartsWith('/'))
@@ -255,9 +255,6 @@ public sealed record RoleImageManifest(int SchemaVersion, Dictionary<string, Rol
 
     [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
     private static extern int OpenAt(int parent, string path, int flags);
-
-    [DllImport("libc", EntryPoint = "readlinkat", SetLastError = true)]
-    private static extern nint ReadLinkAt(int parent, string path, byte[] buffer, nuint size);
 
     public string Serialize() => JsonSerializer.Serialize(this, Json);
 

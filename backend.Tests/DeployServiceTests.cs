@@ -812,11 +812,63 @@ public sealed class DeployServiceTests : IDisposable
         Assert.Null(security.DeployHostRunnerId("stage-host"));
     }
 
-    private static async Task<HttpResponseMessage> Claim(HttpClient client, string hostId, string bearer)
+    [Fact]
+    public async Task Targeted_host_claim_leases_only_the_requested_job_and_preserves_host_exclusivity()
+    {
+        var (_, environments, _) = Build();
+        WriteProduction("stage-host", "8082");
+        var declarations = environments.Declarations("demo")!;
+        var variables = new Dictionary<string, string>();
+        var older = environments.QueueRunbook("demo", declarations.Single(item => item.Id == "stage"),
+            "older-run", Head(), "backup", ["backup"], variables, variables, Owner.Id)!;
+        var requested = environments.QueueRunbook("demo", declarations.Single(item => item.Id == "production"),
+            "requested-run", Head(), "backup", ["backup"], variables, variables, Owner.Id)!;
+        await using var factory = LocalFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var host = security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("stage-host", [RunnerScopes.Deploy], null, null)).Code);
+
+        using (var missing = await Claim(client, "stage-host", host.Secret, Guid.NewGuid().ToString("N")))
+        {
+            missing.EnsureSuccessStatusCode();
+            Assert.Contains(await missing.Content.ReadAsStringAsync(), new[] { "", "null" });
+        }
+        Assert.All(environments.Read("demo")!.Jobs, job => Assert.Equal("queued", job.Status));
+
+        using var claim = await Claim(client, "stage-host", host.Secret, requested.Id);
+        claim.EnsureSuccessStatusCode();
+        var leased = (await claim.Content.ReadFromJsonAsync<DeployJob>())!;
+        Assert.Equal(requested.Id, leased.Id);
+        using (var busy = await Claim(client, "stage-host", host.Secret, older.Id))
+        {
+            busy.EnsureSuccessStatusCode();
+            Assert.Contains(await busy.Content.ReadAsStringAsync(), new[] { "", "null" });
+        }
+        _clock.Advance(ProjectEnvironmentService.RunbookLeaseDuration);
+        Assert.Equal("claimed", environments.Read("demo")!.Jobs.Single(job => job.Id == requested.Id).Status);
+        using var reclaim = await Claim(client, "stage-host", host.Secret, requested.Id);
+        reclaim.EnsureSuccessStatusCode();
+        var reclaimed = (await reclaim.Content.ReadFromJsonAsync<DeployJob>())!;
+        Assert.Equal((requested.Id, 2), (reclaimed.Id, reclaimed.Claims));
+        Assert.NotEqual(leased.LeaseToken, reclaimed.LeaseToken);
+        Assert.Equal("queued", environments.Read("demo")!.Jobs.Single(job => job.Id == older.Id).Status);
+        Assert.False(environments.Report("demo", leased.Id, new(leased.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true)])));
+        Assert.True(environments.Report("demo", reclaimed.Id, new(reclaimed.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true)])));
+        using var legacy = await Claim(client, "stage-host", host.Secret);
+        legacy.EnsureSuccessStatusCode();
+        Assert.Equal(older.Id, (await legacy.Content.ReadFromJsonAsync<DeployJob>())!.Id);
+    }
+
+    private static async Task<HttpResponseMessage> Claim(HttpClient client, string hostId, string bearer,
+        string? jobId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/jobs/claim")
         {
-            Content = JsonContent.Create(new DeployClaimRequest(hostId)),
+            Content = jobId is null ? JsonContent.Create(new { hostId }) : JsonContent.Create(new { hostId, jobId }),
         };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
         return await client.SendAsync(request);

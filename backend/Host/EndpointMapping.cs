@@ -122,6 +122,7 @@ public static class EndpointMapping
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
         AgentStudio.Personas.PersonaEndpoints.MapPersonaEndpoints(app);
+        AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
