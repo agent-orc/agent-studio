@@ -102,15 +102,7 @@ internal static partial class ReviewTestFailureAttribution
                 {
                     // Without a stack boundary, this could be text asserted by
                     // the test. A partial message cannot prove a reproduction.
-                    if (!stack) return null;
-                    if (heading.StartsWith("Passed ", StringComparison.Ordinal)
-                        || heading.StartsWith("Skipped ", StringComparison.Ordinal))
-                    {
-                        if (HasUnframedStackAfterSibling(raw, index + 1)) return null;
-                        break;
-                    }
-                    if (TestRunSummary().IsMatch(heading)
-                        && raw.Skip(index + 1).Any(item => ConsoleHeading(item) == "Stack Trace:"))
+                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index + 1, heading))
                         return null;
                     break;
                 }
@@ -166,25 +158,52 @@ internal static partial class ReviewTestFailureAttribution
         return null;
     }
 
-    private static bool HasUnframedStackAfterSibling(string[] lines, int start)
+    private static bool HasAmbiguousStackAfterBoundary(string[] lines, int start, string boundary)
     {
-        // A sibling's framed stdout can contain stack text. A bare stack
-        // continuation leaves the selected assertion's end ambiguous.
+        var afterSummary = TestRunSummary().IsMatch(boundary);
+        if (!afterSummary && !IsNonFailingResult(boundary)) return false;
+
+        // A sibling's output can contain stack text. Keep looking at each
+        // boundary so that a later bare stack cannot confirm a partial assertion.
+        var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
         {
-            var heading = ConsoleHeading(lines[index]);
-            if (heading == "Standard Output Messages:" || TestResultHeading().IsMatch(heading)
-                || TestRunSummary().IsMatch(heading))
-                break;
-            if (heading == "Stack Trace:"
-                || StackSource().IsMatch(XunitPrefix().Replace(AnsiEscape().Replace(lines[index], ""), "")))
+            var line = StripConsoleFraming(lines[index]);
+            var heading = line.Trim();
+            if (TestRunSummary().IsMatch(heading))
+            {
+                afterSummary = true;
+                inSiblingOutput = false;
+            }
+            else if (!afterSummary && TestResultHeading().IsMatch(heading))
+            {
+                // A failed sibling has its own stack diagnostic.
+                if (!IsNonFailingResult(heading)) break;
+                inSiblingOutput = false;
+            }
+            else if (!afterSummary && (heading is "Standard Output Messages:" or "Standard Error Messages:"
+                or "Debug Traces Messages:" or "Additional Information Messages:"))
+            {
+                inSiblingOutput = true;
+            }
+            else if (!inSiblingOutput && (heading == "Stack Trace:"
+                || StackSource().IsMatch(line) || StackFrame().IsMatch(line)))
+            {
                 return true;
+            }
         }
         return false;
     }
 
+    private static bool IsNonFailingResult(string heading)
+        => heading.StartsWith("Passed ", StringComparison.Ordinal)
+            || heading.StartsWith("Skipped ", StringComparison.Ordinal);
+
+    private static string StripConsoleFraming(string line)
+        => XunitPrefix().Replace(AnsiEscape().Replace(line, ""), "");
+
     private static string ConsoleHeading(string line)
-        => XunitPrefix().Replace(AnsiEscape().Replace(line, ""), "").Trim();
+        => StripConsoleFraming(line).Trim();
 
     private static bool IsAssertionHeading(string heading, string test, bool vstest)
         => vstest
@@ -206,6 +225,9 @@ internal static partial class ReviewTestFailureAttribution
 
     [GeneratedRegex(@"^(?:[ \t]+at .+ in (?<path>.+):line [0-9]+|[ \t]+(?<path>(?:/|[A-Za-z]:[/\\]).+)\([0-9]+(?:,[0-9]+)?\): at .+)\r?$")]
     private static partial Regex StackSource();
+
+    [GeneratedRegex(@"^[ \t]+at .+\(.*\)")]
+    private static partial Regex StackFrame();
 
     internal static DeliveryFailureDiagnosisResult DiagnoseAssertions(IReadOnlyList<ReviewAssertionEvidenceDto> proofs)
     {

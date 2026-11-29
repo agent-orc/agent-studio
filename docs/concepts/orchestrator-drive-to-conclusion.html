@@ -3829,6 +3829,13 @@
           <td>The parser collected lines from the sibling's result. Grading combined the original failure list with the repeat-derived new-failure partition.</td>
           <td>The assertion ends at the sibling result and matching proof reaches <code>ProductFailure</code>. A report with only a repeat-only failure and missing clean-repeat evidence reaches <code>ReviewInfra</code> without citing an original assertion.</td>
         </tr>
+        <tr id="case-review-ambiguous-stack-after-sibling">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-ambiguous-stack-after-sibling</span></td>
+          <td>No CLI crashed. A synthetic assertion still produced a fingerprint when an unframed stack followed a passing sibling and a run summary.</td>
+          <td>The sibling check stopped at the next result or summary before looking for the detached stack.</td>
+          <td>The parser checks for an unframed stack across passing and skipped results and run summaries. Ambiguous diagnostics reach <code>ReviewInfra</code>. Framed sibling output still permits matching proof to reach <code>ProductFailure</code>.</td>
+        </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
           <td><code>AGT-4373</code><br><span class="small">codex-usage-window-model-wait</span></td>

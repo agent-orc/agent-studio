@@ -71,9 +71,11 @@ Assertion fingerprints require the exact test heading, a complete diagnostic
 block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
-stack source locations are normalized. A passing or skipped sibling's output
-stays outside the selected diagnostic. Missing locations or ambiguous output
-remain incomplete evidence. Report grading requires retained controls before
+stack source locations are normalized. Passing and skipped sibling output stays
+outside the selected diagnostic. A stack continuation outside a sibling's
+framed output can still make the diagnostic ambiguous, including after a run
+summary. Missing locations and ambiguous output remain incomplete evidence.
+Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
