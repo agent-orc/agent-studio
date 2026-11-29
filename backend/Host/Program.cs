@@ -162,6 +162,10 @@ builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -1535,6 +1539,7 @@ if (!publicDemoExecutionProfile)
         sp.GetRequiredService<AgentStudio.Pipeline.AcceptedIntegrationBackstopHostedService>());
     builder.Services.AddHostedService<AgentStudio.Pipeline.IntegrationPushBackstopHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>());
+    builder.Services.AddHostedService<AcceptanceCandidateObserver>();
     builder.Services.AddHostedService<AgentStudio.Pipeline.GateEnvironmentRetryHostedService>();
 }
 // AGT-3011: the fix-round, gate-triage and salvage sweeps that used to run from
@@ -1709,11 +1714,13 @@ if (!publicDemoExecutionProfile)
 // AGT-2492 Wiedervorlage sweep. Parked cards carry a machine-readable blocker;
 // this re-checks those conditions so a card whose infrastructure precondition
 // was cleared is reported instead of sitting unnoticed (AGT-2220 lost four days
-// exactly that way). Report-only: it never re-queues a card.
+// exactly that way). The AI Operator decides a bounded watchdog recall.
 builder.Services.AddSingleton<AgentStudio.Tasks.IParkedBlockerProbe>(sp =>
     new AgentStudio.Tasks.ParkedBlockerProbe(sp.GetService<AgentStudio.Git.GitService>(),
         sp.GetService<AgentStudio.Runner.AttemptAuthorityService>()));
 builder.Services.AddSingleton<AgentStudio.Tasks.ParkedCardRecallSweep>();
+builder.Services.AddSingleton<IAiOperatorEffect>(sp =>
+    sp.GetRequiredService<AgentStudio.Tasks.ParkedCardRecallSweep>());
 builder.Services.AddHostedService<AgentStudio.Tasks.ParkedCardRecallSweepHostedService>();
 // AGT-2818: the pickup lanes get the same treatment the parked lane got. A card
 // the pickup gate skips is held, not queued, and the sweep names the existing

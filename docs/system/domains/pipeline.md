@@ -587,8 +587,8 @@ classified by the `HumanReviewEscalation` funnel when its own run path
 escalates it, and the funnel still records the card ID in the post-merge run
 state (`attributionEscalatedTaskId`, cleared by a green T3 receipt). The record
 is evidence only and stays readable for compatibility; placement ignores it.
-A red incident that lasts two hours asks the owner instead (see Red develop
-repair below), and switching a project to `strict` stays an owner setting.
+The repair or evidence-based hold continues when the incident reaches two
+hours. Switching a project to `strict` stays an owner setting.
 Agent Studio is no longer held in `pre-merge`
 (owner decision of 20 to 22 November 2026, AGT-3965); it follows its testing
 strategy like every project. The gate-economics seven-day view reports lead
@@ -690,16 +690,21 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
-two leading separators followed by a name. Windows drive and UNC paths accept
-either separator, including mixed separators in the UNC prefix. Backslashes
-remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
+apostrophes use the runner's `'\''` escape. UNC paths require a host and share
+before the run directory. They can begin with `\\` or use `/` throughout with
+a `//` prefix. Windows drive paths and UNC paths beginning with `\\` accept
+either separator after the prefix. A single leading `/` denotes a POSIX path,
+where backslashes are literal even at the start of the first directory name.
+The absolute path must name a shard file directly inside `post-merge-<run-id>`,
+with a decimal index and no leading zeros. Dot segments and extra arguments
+invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.
 
-Exact terminal replay remains idempotent; changed replay conflicts. Legacy
-receipts without optional suite or envelope fields remain supported for exact
+Exact terminal replay remains idempotent even if the stored command evidence
+predates current validation. Legacy receipts without optional suite or envelope
+fields remain supported for exact
 command coverage, within the existing 64-command and 64-verdict bounds.
 Green advances last green; red keeps
 the previous green; an unchanged tip records a skip. The gate-economics row
@@ -983,7 +988,15 @@ require their existing covering-pass lift evidence.
 Needs-you projects a separate pickup warning after ten minutes while develop
 is red and the repair has not reached Progress or Auto Review. It includes the
 first red time, repair key and current lane, and disappears when the repair
-starts or the incident resolves. The RT owner-decision ladder remains in place.
+starts or the incident resolves. The RT ladder applies the automatic
+dispositions below.
+
+Batch red and isolation rows in operator attention are observations. They
+include the available run classification and base check, the live flight stage
+and progress deadline, or the owner's next scheduled recovery when known.
+A legacy two-hour post-merge question remains in the incident journal and
+clears from the attention list on resolving receipt evidence.
+
 Repair briefs list each failing test's first diagnostic; new runners preserve
 these before compacting console output. Older receipts explicitly say when a
 diagnostic was not recorded. When a declared lint command outside a test suite
@@ -1022,18 +1035,23 @@ exact directories, with recursive suite-area fallback for zero or more than
 Repair, attributed-revert and owner-exempt cards pass their own hold. Later
 first-parent merges are coupled only by exact file overlap.
 
-The new policy centralizes the proposed bounds: held 24 hours plus one
-24-hour renewal while the repair is in Progress or Auto Review (including the
-integration wait), report-only seven days, three held and eight total per
-project, three distinct flaky runs in 14 days, seven-day relapse window and
-an owner question after 60 minutes of line stop. Renewals extend the original
-expiry by 24 hours, with a maximum age of 48 hours. Two consecutive covering
-passes in the standard envelope must contain the repair integration to lift.
-Owner questions name their reason, options and recommendation. A fourth held
-test stops the line and asks the owner; a total-cap breach also asks the owner.
-No action changes testing strategy or moves a reviewed or settled card. `RedDevelopRepairPolicy` keeps its existing API
-and two-hour compatibility behavior, delegating safe-revert and exact-file
-hold predicates to the new policies until host adoption in later slices.
+Held quarantines run for 24 hours, with one 24-hour renewal while the repair
+is in Progress or Auto Review. Report-only entries last seven days. A project
+can have three held and eight total entries. Two consecutive covering passes
+in the standard envelope must contain the repair integration to lift. Seven
+days after a lift bound the relapse window, and three distinct flaky runs in
+14 days can start report-only.
+
+AGT-4102 applies automatic defaults to the RT ladder. A confirmed routine
+failure above either cap and a held quarantine that exhausts its renewal
+window keep verification required and enter the line-stop repair path.
+Report-only cap pressure keeps the check active and routes repair within the
+existing limits. A confirmed routine relapse uses the existing bounded rehold
+and new repair route. The safe attributed revert and fix-forward routes stay
+available as evidence permits. Optional guardian classification stops when
+its budget is exhausted for the incident. A scope or permission question
+remains an owner decision. No default grants a higher cap, changes placement
+or lifts a hold on elapsed time alone.
 
 Policy evidence is covered by `RedTestTriagePolicyTests`,
 `BisectVerdictPolicyTests` and `HoldScopePolicyTests`. The historical-red
@@ -1098,16 +1116,14 @@ Until RT-6 provides measured canary/reference comparisons, RT-3's run-owned
 envelope is the working standard-envelope assumption. Explicit negative
 `envelopeCanaryPassed` or `fingerprintMatchesReference` facts override it.
 
-The periodic escalation check re-evaluates open incidents even after unrelated
-green runs: one rung up at two hours for waiting repairs, one renewal at
-24 hours if the repair is in progress, and an owner choice at 48 hours. A line
-stop asks the owner at 60 minutes. Cap breaches and relapses within seven days
-also raise owner items with their options and recommendation. Each reason is
-asked once per incident. No timer changes testing strategy or moves a reviewed
-or settled repair. The remote integration executor holds every non-repair
-publication during a line stop. RT-5 applies covering-folder integration holds and the shared union readers
-described below. Model classification
-requests are logged for RT-8; RT-4 itself makes no model classification call.
+The periodic check re-evaluates open incidents even after unrelated green
+runs. A waiting repair can move up one rung at two hours. An in-progress repair
+can receive the single held renewal at 24 hours. Expiry without admissible
+renewal and a confirmed failure beyond a quarantine cap record a line stop.
+The test and its repair still require covering evidence. The remote integration
+executor holds non-repair publication during a line stop. Explicit permissions
+continue to require an owner decision. RT-5 applies covering-folder integration
+holds and the shared union readers described below.
 
 Every applied decision records the PersonaLogEntryV1 decision fields: id,
 rule/revision, frozen-facts digest, class/confidence, actions, held cards, lift
@@ -1173,13 +1189,10 @@ suspect paths with the failing test project's tracked reference graph and
 tests merge points with the [attribution protocol](#attribution-protocol-rt-3),
 bisecting when several candidates remain. Unknown graph edges retain the
 suspect. `RedDevelopRepairPolicy` in the pure decision
-library decides with the vocabulary `Revert`, `FixForward`, `Hold` and
-`AskOwner` (RT-1, AGT-3988): revert for one clean independent suspect, fix
-forward otherwise, hold while the repair is in Auto Review, Human Review,
-Completed or Archive, and ask the owner once the incident is two hours old,
-whatever the lane. `AskOwner` never moves a card. A repair card carries
-the evidence and uses the normal integration path, whose publication lease
-guards the eventual revert. The card starts at the front of Preparation.
+library returns `Revert` for one clean independent suspect or `FixForward`
+otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
+or Archive. The repair card starts at the front of Ready and uses the normal
+integration path and publication lease.
 
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
@@ -1188,26 +1201,16 @@ repeat red receipt reuses that card; a green receipt closes open incidents and
 records their red duration. When a new incident's fingerprint matches an
 earlier repair card, `RedDevelopRepairPolicy.RecurringCard` decides: a card in
 Preparation, Ready, Escalated or another waiting lane is reopened to
-Preparation with the new evidence, a card in Progress, Auto Review or Human
+Ready with the new evidence, a card in Progress, Auto Review or Human
 Review is linked without a move, and a Completed or Archived card stays
 settled while a new repair card is created. A red terminal verdict blocks
 release creation. The scheduled runner calls
 `POST /api/runner/post-merge/projects/{project}/escalation-check` even when
-the checkout is busy; the route keeps its name and now only asks the owner.
+the checkout is busy. The check re-evaluates repair and quarantine state.
+Legacy `ownerAskedAtUtc` and `ownerQuestion` fields remain readable as incident
+history. The old elapsed-time question projects as a repair observation until
+the incident resolves.
 
-At two hours of incident age the decision is `AskOwner`. The incident records
-`ownerAskedAtUtc` and `ownerQuestion` (options, recommended option, reason,
-and the latest red receipt's run ID and tip), and Needs you shows one
-`post-merge.red-incident` item per open incident (key: project, fingerprint
-and incident start), so repeated receipts and checks never add a second item.
-The item names the latest red receipt, the failing tests and the attributed
-merge, and offers three answers: revert the attributed merge, keep fixing
-forward, or switch the project to `strict` until develop is green. The
-recommended answer is revert when exactly one clean independent suspect
-exists, otherwise keep fixing forward. The owner applies the answer through
-existing routes: a note on the repair card (or a revert card), or
-`PUT /api/projects/{project}/testing`. Studio never switches the strategy
-itself. A green receipt resolves the incident and clears the item.
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed
 paths with open incident paths under its publication lease. An overlap
@@ -5142,10 +5145,10 @@ Admission reserves 8,000 tokens, with metered overages charged, against
 bisect compute is charged from focused-run durations times the receipt's
 processor count, conservatively charging the run to each participating
 incident, and once per run for the project. At 90 core-minutes per incident
-or 600 per project week, model work stops and one budget owner item is raised;
-the deterministic rules keep running. A T2 operation request is never applied
-by the request route. Its owner item states the proposed expiry and one-use
-cap. Non-grantable operations fail closed in `LineGuardianPolicy`.
+or 600 per project week, a budget disposition closes optional model work for
+the incident and records a zero-use receipt. Deterministic repair rules continue.
+A T2 operation request needs an owner grant. Its owner item states the proposed
+expiry and one-use cap. Non-grantable operations fail closed in `LineGuardianPolicy`.
 
 `GET /api/projects/{name}/line-guardian` exposes the journal and owner items.
 Its `/role` subroute exposes the charter and rights catalogue.

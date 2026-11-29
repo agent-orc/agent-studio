@@ -72,11 +72,10 @@ block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
 stack source locations are normalized. Passing and skipped sibling output stays
-outside the selected diagnostic, including indented summary text and stack
-frames inside captured output. A detached stack after that output can still
-make the diagnostic ambiguous, including after a blank separator, another test
-result or a run summary. Missing locations and ambiguous output remain
-incomplete evidence.
+outside the selected diagnostic, including indented result headings, summaries
+and stack frames inside captured output. A detached stack can still make the
+diagnostic ambiguous after an output separator, another test result or a run
+summary. Missing locations and ambiguous output remain incomplete evidence.
 Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
@@ -670,6 +669,56 @@ Run-history consumers, including Result-summary round ledgers, use the contract
 field names `trigger`, `triggeredBy`, `triggerReason`, and `triggerSource` from
 `run-record.schema.json`; they do not derive a trigger from legacy `intent`.
 
+### Remote Code Quality finding records
+
+Remote Code Quality reports an independent claim for each blocker. The server
+assigns a card-scoped ID from the cited subject, stable contract and specific
+violation. Reviewers record line numbers and observations in evidence, so
+updated evidence preserves the ID of the same violation. Different violations
+of the same contract have distinct IDs.
+
+Put each record on its own line before the standard `[[ASPECT_VERDICT: ...]]`
+sentinel. Use the literal prefix, one space, then one JSON object. Each required
+field is a nonblank string of at most 500 characters with no control characters.
+Keep each record within 4,096 characters. Malformed records are ignored.
+The sentinel still follows the [verdict citation contract](#verdict-citation-contract).
+
+- `REVIEW_FINDING` requires `subject` (repository-relative path and stable symbol
+  when available), `contract` (the invariant), `violation` (the specific defect
+  and its consequence), and `evidence` (a changed path with a line or diff
+  hunk citation). Use `path/to/file.cs:42`, `path/to/file.cs:42-45`,
+  `path/to/file.cs#L42-L45`, or `path/to/file.cs @@ -40,3 +41,5 @@`.
+  Repeat the same `subject`, `contract`, and `violation` with a current location
+  on the previously cited file to confirm an exact recurrence.
+- `REVIEW_FINDING_RECHECK` requires `id` (copied from the open findings supplied in
+  the prompt), `disposition` (`still-present`, `addressed`, or `withdrawn`), and
+  `evidence` (the observation supporting the disposition). For `still-present`,
+  cite a current location on the previously cited file in the delivery diff and
+  include a cited `block` aspect verdict.
+  Use `addressed` for a fix and `withdrawn` for a refuted claim.
+
+```text
+REVIEW_FINDING {"subject":"runner/ReviewParser.cs ReadAssertion","contract":"Preserve failed test identity.","violation":"A passing sibling contaminates the diagnostic fingerprint.","evidence":"runner/ReviewParser.cs:42"}
+REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","disposition":"addressed","evidence":"runner/ReviewParser.cs:19 now preserves the selected heading."}
+[[ASPECT_VERDICT: status=block; classification=quality-independent; summary=Sibling output changes the fingerprint.; evidence_checked=runner/ReviewParser.cs:42; missing=Isolate the selected diagnostic.; previous_evidence_checked=runner/ReviewParser.cs:19; previous_recheck=The parser now preserves the selected heading.]]
+[[TASK_DONE]]
+```
+
+Omit unchecked items. A `still-present` recheck with insufficient evidence
+leaves the finding open with its previous evidence unless a valid finding
+record confirms it. Settlement marks these unconfirmed or omitted claims and
+carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
+finding record in place.
+
+The Remote Review settlement stores the finding record, and the next claim
+supplies its open findings to Code Quality. Coding starts record the IDs routed
+in their fix prompt in `reviewFindingIds` on monolith session events and
+`findingIds` on standalone continuation-consumption receipts. Join on the run
+attempt or run ID. A single run can reference several findings and carries one
+measured token total. Legacy verdicts retain their existing follow-up format.
+
+### Verification after a review-driven coding round
+
 After a review-driven coding round, deterministic build, test, and lint steps
 always execute. `ScopedReviewPolicy` reruns the aspect that raised the finding.
 Another aspect may carry over only when scoped review is enabled (project
@@ -758,13 +807,27 @@ the existing authority scheduler while its two-retry budget remains. A scheduled
 retry counts as an owner. Once the budget is spent, escalation names the review
 classification and summary.
 
+The monolith exhaustion reason carries the final infrastructure
+classification, the failed phase when supported, and attempt-chain evidence.
+For a classification without a known phase, a command can supply the phase
+when its diagnosis matches the terminal classification and all matching
+commands agree. Other command failures remain in the attempt evidence.
+Exact checkout proof requires the result HEAD and its measured tree. A report
+with only the expected SHA can still be a pre-checkout failure. Source and baseline failures give
+their own recovery conditions. Ancestry is only used by a park with an
+ancestry condition, including existing historical markers. Preparation,
+verification and unclassified failures identify review infrastructure recovery.
+
 The watchdog park uses the `environmental` category with the
 `auto-review-stranded` cause detail and records the completed run time, last
 review outcome and retry state. Its recall
 condition checks whether the immutable delivery is still available for review.
-On an unchanged parked card, `POST /api/tasks/{jobId}/review/retry` moves the
-same delivery back to Auto Review and mints a fresh ReviewAttempt. The card also
-links the intervention receipt. Its Undo restores Auto Review only while the
+The scheduled recall sweep can retry the first matching watchdog park for a
+delivery when the immutable run is ready and an applicable retry budget remains.
+The sweep uses the existing retry operation, which checks the park receipt and
+task write before restoring Auto Review and starting a new ReviewAttempt.
+`POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
 when the card remains without an owner. After Undo, the watchdog waits one full
@@ -2323,8 +2386,13 @@ records a lane timeline entry and requests fresh review.
 A pending canonical review's sealed requirements and live host capability
 advertisements are authoritative for verification placement. With a standalone
 Task Server, the configured authority supplies the inventory; the local registry
-is not an empty-fleet fallback. A failed inventory read records unknown
-feasibility under the same deadline. A matching review
+is not an empty-fleet fallback. The orchestrator shares remote inventory reads
+across cards and concurrent post-processing for 30 seconds, including failed
+reads. Each card evaluates host heartbeat and advertisement freshness at the
+current time and revalidates the pending review plan after the read. At the
+deadline, a cached absence requires confirmation from the Task Server before
+quarantine or optional-command removal. A failed confirmation keeps the review
+pending with its original deadline until inventory is available. A matching review
 host claims the same immutable result through the existing review admission;
 this preflight never grants a lease or manufactures verification evidence.
 Expired advertisements, stale heartbeats and drained or unhealthy capabilities
