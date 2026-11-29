@@ -387,6 +387,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4429-review-checkout-fallback-claim">
+          <td>2026-11-29</td>
+          <td><code>AGT-4429</code><br><span class="small">review-checkout-fallback-claim</span></td>
+          <td>A checkout-reading review configured for Claude stalled later claims when its Codex fallback lacked checkout-read proof on the claiming host.</td>
+          <td>The claim checked checkout-read proof for the primary route when model selection refused to launch. It lost the fallback's checkout-read rejection.</td>
+          <td>The claim fixture leaves the checkout-reading attempt pending and hands out the next eligible review in the same poll.</td>
+        </tr>
         <tr id="case-agt-4429-review-checkout-proof-scope">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">review-checkout-proof-scope</span></td>

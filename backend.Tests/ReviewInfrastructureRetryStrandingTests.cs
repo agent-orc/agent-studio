@@ -134,9 +134,11 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Review_claim_routes_checkout_reads_or_scans_past_them_when_Codex_lacks_proof(bool claudeReady)
+    [InlineData(CliTypes.Codex, false)]
+    [InlineData(CliTypes.Codex, true)]
+    [InlineData(CliTypes.Claude, false)]
+    public async Task Review_claim_routes_checkout_reads_or_scans_past_them_when_Codex_lacks_proof(
+        string checkoutProvider, bool claudeReady)
     {
         const string nextTask = "AGT-MATERIAL-ONLY-REVIEW";
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
@@ -145,17 +147,19 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
 
-        static Contract.ReviewPlanDto Plan(bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
+        static Contract.ReviewPlanDto Plan(string provider, bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
             new Contract.ReviewPlanDto(
-                [new("aspect-code-quality", "code-quality", CliTypes.Codex, [],
+                [new("aspect-code-quality", "code-quality", provider, [],
                     ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
-                    CliType: CliTypes.Codex, Model: ModelIds.Gpt6Sol, ThinkingLevel: "medium",
+                    CliType: provider,
+                    Model: provider == CliTypes.Codex ? ModelIds.Gpt6Sol : ModelIds.ClaudeSonnet5,
+                    ThinkingLevel: provider == CliTypes.Codex ? "medium" : "high",
                     RequiresCheckoutReads: requiresCheckoutReads)],
                 ["code-quality"], LibraryVersion: 1), ResultSha);
 
-        var unreadable = SeedReviewAttempt(factory.Services, plan: Plan(requiresCheckoutReads: true));
+        var checkoutReading = SeedReviewAttempt(factory.Services, plan: Plan(checkoutProvider, requiresCheckoutReads: true));
         _time.Advance(TimeSpan.FromSeconds(1));
-        var materialOnly = SeedReviewAttempt(factory.Services, nextTask, Plan(requiresCheckoutReads: null));
+        var materialOnly = SeedReviewAttempt(factory.Services, nextTask, Plan(CliTypes.Codex, requiresCheckoutReads: null));
         var capabilities = ReviewExecutorCapabilities.Concat(
             [Contract.CapabilityProtocol.CliExecution(CliTypes.Claude),
              Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude)]).ToArray();
@@ -184,7 +188,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         {
             var routed = await ClaimAsync();
             Assert.True(routed.Status == "claimed", routed.Message ?? routed.Reason);
-            Assert.Equal(unreadable, routed.Attempt!.AttemptId);
+            Assert.Equal(checkoutReading, routed.Attempt!.AttemptId);
             var plan = routed.Subject!.Plan;
             Assert.Equal(CliTypes.Claude, Assert.Single(plan.Commands).CliType);
             Assert.DoesNotContain(Contract.ReviewCapabilities.CodexCheckoutRead,
@@ -198,12 +202,15 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal(CliTypes.Codex, Assert.Single(claim.Subject!.Plan.Commands).CliType);
         if (claudeReady) return;
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
-        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(unreadable)!.State);
+        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(checkoutReading)!.State);
 
         var empty = await ClaimAsync();
         Assert.Equal("empty", empty.Status);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.HostModelUnavailable, empty.Reason);
+        Assert.Contains(RunnerId, empty.Message);
+        Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, empty.Message);
         Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, empty.MissingCapabilities!);
-        Assert.Equal(unreadable, Assert.Single(empty.UnclaimableAttempts!).AttemptId);
+        Assert.Equal(checkoutReading, Assert.Single(empty.UnclaimableAttempts!).AttemptId);
     }
 
     [Theory]
