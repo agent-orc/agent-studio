@@ -4279,8 +4279,11 @@ public abstract partial class BatchGatePilotServiceTests
             Settings(factory), _clock);
 
     private protected int DeliveryLines(WebApplicationFactory<Program> factory, SeededMember member)
-        => BatchGateDeliveryDiff.Read(factory.Services.GetRequiredService<AgentStudio.Git.GitService>(),
-            _repo, "develop", member.ResultSha)!.Lines;
+    {
+        var git = factory.Services.GetRequiredService<AgentStudio.Git.GitService>();
+        var tip = git.GetBranchTip(_repo, BatchGateDeliveryDiff.IntegrationRef("develop"))!;
+        return BatchGateDeliveryDiff.ReadAtTip(git, _repo, tip, member.ResultSha)!.Lines;
+    }
 
     // Moves origin's develop past every seeded card while the local develop
     // branch stays where the fixture left it, as on the Studio checkout.
