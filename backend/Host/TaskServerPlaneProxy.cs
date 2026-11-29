@@ -262,7 +262,7 @@ public static class TaskServerPlaneProxy
                 createBody = await JsonSerializer.DeserializeAsync<StudioCreateTaskRequest>(
                     context.Request.Body, MagazineRequestJson, context.RequestAborted);
                 magazine = createBody?.MagazineDeliverable;
-                project = parts.Length == 5 ? parts[3] : createBody?.Project ?? createBody?.ProjectId;
+                project = parts.Length == 5 ? Uri.UnescapeDataString(parts[3]) : createBody?.ExplicitProject;
             }
             else
             {
@@ -283,6 +283,14 @@ public static class TaskServerPlaneProxy
 
         if (attach && magazine is null)
             return (Results.BadRequest(new { error = "A Magazine deliverable is required." }), null, null, null);
+        var access = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
+        // Preserve the upstream create contract for ordinary writes already
+        // covered by local or installation-wide authority.
+        if (create && magazine is null && (access is null
+            || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide)
+                && access.Allows(IamPermissions.ProjectCardsWrite, PermissionTarget.WorkspaceWide)))
+            return default;
+
         var services = context.RequestServices;
         var projects = services.GetRequiredService<ProjectRegistry>();
         if (attach)
@@ -306,11 +314,26 @@ public static class TaskServerPlaneProxy
                 return (Results.StatusCode(StatusCodes.Status502BadGateway), null, null, null);
             }
         }
+        if (string.IsNullOrWhiteSpace(project) && createBody?.WatchPath is { } watchPath
+            && !string.IsNullOrWhiteSpace(watchPath))
+        {
+            try
+            {
+                var watchPaths = await client.GetFromJsonAsync<WatchPathListResponse>(
+                    "/api/v1/studio/watch-paths", context.RequestAborted);
+                if (watchPaths is null) return (Results.StatusCode(StatusCodes.Status502BadGateway), null, null, null);
+                project = createBody.ResolveWatchPathProject(watchPaths.Items) ?? watchPath.Trim();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException)
+            {
+                return (Results.StatusCode(StatusCodes.Status502BadGateway), null, null, null);
+            }
+        }
         if (string.IsNullOrWhiteSpace(project))
             return (Results.BadRequest(new { error = "A project id is required." }), null, null, null);
         ProjectDto[]? directory = null;
         var rewriteBody = false;
-        if (create && context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess)
+        if (create && access is not null)
         {
             directory = await ReadTaskServerProjectsAsync(client, context.RequestAborted);
             if (directory is null) return (Results.StatusCode(StatusCodes.Status502BadGateway), null, null, null);

@@ -67,7 +67,12 @@ public sealed partial class TaskServerStore
     internal async Task<TaskDto> CreateStudioTaskAsync(StudioCreateTaskRequest request, string actorId,
         StudioAuthUserDto? user, CancellationToken ct)
     {
-        var projectIdentity = request.Project ?? request.ProjectId;
+        var projectIdentity = request.ExplicitProject;
+        if (string.IsNullOrWhiteSpace(projectIdentity) && !string.IsNullOrWhiteSpace(request.WatchPath))
+        {
+            var watchPaths = await ListWatchPathsAsync(ct);
+            projectIdentity = request.ResolveWatchPathProject(watchPaths.Items) ?? request.WatchPath.Trim();
+        }
         if (string.IsNullOrWhiteSpace(projectIdentity))
             throw new ArgumentException("A project id is required.");
         var project = await RequireProjectAsync(projectIdentity, ct);
@@ -177,12 +182,12 @@ public sealed partial class TaskServerStore
     private static async Task<bool> IsAcceptedMagazineRunAsync(SqliteConnection connection, SqliteTransaction transaction,
         string taskId, string version, CancellationToken ct)
     {
-        // A completed run has an immutable completion envelope and artifact inventory.
-        // Acceptance must follow that completion and identify the latest run at that point.
+        // A run must have a deliverable outcome. Acceptance must follow that
+        // completion and identify the latest run at that point.
         if (!version.StartsWith("run-", StringComparison.Ordinal) || version.Length <= 4) return false;
         var run = version[4..];
-        var accepted = await ScalarAsync(connection, """
-            SELECT a.occurred_at
+        var acceptedOutcome = await ScalarAsync(connection, """
+            SELECT c.outcome
               FROM audit a
               JOIN run_completions c ON c.run_id = $run AND c.completed_at <= a.occurred_at
              WHERE a.target_type = 'task' AND a.target_id = $task AND a.action = 'task.moved'
@@ -194,7 +199,7 @@ public sealed partial class TaskServerStore
                )
              ORDER BY a.sequence LIMIT 1;
             """, ct, transaction, ("$task", taskId), ("$run", run)) as string;
-        if (accepted is null) return false;
+        if (acceptedOutcome is null || !RequiresResultEnvelope(acceptedOutcome)) return false;
         foreach (var path in MagazineDeliverableContract.ResultFiles)
         {
             var count = await ScalarAsync(connection, """

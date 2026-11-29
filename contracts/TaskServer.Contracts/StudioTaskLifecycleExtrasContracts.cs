@@ -20,6 +20,7 @@ public sealed record StudioCreateTaskRequest(
     string? TaskKey = null)
 {
     public string? Project { get; init; }
+    public string? WatchPath { get; init; }
     public string? PromptMarkdown { get; init; }
     public string? TargetState { get; init; }
     public string? Mode { get; init; }
@@ -28,6 +29,19 @@ public sealed record StudioCreateTaskRequest(
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? CompatibilityFields { get; init; }
+
+    [JsonIgnore]
+    public string? ExplicitProject => string.IsNullOrWhiteSpace(Project) ? ProjectId?.Trim() : Project.Trim();
+
+    public string? ResolveWatchPathProject(IEnumerable<WatchPathDto> watchPaths)
+    {
+        var path = WatchPath?.Trim();
+        var projects = watchPaths
+            .Where(entry => entry.ProjectId is not null && string.Equals(entry.Pattern, path, StringComparison.Ordinal))
+            .Select(entry => entry.ProjectId)
+            .Distinct(StringComparer.Ordinal).Take(2).ToArray();
+        return projects.Length == 1 ? projects[0] : null;
+    }
 }
 
 public sealed record TaskDependentDto(string TaskId, string TaskKey, string Title, string State);

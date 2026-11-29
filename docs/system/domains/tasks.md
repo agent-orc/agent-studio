@@ -3084,11 +3084,14 @@ byline or version calls for a new preview.
 Local historical versions use `git-<full SHA>` from the task workspace
 history. The commit must record the card entering Completed from Human review
 and contain the three fixed bundle files. The standalone store uses
-`run-<run ID>` and verifies the recorded acceptance, completed run, and
-its three submitted artifacts. A missing accepted version cannot be inferred
-from current files.
+`run-<run ID>` and verifies the recorded acceptance, a completion outcome
+that requires result evidence, and the three artifacts submitted by that run.
+Historical attachment requires an explicit accepted version.
 
 The connector forwards create and attachment to the standalone Task Server.
+The create route accepts legacy `watchPath` values that identify a project
+directly or match a registered watch path assigned to that project. An explicit
+`project` or `projectId` takes precedence.
 Standalone deployments also expose `POST /api/v1/studio/tasks` and the
 attachment routes under `/api/v1/projects/{projectId}/tasks/{key}`. The
 transitional Studio edge applies its IAM bindings before lending its own

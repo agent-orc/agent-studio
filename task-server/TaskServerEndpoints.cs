@@ -384,13 +384,14 @@ public static class TaskServerEndpoints
             TaskServerBootstrapOptions options, CancellationToken ct)
             => StudioProductSession.IsProduct(context) && !StudioProductSession.AllowsCreate(request.State)
                 ? StudioProductSession.Denied()
-                : request.MagazineDeliverable is not null || (request.Mode is not null && !StudioProductSession.IsProduct(context))
+                : request.MagazineDeliverable is not null
                     ? await StudioTaskLifecycleExtrasEndpoints.CreateStudioCard(context,
                         new StudioCreateTaskRequest(projectId, request.Title, request.Body, request.State, request.TaskId, request.TaskKey)
                         { Mode = request.Mode, Kind = request.Kind, MagazineDeliverable = request.MagazineDeliverable,
                             CompatibilityFields = request.CompatibilityFields }, store, options, ct)
                     : await CreateTaskAsync(context, request.CompatibilityFields,
-                        () => store.CreateTaskAsync(projectId, request, Actor(context), ct)))
+                        () => store.CreateTaskAsync(projectId,
+                            StudioProductSession.IsProduct(context) ? request with { Mode = null } : request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPut("/projects/{projectId}/tasks/{taskIdentity}", async (
             HttpContext context, string projectId, string taskIdentity, UpdateTaskRequest request, TaskServerStore store, CancellationToken ct)

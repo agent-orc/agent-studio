@@ -538,7 +538,7 @@ public sealed partial class TaskServerStore
     }
 
     public Task<TaskDto> CreateTaskAsync(string projectId, CreateTaskRequest request, string actorId, CancellationToken ct)
-        => CreateTaskAsync(projectId, request, actorId, ct, null, null, null);
+        => CreateTaskAsync(projectId, request, actorId, ct, request.Mode?.Trim().ToLowerInvariant(), null, null);
 
     private async Task<TaskDto> CreateTaskAsync(string projectId, CreateTaskRequest request, string actorId,
         CancellationToken ct, string? mode, MagazineDeliverableRequest? magazine, string? scope)

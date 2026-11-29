@@ -35,6 +35,47 @@ public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) :
     }
 
     [Fact]
+    public async Task Ordinary_creation_accepts_the_legacy_watch_path_and_preserves_the_brief_and_lane()
+    {
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var store = fixture.Factory.Services.GetRequiredService<TaskServerStore>();
+        var project = await SeedProjectAsync(store, "Extras Watchpath");
+        const string watchPath = "/workspace/legacy-cards";
+        await store.CreateWatchPathAsync(new("Legacy cards", project.ProjectId, watchPath), "test", default);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/studio/tasks", new
+        {
+            watchPath, title = "Ordinary card", mode = "coding", promptMarkdown = "Keep the original brief.",
+            targetState = StudioTaskLanes.Ready,
+        });
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var created = (await response.Content.ReadFromJsonAsync<TaskDto>())!;
+        Assert.Equal(created.TaskId, created.Id);
+        var reloaded = (await client.GetFromJsonAsync<TaskDto>($"/api/v1/projects/{project.ProjectId}/tasks/{created.TaskKey}"))!;
+        Assert.Equal("Keep the original brief.", reloaded.Body);
+        Assert.Equal(StudioTaskLanes.Ready, reloaded.State);
+        Assert.Null(reloaded.MagazineDeliverable);
+    }
+
+    [Fact]
+    public async Task Project_scoped_creation_preserves_its_response_with_an_optional_mode()
+    {
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var store = fixture.Factory.Services.GetRequiredService<TaskServerStore>();
+        var project = await SeedProjectAsync(store, "Extras Native");
+        var path = $"/api/v1/projects/{project.ProjectId}/tasks";
+        using var response = await client.PostAsJsonAsync(path, new CreateTaskRequest("Research", Body: "Brief")
+            { Mode = "research" });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<TaskDto>())!;
+        Assert.Null(created.Id);
+        var reloaded = (await client.GetFromJsonAsync<TaskDto>($"{path}/{created.TaskId}"))!;
+        Assert.Equal("Brief", reloaded.Body);
+        Assert.Equal("research", reloaded.Mode);
+        Assert.Null(reloaded.MagazineDeliverable);
+    }
+
+    [Fact]
     public async Task Magazine_commission_persists_through_the_normal_create_and_detail_routes()
     {
         using var client = StudioTestClient.Create(fixture.Factory);
@@ -125,31 +166,35 @@ public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) :
         Assert.Equal(HttpStatusCode.Forbidden, attached.StatusCode);
     }
 
-    [Fact]
-    public async Task Historical_magazine_attachment_previews_the_accepted_run_before_confirmation()
+    [Theory]
+    [InlineData("success", true)]
+    [InlineData("SuccessfulCompletion", true)]
+    [InlineData("failed", false)]
+    public async Task Historical_magazine_attachment_requires_a_successful_accepted_run(string outcome, bool eligible)
     {
         using var client = StudioTestClient.Create(fixture.Factory);
         var store = fixture.Factory.Services.GetRequiredService<TaskServerStore>();
-        var project = await SeedProjectAsync(store, "Extras History");
+        var project = await SeedProjectAsync(store, "Extras History " + (outcome == "success" ? "Legacy" : outcome));
         var task = await store.CreateStudioTaskAsync(new StudioCreateTaskRequest(project.ProjectId, "Accepted report",
             State: StudioTaskLanes.HumanReview) { Mode = "research" }, "test", default);
-        const string run = "historical-research-run";
+        var run = task.TaskId + "-historical-research";
         await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO runs(id, task_id, status, created_at, finished_at)
-                VALUES ($run, $task, 'completed', $at, $at);
+                VALUES ($run, $task, $outcome, $at, $at);
                 INSERT INTO run_completions(run_id, outcome, sequence, idempotency_key, completed_at)
-                VALUES ($run, 'success', 4, $run, $at);
+                VALUES ($run, $outcome, 4, $run, $at);
                 INSERT INTO artifacts(id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at)
-                VALUES ('historical-article-md', $run, 'results/article.md', 'text/markdown', 'fixture', 1, 'historical-md', 1, $at),
-                       ('historical-article-json', $run, 'results/article.json', 'application/json', 'fixture', 1, 'historical-json', 1, $at),
-                       ('historical-items-json', $run, 'results/items.json', 'application/json', 'fixture', 1, 'historical-items', 1, $at);
+                VALUES ($run || '-md', $run, 'results/article.md', 'text/markdown', 'fixture', 1, $run || '-md', 1, $at),
+                       ($run || '-article', $run, 'results/article.json', 'application/json', 'fixture', 1, $run || '-article', 1, $at),
+                       ($run || '-items', $run, 'results/items.json', 'application/json', 'fixture', 1, $run || '-items', 1, $at);
                 """;
             command.Parameters.AddWithValue("$task", task.TaskId);
             command.Parameters.AddWithValue("$run", run);
+            command.Parameters.AddWithValue("$outcome", outcome);
             command.Parameters.AddWithValue("$at", task.CreatedAt.AddMinutes(-1).ToString("O"));
             await command.ExecuteNonQueryAsync();
         }
@@ -161,6 +206,13 @@ public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) :
         using var unknown = await client.PostAsJsonAsync(path + "/preview", request with { AcceptedResultVersion = "run-other" });
         Assert.Equal(HttpStatusCode.Conflict, unknown.StatusCode);
         using var proposed = await client.PostAsJsonAsync(path + "/preview", request);
+        if (!eligible)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, proposed.StatusCode);
+            var refused = (await client.GetFromJsonAsync<TaskDto>($"/api/v1/projects/-/tasks/{task.TaskKey}"))!;
+            Assert.Null(refused.MagazineDeliverable);
+            return;
+        }
         Assert.True(proposed.IsSuccessStatusCode, await proposed.Content.ReadAsStringAsync());
         var preview = (await proposed.Content.ReadFromJsonAsync<MagazineDeliverablePreview>())!;
         Assert.Equal(request.AcceptedResultVersion, preview.AcceptedResultVersion);
