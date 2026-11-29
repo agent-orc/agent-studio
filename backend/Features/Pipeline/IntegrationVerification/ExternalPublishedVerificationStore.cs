@@ -11,7 +11,7 @@ public static class ExternalPublishedVerificationStore
 {
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private const string FileName = "external-published-verifications.json";
+    internal const string FileName = "external-published-verifications.json";
 
     public static IReadOnlyList<ExternalPublishedVerification> Read(string? projectFolder)
     {

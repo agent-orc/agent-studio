@@ -10,6 +10,9 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool AutomaticAcceptancePermits(int autonomyLevel)
+        => AutomaticAcceptancePolicy.Permits(autonomyLevel);
+
     public static Contract.ReviewReportRequest ReviewMeasurements(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
         => ReviewMeasurementPolicy.NormalizeReport(request, plan);
