@@ -164,6 +164,8 @@ use the resident's fresh memory key, so TPM latency does not affect commands.
 The device key is reused for the same device and OS user. A hardware device
 can be known across logins with different session keys. A failed certification
 is unknown and memory-bound, even when the supplied hardware public key is known.
+The resident uses Studio's returned binding kind to select the device key for
+renewal, including when hardware certification fell back to memory binding.
 
 | Platform | Setup under the agent's OS user | Persistent state |
 |---|---|---|
@@ -628,7 +630,8 @@ that instruction after renewal refusal; the resident writes the same quiet
 instruction to `operator-session-ended` beside the session file.
 
 `studio-op auth status` shows chosen end, idle end and binding kind for an
-operator session. The resident's health checks and renewal do not count as
+operator session. It marks hardware binding as not yet verified on real
+hardware. The resident's health checks and renewal do not count as
 use. Other authenticated requests reset the idle clock. A session left unused
 ends after 24 hours by default even if the resident keeps renewing it.
 Signing out of the confirming browser, or letting that browser session expire,

@@ -865,6 +865,9 @@ DPoP, including when the certification fails. The bound session thumbprint
 continues to identify the memory session key; its separate device thumbprint
 identifies the persistent hardware key. Forget device ends all sessions tied
 to that device key, across session-key rotations.
+When Studio returns memory binding, the resident signs renewals with the
+initial memory key. Both the terminal status and renewal HTTP responses are
+marked `no-store`.
 
 The confirmation page shows binding kind and the hardware key thumbprint when
 present; the session row shows binding kind and its enforced session thumbprint.
@@ -2053,7 +2056,8 @@ cannot name these surfaces.
 
 Every elevated testing change writes old/new values, class, confirming Owner,
 stated reason and instruction source, device thumbprint and arming id in the
-hash-chained audit and a project operator feed entry with Undo. Undo is an
+hash-chained audit and a project operator feed entry with Undo. Studio masks
+recognized credentials in the stated reason header before recording it. Undo is an
 Owner-only POST to `/api/projects/{project}/testing/undo/{auditSequence}`;
 it restores the previous strategy from that immutable record, replans queued
 reviews, and writes an Owner audit entry referring to the original sequence.

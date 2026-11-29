@@ -27,7 +27,7 @@ after(async () => {
 });
 
 /** A Studio that answers one sign-in: the start, then the scripted poll answers in order. */
-async function signInStudio(polls) {
+async function signInStudio(polls, sessionStatus = null) {
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -44,6 +44,8 @@ async function signInStudio(polls) {
         return send(200, polls.shift() ?? { status: 'expired', interval: 1 });
       if (req.method === 'GET' && req.url.startsWith('/api/operator/decisions'))
         return send(200, { events: [], cursor: '0' });
+      if (req.method === 'GET' && req.url === '/api/auth/operator-session/status' && sessionStatus)
+        return send(200, sessionStatus);
       if (req.method === 'GET' && req.url === '/api/watch-paths') return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
       return send(404, { error: 'not-found' });
     });
@@ -135,6 +137,20 @@ test('login writes the confirmed session to operator-session with mode 600 and n
   assert.equal(denied.json.error, 'sign-in-denied');
   assert.notDeepEqual(again.requests[0].body.publicKey, start.body.publicKey);
   assert.equal(fs.readFileSync(file, 'utf8').trim(), session, 'a denied login keeps the earlier session file');
+});
+
+for (const bindingKind of ['memory', 'tpm', 'secure-enclave']) test(`auth status labels ${bindingKind} binding`, async () => {
+  const studio = await signInStudio([], { chosenEnd: new Date(Date.now() + 3600_000).toISOString(), device: { bindingKind } });
+  const home = makeHome();
+  const folder = path.join(home, '.config', 'agent-studio');
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ credential: 'operator-session' }));
+  fs.writeFileSync(path.join(folder, 'operator-session'), fakeToken('oas'), { mode: 0o600 });
+
+  const status = await run(['auth', 'status'], home, studio.url);
+  assert.equal(status.code, 0, status.stderr);
+  const binding = status.stdout.split('\n').find(line => line.startsWith('Binding:'));
+  const label = bindingKind === 'memory' ? 'memory' : `${bindingKind} (not yet verified on real hardware)`;
+  assert.equal(binding, `Binding:     ${label}`);
 });
 
 test('an expired code ends login with its own exit code', async () => {

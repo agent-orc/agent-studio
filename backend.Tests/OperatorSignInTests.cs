@@ -106,6 +106,17 @@ public sealed partial class OperatorSignInTests : IDisposable
     private IReadOnlyList<string> AuditOperations()
         => _store.ControlPlaneAudit.Read(0, 1000).Select(entry => entry.Operation).ToList();
 
+    [Fact]
+    public void Enforced_host_kill_denies_pending_sign_ins_even_without_any_operator_agents()
+    {
+        var started = Start();
+        _store.EnforceOperatorKill(_clock.GetUtcNow().UtcDateTime);
+
+        var refusal = Assert.Throws<SecurityOperationException>(() => _store.LookupOperatorSignIn(started.Code, Owner(), Terminal));
+        Assert.Equal("signin-code-denied", refusal.Code);
+        Assert.Equal(OperatorSignInPollStatuses.Denied, Poll(started.Poll).Status);
+    }
+
     private OperatorDeviceCertification Certification(ECDsa key, OperatorSignIn signIn, string kind = "tpm", long? at = null)
     {
         var point = key.ExportParameters(false).Q;

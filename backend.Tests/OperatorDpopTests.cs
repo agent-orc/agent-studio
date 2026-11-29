@@ -88,6 +88,23 @@ public sealed class OperatorDpopTests
         Assert.Equal("dpop-invalid", new OperatorDpopVerifier().Validate(proof, "GET", Address, Token(), "thumb", Now));
     }
 
+    [Theory]
+    [InlineData("x")]
+    [InlineData("y")]
+    public void Null_key_coordinates_are_typed_refusals(string coordinate)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var point = key.ExportParameters(false).Q;
+        var token = Token();
+        var proof = Proof(key, token, "GET", Address, Now, header: new
+        {
+            typ = "dpop+jwt", alg = "ES256",
+            jwk = new { kty = "EC", crv = "P-256", x = coordinate == "x" ? null : B64(point.X!),
+                y = coordinate == "y" ? null : B64(point.Y!) },
+        });
+        Assert.Equal("dpop-invalid", new OperatorDpopVerifier().Validate(proof, "GET", Address, token, Thumb(key), Now));
+    }
+
     [Fact]
     public void Signature_and_Jose_header_are_checked()
     {

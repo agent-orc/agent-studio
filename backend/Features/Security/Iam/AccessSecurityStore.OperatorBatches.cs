@@ -21,7 +21,7 @@ public sealed partial class AccessSecurityStore
     }
 
     private bool BatchSessionLive(SecurityState state, OperatorBatch batch)
-        => state.ServiceAccounts.FirstOrDefault(agent => agent.Id == batch.PrincipalId && agent.DisabledAt is null)
+        => !OperatorKillRequested && state.ServiceAccounts.FirstOrDefault(agent => agent.Id == batch.PrincipalId && agent.DisabledAt is null)
             ?.Sessions?.Any(session => session.Id == batch.SessionId && !SessionEnded(state, session, Now)
                 && session.Elevation?.Classes.Any(entry => entry.Id == batch.Class) == true) == true;
 

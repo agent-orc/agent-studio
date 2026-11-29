@@ -63,9 +63,9 @@ public sealed partial class AccessSecurityStore
         var label = ValidateDeviceLabel(request.DeviceLabel);
         var requestedAgent = ValidateRequestedAgent(request.OperatorAgent);
         var classes = ValidateActionClasses(request.Classes);
-        RequireNoOperatorKillRequest();
         lock (_gate)
         {
+            RequireNoOperatorKillRequest();
             var now = Now;
             ThrottleSignInStartLocked(string.IsNullOrWhiteSpace(throttleKey) ? "unknown" : throttleKey, now);
             SweepOperatorSignInsLocked();
@@ -123,6 +123,9 @@ public sealed partial class AccessSecurityStore
                 if (refusal is not null)
                     throw new SecurityOperationException(401, refusal, "The poll needs a fresh proof from the sign-in key.");
             }
+            if (OperatorKillRequested)
+                return new PollOperatorSignInResponse(OperatorSignInPollStatuses.Denied, OperatorSignInPollIntervalSeconds,
+                    "All operator access was ended. No session is issued.");
             if (certification is not null)
             {
                 if (signIn.State != OperatorSignInStates.Pending || signIn.CertificationAttempted)
@@ -149,9 +152,6 @@ public sealed partial class AccessSecurityStore
             }
             if (IsOpenSignIn(signIn)) _signInPolls[id] = (now, interval);
             else _signInPolls.Remove(id);
-            if (OperatorKillRequested)
-                return new PollOperatorSignInResponse(OperatorSignInPollStatuses.Denied, interval,
-                    "All operator access was ended. No session is issued.");
             return signIn.State switch
             {
                 OperatorSignInStates.Pending => new PollOperatorSignInResponse(OperatorSignInPollStatuses.Pending, interval,
@@ -240,9 +240,9 @@ public sealed partial class AccessSecurityStore
     /// </summary>
     public ConfirmOperatorSignInResponse ConfirmOperatorSignIn(ConfirmOperatorSignInRequest request, HumanPrincipal owner, string? browserAddress)
     {
-        RequireNoOperatorKillRequest();
         lock (_gate)
         {
+            RequireNoOperatorKillRequest();
             var now = Now;
             SweepOperatorSignInsLocked();
             var next = Copy(StateLocked());

@@ -76,7 +76,9 @@ export async function stopAgent(configDir) {
   } catch { /* already ended */ }
 }
 
-export async function serveAgent(configDir, ready = () => {}, { now = () => Date.now(), fetchImpl = fetch, monitorIntervalMs = 5000 } = {}) {
+export async function serveAgent(configDir, ready = () => {}, {
+  now = () => Date.now(), fetchImpl = fetch, monitorIntervalMs = 5000, openHardwareDeviceKey,
+} = {}) {
   // The private KeyObject is never exported, serialized or persisted.
   let { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
   let publicJwk = publicKey.export({ format: 'jwk' });
@@ -88,7 +90,7 @@ export async function serveAgent(configDir, ready = () => {}, { now = () => Date
   const memoryProvider = { bindingKind: 'memory', publicJwk,
     sign: data => crypto.sign('sha256', data, { key: devicePrivateKey, dsaEncoding: 'ieee-p1363' }) };
   let { provider, note } = config.hardwareDeviceKeys?.[process.platform] === true
-    ? openDeviceKey(configDir, { hardwareDeviceKeys: config.hardwareDeviceKeys })
+    ? (openHardwareDeviceKey ?? openDeviceKey)(configDir, { hardwareDeviceKeys: config.hardwareDeviceKeys })
     : { provider: memoryProvider, note: 'Device binding: memory. Hardware keys are off by default and not yet verified on real hardware.' };
   // On a memory host the initial session key is also the device key. It stays resident across rotations.
   if (provider.bindingKind === 'memory') provider = memoryProvider;
@@ -120,6 +122,7 @@ export async function serveAgent(configDir, ready = () => {}, { now = () => Date
       const expires = Date.parse(message.expiresAt);
       const origin = new URL(message.baseUrl);
       if (!Number.isFinite(expires) || expires <= now() || !message.token?.startsWith('oas.')) throw new Error('Invalid session.');
+      if (message.bindingKind === 'memory') provider = memoryProvider;
       session = { token: message.token, expires, baseUrl: origin.href, sessionId: message.sessionId,
         keyExpires: Date.parse(message.keyExpiresAt) || expires };
       clearTimeout(pendingEnd);

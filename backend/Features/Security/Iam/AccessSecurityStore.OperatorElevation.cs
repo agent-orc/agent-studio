@@ -34,8 +34,6 @@ public sealed partial class AccessSecurityStore
                 decision = OperatorPolicyDecision.Refuse(ElevationRateExceeded, operation,
                     refusals.Count >= 3 ? "Elevation ended after three rate refusals in ten minutes. Review it in Needs you."
                         : "This elevated class has reached its hourly rate.");
-                if (refusals.Count >= 3)
-                    AppendIamAudit(session.CreatedBy, "operator-elevation.rate-ended", "operator-agent", agentId, new { sessionId, entry.Id });
             }
             else
             {
@@ -48,6 +46,8 @@ public sealed partial class AccessSecurityStore
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
             { Sessions = agent.Sessions!.Select(item => item.Id == sessionId ? updated : item).ToList() };
             SaveLocked(next);
+            if (updated.ElevationRateEndedAt is not null && updated.Elevation is null)
+                AppendIamAudit(session.CreatedBy, "operator-elevation.rate-ended", "operator-agent", agentId, new { sessionId, entry.Id });
             return decision;
         }
     }

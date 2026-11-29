@@ -69,9 +69,22 @@ public sealed partial class OperatorSignInTests
             NullLogger<AccessSecurityStore>.Instance, _clock);
         Assert.Equal(7, restarted.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses.Count);
         _store.RearmOperatorClass(agent.Id, issued.SessionId!, "project.testing", SteppedUp());
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 2; i++)
             Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
                 _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
+        var blockedWrite = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
+        Directory.CreateDirectory(blockedWrite);
+        try
+        {
+            var failure = Record.Exception(() => _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict"));
+            Assert.True(failure is IOException or UnauthorizedAccessException);
+            Assert.DoesNotContain("operator-elevation.rate-ended", AuditOperations());
+            Assert.NotNull(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation);
+        }
+        finally { Directory.Delete(blockedWrite); }
+        Assert.Equal(AccessSecurityStore.ElevationRateExceeded,
+            _store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Reason);
+        Assert.Single(AuditOperations(), operation => operation == "operator-elevation.rate-ended");
         var session = _store.ListOperatorAgents().Single().Sessions!.Single();
         Assert.Null(session.Elevation); Assert.Empty(session.Classes!);
         Assert.NotNull(_store.AuthenticateOperatorSession(issued.Token));
@@ -92,5 +105,21 @@ public sealed partial class OperatorSignInTests
             OperatorOperationCatalog.Find(OperatorOperationIds.CardAcceptOverride)!, "alpha", "owner request"));
         _store.EndOperatorAccess(null, OperatorKillActor.Owner(_ownerId));
         Assert.Null(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation);
+    }
+
+    [Fact]
+    public void Running_batch_refuses_remaining_items_as_soon_as_the_host_kill_is_requested()
+    {
+        var agent = NewAgent();
+        var started = Start(classes: ["cards.archive-override"]);
+        Confirm(started.Code, agent.Id, hours: 8);
+        var principal = _store.AuthenticateOperatorSession(Poll(started.Poll).Token)!;
+        var item = new OperatorBatchItemRequest("AGT-1", TaskStates.Archive, "Duplicate card.", "alpha");
+        var batch = _store.SubmitOperatorBatch(principal, new("cards.archive-override", [item], "owner-chat"),
+            [new(0, item, "Completed card", "revision", null, null)]);
+        var running = _store.DecideOperatorBatch(batch.Id, new([0]), SteppedUp());
+        File.WriteAllText(_store.OperatorKillRequestPath, "{}");
+        Assert.Equal("The operator session or elevated class ended.", _store.ConsumeBatchItem(running, "alpha"));
+        Assert.Empty(_store.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses);
     }
 }

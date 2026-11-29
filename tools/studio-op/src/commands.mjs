@@ -171,13 +171,16 @@ export const COMMANDS = {
         const response = await ctx.client.send('GET', '/api/auth/operator-session/status');
         if (response.status === 200) session = response.body;
       }
+      const bindingKind = session?.device?.bindingKind ?? 'unbound';
+      const bindingLabel = bindingKind === 'tpm' || bindingKind === 'secure-enclave'
+        ? `${bindingKind} (not yet verified on real hardware)` : bindingKind;
       const data = { credential, server, session, refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS,
         securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${credential.exists ? `mode ${credential.mode}${credential.ownerOnly ? ', owner-only' : ', NOT owner-only'}` : 'missing'})`,
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}` : null,
-        session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${session.device?.bindingKind ?? 'unbound'}` : null,
+        session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
         'Refused to operator credentials:', REFUSED_ROUTES.map(item => `  - ${item}`),

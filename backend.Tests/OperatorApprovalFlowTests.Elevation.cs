@@ -27,12 +27,14 @@ public sealed partial class OperatorApprovalFlowTests
         var confirmed = store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["project.testing"], 24), human, "127.0.0.1");
         var issued = store.PollOperatorSignIn(start.PollHandle);
         using var agent = BearerClient(factory, issued.Token!);
+        var credentialMention = string.Join('.', "oas", Guid.NewGuid().ToString("N"),
+            OperatorDevicePublicKey.Base64Url(RandomNumberGenerator.GetBytes(32)));
         async Task<HttpResponseMessage> Send(HttpMethod method, string path, object body)
         {
             using var request = new HttpRequestMessage(method, path) { Content = JsonContent.Create(body) };
             request.Headers.Add("DPoP", OperatorDpopTests.Proof(key, issued.Token!, method.Method,
                 new Uri(agent.BaseAddress!, path).GetLeftPart(UriPartial.Path), _clock.GetUtcNow()));
-            request.Headers.Add(ReasonHeader, "Owner requested strict testing");
+            request.Headers.Add(ReasonHeader, $"Owner requested strict testing {credentialMention}");
             request.Headers.Add(SourceHeader, "owner-chat");
             return await agent.SendAsync(request);
         }
@@ -45,6 +47,8 @@ public sealed partial class OperatorApprovalFlowTests
         Assert.Equal(start.SignIn.KeyThumbprint, audit.Details.Value.GetProperty("deviceThumbprint").GetString());
         Assert.Equal(human.User.Id, audit.Details.Value.GetProperty("confirmingOwner").GetString());
         Assert.Equal("owner-chat", audit.Details.Value.GetProperty("instructionSource").GetString());
+        Assert.Equal("Owner requested strict testing [REDACTED_CREDENTIAL]", audit.Details.Value.GetProperty("reason").GetString());
+        Assert.DoesNotContain(credentialMention, File.ReadAllText(Path.Combine(store.SecurityFolder, AccessSecurityStore.ServiceAccountAuditFileName)));
         var activity = await owner.GetFromJsonAsync<JsonElement>($"/api/auth/audit/operator-activity?operatorAgentId={agentId}&sessionId={confirmed.SessionId}&elevatedOnly=true");
         Assert.NotEmpty(activity.GetProperty("entries").EnumerateArray());
         Assert.All(activity.GetProperty("entries").EnumerateArray(), entry =>
@@ -53,6 +57,7 @@ public sealed partial class OperatorApprovalFlowTests
             Assert.Equal("project.testing", entry.GetProperty("details").GetProperty("elevationClass").GetString());
         });
         var feed = await owner.GetFromJsonAsync<JsonElement>("/api/runner/orchestrator-feed");
+        Assert.DoesNotContain(credentialMention, feed.GetRawText());
         Assert.Contains(feed.GetProperty("entries").EnumerateArray(), entry => entry.TryGetProperty("testingUndoSequence", out var id) && id.ValueKind == JsonValueKind.Number && id.GetInt64() == audit.Sequence);
         await AssertRefused(Send(HttpMethod.Post, $"/api/auth/iam/operator-agents/{agentId}/sessions/{confirmed.SessionId}/rearm", new { classId = "project.testing" }), "token-route-denied");
         var rearmRoute = $"/api/auth/iam/operator-agents/{agentId}/sessions/{confirmed.SessionId}/rearm";
