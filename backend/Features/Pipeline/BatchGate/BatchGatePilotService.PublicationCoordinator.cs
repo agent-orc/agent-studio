@@ -78,6 +78,11 @@ public sealed partial class BatchGatePilotService
             {
             var recovery = _store.ReadPublicationRecovery(manifest.BatchId);
             if (recovery?.IsFinal == true) continue;
+            if (recovery is { Attempts: >= PublicationRecoveryAttempts })
+            {
+                SettlePublicationRecovery(manifest, recovery.Attempts, recovery.Reason);
+                continue;
+            }
             var failures = recovery?.Attempts ?? 0;
             var phase = _store.LatestState(manifest.BatchId).Phase;
             if (phase is BatchPhase.Abandoned
@@ -284,15 +289,17 @@ public sealed partial class BatchGatePilotService
             catch (Exception ex)
             {
                 var attempts = (_store.ReadPublicationRecovery(manifest.BatchId)?.Attempts ?? 0) + 1;
-                // Stop automatic retries after the durable budget, preserving any
-                // fenced Publishing hold until remote attribution is resolved.
-                if (attempts >= PublicationRecoveryAttempts)
-                    SettlePublicationRecovery(manifest, attempts,
-                        ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
-                            ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted");
-                else
-                    _store.RecordPublicationRecovery(manifest.BatchId,
-                        new(attempts, ex.GetType().Name, _time.GetUtcNow(), false));
+                var exhausted = attempts >= PublicationRecoveryAttempts;
+                var reason = ex.GetType().Name;
+                if (exhausted)
+                    reason = ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
+                        ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted";
+                // Checkpoint the spent budget before attempting its receipt. A
+                // failed receipt write can then retry without releasing the hold.
+                var recorded = _store.RecordPublicationRecovery(manifest.BatchId,
+                    new(attempts, reason, _time.GetUtcNow(), false));
+                if (exhausted && recorded is not null)
+                    SettlePublicationRecovery(manifest, recorded.Attempts, recorded.Reason);
             }
         }
     }
