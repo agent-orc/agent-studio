@@ -3704,6 +3704,13 @@
             the reattached runner could not read the preparation record. Regular review
             and integration verify the published delivery.</td>
         </tr>
+        <tr id="case-review-target-merge-conflict">
+          <td>2026-11-29</td>
+          <td><code>AGT-4487</code><br><span class="small">review-target-merge-conflict</span></td>
+          <td>AGT-4456, AGT-4391 and AGT-4462 reported Git merge conflicts as <code>ReviewInfra/BaselineUnavailable</code>. AGT-4456 used three review slots before escalation. No CLI crashed.</td>
+          <td>Review treated any unsuccessful target merge as infrastructure failure. AGT-4456's operator continue pinned the prior reviewed result and skipped the integration merge. Develop already had the earlier delivery as a net change.</td>
+          <td>Review settles a Git conflict as <code>DeliveryMergeConflict</code> with the target tip and paths, then hands the delivery to bounded integration recovery on that review's target branch. Follow-ups can use the published delivery as the three-way base and keep both real parents. A review-fix round whose net-change merge fails stops at preparation with the Git error.</td>
+        </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>
           <td><code>AGT-4369</code><br><span class="small">post-merge-temp-budget</span></td>
@@ -3745,6 +3752,20 @@
           <td>Delivery <code>9b8cb039a900</code> stopped at <code>merge-into-develop</code> when the net-change replay conflicted in two one-shot files. No CLI crash was reported.</td>
           <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
           <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
+        </tr>
+        <tr id="case-agt-4241-capability-inventory">
+          <td>2026-11-29</td>
+          <td><code>AGT-4241</code><br><span class="small">stale-verification-inventory</span></td>
+          <td>No CLI crash. The reviewed cache could revoke a runnable review or remove an available optional check at the deadline.</td>
+          <td>Inventory collected before a host recovered could still be used to conclude that verification was unavailable.</td>
+          <td>Deadline effects require a fresh negative observation. An outage leaves the same review pending. Confirmed absence reaches the existing optional-check disposition or machine quarantine.</td>
+        </tr>
+        <tr id="case-review-result-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-result-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed a result heading before its own stack frame, and the mixed run reached <code>ReviewInfra</code>.</td>
+          <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
+          <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

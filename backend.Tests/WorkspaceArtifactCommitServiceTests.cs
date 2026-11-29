@@ -790,6 +790,57 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Assert.Single(logger.Messages, message => message.Contains("durability=incomplete", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void OrchestratorJournal_ReceiptReplaySurvivesMigrationAndSegmentRollover()
+    {
+        const int limit = 128;
+        var project = Path.Combine(_root, "projects", "receipts");
+        var first = new OrchestratorLogEntry { ReceiptId = "first", Summary = new string('x', limit * 3) };
+        var second = new OrchestratorLogEntry { ReceiptId = "second", Summary = "after migration" };
+        var legacyWriter = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        Assert.True(legacyWriter.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        File.AppendAllText(Path.Combine(project, OrchestratorLog.LegacyRelativePath), "{\"torn\":");
+
+        var config = JournalConfiguration(limit);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        Assert.True(journal.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        Assert.True(journal.Append(project, second, item => item.ReceiptId == second.ReceiptId));
+        var restarted = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        Assert.True(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+
+        var firstSegment = Path.Combine(project, OrchestratorLog.JournalDirectory, OrchestratorLog.SegmentName(1));
+        var bytes = File.ReadAllBytes(firstSegment);
+        File.Delete(firstSegment);
+        Assert.False(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        File.WriteAllBytes(firstSegment, bytes);
+        Assert.True(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+
+        var committed = JournalCommitService(limit).TryCommitTrackedSweep(_root);
+        Assert.True(committed.DidCommit, committed.Error);
+        Assert.False(committed.EvidenceDurabilityIncomplete);
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        Assert.Equal(new[] { first, second }, restarted.Read(Path.Combine(snapshot, "projects", "receipts")));
+    }
+
+    [Fact]
+    public void OrchestratorJournal_ReceiptReplayRetriesAnUnconfirmedDirectoryFlush()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var project = Path.Combine(_root, "projects", "unconfirmed");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(1024));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "initial entry" }));
+        var receipt = new OrchestratorLogEntry { ReceiptId = "repair" };
+        bool Replay() => journal.Append(project, receipt, item => item.ReceiptId == receipt.ReceiptId);
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 1, _ => -1, _ => { }))
+        {
+            Assert.False(Replay());
+            Assert.False(Replay());
+        }
+        Assert.True(Replay());
+        Assert.Single(journal.Read(project), item => item.ReceiptId == receipt.ReceiptId);
+    }
+
     private WorkspaceArtifactCommitService JournalCommitService(int limit, RefusalLogger? logger = null)
         => new(JournalConfiguration(limit), (Microsoft.Extensions.Logging.ILogger<WorkspaceArtifactCommitService>?)logger
             ?? NullLogger<WorkspaceArtifactCommitService>.Instance);

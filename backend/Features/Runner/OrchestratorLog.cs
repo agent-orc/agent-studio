@@ -60,24 +60,31 @@ public class OrchestratorLog
     /// caller so the journal never terminates a runtime decision.
     /// </summary>
     public bool Append(string watchPath, OrchestratorLogEntry entry)
+        => Append(watchPath, entry, null);
+
+    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return false;
         try
         {
-            var line = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
             lock (JournalGates[GateIndex(watchPath)])
             {
                 var directory = Path.Combine(watchPath, JournalDirectory);
                 var legacy = Path.Combine(watchPath, LegacyRelativePath);
                 var last = ReadIndex(directory);
+                var durable = matchesReceipt != null;
+                // Replays still seal a torn tail and retry any failed durability flush.
+                var alreadyPublished = matchesReceipt != null
+                    && ReadEntries(directory, legacy, last, requireComplete: true).Any(matchesReceipt.Invoke);
+                byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
                 if (last == 0 && !IsWorkspaceProject(watchPath)
-                    && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate))
+                    && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
                     return true;
 
                 if (last == 0 && File.Exists(legacy))
                     last = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
 
-                if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open))
+                if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
                     return true;
 
                 using var pending = new MemoryStream();
@@ -85,6 +92,7 @@ public class OrchestratorLog
                 pending.Write(line);
                 pending.Position = 0;
                 PublishSegments(watchPath, directory, last, pending, _maximumFileBytes);
+                if (durable) AtomicJsonFileWriter.FlushDirectory(directory);
                 return true;
             }
         }
@@ -98,31 +106,42 @@ public class OrchestratorLog
     /// <summary>Read all published entries, oldest first, skipping malformed lines.</summary>
     public List<OrchestratorLogEntry> Read(string watchPath)
     {
-        var result = new List<OrchestratorLogEntry>();
-        if (string.IsNullOrWhiteSpace(watchPath)) return result;
+        if (string.IsNullOrWhiteSpace(watchPath)) return [];
         lock (JournalGates[GateIndex(watchPath)])
         {
             var directory = Path.Combine(watchPath, JournalDirectory);
             var last = ReadIndex(directory);
             var legacy = Path.Combine(watchPath, LegacyRelativePath);
-            if (last == 0 && !File.Exists(legacy)) return result;
-
-            using var reader = new StreamReader(last == 0 ? File.OpenRead(legacy) : new SegmentStream(directory, last));
-            while (reader.ReadLine() is { } line)
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                try
-                {
-                    var entry = JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts);
-                    if (entry != null) result.Add(entry);
-                }
-                catch (JsonException ex)
-                {
-                    SilentCatch.Note(ex, "OrchestratorLog: skip torn or malformed lines.");
-                }
-            }
+            if (last == 0 && !File.Exists(legacy)) return [];
+            return ReadEntries(directory, legacy, last, requireComplete: false).ToList();
         }
-        return result;
+    }
+
+    private static IEnumerable<OrchestratorLogEntry> ReadEntries(string directory, string legacy, int last, bool requireComplete)
+    {
+        Stream history;
+        if (last == 0)
+        {
+            try { history = File.OpenRead(legacy); }
+            catch (FileNotFoundException) { yield break; }
+            catch (DirectoryNotFoundException) { yield break; }
+        }
+        else
+            history = new SegmentStream(directory, last, requireComplete);
+
+        using var reader = new StreamReader(history);
+        while (reader.ReadLine() is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            OrchestratorLogEntry? entry;
+            try { entry = JsonSerializer.Deserialize<OrchestratorLogEntry>(line, ReadOpts); }
+            catch (JsonException ex)
+            {
+                SilentCatch.Note(ex, "OrchestratorLog: skip torn or malformed lines.");
+                continue;
+            }
+            if (entry != null) yield return entry;
+        }
     }
 
     /// <summary>
@@ -221,7 +240,7 @@ public class OrchestratorLog
 
     private static string SegmentPath(string directory, int number) => Path.Combine(directory, SegmentName(number));
 
-    private static bool TryAppendWithinLimit(string path, byte[] line, long limit, FileMode mode)
+    private static bool TryAppendWithinLimit(string path, byte[] line, long limit, FileMode mode, bool durable)
     {
         if (line.Length > limit) return false;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -233,14 +252,19 @@ public class OrchestratorLog
         {
             if (needsNewline) stream.WriteByte((byte)'\n');
             stream.Write(line);
-            stream.Flush();
-            return true;
+            stream.Flush(flushToDisk: durable && AtomicJsonFileWriter.FlushesToDisk);
         }
         catch (IOException)
         {
             stream.SetLength(length);
             throw;
         }
+        if (durable)
+        {
+            AtomicJsonFileWriter.FlushDirectory(path);
+            AtomicJsonFileWriter.FlushDirectory(Path.GetDirectoryName(path)!);
+        }
+        return true;
     }
 
     private static bool NeedsNewline(string path)
@@ -254,7 +278,7 @@ public class OrchestratorLog
         if (stream.Length == 0) return false;
         stream.Seek(-1, SeekOrigin.End);
         var lastByte = stream.ReadByte();
-        return lastByte != '\n' && lastByte != '\r';
+        return lastByte != '\n';
     }
 
     private static int WriteSegments(string directory, int last, Stream source, long limit)
@@ -287,7 +311,7 @@ public class OrchestratorLog
         }
     }
 
-    private sealed class SegmentStream(string directory, int last) : Stream
+    private sealed class SegmentStream(string directory, int last, bool requireComplete) : Stream
     {
         private long _next = 1;
         private Stream? _segment;
@@ -302,7 +326,7 @@ public class OrchestratorLog
                     var path = SegmentPath(directory, (int)_next++);
                     // An artifact checkout may be missing refused segments.
                     // Break any record spanning the gap before resuming.
-                    _segment = File.Exists(path) ? File.OpenRead(path) : new MemoryStream("\0\n"u8.ToArray());
+                    _segment = requireComplete || File.Exists(path) ? File.OpenRead(path) : new MemoryStream("\0\n"u8.ToArray());
                 }
                 var read = _segment.Read(buffer, offset, count);
                 if (read != 0) return read;
@@ -369,6 +393,9 @@ public record OrchestratorLogEntry
 
     /// <summary>Job that was the subject of this entry, when applicable.</summary>
     public string? JobId { get; init; }
+
+    /// <summary>Identity of a durable action that may be projected again after restart.</summary>
+    public string? ReceiptId { get; init; }
 
     /// <summary>
     /// Agent-message-bus participant that produced this token event, when the

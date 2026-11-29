@@ -115,7 +115,8 @@ public sealed class LineGuardianStore
                     ? r with { At = receiptAt, CoreMinutes = Math.Max(r.CoreMinutes, minutes) } : r).ToArray() };
             var week = now.UtcDateTime.Date.AddDays(-((int)now.UtcDateTime.DayOfWeek + 6) % 7);
             var attempt = state.Models.FirstOrDefault(a => a.Incident == incident);
-            var budget = new GuardianBudgetFacts(attempt is not null,
+            var budgetClosed = state.OwnerItems.Any(item => item.Incident == incident && item.Operation == "budget");
+            var budget = new GuardianBudgetFacts(attempt is not null || budgetClosed,
                 state.Models.Where(m => m.At >= week).Sum(m => (long)m.ReservedTokens),
                 state.Receipts.Where(r => r.Incident == incident).Sum(r => r.CoreMinutes),
                 state.Receipts.Where(r => r.At >= week).GroupBy(r => r.RunId).Sum(group => group.Max(r => r.CoreMinutes)));
@@ -140,7 +141,7 @@ public sealed class LineGuardianStore
                     attempt = attempt with { Result = call?.Result, TokensUsed = call?.TokensUsed, ReservedTokens = Math.Max(attempt.ReservedTokens, call?.TokensUsed ?? 0) };
                     state = state with { Models = state.Models.Select(m => m.Incident == incident ? attempt : m).ToArray() };
                 }
-                else if (attempt is null && !MonolithTransitionAdapter.GuardianMayClassify(budget))
+                else if (!budget.Attempted && !MonolithTransitionAdapter.GuardianMayClassify(budget))
                     state = state with { OwnerItems = AddItem(state.OwnerItems, Item(incident, "budget", now)) };
                 facts = facts with { AmbiguousClassificationAttempted = true,
                     ModelClassification = attempt?.Result is { } prediction
@@ -173,7 +174,9 @@ public sealed class LineGuardianStore
         }
     }
     private static GuardianOwnerItem Item(string incident, string operation, DateTimeOffset now)
-        => new(incident + ":" + operation, incident, operation, operation == "budget" ? "Keep held; review budget" : "Refuse", now.AddHours(24));
+        => operation == "budget"
+            ? new(incident + ":budget", incident, operation, LineGuardianPolicy.BudgetDisposition, now.AddHours(24), UseCap: 0)
+            : new(incident + ":" + operation, incident, operation, "Refuse", now.AddHours(24));
     private static IReadOnlyList<GuardianOwnerItem> AddItem(IReadOnlyList<GuardianOwnerItem> items, GuardianOwnerItem item)
         => items.Any(i => i.Id == item.Id) ? items : [.. items, item];
     private static string Clip(string value, int cap) => value[..Math.Min(value.Length, cap)];

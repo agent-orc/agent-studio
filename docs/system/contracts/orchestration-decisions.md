@@ -543,6 +543,7 @@ and its stage result (`DecisionReceipt`).
 | HumanReview | CodingCompletion, ReviewReport | Human Review | Lane move; a review occurrence records its park verdict |
 | Escalate | CodingCompletion, ReviewReport, GateResult | Escalated | Lane move |
 | ReviewInfrastructureRetry | ReviewReport | none | Scheduled review infrastructure retry; lane kept |
+| IntegrationConflictRound | ReviewReport | selected by integration recovery | Bounded integration recovery round or conflict escalation |
 | DegradeWithFollowUp | ReviewReport | Human Review | Linked follow-up in Ready, settlement journal, lane move, park verdict |
 | SweepIgnore, SweepHold | operator sweep | none | Lane kept |
 | SweepRound, SweepWaitForPerson | operator sweep | stage lane | Lane move when they reach a transition profile |

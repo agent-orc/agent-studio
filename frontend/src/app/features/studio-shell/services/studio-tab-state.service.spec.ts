@@ -512,6 +512,21 @@ describe('StudioTabStateService', () => {
       expect(restored.activeKey()).toBe('task:b');
     });
 
+    it('restores a pinned Magazine revision and its Project Hub origin alongside a scope-only tab', () => {
+      const list = { kind: 'magazine', scope: 'installation', label: 'Installation' } as const;
+      const revision = { kind: 'magazine', scope: 'project:PROJ-002', slug: 'release-notes', revision: 1, fromProjectHub: true } as const;
+      svc.open(list);
+      svc.open(revision);
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({ providers: [StudioTabStateService] });
+      const restored = TestBed.inject(StudioTabStateService);
+      expect(restored.tabs()).toContainEqual(list);
+      expect(restored.activeTab()).toEqual(revision);
+      restored.open({ kind: 'magazine', scope: revision.scope });
+      expect(restored.activeTab()).toEqual({ kind: 'magazine', scope: revision.scope });
+      expect(restored.tabs()).toHaveLength(3);
+    });
+
     it('restores the All-projects board as the active reload surface', () => {
       svc.open({ kind: 'task', taskKey: 'a' });
       svc.select(ALL_BOARD_KEY);

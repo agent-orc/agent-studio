@@ -4074,7 +4074,7 @@ public abstract partial class BatchGatePilotServiceTests
         bool deferredPlan = true, string? taskId = null,
         Contract.ReviewCommandDto? verificationCommand = null, string? content = null,
         string? mergeFrom = null, string generation = "",
-        string initialState = TaskStates.AutoReview, string? commitMessage = null)
+        string initialState = TaskStates.AutoReview, string? commitMessage = null, string? integrationRef = null)
     {
         var tips = Git(_repo, "rev-parse", "origin/develop", "HEAD").Split('\n');
         var baseSha = tips[0].Trim();
@@ -4152,7 +4152,7 @@ public abstract partial class BatchGatePilotServiceTests
             .. verificationCommand is null ? [] : new[] { verificationCommand },
         ];
         var plan = new Contract.ReviewPlanDto(commands, ["requirement-fit"],
-            BuildTestDeferredToBatch: deferredPlan);
+            IntegrationRef: integrationRef, BuildTestDeferredToBatch: deferredPlan);
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             key, RepositoryId, resultSha, run.AttemptId, "requirements", "policy", [],
             "create-" + key + generation, ResultRef: resultRef, Plan: plan));
@@ -4279,8 +4279,11 @@ public abstract partial class BatchGatePilotServiceTests
             Settings(factory), _clock);
 
     private protected int DeliveryLines(WebApplicationFactory<Program> factory, SeededMember member)
-        => BatchGateDeliveryDiff.Read(factory.Services.GetRequiredService<AgentStudio.Git.GitService>(),
-            _repo, "develop", member.ResultSha)!.Lines;
+    {
+        var git = factory.Services.GetRequiredService<AgentStudio.Git.GitService>();
+        var tip = git.GetBranchTip(_repo, BatchGateDeliveryDiff.IntegrationRef("develop"))!;
+        return BatchGateDeliveryDiff.ReadAtTip(git, _repo, tip, member.ResultSha)!.Lines;
+    }
 
     // Moves origin's develop past every seeded card while the local develop
     // branch stays where the fixture left it, as on the Studio checkout.

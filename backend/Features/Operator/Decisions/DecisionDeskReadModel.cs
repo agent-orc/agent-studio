@@ -178,6 +178,7 @@ internal sealed partial class DecisionDeskReadModel(
             integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
             currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps);
         var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
+            attempts.AuthorityEpoch, run?.AttemptId, run?.State,
             currentReview, projected.Attempts, content, proof, stop,
             resultFiles, followUps, events, park?.Reason, park?.RecallStatus, park?.Decision,
             publication?.Status, ready?.Readiness, ready?.Stage);

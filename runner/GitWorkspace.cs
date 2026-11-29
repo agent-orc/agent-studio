@@ -403,12 +403,15 @@ public sealed partial class GitWorkspace
             _log($"git worktree add {RepoPath} on {_workBranch} from refs/heads/{branch} at {ShortSha(authoritativeBase)}");
             await Git(["worktree", "add", "-B", _workBranch, RepoPath, authoritativeBase], SharedRepoPath, ct);
 
-            if (continuation is not null
-                && !ContinuationBaseReasons.IsReviewFixRound(_continuationBaseReason))
+            if (continuation is not null)
             {
                 var integrationHead = await FetchRemoteBranchHeadAsync(requestedBase, ct)
                     ?? throw new InvalidOperationException($"Integration branch 'origin/{requestedBase}' disappeared during preparation.");
-                await PrepareContinuationMergeAsync(authoritativeBase, integrationHead, ct);
+                var reviewFix = ContinuationBaseReasons.IsReviewFixRound(_continuationBaseReason);
+                var preparedNetChange = !_requiresFreshContinuationPreparation
+                    && await TryPreparePublishedNetChangeAsync(authoritativeBase, integrationHead, reviewFix, ct);
+                if (!preparedNetChange && !reviewFix)
+                    await PrepareContinuationMergeAsync(authoritativeBase, integrationHead, ct);
             }
 
             _startedFromSalvage = continuation is not null
@@ -422,6 +425,53 @@ public sealed partial class GitWorkspace
         {
             GitMetadataGate.Release();
         }
+    }
+
+    private async Task<bool> TryPreparePublishedNetChangeAsync(
+        string deliverySha, string integrationSha, bool reviewFix, CancellationToken ct)
+    {
+        var mergeBase = await ProjectGitAsync(["merge-base", deliverySha, integrationSha], RepoPath, ct);
+        if (mergeBase.ExitCode == 1 || mergeBase.StdOut.Trim() == integrationSha) return false;
+        if (!mergeBase.Success)
+            throw new InvalidOperationException($"Could not find the continuation merge base: {mergeBase.StdErr.Trim()}");
+
+        // The publication records the original delivery but does not give Git
+        // its ancestry. Use that delivery as the three-way base for new edits.
+        const string trailer = "Agent-Studio-Net-Change-Of";
+        var publications = await Git(["log", "--first-parent", $"--grep=^{trailer}: ",
+            $"--format=%(trailers:key={trailer},valueonly)",
+            $"{mergeBase.StdOut.Trim()}..{integrationSha}"], RepoPath, ct);
+        foreach (var source in publications.StdOut.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (source.Length != deliverySha.Length || !source.All(Uri.IsHexDigit)
+                || !(await ProjectGitAsync(["cat-file", "-e", source + "^{commit}"], RepoPath, ct)).Success
+                || !await IsAncestorAsync(source, deliverySha, ct)
+                || await IsAncestorAsync(source, integrationSha, ct)) continue;
+
+            var merge = await ProjectGitAsync(["merge-tree", "--write-tree",
+                "--merge-base=" + source, deliverySha, integrationSha], RepoPath, ct);
+            if (!merge.Success)
+            {
+                if (merge.ExitCode == 1 && !reviewFix) return false;
+                var error = merge.ExitCode == 1
+                    ? $"Merging the integration branch after net-change publication of {source} conflicts. {merge.StdOut.Trim()}"
+                    : $"Could not merge the integration branch after net-change publication of {source}: {merge.StdErr.Trim()}";
+                var failed = new ContinuationMergePreparation(ContinuationMergePreparationOutcome.Aborted,
+                    deliverySha, integrationSha, deliverySha, [], error);
+                await SaveContinuationPreparationAsync(failed, ct);
+                throw new ContinuationMergePreparationException(failed);
+            }
+
+            var commit = await Git(["-c", "user.name=Agent Studio Runner",
+                "-c", "user.email=runner@agent-studio.invalid", "commit-tree", merge.StdOut.Trim(),
+                "-p", deliverySha, "-p", integrationSha, "-m", "Merge integration branch after net-change publication"], RepoPath, ct);
+            var head = commit.StdOut.Trim();
+            await Git(["reset", "--hard", head], RepoPath, ct);
+            await SaveContinuationPreparationAsync(new(ContinuationMergePreparationOutcome.Merged,
+                deliverySha, integrationSha, head, [], null), ct);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -466,13 +516,18 @@ public sealed partial class GitWorkspace
         }
         var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
         var preparation = new ContinuationMergePreparation(outcome, deliverySha, integrationSha, head, files, error);
-        ContinuationPreparation = preparation;
-        await File.WriteAllTextAsync(await IntegrationPreparationPathAsync(ct),
-            JsonSerializer.Serialize(preparation, IntegrationPreparationJson), ct);
-        _log($"worktree-continuation-preparation outcome={outcome} deliverySha={deliverySha} integrationSha={integrationSha} headSha={head} files={JsonSerializer.Serialize(files)}");
+        await SaveContinuationPreparationAsync(preparation, ct);
         if (!preparation.Runnable)
             throw new ContinuationMergePreparationException(preparation);
         return preparation;
+    }
+
+    private async Task SaveContinuationPreparationAsync(ContinuationMergePreparation preparation, CancellationToken ct)
+    {
+        ContinuationPreparation = preparation;
+        await File.WriteAllTextAsync(await IntegrationPreparationPathAsync(ct),
+            JsonSerializer.Serialize(preparation, IntegrationPreparationJson), ct);
+        _log($"worktree-continuation-preparation outcome={preparation.Outcome} deliverySha={preparation.DeliverySha} integrationSha={preparation.IntegrationSha} headSha={preparation.HeadSha} files={JsonSerializer.Serialize(preparation.UnresolvedFiles)}");
     }
 
     private async Task<string> IntegrationPreparationPathAsync(CancellationToken ct)
