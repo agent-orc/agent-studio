@@ -161,6 +161,7 @@ public sealed class PerCardReviewPlanTests : IDisposable
         {
             TestExecution = new TestExecutionPolicy
             {
+                MappedSourceRoots = ["backend"],
                 FolderToTestProjects = [new TestFolderMapping
                 {
                     Folder = "backend", Module = "backend",
@@ -447,25 +448,46 @@ public sealed class PerCardReviewPlanTests : IDisposable
     }
 
     [Theory]
-    [InlineData("FullyQualifiedName~Example.SelectedTests")]
-    [InlineData("Category=Selected")]
-    public void Fast_mapped_review_preserves_explicitly_filtered_declared_commands(string filter)
+    [InlineData("FullyQualifiedName~Example.SelectedTests", true, true)]
+    [InlineData("Category=Selected", true, true)]
+    [InlineData("FullyQualifiedName~Example.SelectedTests", false, true)]
+    [InlineData("Category=Selected", false, false)]
+    public void Fast_mapped_review_preserves_explicitly_filtered_declared_commands(
+        string filter, bool sharedMap, bool fixedChecks)
     {
-        ReviewBaseInventory(mapped: true);
+        if (fixedChecks) ReviewBaseInventory(mapped: sharedMap);
         var declaredCommand = BackendTest.Replace("Category!=MachineBound", $"\"{filter}\"", StringComparison.Ordinal);
         var definition = File.ReadAllText(Path.Combine(_repo, ".agent-studio/project.yml"));
         Write(".agent-studio/project.yml", definition.Replace(BackendTest, declaredCommand, StringComparison.Ordinal));
         Git("add", ".");
         Git("commit", "-qm", "filtered review routine");
         var sha = Commit("backend/FooService.cs");
+        var settings = Settings(TestingStrategies.Fast) with
+        {
+            TestExecution = new TestExecutionPolicy
+            {
+                MappedSourceRoots = ["backend"],
+                FolderToTestProjects = [new TestFolderMapping
+                {
+                    Folder = "backend", Module = "backend",
+                    TestProjects = ["backend.Tests/OrchestratorApi.Tests.csproj"],
+                }],
+            },
+        };
 
-        var plan = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs");
+        var plan = Build(settings, sha, "backend/FooService.cs");
 
+        Assert.Equal(TestExecutionLevels.WorkPackage, plan.TestLevel);
         var shells = plan.Commands.SelectMany(command => command.Arguments).ToArray();
-        Assert.Contains(shells, command => command.Contains($"({filter})", StringComparison.Ordinal)
-            && command.Contains("Category!=Guard", StringComparison.Ordinal)
-            && command.Contains("Category!=ReviewBase", StringComparison.Ordinal));
-        Assert.Single(shells, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        if (fixedChecks)
+        {
+            Assert.Contains(shells, command => command.Contains($"({filter})", StringComparison.Ordinal)
+                && command.Contains("Category!=Guard", StringComparison.Ordinal)
+                && command.Contains("Category!=ReviewBase", StringComparison.Ordinal));
+            Assert.Single(shells, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        }
+        else
+            Assert.Contains(declaredCommand, shells);
     }
 
     [Theory]

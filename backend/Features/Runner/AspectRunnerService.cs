@@ -892,8 +892,8 @@ public sealed class AspectRunnerService
                 PreviousEvidenceChecked = AspectVerdictParsing.ParseVerdictField(response, "previous_evidence_checked"),
                 PreviousRecheck = AspectVerdictParsing.ParseVerdictField(response, "previous_recheck"),
             }, prompt);
-            if (changedPaths is not null)
-                verdict = ReviewDiffEvidencePolicy.Normalize(verdict, changedPaths);
+            if (changedPaths is not null || CodeQualityReviewPolicy.UsesProtocol(prompt))
+                verdict = ReviewDiffEvidencePolicy.Normalize(verdict, changedPaths ?? []);
             if (ReviewGradingPolicy.IsConcernToken(verdict.Status)) status = AspectStatus.Concerns;
             summary = verdict.Summary;
             evidence = verdict.EvidenceChecked;

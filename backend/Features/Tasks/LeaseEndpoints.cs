@@ -2032,6 +2032,13 @@ public static class LeaseEndpoints
                     ? Results.BadRequest(response)
                     : Results.Conflict(response);
             }
+            // The disposition of an offered delivery survives a replay of its completion.
+            if (settled.Status == AttemptWriteStatus.Duplicate
+                && OlderBriefDeliveryStore.Read(task.FolderPath)?.AttemptId == attemptId)
+                return Results.Ok(new RemoteRunCompletionResponse(
+                    req.TaskKey, reportedOutcome, task.State,
+                    "Older-brief delivery offer already recorded.", RunAttemptId: attemptId));
+
             // Settlement has already committed the attempt's terminal fact, so a plain stop
             // receipt is retired even if a later projection fails. A decision Stop stays
             // pending until its card hold succeeds; a retry after a failed timeline write
@@ -2703,17 +2710,24 @@ public static class LeaseEndpoints
             {
                 // A fenced next run cannot infer its base from the old work
                 // branch. Preserve this delivery as its starting commit unless
-                // a newer queued continuation already selected another base.
+                // a newer queued continuation selected another base. A review
+                // base still present from the finished claim can be advanced.
+                var savedBase = ContinuationBaseStore.Read(task.FolderPath);
+                var canAdvanceBase = savedBase is null
+                    || savedBase is { RetainUntilIntegrated: false }
+                        && ReviewFixRoundBase.IsFixRound(savedBase.Reason)
+                        && savedBase.SavedAtUtc < leasedRun?.Lease?.AcquiredAt;
                 if (outcome is ("done" or "noop")
+                    && unverifiedDelivery is null
                     && !string.IsNullOrWhiteSpace(deliveryBranch)
                     && ReviewSubjectStore.IsValidResultSha(resultSha)
-                    && ContinuationBaseStore.Read(task.FolderPath) is null
-                    && !ContinuationBaseStore.TrySaveWhen(task.FolderPath, null,
+                    && canAdvanceBase
+                    && !ContinuationBaseStore.TrySaveWhen(task.FolderPath, savedBase,
                         new ContinuationBaseRecord(deliveryBranch!, resultSha!,
                             "queued-follow-up-after-live-run", attemptId, DateTime.UtcNow),
                         () => scanner.FindJob(task.Id, task.WatchPath) is
                             { State: TaskStates.Ready, PendingIntent: not null })
-                    && ContinuationBaseStore.Read(task.FolderPath) is null)
+                    && ContinuationBaseStore.Read(task.FolderPath) == savedBase)
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                         title: "Queued continuation base persistence failed",
                         detail: $"Run {attemptId} settled, but its delivery base was not saved. Retry completion.");

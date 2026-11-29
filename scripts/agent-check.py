@@ -41,7 +41,8 @@ VSTEST_FAILURE = re.compile(
     r"Failed (.+?)\s+\[(?:<\s*)?\d+(?:\.\d+)?\s*(?:ms|s|min|m|h)"
     r"(?:\s+\d+(?:\.\d+)?\s*(?:ms|s|min|m|h))*\]$"
 )
-TEST_FAILURE = re.compile(r"(?:FAIL\s+|(?:FAIL|ERROR):\s+|\d+\)\s+\[.+?\]\s+›\s+)(.+)")
+TEST_FAILURE = re.compile(r"(?:FAIL\s+|(?:FAIL|ERROR):\s+)(.+)")
+PLAYWRIGHT_FAILURE = re.compile(r"\d+\)\s+(\[.+?\]\s+›\s+.+)")
 TEST_ERROR = re.compile(r"(?:\w*Error|expect)\b")
 MAX_SUMMARY_LINES = 20
 
@@ -227,7 +228,7 @@ def failure_details(lines):
             continue
         tail.append(line)
         vstest = VSTEST_FAILURE.fullmatch(line)
-        other_test = TEST_FAILURE.fullmatch(line)
+        other_test = TEST_FAILURE.fullmatch(line) or PLAYWRIGHT_FAILURE.fullmatch(line)
         if vstest or other_test:
             current = (vstest or other_test)[1]
             tests.setdefault(current, "")

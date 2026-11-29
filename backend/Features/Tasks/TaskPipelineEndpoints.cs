@@ -38,7 +38,8 @@ public static class TaskPipelineEndpoints
             ITokenAggregator tokens,
             OnDemandPostStepService onDemand,
             BatchGateStore batchGates,
-            ReportContentReviewService reportReview) =>
+            ReportContentReviewService reportReview,
+            IConfiguration configuration) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
@@ -134,7 +135,9 @@ public static class TaskPipelineEndpoints
                     // catalogue -> runtime default), so the Overview pipeline can
                     // show which model each LLM-backed step WILL run on before the
                     // run, not just after. Null for deterministic / core steps.
-                    var resolved = PipelineStepModelDefaults.Resolve(settings, step);
+                    var resolved = PipelineStepModelDefaults.UsesModel(step)
+                        ? PipelineStepModelDefaults.ResolveRoute(settings, step, configuration)
+                        : default;
                     var configured = PipelineStepConfigResolver.Lookup(settings, step.Id);
                     var stepExecution = execution?.Steps.FirstOrDefault(candidate =>
                         string.Equals(candidate.StepId, step.Id, StringComparison.OrdinalIgnoreCase));
@@ -151,8 +154,8 @@ public static class TaskPipelineEndpoints
                         mode = configured?.Mode,
                         prompt = configured?.Prompt,
                         condition = configured?.Condition,
-                        resolvedModel = resolved?.Model,
-                        modelSource = resolved?.Source,
+                        resolvedModel = resolved.Route.Model,
+                        modelSource = resolved.Source,
                     };
                 },
                 StringComparer.OrdinalIgnoreCase);

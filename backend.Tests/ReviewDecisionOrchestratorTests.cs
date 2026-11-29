@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CodexCliRelease = AgentStudio.TaskServer.Contracts.CodexCliRelease;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -814,6 +815,46 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         var records = ReviewDecisionLog.ReadAll(_workspace, Project);
         Assert.Equal(3, records.Count);
         Assert.Equal(ReviewDecisionKind.Escalate, records[^1].Kind);
+    }
+
+    [Theory]
+    [InlineData(false, null, false)]
+    [InlineData(true, null, true)]
+    [InlineData(false, "high", true)]
+    [InlineData(true, "high", false)]
+    public async Task ReviewDecisionDispatchCarriesResolvedEffort(bool noCompletionSignal, string? pin, bool oneShot)
+    {
+        const string jobId = "decision-route";
+        if (noCompletionSignal)
+        {
+            SeedReviewJobWithoutSentinel(jobId, "Add pagination",
+                "# Add pagination\n\nSupport cursor-based navigation across task list pages.");
+        }
+        else
+        {
+            SeedReviewJobWithNeedsInput(jobId, "Which pagination scheme should I use?");
+        }
+
+        const string reply = "[[ORCHESTRATOR_DECISION: action=escalate; reason=Owner decision required.]]";
+        var provider = new RecordingDecisionOneShot(reply);
+        var orchestrator = BuildOrchestrator(reply,
+            oneShots: oneShot ? new CliOneShotRegistry([provider]) : null, decisionEffort: pin);
+        CliOneShotRequest? directRequest = null;
+        orchestrator.CliRunner = (request, _) =>
+        {
+            directRequest = request;
+            return Task.FromResult(reply);
+        };
+
+        await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
+
+        var request = oneShot ? provider.Request : directRequest;
+        Assert.NotNull(request);
+        Assert.Equal(PipelineCatalogue.OrchestratorDecisionStepId, request.StepId);
+        Assert.Equal(CliTypes.Codex, request.CliType);
+        Assert.Equal(CodexCliRelease.Gpt62Sol, request.Model);
+        Assert.Equal(pin ?? "medium", request.ThinkingLevel);
+        Assert.Equal(ReviewDecisionKind.Escalate, ReadOnlyDecisionRecord().Kind);
     }
 
     [Fact]
@@ -3020,13 +3061,29 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         return records[0];
     }
 
+    private sealed class RecordingDecisionOneShot(string reply) : ICliOneShot
+    {
+        public string CliType => CliTypes.Codex;
+        public CliOneShotRequest? Request { get; private set; }
+
+        public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct)
+        {
+            Request = request;
+            var result = new CliOneShotResult(true, 0, "", "", TimeSpan.Zero, reply, null, null,
+                new(), null);
+            return Task.FromResult(result);
+        }
+    }
+
     private ReviewDecisionOrchestrator BuildOrchestrator(
         string cliResponse,
         Action? onCall = null,
         OrchestratorChatLog? chatLogOverride = null,
         string? reviewCli = null,
         AttemptAuthorityService? attemptAuthority = null,
-        bool withDecisionRequests = false)
+        bool withDecisionRequests = false,
+        CliOneShotRegistry? oneShots = null,
+        string? decisionEffort = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -3038,6 +3095,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
                 ["ReviewDecisionOrchestrator:Enabled"] = "true",
                 ["ReviewDecisionOrchestrator:CallsPerHour"] = "100",
                 ["ReviewDecisionOrchestrator:Cli"] = reviewCli ?? CliTypes.Codex,
+                ["ReviewDecisionOrchestrator:ThinkingLevel"] = decisionEffort,
             })
             .Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
@@ -3062,8 +3120,9 @@ public class ReviewDecisionOrchestratorTests : IDisposable
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             timeline: _timeline,
             attemptAuthority: attemptAuthority,
-            decisionRequests: decisionRequests);
-        orchestrator.CliRunner = (cli, model, prompt, timeout, ct) =>
+            decisionRequests: decisionRequests,
+            oneShotRegistry: oneShots);
+        orchestrator.CliRunner = (_, _) =>
         {
             onCall?.Invoke();
             return Task.FromResult(cliResponse);
