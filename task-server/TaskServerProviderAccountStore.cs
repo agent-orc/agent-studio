@@ -36,18 +36,28 @@ public sealed partial class TaskServerStore
 
             var prior = await ReadProviderAccountAsync(connection, transaction, runnerId, provider, ct);
             var previous = prior?.Binding;
-            var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
-                request.InstanceId, provider, observation.Generation, ct);
             var sameRoleLogin = previous is not null && previous.HostId == host;
             var requiresReconfirmation = sameRoleLogin && previous!.RequiresReconfirmation;
             if (requiresReconfirmation && observation.Generation is null)
                 return;
-            // A quota claim can arrive after the registry has already advanced the binding generation.
-            if (sameRoleLogin && (requiresReconfirmation || previous!.Confidence == "owner-confirmed")
-                && observation.Generation is not null && previous!.Generation != observation.Generation
-                && registry.Count == 0 && (await ReadProviderAccountEvidenceAsync(connection, transaction, host,
-                    request.InstanceId, provider, previous.Generation, ct)).Any(record => record.Supersedes == observation.Generation))
-                return;
+
+            var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
+                request.InstanceId, provider, observation.Generation, ct);
+            if (sameRoleLogin && prior!.InstanceId == request.InstanceId
+                && (requiresReconfirmation
+                    || previous is { Confidence: "unknown" or "owner-confirmed", RegistryMatched: true })
+                && previous!.Generation is { } currentGeneration
+                && observation.Generation is { } claimedGeneration && currentGeneration != claimedGeneration)
+            {
+                var currentEvidence = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
+                    request.InstanceId, provider, currentGeneration, ct);
+                // A claim cannot replace the registry generation awaiting confirmation.
+                if (requiresReconfirmation ? currentEvidence.Count > 0 || registry.Count == 0
+                    : currentEvidence.Any(record => record.Supersedes == claimedGeneration)
+                        || (currentEvidence.Count > 0 && registry.Count == 0
+                            && IsOlderNativeAccountGeneration(claimedGeneration, currentGeneration)))
+                    return;
+            }
 
             var sameIdentity = sameRoleLogin && prior!.LastIdentifiedDigest == observation.Digest
                 && prior!.IsAlias == observation.IsAlias;
@@ -76,10 +86,11 @@ public sealed partial class TaskServerStore
             var binding = new ProviderAccountBindingDto(host, runnerId, provider, observation.Digest,
                 observation.Generation, confidence, key, registry.Count > 0,
                 previous?.Revision ?? "", previous?.ObservedAt ?? UtcNow, requiresReconfirmation);
-            var isAlias = observation.IsAlias || (observation.Digest is null && confidence == "owner-confirmed"
-                && prior!.IsAlias);
-            var rememberedDigest = observation.Digest is null && confidence == "owner-confirmed"
-                ? prior!.LastIdentifiedDigest : null;
+            var keepIdentity = observation.Digest is null && sameRoleLogin
+                && (confidence == "owner-confirmed" || requiresReconfirmation
+                    || previous!.Generation == observation.Generation);
+            var isAlias = observation.IsAlias || (keepIdentity && prior!.IsAlias);
+            var rememberedDigest = keepIdentity ? prior!.LastIdentifiedDigest : null;
             if (binding != previous || prior is null || prior.InstanceId != request.InstanceId
                 || prior.IsAlias != isAlias || prior.RegistryConflict != conflict || prior.RememberedDigest != rememberedDigest)
                 await SaveProviderAccountAsync(connection, transaction,
@@ -146,25 +157,26 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException("stale-account-binding", "The provider account observation is no longer current.");
             var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, prior.Binding.HostId,
                 prior.InstanceId, provider, prior.Binding.Generation, ct);
-            if (prior.Binding is { Confidence: "owner-confirmed" } && prior.Binding.SubscriptionKey == request.AccountDigest)
+            var replay = prior.Binding is { Confidence: "owner-confirmed" }
+                && prior.Binding.SubscriptionKey == request.AccountDigest;
+            if (!replay && prior.Binding is not { Confidence: "unknown", Generation: not null })
+                throw new TaskServerConflictException("account-confirmation-unavailable",
+                    "Confirmation requires an unresolved observation of a native login generation.");
+            if (registry.Any(record => ContradictsConfirmation(prior, record, request.AccountDigest)))
+                throw new TaskServerConflictException(replay ? "stale-account-binding" : "account-confirmation-conflict",
+                    "The account digest must match the current registry evidence.");
+            if (replay)
             {
-                if (registry.Any(record => ContradictsConfirmation(prior, record, request.AccountDigest)))
-                    throw new TaskServerConflictException("stale-account-binding", "The registry identified a different provider account.");
                 confirmed = prior.Binding;
                 return;
             }
-            if (prior.Binding is not { Confidence: "unknown", Generation: not null })
-                throw new TaskServerConflictException("account-confirmation-unavailable",
-                    "Confirmation requires an unresolved observation of a native login generation.");
-            if (prior.Binding.RequiresReconfirmation && registry.Any(record => ContradictsConfirmation(prior, record, request.AccountDigest)))
-                throw new TaskServerConflictException("account-confirmation-conflict",
-                    "The account digest must match the current registry evidence.");
 
             await ConsumeStudioStepUpAsync(connection, transaction, session.SessionId, ct);
             confirmed = prior.Binding with
             {
                 Confidence = "owner-confirmed",
                 SubscriptionKey = request.AccountDigest,
+                RegistryMatched = registry.Count > 0,
                 RequiresReconfirmation = false,
                 Revision = Guid.NewGuid().ToString("N")
             };
@@ -195,9 +207,10 @@ public sealed partial class TaskServerStore
             ("$instance", account.InstanceId), ("$payload", JsonSerializer.Serialize(account, CredentialRegistryJson)));
 
     private async Task ReconcileProviderAccountConfirmationAsync(SqliteConnection connection,
-        SqliteTransaction transaction, CredentialRegistryRecordDto record, string instanceId, CancellationToken ct)
+        SqliteTransaction transaction, CredentialRegistryRecordDto record, string instanceId,
+        string? previousGeneration, CancellationToken ct)
     {
-        if (!IsActiveNativeAccount(record, record.Provider) || !HasProviderAccountDigest(record)) return;
+        if (!IsActiveNativeAccount(record, record.Provider)) return;
         var accounts = new List<StoredProviderAccount>();
         await using (var command = Command(connection, """
             SELECT b.payload_json FROM provider_account_bindings b
@@ -212,29 +225,32 @@ public sealed partial class TaskServerStore
         foreach (var account in accounts)
         {
             var binding = account.Binding;
-            if (binding.Generation is null
-                || (binding.Generation != record.Generation && binding.Generation != record.Supersedes))
+            var generationChanged = binding.Generation != record.Generation;
+            if (binding.Generation is null || (generationChanged && binding.Generation != previousGeneration)
+                || binding.Confidence == "observed")
                 continue;
-            if (!(binding.Confidence == "owner-confirmed" && ContradictsConfirmation(account, record, binding.SubscriptionKey))
-                && !(binding.RequiresReconfirmation && binding.Generation != record.Generation))
+            var requiresReconfirmation = binding.RequiresReconfirmation
+                || (binding.Confidence == "owner-confirmed"
+                    && ContradictsConfirmation(account, record, binding.SubscriptionKey));
+            if (!generationChanged && requiresReconfirmation == binding.RequiresReconfirmation)
                 continue;
 
-            var generationChanged = binding.Generation != record.Generation;
             await SaveProviderAccountAsync(connection, transaction, account with
             {
                 Binding = binding with
                 {
                     ObservedAccountDigest = generationChanged ? null : binding.ObservedAccountDigest,
                     Generation = record.Generation,
-                    Confidence = "unknown",
-                    SubscriptionKey = ProviderAccountDigest.Create(binding.Provider, null),
+                    Confidence = requiresReconfirmation ? "unknown" : binding.Confidence,
+                    SubscriptionKey = requiresReconfirmation
+                        ? ProviderAccountDigest.Create(binding.Provider, null) : binding.SubscriptionKey,
                     RegistryMatched = true,
-                    RequiresReconfirmation = true,
+                    RequiresReconfirmation = requiresReconfirmation,
                     Revision = Guid.NewGuid().ToString("N"),
                     ObservedAt = UtcNow,
                 },
                 RememberedDigest = generationChanged ? account.LastIdentifiedDigest : account.RememberedDigest,
-                RegistryConflict = true,
+                RegistryConflict = account.RegistryConflict || requiresReconfirmation,
             }, ct);
         }
     }
@@ -248,6 +264,16 @@ public sealed partial class TaskServerStore
     private static bool HasProviderAccountDigest(CredentialRegistryRecordDto record)
         => HostQuotaCoordinator.Valid(record.Provider, record.AccountRef)
             && record.AccountRef != ProviderAccountDigest.Create(record.Provider, null);
+
+    // Native generations contain the store's write time in Unix milliseconds.
+    private static bool IsOlderNativeAccountGeneration(string claimed, string current)
+    {
+        const string prefix = "native-cli-store:";
+        return current.StartsWith(prefix, StringComparison.Ordinal)
+            && long.TryParse(current.AsSpan(prefix.Length), out var currentTime)
+            && long.TryParse(claimed.AsSpan(prefix.Length), out var claimedTime)
+            && claimedTime < currentTime;
+    }
 
     private static bool IsActiveNativeAccount(CredentialRegistryRecordDto record, string provider)
         => record.Provider == provider && record.Locator is { Adapter: "native-cli-store", EffectiveSource: "active" }

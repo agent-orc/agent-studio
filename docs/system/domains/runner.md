@@ -666,10 +666,12 @@ probe group. If an observed identity is unchanged, refreshing the native
 credential updates the generation and retains the account window. If the native
 login still has a generation but exposes no digest, the Owner-confirmed account
 remains bound and the Credentials section reports that the account could not be
-re-checked. Registry evidence identifying another account for the current or
-directly superseding generation clears the confirmation and advances the binding
-revision as part of the registry write. The role uses the provider-wide probe
-group while waiting for the Owner to confirm the account again.
+re-checked. The binding follows successive registry generations for the role's
+active native login, including refreshes without a digest. When the registry
+identifies another account, the same write clears the confirmation and advances
+the binding revision. The role uses the provider-wide probe group while the
+registry generation waits for the Owner's confirmation. A delayed quota claim
+does not replace that generation.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
@@ -679,15 +681,20 @@ A report for an account-scoped lease is rejected if the role's binding has since
 moved to a different quota group.
 
 `GET /api/v1/management/provider-account-bindings` returns the active role
-bindings with their confidence, routing digest, and revision. The Owner
+bindings with their confidence, routing digest, revision, and
+`requiresReconfirmation` flag. `GET /api/v1/management/credential-view`
+returns role-level `accountNotices` with status `recheck-unavailable` when
+confirmation remains in effect without a current observed digest, or
+`confirmation-required` when contradictory evidence cleared it. The Owner
 confirms an unresolved observation through
 `PUT /api/v1/management/provider-account-bindings/{runnerId}/{provider}` with
 `revision` from that record and an approved canonical `accountDigest`.
 Use the same canonical digest for every role that uses the same account.
-Confirmation requires a current native generation, a human Owner session, and
-a fresh single-use second-factor step-up. If the revision changed, read the
-current observation before confirming. Binding responses contain digests and
-metadata only. Native credentials stay in their respective role homes.
+Confirmation requires a current native generation, agreement with any
+canonical registry evidence, a human Owner session, and a fresh single-use
+second-factor step-up. If the revision changed, read the current observation
+before confirming. Binding responses contain digests and metadata only.
+Native credentials stay in their respective role homes.
 
 ## Entry Points
 
