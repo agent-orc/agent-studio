@@ -204,6 +204,10 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(checkoutReading)!.State);
 
+        var deferredFence = authority.GetReview(checkoutReading)!.LastFence;
+        Assert.Equal("empty", (await ClaimAsync()).Status);
+        Assert.Equal(deferredFence, authority.GetReview(checkoutReading)!.LastFence);
+        _time.Advance(TimeSpan.FromMinutes(1));
         var empty = await ClaimAsync();
         Assert.Equal("empty", empty.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.HostModelUnavailable, empty.Reason);
@@ -211,6 +215,10 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, empty.Message);
         Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, empty.MissingCapabilities!);
         Assert.Equal(checkoutReading, Assert.Single(empty.UnclaimableAttempts!).AttemptId);
+        var refusal = Assert.Single(ReadTimeline(TaskStates.AutoReview), item =>
+            item.GetProperty("kind").GetString() == TimelineEventKinds.ReviewClaimDeferred
+            && item.GetProperty("runId").GetString() == checkoutReading);
+        Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, refusal.GetProperty("summary").GetString());
     }
 
     [Theory]

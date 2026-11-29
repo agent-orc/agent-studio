@@ -204,7 +204,6 @@ public sealed partial class AttemptAuthorityService
     /// out-of-order deferrals of concurrent claims exact (AGT-2987).
     /// </summary>
     private readonly Dictionary<(string AttemptId, long Fence), DateTime> _deferrableReviewClaims = new();
-    private readonly Dictionary<string, DateTime> _quotaDeferredReviews = new(StringComparer.Ordinal);
     /// <summary>Sets the priority of this card and its current or future review attempt.</summary>
     public bool SetReviewPriority(string taskKey, string priority, Func<bool>? isInAutoReview = null)
     {
@@ -1081,6 +1080,9 @@ public sealed partial class AttemptAuthorityService
         if (!IsCurrentReview(review) || Terminal(review.State))
             return new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId, ReviewAttempt: ToDto(review));
         var now = _utcNow();
+        if (review.ClaimDeferredUntil > now)
+            return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
+                $"Review claim deferred until {review.ClaimDeferredUntil:O}.", ReviewAttempt: ToDto(review));
         if (review.Lease is { } live && live.ExpiresAt > now)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId, $"ReviewAttempt is leased by '{live.ExecutorId}'.", ReviewAttempt: ToDto(review));
 
@@ -1271,8 +1273,7 @@ public sealed partial class AttemptAuthorityService
                 var candidate = _state.ReviewAttempts
                     .Where(review => IsCurrentReview(review) && !Terminal(review.State))
                     .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
-                    .Where(review => !_quotaDeferredReviews.TryGetValue(review.AttemptId, out var until)
-                        || until <= now)
+                    .Where(review => review.ClaimDeferredUntil == null || review.ClaimDeferredUntil <= now)
                     // A subject whose source run carries no Result-Envelope cannot be
                     // materialized by any executor. Inside the terminalization grace it
                     // is not yet evidence of a pre-plane completion either (the
@@ -1508,7 +1509,7 @@ public sealed partial class AttemptAuthorityService
     /// so the same executor instance can claim the attempt after recovery.
     /// </summary>
     public bool DeferReviewClaim(string attemptId, string executorId, string instanceId,
-        bool quotaDeferred = false)
+        long? fence = null, Func<bool>? recordRefusal = null)
     {
         lock (_gate)
         {
@@ -1517,7 +1518,9 @@ public sealed partial class AttemptAuthorityService
                 || review.State != AttemptLifecycleState.Leased
                 || review.Lease is null
                 || !Same(review.Lease.ExecutorId, executorId)
-                || !Same(review.Lease.ClientId, instanceId))
+                || !Same(review.Lease.ClientId, instanceId)
+                || (fence.HasValue && review.Lease.Fence != fence)
+                || recordRefusal?.Invoke() == false)
             {
                 return false;
             }
@@ -1528,10 +1531,7 @@ public sealed partial class AttemptAuthorityService
             review.CurrentClaimDeliveryKey = null;
             review.Lease = null;
             review.State = AttemptLifecycleState.Pending;
-            if (quotaDeferred)
-                _quotaDeferredReviews[review.AttemptId] = _utcNow().AddMinutes(1);
-            else
-                _quotaDeferredReviews.Remove(review.AttemptId);
+            review.ClaimDeferredUntil = _utcNow().AddMinutes(1);
             PersistLocked();
             return true;
         }
@@ -4453,6 +4453,7 @@ public sealed partial class AttemptAuthorityService
         public string? FailureClassification { get; set; }
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
+        public DateTime? ClaimDeferredUntil { get; set; }
         public string? CurrentClaimDeliveryKey { get; set; }
         public string? ResourceNamespace { get; set; }
         public int PortBase { get; set; }

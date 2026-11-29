@@ -570,9 +570,10 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
     }
 
     [Fact]
-    public void Deferred_review_claim_is_immediately_claimable_again_with_a_new_fence()
+    public void Deferred_review_claim_waits_across_hosts_and_restart_before_a_new_fence()
     {
-        var service = NewService();
+        var now = DateTime.UnixEpoch;
+        var service = NewService(() => now);
         var (_, review) = CompletedRunWithReview(service, "sha-a");
         var claimed = service.ClaimReview(
             review.AttemptId,
@@ -587,6 +588,17 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Pending, deferred.State);
         Assert.Null(deferred.Lease);
 
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "other", "host-b", 60, "another-claim").Status);
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "third", "host-c", 60, "restart-claim").Status);
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.NotFound,
+            service.ClaimNextReview("other", "host-b", "instance-b", 60).Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "other", "host-b", 60, "other").Status);
+        now = now.AddMinutes(1);
         var reclaimed = service.ClaimReview(
             review.AttemptId,
             "reviewer",
@@ -2384,7 +2396,7 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         var first = service.ClaimNextReview("reviewer", "review-host", "instance", 60);
         Assert.Equal("AGT-ONE", first.ReviewAttempt!.TaskKey);
         Assert.True(service.DeferReviewClaim(first.ReviewAttempt.AttemptId,
-            "reviewer", "instance", quotaDeferred: true));
+            "reviewer", "instance"));
         var second = service.ClaimNextReview("reviewer", "review-host", "instance", 60);
         Assert.Equal("AGT-TWO", second.ReviewAttempt!.TaskKey);
         now = now.AddMinutes(1);

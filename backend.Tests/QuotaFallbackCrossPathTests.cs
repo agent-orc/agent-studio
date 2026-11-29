@@ -304,7 +304,10 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
         SeedExhaustedQuota(configuredCli, 98, TimeSpan.FromHours(2));
 
-        using var factory = BuildFactory();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        using var factory = BuildFactory(services => services.AddSingleton(sp => new AttemptAuthorityService(
+            sp.GetRequiredService<IConfiguration>(), NullLogger<AttemptAuthorityService>.Instance,
+            () => clock.GetUtcNow().UtcDateTime)));
         using var http = factory.CreateClient();
 
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
@@ -415,6 +418,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                  new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         reviewCapabilities.EnsureSuccessStatusCode();
 
+        clock.Advance(TimeSpan.FromMinutes(1));
         var claim = await client.ClaimReviewAsync(
             new Contract.ReviewClaimRequest(reviewRunnerId, instanceId, 120, AvailableSlots: 1),
             CancellationToken.None);

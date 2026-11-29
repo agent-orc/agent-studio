@@ -690,6 +690,17 @@ public static class V1ReviewPlaneEndpoints
                     out var subjectTask,
                     out var baseline,
                     authority);
+                bool Defer(string reason) => authority.DeferReviewClaim(review.AttemptId, runnerId,
+                    request.InstanceId, review.LastFence, () => subjectTask is not null && timeline.Append(
+                        subjectTask.FolderPath, new TimelineEvent
+                        {
+                            Kind = TimelineEventKinds.ReviewClaimDeferred,
+                            Ts = DateTime.UtcNow,
+                            Actor = $"remote-review:{runnerId}",
+                            RunId = review.AttemptId,
+                            Summary = reason,
+                        }, entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == review.AttemptId));
+
                 // AGT-3077: the queue filter judged this attempt from the same
                 // project facts. Only a visibility or URL change between that
                 // selection and this hand-out lands here; the deferred attempt is
@@ -698,7 +709,7 @@ public static class V1ReviewPlaneEndpoints
                     subject.Plan, subject.RepositoryUrl, executor.Capabilities);
                 if (missingRepositoryAccess.Count > 0)
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    if (!Defer(Contract.ReviewRepositoryAccessPolicy.RefusalMessage(missingRepositoryAccess[0])))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed",
                             "The claim could not be relinquished after repository access admission failed."));
@@ -714,7 +725,8 @@ public static class V1ReviewPlaneEndpoints
                 }
                 if (!Contract.ReviewLibraryStepPolicy.Supports(subject.Plan, executor.Capabilities, routePending: true))
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    var missing = Contract.ReviewLibraryStepPolicy.MissingCapabilities(subject.Plan, executor.Capabilities, routePending: true);
+                    if (!Defer("Review executor lacks required capabilities: " + string.Join(", ", missing)))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed",
                             "The claim could not be relinquished after capability admission failed."));
@@ -724,7 +736,7 @@ public static class V1ReviewPlaneEndpoints
                             review.AttemptId,
                             review.TaskKey,
                             review.CreatedAt,
-                            Contract.ReviewLibraryStepPolicy.MissingCapabilities(subject.Plan, executor.Capabilities, routePending: true)),
+                            missing),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
@@ -775,8 +787,7 @@ public static class V1ReviewPlaneEndpoints
                 if (!string.IsNullOrWhiteSpace(quotaDeferredReason))
                 {
                     var modelAcceptanceDeferred = hostCapabilityDeferredCode is not null;
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId,
-                        quotaDeferred: !modelAcceptanceDeferred && !checkoutRouteUnavailable))
+                    if (!Defer(quotaDeferredReason))
                     {
                         return Results.Conflict(new Contract.ApiError(
                             "review-quota-defer-failed",
@@ -812,7 +823,7 @@ public static class V1ReviewPlaneEndpoints
                 if (subject.Plan.Commands.Any(command => !Contract.ReviewCheckoutReadPolicy.Allows(
                         command, command.CliType ?? command.FileName, executor.Capabilities)))
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    if (!Defer($"Codex checkout reads are unavailable on host '{executor.HostId}'."))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed", "The checkout-read claim could not be relinquished."));
                     checkoutDeferredAttempts.Add(review.AttemptId);

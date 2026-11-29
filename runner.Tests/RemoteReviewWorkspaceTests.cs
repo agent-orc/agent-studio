@@ -2568,6 +2568,40 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("block", Assert.Single(evidence.Verdicts).Status);
     }
 
+    [Fact]
+    public async Task Repeated_candidate_only_failure_blocks_with_measured_counts_after_a_passing_repeat()
+    {
+        const string test = "Product.Tests.Intermittent.Candidate_regression";
+        var (_, sha) = await SeedSubjectBranchAsync();
+        var marker = Path.Combine(_root, "sample-count");
+        var command = BaselineCommand(
+            "if grep -q subject product.txt; then " +
+            $"echo \"$HOME\" >> '{marker}'; if [ \"$(wc -l < '{marker}')\" -ne 2 ]; then " +
+            $"echo '  Failed {test} [1 ms]'; exit 1; fi; fi; echo '  Passed {test} [1 ms]'");
+        var (workspace, subject) = Workspace("majority", sha, [command], 26043,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(
+            Report(evidence, workspace), subject.Plan);
+        Assert.Equal("ProductFailure", settled.Outcome);
+        var verdict = Assert.Single(settled.Verdicts);
+        Assert.Equal("block", verdict.Status);
+        Assert.Contains(test, verdict.Summary);
+        var homes = await File.ReadAllLinesAsync(marker);
+        Assert.Equal(3, homes.Distinct(StringComparer.Ordinal).Count());
+        Assert.Contains("2/3 candidate", verdict.Summary);
+        Assert.Contains("1/1 baseline", verdict.Summary);
+        var withoutConfirmation = Report(evidence, workspace) with
+        {
+            Commands = evidence.Commands.Where(item => item.WorkspaceRole != ReviewRepeatFilterPolicy.ConfirmationRole).ToArray(),
+        };
+        var incomplete = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(withoutConfirmation, subject.Plan);
+        Assert.Equal("ReviewInfra", incomplete.Outcome);
+        Assert.False(Assert.Single(incomplete.Verdicts).Diagnosis!.ChargesCard);
+    }
+
     /// <summary>
     /// AGT-2916 review finding (2026-09-29): a lint or build failure has no
     /// parseable test names, so its fingerprint came from the raw output. That
@@ -3027,7 +3061,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var command = BaselineCommand(exitCode == 0 ? "printf 'Application bundle generation complete.\\n'" :
             "printf 'Vitest completed without a readable report at /tmp/review-vite/report.json: ENOENT\\n' >&2; exit 2",
             reportPassingTest: false);
-        var (workspace, _) = Workspace("attempt-candidate-report-missing", subjectSha, [command], 26222,
+        var passed = BaselineCommand("exit 0") with { StepId = "verify-1" };
+        var (workspace, subject) = Workspace("attempt-candidate-report-missing", subjectSha, [passed, command], 26222,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
         await workspace.PrepareAsync(null!, default);
         var exception = await Assert.ThrowsAsync<ReviewInfrastructureException>(
@@ -3037,8 +3072,16 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         if (exitCode == 2)
             Assert.Contains("report path: /tmp/review-vite/report.json", exception.Message,
                 StringComparison.Ordinal);
-        Assert.Equal(2, exception.Evidence!.Commands.Count(item =>
-            item.WorkspaceRole.StartsWith("candidate", StringComparison.Ordinal)));
+        var evidence = Assert.IsType<ReviewExecutionEvidence>(exception.Evidence);
+        Assert.Equal(2, evidence.Commands.Count(item => item.StepId == command.StepId
+            && item.WorkspaceRole.StartsWith("candidate", StringComparison.Ordinal)));
+        var verdict = Assert.Single(evidence.Verdicts);
+        Assert.Equal("pass", verdict.Status);
+        Assert.Equal("command:verify-1", verdict.EvidenceChecked);
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(
+            Report(evidence, workspace) with { FailureClassification = exception.Classification }, subject.Plan);
+        Assert.Equal("ReviewInfra", settled.Outcome);
+        Assert.Equal(verdict, Assert.Single(settled.Verdicts));
     }
 
     [Fact]
@@ -3615,7 +3658,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
 
         var candidate = CandidateVerification(evidence);
-        var repeat = Assert.Single(evidence.Commands, item => item.Phase == "clean-repeat");
+        var repeat = Assert.Single(evidence.Commands, item => item is { Phase: "clean-repeat", WorkspaceRole: "clean-repeat" });
         var verdict = Assert.Single(evidence.Verdicts);
         Assert.Equal([VitestFailure], candidate.InitialFailures);
         Assert.Empty(candidate.NewFailures!);
@@ -3623,7 +3666,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal(ReviewRepeatObservation.TestNames, repeat.RepeatObservation);
         Assert.Null(repeat.RepeatFilter);
         Assert.False(candidate.Diagnosis!.ChargesCard);
-        Assert.Equal("pass", verdict.Status);
+        Assert.Equal("concerns", verdict.Status);
+        Assert.Equal("Pass", evidence.Outcome);
         Assert.Contains($"failed-tests={VitestFailure}", verdict.Summary, StringComparison.Ordinal);
         var report = Report(evidence, workspace);
         Assert.True(ReviewRepeatFilterPolicy.IsValid(repeat, report.Commands));
@@ -3644,11 +3688,12 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
 
         var candidate = CandidateVerification(evidence);
-        var repeat = Assert.Single(evidence.Commands, item => item.Phase == "clean-repeat");
+        var repeat = Assert.Single(evidence.Commands, item => item is { Phase: "clean-repeat", WorkspaceRole: "clean-repeat" });
         Assert.Equal([VitestFailure], candidate.InitialFailures);
         Assert.Equal(ReviewRepeatObservation.TestFiles, repeat.RepeatObservation);
         Assert.False(candidate.Diagnosis!.ChargesCard);
-        Assert.Equal("pass", Assert.Single(evidence.Verdicts).Status);
+        Assert.Equal("concerns", Assert.Single(evidence.Verdicts).Status);
+        Assert.Equal("Pass", evidence.Outcome);
         Assert.True(ReviewFlakeEvidencePolicy.HasPassingRepeat(candidate, Report(evidence, workspace)));
     }
 
@@ -3688,7 +3733,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
         var normalized = ReviewReportDiagnosisPolicy.Normalize(Report(evidence, workspace), subject.Plan);
         var candidate = CandidateVerification(evidence);
-        var repeat = Assert.Single(evidence.Commands, item => item.Phase == "clean-repeat");
+        var repeat = Assert.Single(evidence.Commands, item => item is { Phase: "clean-repeat", WorkspaceRole: "clean-repeat" });
         var verdict = Assert.Single(evidence.Verdicts);
 
         Assert.Equal("ProductFailure", evidence.Outcome);
