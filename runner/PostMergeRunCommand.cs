@@ -74,6 +74,7 @@ public sealed class PostMergeRunCommand
     internal Func<CancellationToken, Task>? BeforeTests { get; init; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string NoTestDefinition = "no valid test definition at the fetched tip";
+    private const string ObservationRef = "refs/agent-studio/post-merge-observed";
 
     public PostMergeRunCommand(PostMergeRunOptions options, TextWriter output, TimeProvider clock,
         HttpClient http, Func<CoverageHostLoad>? probeHost = null, RunnerOptions? hostOptions = null)
@@ -198,12 +199,11 @@ public sealed class PostMergeRunCommand
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
         // update this separate ref and Git's object database, never its worktree.
-        const string observationRef = "refs/agent-studio/post-merge-observed";
-        var fetchedRef = readOnlyObservation ? observationRef : "FETCH_HEAD";
+        var fetchedRef = readOnlyObservation ? ObservationRef : "FETCH_HEAD";
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
             ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", _options.RepositoryUrl!,
-                $"+{_options.Branch}:{observationRef}")
+                $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
                 : await Git(ct, "fetch", "--quiet", _options.Remote, _options.PinnedTipSha ?? _options.Branch);
@@ -581,9 +581,12 @@ public sealed class PostMergeRunCommand
         var checkout = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.Checkout));
         var checkoutPrefix = checkout + Path.DirectorySeparatorChar;
         var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var checkoutGit = Path.Combine(checkout, ".git");
+        var observationRef = Path.Combine(checkoutGit, ObservationRef.Replace('/', Path.DirectorySeparatorChar));
+        var observationDirectory = Path.GetDirectoryName(observationRef);
 
-        bool IsCheckoutBookkeeping(string name) => name.Equals(".git", pathComparison)
-            || name.StartsWith(".post-merge-", pathComparison) && !name.Equals(".post-merge-work", pathComparison);
+        bool IsCheckoutBookkeeping(string name) => name.StartsWith(".post-merge-", pathComparison)
+            && !name.Equals(".post-merge-work", pathComparison);
 
         string CoveredPath(string parent, string pointer)
         {
@@ -609,7 +612,9 @@ public sealed class PostMergeRunCommand
             for (var path = target; !path.Equals(root, pathComparison); path = Path.GetDirectoryName(path)!)
             {
                 var containingDirectory = Path.GetDirectoryName(path)!;
-                if (containingDirectory.Equals(checkout, pathComparison) && IsCheckoutBookkeeping(Path.GetFileName(path)))
+                // The pinned Git directory has exclusions and cannot serve as a link target.
+                if (path.Equals(checkoutGit, pathComparison)
+                    || containingDirectory.Equals(checkout, pathComparison) && IsCheckoutBookkeeping(Path.GetFileName(path)))
                     throw new IOException("A target in checkout bookkeeping prevents post-merge checkpoint reuse.");
                 if (!path.Equals(target, pathComparison))
                     RequireRealDirectory(path);
@@ -641,18 +646,27 @@ public sealed class PostMergeRunCommand
             {
                 var name = Path.GetFileName(path);
                 var isGitEntry = name.Equals(".git", pathComparison);
-                if (directory == checkout && !isGitEntry && IsCheckoutBookkeeping(name)) continue;
+                if (directory == checkout && IsCheckoutBookkeeping(name)) continue;
+                // An observer can fetch without taking the checkout claim. Skip its
+                // object and reflog writes while hashing the rest of the Git metadata.
+                if (directory.Equals(checkoutGit, pathComparison)
+                    && (name.Equals("objects", pathComparison) || name.Equals("logs", pathComparison))) continue;
                 var attributes = File.GetAttributes(path);
+                var isLink = (attributes & FileAttributes.ReparsePoint) != 0;
+                var isDirectory = (attributes & FileAttributes.Directory) != 0;
+                if (!isLink && !isDirectory && path.Equals(observationRef, pathComparison)) continue;
+                if (!isLink && isDirectory && path.Equals(observationDirectory, pathComparison))
+                {
+                    // The observer can create this directory on its first fetch.
+                    Walk(root, path);
+                    continue;
+                }
                 if (isGitEntry)
                 {
-                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    if (isLink)
                         throw new IOException("A linked .git entry prevents post-merge checkpoint reuse.");
-                    if ((attributes & FileAttributes.Directory) != 0)
-                    {
+                    if (isDirectory)
                         ValidateCommonDirectory(path, checkoutGitDir: directory == checkout);
-                        // The pinned standalone checkout has a separately tracked HEAD.
-                        if (directory == checkout) continue;
-                    }
                     else
                     {
                         const string prefix = "gitdir: ";
@@ -665,7 +679,7 @@ public sealed class PostMergeRunCommand
                     }
                 }
                 Add(Path.GetRelativePath(root, path));
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                if (isLink)
                 {
                     var link = new FileInfo(path);
                     var pointer = link.LinkTarget ?? "";
@@ -678,15 +692,11 @@ public sealed class PostMergeRunCommand
                     continue;
                 }
                 if (!OperatingSystem.IsWindows()) Add(File.GetUnixFileMode(path).ToString());
-                if ((attributes & FileAttributes.Directory) != 0) { Walk(root, path); continue; }
+                if (isDirectory) { Walk(root, path); continue; }
                 using var file = File.OpenRead(path);
                 digest.AppendData(SHA256.HashData(file));
             }
         }
-        var checkoutGit = Path.Combine(checkout, ".git");
-        var head = Path.Combine(checkoutGit, "HEAD");
-        if (Directory.Exists(checkoutGit) && (File.GetAttributes(checkoutGit) & FileAttributes.ReparsePoint) == 0
-            && File.Exists(head)) Add(File.ReadAllText(head));
         Walk(checkout, checkout);
         if (shortTemp is not null)
         {

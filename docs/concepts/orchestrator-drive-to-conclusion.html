@@ -3739,6 +3739,13 @@
           <td>The digest recorded the link text while skipping the target's contents. Resolving only the final target could also miss a link in a skipped directory.</td>
           <td>The checkpoint validates each link's immediate target. Links into skipped directories settle as inconclusive after a simulated restart, retaining finished command evidence.</td>
         </tr>
+        <tr id="case-post-merge-pinned-ref-target">
+          <td>2026-11-29</td>
+          <td><code>AGT-4426</code><br><span class="small">post-merge-pinned-ref-target</span></td>
+          <td>On a simulated restart, a completed command could be reused after a symlink in the pinned checkout's refs changed target.</td>
+          <td>The digest read the pinned checkout's HEAD and skipped the remaining Git metadata.</td>
+          <td>Recovery validates the pinned checkout's refs and applies symlink checks. A retargeted ref or an uncovered target settles as <code>inconclusive</code> with finished command evidence. A change to a covered linked-worktree configuration file reaches the same terminal.</td>
+        </tr>
         <tr id="case-auto-tag-one-shot-integration-recovery">
           <td>2026-11-28</td>
           <td><code>AGT-4445</code><br><span class="small">auto-tag-one-shot-integration-recovery</span></td>
