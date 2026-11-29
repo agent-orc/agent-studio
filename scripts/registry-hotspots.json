@@ -269,6 +269,13 @@
       "bytes": 204882
     },
     {
+      "path": "runner.Tests/RemoteReviewWorkspaceTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split review workspace tests into partial fixtures for assertion attribution, baseline and repeat measurement, and preparation and dependency caches. Share the existing repository and command fixtures.",
+      "lines": 4715,
+      "bytes": 239103
+    },
+    {
       "path": "runner/RemoteReviewWorkspace.cs",
       "status": "measured-backlog",
       "strategy": "Split workspace preparation, baseline comparison and review material into responsibility-specific partial files, preserving execution order and per-attempt state.",

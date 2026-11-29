@@ -3753,6 +3753,13 @@
           <td>Inventory collected before a host recovered could still be used to conclude that verification was unavailable.</td>
           <td>Deadline effects require a fresh negative observation. An outage leaves the same review pending. Confirmed absence reaches the existing optional-check disposition or machine quarantine.</td>
         </tr>
+        <tr id="case-review-result-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-result-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed a result heading before its own stack frame, and the mixed run reached <code>ReviewInfra</code>.</td>
+          <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
+          <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
