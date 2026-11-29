@@ -1446,23 +1446,27 @@ public static class TaskCrudEndpoints
             return mutations.SetJobDossier(jobId, req, watchPath) ? Results.Ok() : Results.NotFound();
         });
 
-        group.MapPut("/{jobId}/title", (string jobId, string? project, string? watchPath, SetJobTitleRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/title", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTitleRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Title))
                 return Results.BadRequest(new { error = "Title is required" });
 
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTitle(jobId, req.Title, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
+            var result = mutations.WriteJobTitle(jobId, req.Title, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { title = result.Value, revision = result.Revision });
         });
 
-        group.MapPut("/{jobId}/task-type", (string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
                 return Results.BadRequest(new { error = "taskType is required" });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTaskType(jobId, req.TaskType, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
+            var result = mutations.WriteJobTaskType(jobId, req.TaskType, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { taskType = result.Value, revision = result.Revision });
         });
 
         group.MapPut("/{jobId}/requires-integration", (string jobId, string? project,
@@ -1470,8 +1474,8 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            return mutations.SetJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath)
-                ? Results.Ok() : Results.NotFound();
+            var status = mutations.WriteJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath);
+            return status == TaskJsonWriteStatus.Persisted ? Results.Ok() : TaskWriteError(status);
         });
 
         // Explicit content release for references.dependsOn edges with
@@ -1690,12 +1694,12 @@ public static class TaskCrudEndpoints
                     }),
                 });
 
-            bool changed;
-            try { changed = mutations.EditTaskWaitsOn(
+            TaskJsonWriteStatus writeStatus;
+            try { writeStatus = mutations.WriteTaskWaitsOn(
                 jobId, req.Add ?? [], removed, req.Reason, OperatorActor(ctx), watchPath); }
             catch (AgentStudio.Security.SecurityOperationException ex)
             { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
-            if (!changed) return Results.NotFound();
+            if (writeStatus != TaskJsonWriteStatus.Persisted) return TaskWriteError(writeStatus);
             var cycleResolved = !req.RequireCycleEdge
                 || !WaitsOnEvaluator.SitsOnCycle(
                     info.Key,
@@ -1753,6 +1757,22 @@ public static class TaskCrudEndpoints
     internal static readonly string ArchiveOverrideAuthorityRequired =
         "archiveOverride needs project.cards.override in this project: the Admin or Owner role, "
         + "or for an operator session the Owner's approval of this request.";
+
+    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    {
+        TaskJsonWriteStatus.Missing => Results.NotFound(),
+        TaskJsonWriteStatus.Failed => Results.Json(new
+        {
+            error = "task-write-failed",
+            message = "The card could not be saved.",
+        }, statusCode: StatusCodes.Status500InternalServerError),
+        TaskJsonWriteStatus.Uncertain => Results.Conflict(new
+        {
+            error = "task-write-uncertain",
+            message = "The change may already be on disk. Reload the card before retrying.",
+        }),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Expected an unsuccessful task write."),
+    };
 
     private static string? AttemptStateName(AttemptLifecycleState? state) =>
         state?.ToString().ToLowerInvariant();
