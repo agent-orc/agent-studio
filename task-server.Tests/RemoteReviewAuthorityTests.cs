@@ -2460,7 +2460,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             Verdicts = [new ReviewVerdictDto(
                 "code-quality", "block", classification,
                 repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
-                EvidenceChecked: repeatPriorDefect ? previousEvidence + " new workbench branch" : "docs/concept/workbench.json",
+                EvidenceChecked: repeatPriorDefect
+                    ? "docs/concept/workbench.json new workbench branch of ResolveDefaultWorkspace"
+                    : "docs/concept/workbench.json",
                 Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,

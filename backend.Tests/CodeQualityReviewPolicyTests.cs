@@ -129,15 +129,18 @@ public class CodeQualityReviewPolicyTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Relabeling_the_previous_claim_as_independent_keeps_it_advisory(bool includePriorRecheck)
+    [InlineData(Parser + " AssertionFingerprint passing sibling branch", false)]
+    [InlineData(Parser + " AssertionFingerprint passing sibling branch", true)]
+    [InlineData(Parser + " in the passing sibling branch of AssertionFingerprint", true)]
+    [InlineData("`" + Parser + "`: `AssertionFingerprint`", true)]
+    public void Relabeling_the_previous_claim_as_independent_keeps_it_advisory(
+        string evidence, bool includePriorRecheck)
     {
         var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "agt-4326-round-3", SiblingClaim);
         var candidate = SiblingClaim with
         {
             Classification = CodeQualityReviewPolicy.Independent,
-            EvidenceChecked = Parser + " AssertionFingerprint passing sibling branch",
+            EvidenceChecked = evidence,
             Summary = "A passing sibling can contaminate the selected fingerprint.",
             PreviousEvidenceChecked = includePriorRecheck ? SiblingClaim.EvidenceChecked : null,
             PreviousRecheck = includePriorRecheck
@@ -155,17 +158,22 @@ public class CodeQualityReviewPolicyTests
         Assert.Equal(settled, Settle(settled, prompt, [Parser]));
     }
 
-    [Fact]
-    public void Different_confirmed_regression_can_block_with_a_recorded_recheck_of_the_previous_claim()
+    [Theory]
+    [InlineData(Runbook, Runbook + " migration step 3")]
+    [InlineData(Parser, Parser + " AssertionFingerprintWriter")]
+    [InlineData("other/" + Parser, "other/" + Parser + " AssertionFingerprint")]
+    public void Different_confirmed_regression_can_block_with_a_recorded_recheck_of_the_previous_claim(
+        string path, string evidence)
     {
         var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "previous-review", SiblingClaim);
-        var settled = Settle(DifferentBlockAfterRecheck(), prompt, [Runbook]);
+        var candidate = DifferentBlockAfterRecheck() with { EvidenceChecked = evidence };
+        var settled = Settle(candidate, prompt, [path]);
 
         Assert.Equal(ReviewFollowUpAction.ReviewFindingRound, Decide(settled).Action);
         Assert.Equal(CodeQualityReviewPolicy.Independent, settled.Classification);
         Assert.Equal(SiblingClaim.EvidenceChecked, settled.PreviousEvidenceChecked);
         Assert.Equal(DifferentBlockAfterRecheck().PreviousRecheck, settled.PreviousRecheck);
-        Assert.Equal(Migration.EvidenceChecked, settled.EvidenceChecked);
+        Assert.Equal(evidence, settled.EvidenceChecked);
     }
 
     [Theory]
