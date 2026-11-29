@@ -1,3 +1,4 @@
+using AgentStudio.Operator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
@@ -36,6 +37,7 @@ public static class AcceptanceReadinessEndpoints
             TaskScannerService scanner,
             ProjectRegistry projects,
             AcceptanceReadinessService readiness,
+            OperatorDecisionLog events,
             CancellationToken ct) =>
         {
             if (req is null || (req.Items is not { Count: > 0 } && string.IsNullOrWhiteSpace(req.Project)))
@@ -44,7 +46,7 @@ public static class AcceptanceReadinessEndpoints
                 return Results.BadRequest(new { error = $"items must contain no more than {MaxItems} entries" });
 
             if (req.IncludeCandidates)
-                return ReadCandidates(req, context, scanner, projects, readiness, ct);
+                return ReadCandidates(req, context, scanner, projects, readiness, events, ct);
 
             List<TaskInfo> cards;
             if (req.Items is { Count: > 0 } items)
@@ -79,7 +81,8 @@ public static class AcceptanceReadinessEndpoints
     }
 
     private static IResult ReadCandidates(AcceptanceReadinessRequest request, HttpContext context,
-        TaskScannerService scanner, ProjectRegistry projects, AcceptanceReadinessService readiness, CancellationToken ct)
+        TaskScannerService scanner, ProjectRegistry projects, AcceptanceReadinessService readiness,
+        OperatorDecisionLog events, CancellationToken ct)
     {
         var selected = new List<(TaskInfo Card, string? Expected)>();
         if (request.Items is { Count: > 0 } items)
@@ -123,7 +126,10 @@ public static class AcceptanceReadinessEndpoints
         var candidates = selected.Select(item =>
         {
             ct.ThrowIfCancellationRequested();
-            return readiness.EvaluateCandidate(scanner, item.Card, ct).Revalidate(item.Expected);
+            var candidate = readiness.EvaluateCandidate(scanner, item.Card, ct);
+            var project = projects.FindByStorageLocation(item.Card.WatchPath);
+            var observation = project is null ? null : events.FindOpenAcceptanceCandidate(project.Id, candidate.TaskKey);
+            return candidate.Revalidate(item.Expected, observation);
         }).ToArray();
         return Results.Ok(new AcceptanceCandidateReport(candidates));
 

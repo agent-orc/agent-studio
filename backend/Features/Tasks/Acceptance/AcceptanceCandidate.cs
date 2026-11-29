@@ -29,16 +29,27 @@ public sealed record AcceptanceCandidate(
 {
     public string? HandoffStatus { get; init; }
 
-    internal AcceptanceCandidate Revalidate(string? expected)
-        => string.IsNullOrWhiteSpace(expected) ? this : this with
+    internal string? EvidenceFingerprint { get; init; }
+
+    internal string? MatchingOpportunityId(AcceptanceCandidate? observation)
+        => EvidenceFingerprint is { } fingerprint
+            && observation?.OpportunityId is { } id
+            && id.EndsWith($".{fingerprint}", StringComparison.Ordinal) ? id : null;
+
+    internal AcceptanceCandidate Revalidate(string? expected, AcceptanceCandidate? observation)
+    {
+        var id = MatchingOpportunityId(observation);
+        return this with
         {
-            HandoffStatus = Status switch
+            OpportunityId = id,
+            HandoffStatus = string.IsNullOrWhiteSpace(expected) ? null : Status switch
             {
                 "missed" or "unavailable" or "completed" => Status,
-                "available" when OpportunityId == expected => "current",
+                "available" when id == expected => "current",
                 _ => "superseded",
             },
         };
+    }
 }
 
 public sealed record AcceptanceCandidateReport(IReadOnlyList<AcceptanceCandidate> Items);

@@ -1875,9 +1875,12 @@ covering post-merge green. A content gap requests a verdict for the current
 brief.
 
 Consumers recheck a feed observation by sending its `opportunityId` as the
-named item's `expectedOpportunityId` on the readiness POST. A current
-response describes the evidence at the time of the recheck. A claim
-or a changed generation invalidates it, and the feed records the closure.
+named item's `expectedOpportunityId` on the readiness POST. The returned ID
+identifies the current published occurrence when it matches the fresh preview.
+The preview can show available evidence while publication is pending, with no
+handoff ID. A claim or changed evidence invalidates the handoff, and the feed
+records the closure. When the same evidence becomes eligible again, the
+observer publishes a new ID.
 Acceptance continues through the existing move path and its own admission
 checks. Both the candidate read and the observer submit zero moves.
 

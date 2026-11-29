@@ -141,13 +141,14 @@ public sealed class AcceptanceReadinessService(
             var status = ready ? "available" : "waiting";
             var reason = verdict.Readiness == AcceptanceReadinessClasses.Ready && !ready
                 ? "Acceptance needs a verified publication containing the current delivery." : verdict.Reason;
-            var id = CanonicalFields.Sha256Hex(card.WatchPath, card.TaskKey, subject.Fence,
+            var fingerprint = CanonicalFields.Sha256Hex(card.WatchPath, card.TaskKey, subject.Fence,
                 preview.Content?.ReviewAttemptId, publication, verification?.Sha, verification?.Evidence,
                 owner, status, verdict.Readiness, preview.Stage, evidenceRequest?.Kind);
-            return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, id, status, verdict.Readiness, reason,
+            return new(card.Id, CandidateTaskKey(card), card.ProjectName, card.State, null, status, verdict.Readiness, reason,
                 owner, subject.RunAttemptId, preview.Content?.ReviewAttemptId, subject.BriefVersion,
                 subject.ResultSha, subject.ResultRef ?? preview.Integration?.DeliveryRef, publication,
-                verification, subject.PendingClaim, observedAt, null, evidenceRequest);
+                verification, subject.PendingClaim, observedAt, null, evidenceRequest)
+            { EvidenceFingerprint = fingerprint };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

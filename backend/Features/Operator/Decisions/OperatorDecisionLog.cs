@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
 
@@ -35,6 +36,8 @@ public sealed class OperatorDecisionLog
     private readonly ILogger? _logger;
     private readonly object _gate = new();
     private readonly List<OperatorDecisionEvent> _events = [];
+    private readonly Dictionary<(string Project, string Task), (long Sequence, AcceptanceCandidate Candidate)>
+        _openAcceptanceCandidates = [];
     private TaskCompletionSource _appended = NewSignal();
     private long _head;
     private bool _loaded;
@@ -77,12 +80,31 @@ public sealed class OperatorDecisionLog
             }
             WriteLinesLocked(appended);
             _events.AddRange(appended);
+            foreach (var item in appended) TrackAcceptanceCandidate(item);
             TrimLocked(now);
             wake = _appended;
             _appended = NewSignal();
         }
         wake.TrySetResult();
         return appended;
+    }
+
+    internal AcceptanceCandidate? FindOpenAcceptanceCandidate(string project, string taskKey)
+    {
+        lock (_gate)
+        {
+            LoadLocked();
+            return _openAcceptanceCandidates.TryGetValue((project, taskKey), out var item) ? item.Candidate : null;
+        }
+    }
+
+    internal IReadOnlyDictionary<(string Project, string Task), AcceptanceCandidate> ReadOpenAcceptanceCandidates()
+    {
+        lock (_gate)
+        {
+            LoadLocked();
+            return _openAcceptanceCandidates.ToDictionary(pair => pair.Key, pair => pair.Value.Candidate);
+        }
     }
 
     /// <summary>
@@ -174,6 +196,7 @@ public sealed class OperatorDecisionLog
                         && item.Sequence > _head)
                     {
                         _events.Add(item);
+                        TrackAcceptanceCandidate(item);
                         _head = item.Sequence;
                     }
                 }
@@ -186,6 +209,18 @@ public sealed class OperatorDecisionLog
         var saved = ReadFactsLocked();
         _head = Math.Max(_head, Math.Max(saved?.ThroughCursor ?? 0, saved?.Head ?? 0));
         TrimLocked(_clock.GetUtcNow().UtcDateTime);
+    }
+
+    private void TrackAcceptanceCandidate(OperatorDecisionEvent item)
+    {
+        if (item.Type != OperatorDecisionTypes.AcceptanceCandidateChanged || item.Project is not { } project
+            || item.AcceptanceCandidate is not { } candidate) return;
+
+        var key = (project, candidate.TaskKey);
+        if (candidate.Status is "available" or "waiting")
+            _openAcceptanceCandidates[key] = (item.Sequence, candidate);
+        else
+            _openAcceptanceCandidates.Remove(key);
     }
 
     private void WriteLinesLocked(IReadOnlyList<OperatorDecisionEvent> items)
@@ -210,7 +245,11 @@ public sealed class OperatorDecisionLog
     {
         var cutoff = now - _retention;
         if (_events.Count == 0 || _events[0].Time >= cutoff - TimeSpan.FromHours(1)) return;
-        _events.RemoveRange(0, _events.TakeWhile(item => item.Time < cutoff).Count());
+        var expiredCount = _events.TakeWhile(item => item.Time < cutoff).Count();
+        var expiredThrough = _events[expiredCount - 1].Sequence;
+        _events.RemoveRange(0, expiredCount);
+        foreach (var (key, _) in _openAcceptanceCandidates.Where(pair => pair.Value.Sequence <= expiredThrough).ToArray())
+            _openAcceptanceCandidates.Remove(key);
         if (EventsPath is not { } path) return;
         // The head survives in the facts file even when every event expired.
         if (FactsPath is { } facts)

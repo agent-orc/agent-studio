@@ -51,7 +51,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.NotNull(candidate.PendingClaim);
         Assert.Null(candidate.ObservedCutoffUtc);
 
-        await using var host = await CandidateHost(deps, registry, readiness);
+        await using var host = await CandidateHost(deps, registry, readiness, log);
         using var client = host.GetTestClient();
         using var legacyResponse = await client.PostAsJsonAsync(CandidateRoute, new { project = Project });
         legacyResponse.EnsureSuccessStatusCode();
@@ -97,7 +97,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             60, "next-claim", briefVersion: observed.BriefVersion);
         Assert.True(claim.Accepted);
         Assert.Equal(TaskStates.Ready, deps.Scanner.FindJob(key, _watchPath)!.State);
-        await using var host = await CandidateHost(deps, registry, readiness);
+        await using var host = await CandidateHost(deps, registry, readiness, log);
         using var client = host.GetTestClient();
         var handoff = Assert.Single((await ReadCandidates(client, Handoff(key, observed.OpportunityId))).Items);
         Assert.Equal("missed", handoff.HandoffStatus);
@@ -181,6 +181,61 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     }
 
     [Fact]
+    public async Task AcceptanceCandidate_closed_rail_handoff_cannot_be_reused_when_eligibility_returns()
+    {
+        var sha = PublishCandidateDelivery(TaskKey);
+        var deps = Build(sha, guarded: true);
+        var clock = CandidateClock();
+        var registry = CandidateRegistry(deps);
+        var log = CandidateLog(clock);
+        var runs = new PostMergeRunStore(Path.Combine(_tempDir, "candidate-post-merge"));
+        var readiness = CandidateReadiness(deps, clock);
+        var watcher = new TaskWatcherService(deps.Scanner, NullLogger<TaskWatcherService>.Instance, deps.Configuration);
+        using var index = CandidateGitIndex(deps, watcher, clock);
+        var card = deps.Scanner.FindJob(TaskKey, _watchPath)!;
+        WriteVerifiedTree(card.FolderPath, sha, sha);
+
+        using var observer = CandidateObserver(deps, readiness, watcher, index, registry, runs, log, clock);
+        await observer.StartAsync(CancellationToken.None);
+        var original = (await NextCandidate(log, TaskKey, "available")).AcceptanceCandidate!;
+        Assert.Equal("acceptance-rail", original.RailOwner);
+        await using var host = await CandidateHost(deps, registry, readiness, log);
+        using var client = host.GetTestClient();
+        var originalRequest = Handoff(TaskKey, original.OpportunityId);
+        Assert.Equal("current", Assert.Single((await ReadCandidates(client, originalRequest)).Items).HandoffStatus);
+
+        deps.Configuration["AcceptanceRail:Enabled"] = "false";
+        watcher.HandleChange(_watchPath, IntegrationVerificationStore.PathFor(card.FolderPath), WatcherChangeTypes.Changed);
+        var closed = await NextCandidate(log, TaskKey, "superseded");
+        Assert.Equal(original.OpportunityId, closed.AcceptanceCandidate!.OpportunityId);
+        var manual = await NextCandidate(log, TaskKey, "available", closed.Sequence);
+        Assert.Equal("human-operator", manual.AcceptanceCandidate!.RailOwner);
+        await observer.StopAsync(CancellationToken.None);
+
+        deps.Configuration["AcceptanceRail:Enabled"] = "true";
+        var reloadedLog = CandidateLog(clock);
+        await using var restartedHost = await CandidateHost(deps, registry, readiness, reloadedLog);
+        using var restartedClient = restartedHost.GetTestClient();
+        var afterRestore = Assert.Single((await ReadCandidates(restartedClient, originalRequest)).Items);
+        Assert.Equal("superseded", afterRestore.HandoffStatus);
+        Assert.Equal("available", afterRestore.Status);
+        Assert.Null(afterRestore.OpportunityId);
+
+        using var restarted = CandidateObserver(deps, readiness, watcher, index, registry, runs, reloadedLog, clock);
+        await restarted.StartAsync(CancellationToken.None);
+        var reopened = (await NextCandidate(reloadedLog, TaskKey, "available", manual.Sequence)).AcceptanceCandidate!;
+        Assert.Equal("acceptance-rail", reopened.RailOwner);
+        Assert.NotEqual(original.OpportunityId, reopened.OpportunityId);
+        Assert.Equal(original.RunAttemptId, reopened.RunAttemptId);
+        Assert.Equal(original.BriefVersion, reopened.BriefVersion);
+        Assert.Equal(original.ContainingPublication, reopened.ContainingPublication);
+        Assert.Equal("superseded", Assert.Single((await ReadCandidates(restartedClient, originalRequest)).Items).HandoffStatus);
+        var handoff = await ReadCandidates(restartedClient, Handoff(TaskKey, reopened.OpportunityId));
+        Assert.Equal("current", Assert.Single(handoff.Items).HandoffStatus);
+        await restarted.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task AcceptanceCandidate_scope_denial_and_missing_verdict_are_explicit()
     {
         var sha = PublishCandidateDelivery(TaskKey);
@@ -188,7 +243,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         var clock = CandidateClock();
         var registry = CandidateRegistry(deps);
         var readiness = CandidateReadiness(deps, clock);
-        await using var host = await CandidateHost(deps, registry, readiness);
+        await using var host = await CandidateHost(deps, registry, readiness, CandidateLog(clock));
         using var client = host.GetTestClient();
         var result = Assert.Single((await ReadCandidates(client, new AcceptanceReadinessRequest(Project,
             IncludeCandidates: true))).Items);
@@ -257,13 +312,14 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     }
 
     private static async Task<WebApplication> CandidateHost(Deps deps, ProjectRegistry registry,
-        AcceptanceReadinessService readiness)
+        AcceptanceReadinessService readiness, OperatorDecisionLog log)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(deps.Scanner);
         builder.Services.AddSingleton(registry);
         builder.Services.AddSingleton(readiness);
+        builder.Services.AddSingleton(log);
         var app = builder.Build();
         app.Use(async (context, next) =>
         {

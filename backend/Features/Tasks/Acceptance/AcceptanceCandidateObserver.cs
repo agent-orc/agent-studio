@@ -28,7 +28,6 @@ internal sealed class AcceptanceCandidateObserver(
     private readonly Lock _gate = new();
     private readonly HashSet<string> _projects = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _paths = new(FileSystemPathComparer.Instance);
-    private readonly Dictionary<(string Project, string Task), AcceptanceCandidate> _open = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -44,18 +43,12 @@ internal sealed class AcceptanceCandidateObserver(
         {
             await scanner.WaitForFirstPublicationAsync(stoppingToken);
             var reconcileAt = DateTimeOffset.MinValue;
-            var restored = false;
             while (!stoppingToken.IsCancellationRequested)
             {
                 var now = clock.GetUtcNow();
                 var all = now >= reconcileAt;
                 try
                 {
-                    if (!restored)
-                    {
-                        Restore();
-                        restored = true;
-                    }
                     Reconcile(all, stoppingToken);
                     if (all) reconcileAt = now + ReconciliationInterval;
                 }
@@ -110,25 +103,6 @@ internal sealed class AcceptanceCandidateObserver(
         _wake.Writer.TryWrite(true);
     }
 
-    private void Restore()
-    {
-        _open.Clear();
-        long cursor = 0;
-        OperatorDecisionPage page;
-        do
-        {
-            page = events.Read(cursor, 500, item => item.Type == EventType);
-            foreach (var item in page.Events)
-            {
-                if (item.Project is not { } project || item.AcceptanceCandidate is not { } candidate) continue;
-                var key = (project, candidate.TaskKey);
-                if (candidate.Status is "available" or "waiting") _open[key] = candidate;
-                else _open.Remove(key);
-            }
-            cursor = page.Cursor;
-        } while (page.HasMore);
-    }
-
     private void Reconcile(bool all, CancellationToken ct)
     {
         string[] changedProjects;
@@ -142,12 +116,13 @@ internal sealed class AcceptanceCandidateObserver(
         }
         if (!all && changedProjects.Length == 0 && paths.Length == 0) return;
 
+        var open = events.ReadOpenAcceptanceCandidates();
         var board = scanner.ScanAllAutomationJobs();
         var seen = new HashSet<(string Project, string Task)>();
         foreach (var card in board)
         {
             ct.ThrowIfCancellationRequested();
-            if (!AcceptanceReadinessService.SelectCandidate(card) && _open.Count == 0) continue;
+            if (!AcceptanceReadinessService.SelectCandidate(card) && open.Count == 0) continue;
             var project = projects.FindByStorageLocation(card.WatchPath);
             if (project is null) continue;
             if (!all && !changedProjects.Contains(card.ProjectName, StringComparer.OrdinalIgnoreCase)
@@ -156,18 +131,18 @@ internal sealed class AcceptanceCandidateObserver(
 
             var key = (project.Id, AcceptanceReadinessService.CandidateTaskKey(card));
             seen.Add(key);
-            _open.TryGetValue(key, out var previous);
+            open.TryGetValue(key, out var previous);
             if (previous is null && !AcceptanceReadinessService.SelectCandidate(card)) continue;
             var current = readiness.EvaluateCandidate(scanner, card, ct);
             if (current.Status != "unavailable")
-                Publish(key, previous, current);
+                Publish(project.Id, previous, current);
         }
 
-        foreach (var (key, previous) in _open.ToArray())
+        foreach (var (key, previous) in open)
         {
             if (seen.Contains(key)) continue;
             var project = projects.FindByIdOrDisplayName(key.Project);
-            if (project is null) { _open.Remove(key); continue; }
+            if (project is null) continue;
             if (!all && !changedProjects.Contains(project.Id, StringComparer.OrdinalIgnoreCase)
                 && !changedProjects.Contains(previous.ProjectName, StringComparer.OrdinalIgnoreCase)) continue;
             var card = scanner.FindJob(previous.JobId, project.StorageLocation);
@@ -179,7 +154,7 @@ internal sealed class AcceptanceCandidateObserver(
                 ObservedAtUtc = clock.GetUtcNow().UtcDateTime,
             } : readiness.EvaluateCandidate(scanner, card, ct);
             if (current.Status != "unavailable")
-                Publish(key, previous, current);
+                Publish(key.Project, previous, current);
         }
     }
 
@@ -193,10 +168,10 @@ internal sealed class AcceptanceCandidateObserver(
             && !Path.IsPathRooted(relative);
     }
 
-    private void Publish((string Project, string Task) key, AcceptanceCandidate? previous, AcceptanceCandidate current)
+    private void Publish(string project, AcceptanceCandidate? previous, AcceptanceCandidate current)
     {
-        if (previous?.OpportunityId == current.OpportunityId) return;
-        if (previous is not null && (previous.Status == "available" || current.OpportunityId is null))
+        if (current.MatchingOpportunityId(previous) is not null) return;
+        if (previous is not null && (previous.Status == "available" || current.EvidenceFingerprint is null))
         {
             var status = current.Status is "missed" or "completed" ? current.Status : "superseded";
             var closed = previous with
@@ -206,12 +181,11 @@ internal sealed class AcceptanceCandidateObserver(
                 ObservedCutoffUtc = current.ObservedCutoffUtc ?? current.ObservedAtUtc,
                 EvidenceRequest = null,
             };
-            Append(key.Project, closed);
-            _open.Remove(key);
+            Append(project, closed);
         }
-        if (current.OpportunityId is null) return;
-        Append(key.Project, current);
-        _open[key] = current;
+        // Evidence can recur after closure. Give each publication its own handoff ID.
+        if (current.EvidenceFingerprint is { } fingerprint)
+            Append(project, current with { OpportunityId = $"{Guid.NewGuid():N}.{fingerprint}" });
     }
 
     private void Append(string project, AcceptanceCandidate candidate)
