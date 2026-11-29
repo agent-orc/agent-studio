@@ -165,6 +165,49 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_warden_receipts_require_owner_and_activation_and_coalesce_handoffs()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        using var anonymous = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        const string duties = "/api/personas/installation/duties";
+        const string role = duties + "/operations-warden";
+        using var unauthenticated = await anonymous.GetAsync(duties + "/hosts");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        using var noStepUp = await owner.PostAsJsonAsync(role + "/activate", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, noStepUp.StatusCode);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync(role + "/activate", new { }));
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        Assert.NotNull(security.InstallationPersonaPrincipal("operations-warden"));
+        Assert.Throws<SecurityOperationException>(() => security.MintPersonaOccurrenceSession(
+            InstallationModelWatch.ScopeId, "operations-warden", "warden-no-worker"));
+        var coordinator = factory.Services.GetRequiredService<InstallationDuties>();
+        await coordinator.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var hosts = await ReadOk(owner.GetAsync(duties + "/hosts"));
+        var posture = await ReadOk(owner.GetAsync(duties + "/security-backup"));
+        var latest = posture.GetProperty("latest");
+        Assert.Equal("shadow", hosts.GetProperty("state").GetString());
+        Assert.Equal(0, latest.GetProperty("tokens").GetInt64());
+        Assert.Equal("unknown", latest.GetProperty("installationDuty").GetProperty("securityBackup")
+            .GetProperty("restoreDrill").GetProperty("state").GetString());
+
+        var source = Assert.Single(factory.Services.GetServices<AgentStudio.Operator.IOperatorDecisionFactSource>()
+            .OfType<InstallationWardenHandoffs>());
+        var fact = source.Collect(_clock.GetUtcNow().UtcDateTime).Single(row => row.Reason.Contains("isolated restore drill"));
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        await coordinator.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var repeated = source.Collect(_clock.GetUtcNow().UtcDateTime).Single(row => row.Reason.Contains("isolated restore drill"));
+        Assert.Equal(fact.Key, repeated.Key);
+        Assert.Null(repeated.Project);
+        await ReadOk(owner.PostAsJsonAsync(role + "/stop", new { }));
+        Assert.Empty(source.Collect(_clock.GetUtcNow().UtcDateTime));
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(duties + "/hosts"))).GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task Installation_spend_reads_repeat_counts_and_evidence_from_the_model_call_ledger()
     {
         _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));

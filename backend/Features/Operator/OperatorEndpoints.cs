@@ -165,7 +165,12 @@ public static class OperatorEndpoints
     {
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
             || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
-            return OperatorDecisionReader.Everything;
+            return context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                ? OperatorDecisionReader.Everything with
+                {
+                    InstallationHandoffs = access.Allows(IamPermissions.ProjectRunsOperate, PermissionTarget.WorkspaceWide),
+                }
+                : OperatorDecisionReader.Everything;
         return new OperatorDecisionReader(false, project => ProjectAccessAuthorization.Allows(human.User, project, projects));
     }
 
