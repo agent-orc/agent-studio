@@ -428,6 +428,7 @@ public sealed class IntegrationAgentRoundService
                 [IntegrationRecoveryBudget.DeliveryChainIdKey] = budget.DeliveryChainId!,
                 ["deliveryRef"] = subject.ImmutableResultRef ?? subject.ResultRef!,
                 ["resultSha"] = subject.ResultSha,
+                ["reviewAttemptId"] = request.ReviewAttemptId ?? string.Empty,
                 ["integrationBranch"] = request.IntegrationBranch,
                 ["mode"] = ContinueModes.Steer,
                 ["reason"] = AttributionAmbiguousReason,
