@@ -43,6 +43,20 @@ a request whose fence or epoch does not match the current record fails closed
 (`StaleFence`, `AuthorityEpochMismatch`, `Superseded`) rather than silently
 applying.
 
+## Empty claims and checkout-read recovery
+
+Review executors log each change in their empty-claim reason and repeat a
+continuing reason at most every 15 minutes. The production claim endpoint keeps
+the latest empty answer from each registered executor instance. The queue
+watchdog and lane-drain warning include these answers while the polls are fresh.
+
+When the queue exceeds the claim stagnation threshold and a recent poll was
+refused because of a Codex checkout-read failure, the watchdog lifts the
+executor-wide pause. The checkout-read capability remains blocked, so ordinary
+review admission can again offer work that the executor can run. The watchdog
+records the change in the oldest pending card's timeline and the project's
+Operations feed.
+
 ## Package subjects (AGT-3400 S4)
 
 `contracts/TaskServer.Contracts/ReviewPackageContracts.cs` pins review subject
