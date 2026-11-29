@@ -20,8 +20,8 @@ public interface IDecisionReceiptPlane
 /// asks a runner host to run the deciding model as a claimable job (provider
 /// credentials stay in runner-host custody), and stores one receipt per
 /// occurrence. It runs beside the stage loops and never feeds a dispatch.
-/// A transport failure gets one attempt on the configured alternate route;
-/// any other failure or an expired wait records ask(reason=decision-unavailable).
+/// A transport failure on an eligible primary gets one configured alternate.
+/// An equivalent admission consumes that opportunity, including after reclaim.
 /// </summary>
 public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOptions options, TimeProvider time)
 {

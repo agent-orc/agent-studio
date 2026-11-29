@@ -365,11 +365,16 @@ public sealed record OrchestratorDecisionJobDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DecisionJobAdmission? Admission { get; init; }
 
+    /// <summary>An earlier claim of this job was issued for an equivalent route.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EquivalentPreviouslyAdmitted { get; init; }
+
     // A published equivalent consumes the fallback opportunity. Only a failed
     // configured primary can open the one configured transport alternate.
     [JsonIgnore]
     public bool MayUseConfiguredAlternate => Attempt == 1 && Status == DecisionJobStatuses.Failed
         && Result?.TransportFailure == true
+        && !EquivalentPreviouslyAdmitted
         && Admission?.Outcome != SelectionOutcome.Fallback
         && Admission?.PinMode != SelectionPinMode.Hard;
 }

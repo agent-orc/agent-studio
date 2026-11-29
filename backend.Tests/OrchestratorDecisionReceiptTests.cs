@@ -144,6 +144,55 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Equal(input.Grounds.ModelRoute, receipt.Grounds.ModelRoute);
     }
 
+    [Fact]
+    public async Task Reclaiming_an_equivalent_on_the_primary_route_does_not_reopen_the_configured_alternate()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        using var factory = RoutingFactory(clock);
+        using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
+            out var runner);
+        var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
+        var input = ShadowWithAlternate("orch_reclaim_equivalent");
+        var occurrence = input.Grounds.OccurrenceId;
+        store.FreezeInputs(input);
+        var job = store.CreateJob(Request(occurrence, 1, "gpt-6-sol") with
+        {
+            GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
+        });
+        ReportDecisionQuota(factory.Services, "codex", At, 99, resetAt: At.AddMinutes(5));
+        ReportDecisionQuota(factory.Services, "claude", At, 25);
+        AdvertiseDecisionModels(factory.Services, At, runner, "instance-a",
+            ("codex", job.Model, "ready"), ("claude", "claude-sonnet-5", "ready"));
+
+        var first = Assert.IsType<OrchestratorDecisionJobWork>((await ClaimDecisionAsync(http, runner, "instance-a",
+            DecisionLogin("codex"), DecisionLogin("claude"))).Work);
+        Assert.Equal("claude-sonnet-5", first.Model);
+
+        clock.Advance(OrchestratorDecisionStore.ClaimTtl.Add(TimeSpan.FromSeconds(1)));
+        var now = clock.GetUtcNow().UtcDateTime;
+        ReportDecisionQuota(factory.Services, "codex", now, 25);
+        AdvertiseDecisionModels(factory.Services, now, runner, "instance-b", ("codex", job.Model, "ready"));
+        var reclaimed = Assert.IsType<OrchestratorDecisionJobWork>((await ClaimDecisionAsync(http, runner,
+            "instance-b", DecisionLogin("codex"))).Work);
+        Assert.Equal((job.JobId, "codex", job.Model, "medium"),
+            (reclaimed.JobId, reclaimed.Cli, reclaimed.Model, reclaimed.ThinkingLevel));
+        Assert.NotEqual(first.ClaimToken, reclaimed.ClaimToken);
+
+        using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
+            new OrchestratorDecisionJobCompletion(job.JobId, reclaimed.ClaimToken, runner, false, null, null,
+                [], now, now.AddSeconds(1), "transport failed", true), DecisionGroundsPolicy.Json);
+        response.EnsureSuccessStatusCode();
+        var reloaded = new OrchestratorDecisionStore(Path.Combine(_workspace, ".orchestrator-decisions"),
+            clock, new RatePricing());
+        Assert.Equal(SelectionOutcome.Primary, reloaded.GetJob(job.JobId)!.Admission!.Outcome);
+        Assert.Throws<InvalidOperationException>(() => reloaded.CreateJob(AlternateRequest(input)));
+
+        using var engine = DecisionClient(factory, "engine-one", [RunnerScopes.Orchestration], out _);
+        var receipt = await DecisionStep(engine, clock).RecordAsync(input, CancellationToken.None);
+        Assert.Equal(1, receipt.Call.Attempts);
+        Assert.False(receipt.Call.AlternateUsed);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1268,6 +1317,56 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Single(reloaded.LateCalls("orch_reclaimed"));
         Assert.True(reloaded.Complete(billed));
         Assert.Single(reloaded.LateCalls("orch_reclaimed"));
+    }
+
+    [Theory]
+    [InlineData(false, 15)]
+    [InlineData(true, 30)]
+    public void Unsettled_claims_keep_their_envelopes_after_the_receipt_and_other_completion(bool host, int rate)
+    {
+        const string occurrence = "orch_unsettled";
+        var clock = new FakeTimeProvider(new DateTimeOffset(At));
+        var directory = Path.Combine(_workspace, "unsettled");
+        var pricing = new RatePricing(rate);
+        var store = new OrchestratorDecisionStore(directory, clock, pricing);
+        DecisionShadowInputV1 Input(string id) => host ? HostShadow(id, "periodic") : Shadow(id);
+        OrchestratorDecisionJobRequest JobRequest(string id) => host ? HostRequest(id) : Request(id, 1, "gpt-6-sol");
+
+        var input = Input(occurrence);
+        store.FreezeInputs(input);
+        var job = store.CreateJob(JobRequest(occurrence));
+        var first = Assert.IsType<OrchestratorDecisionJobWork>(store.Claim(new("runner-one", "runner")).Work);
+        clock.Advance(OrchestratorDecisionStore.ClaimTtl.Add(TimeSpan.FromSeconds(1)));
+        var second = Assert.IsType<OrchestratorDecisionJobWork>(store.Claim(new("runner-two", "runner")).Work);
+        var now = clock.GetUtcNow().UtcDateTime;
+        store.PutReceipt(DecisionReceiptPolicy.Build(new(DecisionGroundsPolicy.Freeze(input.Grounds),
+            new(input.DeterministicAction, input.DeterministicTarget, "applied:deterministic"), input.DeterministicReason,
+            store.GetJob(job.JobId), 1, false, "replacement claim still running", input.Mode)));
+        store = new OrchestratorDecisionStore(directory, clock, pricing);
+
+        AssertCap("orch_before_completion");
+        Assert.True(store.Complete(new(job.JobId, second.ClaimToken, "runner-two", true, "{}", null,
+            [new("codex:replacement", second.Model, 8_000, 0, 0, 1_000, false)], now, now.AddSeconds(1), null, false)));
+        AssertCap("orch_before_old_completion");
+
+        var completion = new OrchestratorDecisionJobCompletion(job.JobId, first.ClaimToken, "runner-one",
+            false, null, null, [], At, now, "no usage", false);
+        var settled = store.CompleteWithProjection(completion);
+        Assert.True(settled.Accepted);
+        Assert.Empty(settled.NewLateCalls);
+        store = new OrchestratorDecisionStore(directory, clock, pricing);
+        Assert.True(store.Complete(completion));
+        Assert.Single(store.LateCalls(occurrence));
+        store.FreezeInputs(Input("orch_after_old_completion"));
+        Assert.Equal(DecisionJobStatuses.Pending, store.CreateJob(JobRequest("orch_after_old_completion")).Status);
+
+        void AssertCap(string id)
+        {
+            store.FreezeInputs(Input(id));
+            var denied = store.CreateJob(JobRequest(id));
+            Assert.Equal(DecisionJobStatuses.CapExhausted, denied.Status);
+            Assert.Contains("priced decision spend", denied.Error);
+        }
     }
 
     [Fact]

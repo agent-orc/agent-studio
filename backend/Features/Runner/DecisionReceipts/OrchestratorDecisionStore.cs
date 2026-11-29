@@ -119,7 +119,7 @@ public sealed class OrchestratorDecisionStore
                 if (existing.GroundsDigest != request.GroundsDigest || existing.Dto.Model != request.Model
                     || existing.Dto.Cli != request.Cli || existing.Dto.ThinkingLevel != request.ThinkingLevel)
                     throw new InvalidOperationException("decision-job-idempotency-conflict");
-                return existing.Dto;
+                return WithClaimHistory(existing);
             }
             var route = input.ModelRoute;
             var configured = request.Attempt == 1
@@ -128,7 +128,7 @@ public sealed class OrchestratorDecisionStore
             if (configured != (request.Cli, request.Model, request.ThinkingLevel))
                 throw new InvalidOperationException("decision-job-route-mismatch");
             if (request.Attempt == 2 && !_jobs.Values.Any(job => job.Dto.OccurrenceId == request.OccurrenceId
-                    && job.Dto.MayUseConfiguredAlternate))
+                    && WithClaimHistory(job).MayUseConfiguredAlternate))
                 throw new InvalidOperationException("decision-job-alternate-not-allowed");
             var now = _time.GetUtcNow().UtcDateTime;
             var (maxInput, maxOutput) = MonolithTransitionAdapter.DecisionCostCapPolicyEnvelope(request.MaxInputTokens, request.MaxOutputTokens);
@@ -152,8 +152,13 @@ public sealed class OrchestratorDecisionStore
 
     public OrchestratorDecisionJobDto? GetJob(string jobId)
     {
-        lock (_gate) return _jobs.GetValueOrDefault(jobId)?.Dto;
+        lock (_gate) return _jobs.TryGetValue(jobId, out var job) ? WithClaimHistory(job) : null;
     }
+
+    private static OrchestratorDecisionJobDto WithClaimHistory(JobRecord job)
+        => job.ReplacedClaims.Any(claim => claim.Admission?.Outcome == SelectionOutcome.Fallback)
+            ? job.Dto with { EquivalentPreviouslyAdmitted = true }
+            : job.Dto;
 
     public OrchestratorDecisionJobClaimResponse Claim(OrchestratorDecisionJobClaimRequest request,
         Func<OrchestratorDecisionJobDto, DecisionJobAdmission?> admit)
@@ -207,9 +212,8 @@ public sealed class OrchestratorDecisionStore
     }
 
     /// <summary>
-    /// False for a stale claim. A repeated completion of the same claim is
-    /// accepted once. A completion that arrives after a receipt closed the
-    /// claimed job still records its usage and price, so spend is not lost.
+    /// False for an unknown claim. A known claim settles once, even after
+    /// replacement or receipt closure. Late usage is recorded separately.
     /// </summary>
     public bool Complete(OrchestratorDecisionJobCompletion completion)
     {
@@ -225,7 +229,6 @@ public sealed class OrchestratorDecisionStore
                 if (replaced is null) return false;
                 if (replaced.Result is not null) return true;
                 var oldUsage = MonolithTransitionAdapter.CardRunLedgerPolicyDeduplicate(completion.Usage);
-                if (oldUsage.Tokens.Total == 0) return false;
                 var oldRoute = replaced.Admission?.Route ?? ConfiguredRoute(job.Dto);
                 var oldModel = string.IsNullOrWhiteSpace(completion.Model) ? oldRoute.Model! : completion.Model.Trim();
                 var oldResult = new OrchestratorDecisionJobResult(false, completion.ResponseText, oldRoute.CliType, oldModel,
@@ -292,8 +295,7 @@ public sealed class OrchestratorDecisionStore
 
     private IReadOnlyList<DecisionLateCallV1> LateCallsLocked(string occurrenceId)
         => _jobs.Values.Where(job => job.Dto.OccurrenceId == occurrenceId)
-            .SelectMany(job => job.ReplacedClaims.Where(claim => claim.Result is not null)
-                .Select(claim => (job.Dto.JobId, Result: claim.Result!))
+            .SelectMany(job => BilledReplacedClaims(job)
                 .Concat(job.LateAfterReceipt && job.Dto.Result is not null
                     ? [(job.Dto.JobId, job.Dto.Result)] : []))
             .OrderBy(item => item.Result.EndedAt).ThenBy(item => item.JobId, StringComparer.Ordinal)
@@ -304,8 +306,7 @@ public sealed class OrchestratorDecisionStore
 
     private IReadOnlyList<DecisionLateCallV1> OtherBilledCallsLocked(OrchestratorDecisionReceiptV1 receipt)
         => _jobs.Values.Where(job => job.Dto.OccurrenceId == receipt.OccurrenceId)
-            .SelectMany(job => job.ReplacedClaims.Where(claim => claim.Result is not null)
-                .Select(claim => (job.Dto.JobId, Result: claim.Result!))
+            .SelectMany(job => BilledReplacedClaims(job)
                 .Concat((job.Dto.JobId != receipt.Call.JobId || job.LateAfterReceipt)
                     && job.Dto.Result is not null ? [(job.Dto.JobId, job.Dto.Result)] : []))
             .OrderBy(item => item.Result.EndedAt).ThenBy(item => item.JobId, StringComparer.Ordinal)
@@ -313,6 +314,10 @@ public sealed class OrchestratorDecisionStore
                 item.Result.Tokens, item.Result.Price, item.Result.ProviderCallIds,
                 item.Result.EndedAt, item.Result.Error))
             .ToArray();
+
+    private static IEnumerable<(string JobId, OrchestratorDecisionJobResult Result)> BilledReplacedClaims(JobRecord job)
+        => job.ReplacedClaims.Where(claim => claim.Result is { Tokens.Total: > 0 })
+            .Select(claim => (job.Dto.JobId, claim.Result!));
 
     public IReadOnlyList<DecisionLateCallV1> OtherBilledCalls(OrchestratorDecisionReceiptV1 receipt)
     {
@@ -649,32 +654,39 @@ public sealed class OrchestratorDecisionStore
     }
 
     /// <summary>
-    /// A call counts once a runner claimed it or while it may still be claimed.
-    /// Settled calls add measured usage; open calls reserve their envelope.
+    /// Each issued claim reserves its envelope until its own completion arrives.
+    /// A pending job that can still be claimed also reserves an envelope.
     /// </summary>
     private DecisionSpendSnapshot Spend(IEnumerable<JobRecord> jobs)
     {
-        var counted = jobs.Where(job => job.Dto.ClaimedAt is not null
-            || job.Dto.Status is DecisionJobStatuses.Pending or DecisionJobStatuses.Claimed).ToArray();
-        var tokens = counted.Aggregate(DecisionTokenUsageV1.Zero, (total, job) => total.Add(
-            job.Dto.Result?.Tokens ?? (DecisionJobStatuses.IsTerminal(job.Dto.Status) ? DecisionTokenUsageV1.Zero
-                : new DecisionTokenUsageV1(Envelope(job).Input, 0, 0, Envelope(job).Output)))
-            .Add(job.ReplacedClaims.Aggregate(DecisionTokenUsageV1.Zero, (attempts, claim) => attempts.Add(
-                claim.Result?.Tokens ?? (DecisionJobStatuses.IsTerminal(job.Dto.Status)
-                    ? DecisionTokenUsageV1.Zero
-                    : new DecisionTokenUsageV1(Envelope(job).Input, 0, 0, Envelope(job).Output))))));
-        var usd = counted.Sum(job => job.Dto.Result is { } result
-                ? result.Price.Status == DecisionPriceStatuses.Priced ? result.Price.EstimatedUsd ?? 0 : 0
-                : DecisionJobStatuses.IsTerminal(job.Dto.Status) ? 0
-                : EstimatedEnvelopePrice(job.Dto.Admission?.Route.Model ?? job.Dto.Model,
-                    Envelope(job).Input, Envelope(job).Output, job.Dto.ClaimedAt ?? job.Dto.CreatedAt))
-            + counted.Sum(job => job.ReplacedClaims.Sum(claim =>
-                claim.Result is { } result
-                    ? result.Price.Status == DecisionPriceStatuses.Priced ? result.Price.EstimatedUsd ?? 0 : 0
-                    : DecisionJobStatuses.IsTerminal(job.Dto.Status) ? 0
-                    : EstimatedEnvelopePrice(claim.Admission?.Route.Model ?? job.Dto.Model,
-                        Envelope(job).Input, Envelope(job).Output, claim.ClaimedAt ?? job.Dto.CreatedAt)));
-        return new(counted.Length + counted.Sum(job => job.ReplacedClaims.Count), tokens, usd);
+        var calls = 0;
+        var tokens = DecisionTokenUsageV1.Zero;
+        var usd = 0m;
+        foreach (var job in jobs)
+        {
+            if (job.Dto.ClaimedAt is not null || job.Dto.Status == DecisionJobStatuses.Claimed
+                || (job.Dto.Status == DecisionJobStatuses.Pending && !_receipts.ContainsKey(job.Dto.OccurrenceId)))
+                Charge(job, job.Dto.Result, job.Dto.Admission, job.Dto.ClaimedAt);
+            foreach (var claim in job.ReplacedClaims)
+                Charge(job, claim.Result, claim.Admission, claim.ClaimedAt);
+        }
+        return new(calls, tokens, usd);
+
+        void Charge(JobRecord job, OrchestratorDecisionJobResult? result, DecisionJobAdmission? admission, DateTime? claimedAt)
+        {
+            calls++;
+            if (result is not null)
+            {
+                tokens = tokens.Add(result.Tokens);
+                if (result.Price.Status == DecisionPriceStatuses.Priced)
+                    usd += result.Price.EstimatedUsd ?? 0;
+                return;
+            }
+            var (input, output) = Envelope(job);
+            tokens = tokens.Add(new(input, 0, 0, output));
+            usd += EstimatedEnvelopePrice(admission?.Route.Model ?? job.Dto.Model,
+                input, output, claimedAt ?? job.Dto.CreatedAt);
+        }
     }
 
     private decimal EstimatedEnvelopePrice(string model, int input, int output, DateTime at)
