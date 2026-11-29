@@ -165,19 +165,24 @@ public class AspectRunnerTests : IDisposable
     [Theory]
     [InlineData("docs/operations/setup/linux-runner-host.md", "block", "quality-confirmed")]
     [InlineData("docs/operations/setup/other.md", "concerns", "review-concern-no-diff-evidence")]
+    [InlineData(null, "concerns", "review-concern-no-diff-evidence")]
     public async Task Code_quality_checks_the_delivery_citation_and_persists_the_disposition(
-        string changedPath, string expectedStatus, string expectedClassification)
+        string? changedPath, string expectedStatus, string expectedClassification)
     {
         var runner = BuildRunner(_ =>
             "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A failed verification still enables the launcher.; evidence_checked=docs/operations/setup/linux-runner-host.md migration step 3; missing=The migration shell block lacks a failure gate.]]\n[[TASK_DONE]]");
-        var report = await runner.RunAsync(BuildInputs() with { ChangedPaths = [changedPath] },
+        var inputs = BuildInputs() with { ChangedPaths = changedPath is null ? null : [changedPath] };
+        var report = await runner.RunAsync(inputs,
             ["code-quality"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
 
         var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(expectedStatus, AspectVerdictParsing.StatusToken(report.Overall));
         Assert.Equal(expectedStatus, AspectVerdictParsing.StatusToken(verdict.Status));
         Assert.Equal(expectedClassification, verdict.ReviewClassification);
+        Assert.Equal("docs/operations/setup/linux-runner-host.md migration step 3", verdict.EvidenceChecked);
         var document = Assert.IsType<AspectDocument>(AspectVerdictParsing.TryParseJson(
             File.ReadAllText(Path.Combine(_jobFolder, "aspect-code-quality.json"))));
+        Assert.Equal(expectedStatus, document.Status);
         Assert.Equal(verdict.ReviewClassification, document.ReviewClassification);
         Assert.Equal(verdict.EvidenceChecked, document.EvidenceChecked);
     }

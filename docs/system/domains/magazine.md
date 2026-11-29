@@ -55,8 +55,8 @@ continues to compute importance for scheduled persona items.
   up to 2,000 characters. Text fields contain nonblank text without NUL
   characters. Limits count UTF-16 code units.
 - Evidence is an array of up to 16 text entries of at most 1,000 characters
-  each. Entries can cite references. Studio treats them as text and never
-  opens files or fetches URLs from them.
+  each. Studio renders them as text and can resolve a standalone citation to a
+  Studio source. Evidence entries never open files or fetch URLs.
 - `MagazineEditorialItems.ValidateAndOrder` validates the typed array for
   Magazine writes and report delivery readers. The item model requires an
   integer JSON token for `importance` and a JSON boolean for `needsOwner`.
@@ -139,10 +139,13 @@ the Explorer open their scope, and the project hub Magazine rail opens the
 project scope. Installation and workspace views list the visible scopes below
 them. Lists put pinned articles first, then order by update time. A browser
 remembers the latest revision opened for each article and marks a later
-revision as updated. An article shows its sources and read-only revision
-history. Its Markdown is rendered without raw HTML, and references are
-resolved against the viewer's available cards, Dossiers and projects when
-shown. Unresolved references remain text.
+revision as updated. The list and article heading show lead importance on a
+0 to 100 scale, or `Unscored` for an article with no score. Findings follow
+the displayed revision in descending importance and include the rationale,
+evidence, proposal and Owner flag. An article also shows its sources and
+read-only revision history. Studio renders its Markdown without raw HTML and
+resolves references against the viewer's available cards, Dossiers and
+projects. Unresolved references remain text.
 
 ## Access
 

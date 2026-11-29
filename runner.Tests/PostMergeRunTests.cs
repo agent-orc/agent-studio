@@ -47,6 +47,14 @@ public sealed class PostMergeRunTests
         Assert.Contains(definition.TestSuites.Single(suite => suite.Id == "backend-routine").Command, mixed);
         Assert.Contains(definition.TestSuites.Single(suite => suite.Id == "frontend-unit").Command, mixed);
         Assert.DoesNotContain(mixed, command => command.Contains("runner.Tests"));
+
+        var taskServer = PostMergeRunPlan.Build(definition, "window", ["task-server/TaskServerStore.cs"]);
+        Assert.Equal(["dotnet restore agent-taskboard.sln --locked-mode", .. definition.Commands.Build.Take(2),
+                .. definition.TestSuites.Where(suite => suite.Id is "backend-routine" or "task-server-routine"
+                    or "orchestrator-engine-routine").Select(suite => suite.Command)],
+            taskServer);
+        Assert.Contains(definition.Commands.Test.Single(command => command.Contains("orchestrator-engine.Tests")),
+            taskServer);
     }
 
     [Fact]
@@ -69,6 +77,10 @@ public sealed class PostMergeRunTests
         var commands = PostMergeRunPlan.Build(definition, kind, ["docs/a.md"], mode);
         Assert.All(definition.TestSuites.Where(suite => suite.Category == "routine"),
             suite => Assert.Contains(suite.Command, commands));
+        if (kind == "window")
+            Assert.All(definition.TestSuites.Where(suite => suite.Category == "base"),
+                suite => Assert.Contains(suite.Command, commands));
+        Assert.Contains(definition.Commands.Test.Single(command => command.Contains("orchestrator-engine.Tests")), commands);
         Assert.All(definition.Commands.Build, command => Assert.Contains(command, commands));
         Assert.Contains(definition.Commands.Prepare, commands);
     }

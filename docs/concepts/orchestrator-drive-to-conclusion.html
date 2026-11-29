@@ -394,6 +394,13 @@
           <td>The decision route queried the workspace key, while the claim was recorded under the card's public key. The continue queue also appended the next instruction to the authored prompt.</td>
           <td>The operator recovered by queueing a new round. The decision route now uses the claim identity, and a queued instruction travels through the next claim while the active run keeps its brief.</td>
         </tr>
+        <tr id="case-agt-4429-review-checkout-fallback-claim">
+          <td>2026-11-29</td>
+          <td><code>AGT-4429</code><br><span class="small">review-checkout-fallback-claim</span></td>
+          <td>A checkout-reading review configured for Claude stalled later claims when its Codex fallback lacked checkout-read proof on the claiming host.</td>
+          <td>The claim checked checkout-read proof for the primary route when model selection refused to launch. It lost the fallback's checkout-read rejection.</td>
+          <td>The claim fixture leaves the checkout-reading attempt pending and hands out the next eligible review in the same poll.</td>
+        </tr>
         <tr id="case-agt-4429-review-checkout-proof-scope">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">review-checkout-proof-scope</span></td>
@@ -3683,6 +3690,20 @@
             A fresh conflict claim with no base fails preparation before launch. The operator
             restored the incident's saved merge as a single delivery commit.</td>
         </tr>
+        <tr id="case-integration-conflict-verification-timeout">
+          <td>2026-11-28</td>
+          <td><code>AGT-4476</code><br><span class="small">integration-conflict-verification-timeout</span></td>
+          <td>Sixteen resumed conflict rounds ended as <code>MechanicalFallback</code>
+            with <code>resume-duration-ceiling</code>. In sampled rounds, Git checks finished
+            in seconds, and builds or other verification were still running at the cutoff.</td>
+          <td>The conflict instructions asked for ordinary delivery verification inside a
+            bounded resolution round, including for document-only conflicts.</td>
+          <td>The round checks the edited paths and hands the merge to the platform.
+            A fallback publishes an already resolved merge. The server retries custody
+            if it cannot verify a changed result against the retained pin, even when
+            the reattached runner could not read the preparation record. Regular review
+            and integration verify the published delivery.</td>
+        </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>
           <td><code>AGT-4369</code><br><span class="small">post-merge-temp-budget</span></td>
@@ -3724,6 +3745,20 @@
           <td>Delivery <code>9b8cb039a900</code> stopped at <code>merge-into-develop</code> when the net-change replay conflicted in two one-shot files. No CLI crash was reported.</td>
           <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
           <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
+        </tr>
+        <tr id="case-agt-4241-capability-inventory">
+          <td>2026-11-29</td>
+          <td><code>AGT-4241</code><br><span class="small">stale-verification-inventory</span></td>
+          <td>No CLI crash. The reviewed cache could revoke a runnable review or remove an available optional check at the deadline.</td>
+          <td>Inventory collected before a host recovered could still be used to conclude that verification was unavailable.</td>
+          <td>Deadline effects require a fresh negative observation. An outage leaves the same review pending. Confirmed absence reaches the existing optional-check disposition or machine quarantine.</td>
+        </tr>
+        <tr id="case-review-result-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-result-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed a result heading before its own stack frame, and the mixed run reached <code>ReviewInfra</code>.</td>
+          <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
+          <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -3835,6 +3870,27 @@
           <td>No CLI crashed. AGT-4326 round 3 settled as a code-quality block and exhausted its review budget. The next review omitted the claim with the cited parser unchanged. No coding start was explicitly linked to round 3.</td>
           <td>A plausible defect could remain unresolved in the review record. An uncited code-quality block could also reopen as an actionable concern.</td>
           <td>In the replay, uncorroborated findings settle as concerns for human review. The delivery reviews reproduced unrelated citations clearing or reopening the prior claim and an independent label bypassing the recheck. A follow-up blocker requires the previous citation in full and a current observation. A different defect also needs its own delivery citation. Unresolved verdicts retain the previous finding and source for human review.</td>
+        </tr>
+        <tr id="case-sibling-output-and-repeat-only-review-evidence">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">sibling-output-and-repeat-only-review-evidence</span></td>
+          <td>No CLI crashed. A synthetic mixed run supplied a matching assertion and a passing base control, but output from a passing sibling led to <code>ReviewInfra</code>. A grading fixture also reported a repeat-only test as an original assertion when its clean-repeat record was missing.</td>
+          <td>The parser collected lines from the sibling's result. Grading combined the original failure list with the repeat-derived new-failure partition.</td>
+          <td>The assertion ends at the sibling result and matching proof reaches <code>ProductFailure</code>. A report with only a repeat-only failure and missing clean-repeat evidence reaches <code>ReviewInfra</code> without citing an original assertion.</td>
+        </tr>
+        <tr id="case-review-ambiguous-stack-after-sibling">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-ambiguous-stack-after-sibling</span></td>
+          <td>No CLI crashed. A synthetic assertion still produced a fingerprint when an unframed stack followed a passing sibling and a run summary.</td>
+          <td>The sibling check stopped at the next result or summary before looking for the detached stack.</td>
+          <td>The parser checks for an unframed stack across passing and skipped results and run summaries. Ambiguous diagnostics reach <code>ReviewInfra</code>. Framed sibling output still permits matching proof to reach <code>ProductFailure</code>.</td>
+        </tr>
+        <tr id="case-review-summary-text-in-sibling-output">
+          <td>2026-11-29</td>
+          <td><code>AGT-4370</code><br><span class="small">review-summary-text-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed run-summary text and a stack frame, and the mixed-run fixture reached <code>ReviewInfra</code>.</td>
+          <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
+          <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
         </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>

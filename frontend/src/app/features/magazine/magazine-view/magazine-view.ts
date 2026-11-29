@@ -1,5 +1,6 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../services/task-reference-chat.provider';
 import { TaskReferenceNavigationService } from '../../../services/task-reference-navigation.service';
@@ -11,14 +12,23 @@ import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
 export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
 export interface MagazineSource { kind: string; ref: string }
-export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean }
-export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor }
+export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean; leadImportance?: number | null }
+export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor; items?: readonly MagazineEditorialItem[] }
+interface MagazineEditorialItem {
+  id: string;
+  headline: string;
+  importance: number;
+  howDerived: string;
+  evidence: readonly string[];
+  proposal: string;
+  needsOwner: boolean;
+}
 export interface MagazineHistory { revisions: { revision: number; at: string; author: MagazineAuthor; title: string }[] }
 export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [MarkdownViewComponent, BatchPanelComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -32,6 +42,8 @@ export class MagazineViewComponent implements OnDestroy {
   private readonly tasks = inject(TaskReferenceNavigationService);
   private readonly dossier = inject(DossierCatalogueService);
   private readonly dossierNav = inject(DossierReferenceNavigationService);
+  private readonly magazineRoot = viewChild<ElementRef<HTMLElement>>('magazineRoot');
+  private readonly articleTitle = viewChild<ElementRef<HTMLElement>>('articleTitle');
   private readonly bodyHost = viewChild<ElementRef<HTMLElement>>('bodyHost');
   private readonly batchPanel = viewChild<BatchPanelComponent>('batchPanel');
   readonly batchTarget = signal<string | null>(null);
@@ -73,6 +85,11 @@ export class MagazineViewComponent implements OnDestroy {
       const panel = this.batchPanel();
       if (id && panel) panel.openBatch(id);
     });
+    afterRenderEffect({ write: () => {
+      if (!this.article()) return;
+      this.magazineRoot()?.nativeElement.scrollIntoView({ block: 'start' });
+      this.articleTitle()?.nativeElement.focus({ preventScroll: true });
+    } });
   }
 
   ngOnDestroy(): void { this.observer?.disconnect(); }
@@ -131,6 +148,11 @@ export class MagazineViewComponent implements OnDestroy {
     if (source.kind === 'card') return this.tasks.markdownReferences().some(ref => ref.label.toUpperCase() === source.ref.toUpperCase());
     if (source.kind === 'dossier') return !!resolveDossierReference(source.ref, this.dossier.index(), this.batchProject()?.label ?? null);
     return source.kind === 'batch' && this.projects().some(project => project.scope === this.scope());
+  }
+  evidenceSource(evidence: string, sources: readonly MagazineSource[]): MagazineSource | undefined {
+    const ref = evidence.trim();
+    const cited = sources.find(source => source.ref === ref && this.sourceResolved(source));
+    return cited ?? [{ kind: 'card', ref }, { kind: 'dossier', ref }].find(source => this.sourceResolved(source));
   }
   private scheduled = false;
   private scheduleLinkify(): void {

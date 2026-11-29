@@ -161,6 +161,7 @@ public sealed class PerCardReviewPlanTests : IDisposable
         {
             TestExecution = new TestExecutionPolicy
             {
+                MappedSourceRoots = ["backend"],
                 FolderToTestProjects = [new TestFolderMapping
                 {
                     Folder = "backend", Module = "backend",
@@ -219,6 +220,40 @@ public sealed class PerCardReviewPlanTests : IDisposable
             Assert.DoesNotContain("backend-routine", plan.SuiteSelection.SelectedSuites);
             Assert.Contains("backend-routine", plan.SuiteSelection.OmittedSuites);
         }
+    }
+
+    [Fact]
+    public void Fast_review_with_activation_candidate_keeps_fixed_checks_and_the_changed_engine_test()
+    {
+        var root = RepositoryRoot.Find();
+        Write(".agent-studio/project.yml", File.ReadAllText(Path.Combine(root,
+            "testdata/project-test-selection.project.yml")));
+        foreach (var path in new[] { ".agent-studio/review-base.json", ".nvmrc", "global.json",
+                     "backend/packages.lock.json", "frontend/package-lock.json" })
+            Write(path, File.ReadAllText(Path.Combine(root, path)));
+        var read = Contract.ProjectDefinitionReader.ReadWorkspace(_repo);
+        Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        Write("orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        const string changed = "orchestrator-engine.Tests/SelectedEngineTests.cs";
+        Write(changed, """
+            namespace OrchestratorEngine.Tests;
+            public sealed class SelectedEngineTests { [Fact] public void Runs() { } }
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "activation candidate and engine test");
+
+        var plan = Build(Settings(TestingStrategies.Fast), Commit(changed), changed);
+        var commands = plan.Commands.SelectMany(command => command.Arguments).ToArray();
+        Assert.Contains(commands, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        Assert.Contains(commands, command => command.Contains(
+            "FullyQualifiedName~OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests", StringComparison.Ordinal));
+        var engineSlice = Assert.Single(commands, command => command.Contains(
+            "FullyQualifiedName~SelectedEngineTests", StringComparison.Ordinal));
+        Assert.StartsWith("dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build", engineSlice);
+        Assert.DoesNotContain(BackendTest, commands);
+        Assert.DoesNotContain("dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound",
+            commands);
+        Assert.NotNull(plan.TestSelectionDigest);
     }
 
     [Theory]
@@ -447,25 +482,46 @@ public sealed class PerCardReviewPlanTests : IDisposable
     }
 
     [Theory]
-    [InlineData("FullyQualifiedName~Example.SelectedTests")]
-    [InlineData("Category=Selected")]
-    public void Fast_mapped_review_preserves_explicitly_filtered_declared_commands(string filter)
+    [InlineData("FullyQualifiedName~Example.SelectedTests", true, true)]
+    [InlineData("Category=Selected", true, true)]
+    [InlineData("FullyQualifiedName~Example.SelectedTests", false, true)]
+    [InlineData("Category=Selected", false, false)]
+    public void Fast_mapped_review_preserves_explicitly_filtered_declared_commands(
+        string filter, bool sharedMap, bool fixedChecks)
     {
-        ReviewBaseInventory(mapped: true);
+        if (fixedChecks) ReviewBaseInventory(mapped: sharedMap);
         var declaredCommand = BackendTest.Replace("Category!=MachineBound", $"\"{filter}\"", StringComparison.Ordinal);
         var definition = File.ReadAllText(Path.Combine(_repo, ".agent-studio/project.yml"));
         Write(".agent-studio/project.yml", definition.Replace(BackendTest, declaredCommand, StringComparison.Ordinal));
         Git("add", ".");
         Git("commit", "-qm", "filtered review routine");
         var sha = Commit("backend/FooService.cs");
+        var settings = Settings(TestingStrategies.Fast) with
+        {
+            TestExecution = new TestExecutionPolicy
+            {
+                MappedSourceRoots = ["backend"],
+                FolderToTestProjects = [new TestFolderMapping
+                {
+                    Folder = "backend", Module = "backend",
+                    TestProjects = ["backend.Tests/OrchestratorApi.Tests.csproj"],
+                }],
+            },
+        };
 
-        var plan = Build(Settings(TestingStrategies.Fast), sha, "backend/FooService.cs");
+        var plan = Build(settings, sha, "backend/FooService.cs");
 
+        Assert.Equal(TestExecutionLevels.WorkPackage, plan.TestLevel);
         var shells = plan.Commands.SelectMany(command => command.Arguments).ToArray();
-        Assert.Contains(shells, command => command.Contains($"({filter})", StringComparison.Ordinal)
-            && command.Contains("Category!=Guard", StringComparison.Ordinal)
-            && command.Contains("Category!=ReviewBase", StringComparison.Ordinal));
-        Assert.Single(shells, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        if (fixedChecks)
+        {
+            Assert.Contains(shells, command => command.Contains($"({filter})", StringComparison.Ordinal)
+                && command.Contains("Category!=Guard", StringComparison.Ordinal)
+                && command.Contains("Category!=ReviewBase", StringComparison.Ordinal));
+            Assert.Single(shells, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        }
+        else
+            Assert.Contains(declaredCommand, shells);
     }
 
     [Theory]

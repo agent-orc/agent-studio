@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { liveSourcesFixture, liveStructureFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from '../../src/app/features/structure/live/live-structure.fixtures';
+import { liveSourcesFixture, liveStructureFixture, multiHostBackupFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from '../../src/app/features/structure/live/live-structure.fixtures';
 
 // AGT-4024: the live structure view in Operations, Structure. Mocked; role-named fixtures only.
 const results = process.env['JOB_RESULTS_DIR'] ?? path.join(process.cwd(), 'test-results');
@@ -463,7 +463,7 @@ test('live structure: every zoom level adds facts to the node, following the act
   test.setTimeout(180_000);
   fs.mkdirSync(results, { recursive: true });
   const errors = watchErrors(page);
-  await mockApi(page);
+  await mockApi(page, {}, { structure: multiHostBackupFixture });
   await page.setViewportSize({ width: 1440, height: 900 });
   const view = await open(page);
   const canvas = view.getByTestId('live-canvas');
@@ -497,7 +497,7 @@ test('live structure: every zoom level adds facts to the node, following the act
   expect(counts[0]).toBe(0);
   for (let i = 1; i < counts.length; i++) expect(counts[i], `level ${i + 1} shows more than level ${i}`).toBeGreaterThan(counts[i - 1]);
 
-  // The backup layer on: the storage strip adds its backup facts, and loses them again with the layer off.
+  // The backup layer adds local facts without changing the storage strip's position.
   const STORAGE = `${STUDIO}#storage`;
   await setLayers(view, []);
   await view.locator(`[data-outline-id="${STORAGE}"]`).click();
@@ -507,8 +507,24 @@ test('live structure: every zoom level adds facts to the node, following the act
   const withBackup = await box(view, STORAGE);
   expect([withBackup.x, withBackup.y, withBackup.w]).toEqual([plain.x, plain.y, plain.w]);
   expect(withBackup.facts).toBeGreaterThan(plain.facts);
-  await page.waitForTimeout(150);
-  await shot(page, 'live-structure-storage-backup-layer');
+  await expect(view.getByTestId('live-layer-fact-backup')).toHaveText('1 of 2 covered');
+  await expect(view.locator('[data-outline-id="backup-target"]')).toHaveCount(1);
+  const details = view.getByTestId('live-details');
+  await expect(details.getByTestId('live-details-backup').locator('[data-fact="coverage"]')).toContainText('1 of 1 data locations');
+  await expect(details.getByTestId('live-details-warnings')).not.toContainText('1 data location has no copy');
+
+  const secondStorage = 'machine:storage-host#storage';
+  await setLayers(view, ['backup', 'warnings']);
+  await view.locator(`[data-outline-id="${secondStorage}"]`).click();
+  await expect(details).toHaveAttribute('data-node-id', secondStorage);
+  await expect(details.getByTestId('live-details-backup').locator('[data-fact="coverage"]')).toContainText('0 of 1 data locations');
+  await expect(details.getByTestId('live-details-warnings')).toContainText('1 data location has no copy');
+  await expect(details.getByTestId('live-details-warnings')).toContainText('Storage host workspace');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await box(view, secondStorage);
+    await shot(page, `live-structure-multi-host-backup-${theme}`);
+  }
   expect(errors).toEqual([]);
 });
 
