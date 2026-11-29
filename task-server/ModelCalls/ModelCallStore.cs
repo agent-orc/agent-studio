@@ -328,7 +328,8 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
         COALESCE(SUM(r.fresh_input), 0), COALESCE(SUM(r.cached_input), 0), COALESCE(SUM({KnownOutput}), 0),
         COUNT(r.usd_nanos), COALESCE(SUM(CASE WHEN r.usd_nanos IS NULL THEN {KnownTokens} END), 0),
         COUNT(*) - COUNT(r.total_tokens), SUM(r.usd_nanos),
-        COALESCE(SUM(CASE WHEN r.cached_input IS NULL THEN r.prompt_tokens END), 0)
+        COALESCE(SUM(CASE WHEN r.cached_input IS NULL THEN r.prompt_tokens END), 0),
+        COUNT(CASE WHEN r.kind = 'work' THEN 1 END)
         """;
 
     public static void ValidateWindow(long fromMs, long untilMs, string? card, int? run, string? cursor)
@@ -435,14 +436,14 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
     private static ModelCallTotals ReadTotals(SqliteDataReader row, int i = 0)
         => new(row.GetInt64(i), row.GetInt64(i + 1), row.GetInt64(i + 2), row.GetInt64(i + 3),
             row.GetInt64(i + 4), row.GetInt64(i + 5), row.GetInt64(i + 6),
-            row.GetInt64(i + 7), row.GetInt64(i + 8), row.GetInt64(i + 9), Usd(row, i + 10), row.GetInt64(i + 11));
+            row.GetInt64(i + 7), row.GetInt64(i + 8), row.GetInt64(i + 9), Usd(row, i + 10), row.GetInt64(i + 11), row.GetInt64(i + 12));
 
     private static ModelCallTotals Subtract(ModelCallTotals a, ModelCallTotals b)
         => new(a.Calls - b.Calls, a.Tokens - b.Tokens, a.Waits - b.Waits, a.StatusChecks - b.StatusChecks,
             a.FreshInput - b.FreshInput, a.CachedInput - b.CachedInput, a.Output - b.Output,
             a.PricedCalls - b.PricedCalls, a.UnpricedTokens - b.UnpricedTokens, a.MissingUsage - b.MissingUsage,
             a.PricedCalls == b.PricedCalls ? null : (a.ListUsd ?? 0) - (b.ListUsd ?? 0),
-            a.UnclassifiedInput - b.UnclassifiedInput);
+            a.UnclassifiedInput - b.UnclassifiedInput, a.WorkCalls - b.WorkCalls);
 
     public async Task<ModelCallDetail?> DetailAsync(ProjectDto project, string id, CancellationToken ct)
     {

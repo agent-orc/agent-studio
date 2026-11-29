@@ -2197,7 +2197,10 @@ public class TaskMutationService
 
     public string? CreateJob(CreateTaskRequest req) => CreateJob(req, initialReferences: null);
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences)
+    internal string? CreateInstallationResearch(CreateTaskRequest req) =>
+        CreateJob(req, initialReferences: null, authenticatedPersona: true);
+
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences, bool authenticatedPersona = false)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2221,6 +2224,8 @@ public class TaskMutationService
             : watchPaths.FirstOrDefault(w => WatchPathComparison.PathsEqual(w.Path, requestedPath));
 
         if (entry == null) return null;
+        if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || TimelineActors.IsPersona(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;
 
         var acceptanceScope = TaskAcceptanceScopes.Normalize(req.AcceptanceScope);
@@ -2319,7 +2324,8 @@ public class TaskMutationService
                 // existing card, never let EnsureUniqueJobId add a suffix.
                 if ((req.CreationSource?.StartsWith("concept-promotion:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("decision-apply:", StringComparison.Ordinal) == true
-                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true)
+                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
+                        || authenticatedPersona)
                     && used.Contains(baseSlug))
                     return null;
                 var foreign = jobs
@@ -2500,7 +2506,8 @@ public class TaskMutationService
         _timeline?.Append(
             jobDir,
             TimelineEventKinds.PromptCreated,
-            string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
+            authenticatedPersona ? req.CreatedBy!
+                : string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
                 ? TimelineActors.Orchestrator
                 : TimelineActors.ForAutomatedCreator(req.CreatedBy)
                     ?? (string.IsNullOrWhiteSpace(req.Agent) ? TimelineActors.System : TimelineActors.Human(ownerClientId)),

@@ -96,6 +96,35 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_quality_has_its_own_grant_and_publishes_a_quiet_daily_receipt()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        const string path = "/api/personas/installation/duties/integration-tests";
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(path))).GetProperty("state").GetString());
+        using (var refused = await owner.PostAsJsonAsync($"{path}/activate", new { }))
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var duties = factory.Services.GetRequiredService<AgentStudio.Personas.InstallationDuties>();
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var result = await ReadOk(owner.GetAsync(path));
+        var daily = result.GetProperty("daily");
+        Assert.Equal("quality-lead", daily.GetProperty("roleId").GetString());
+        Assert.Equal(0, daily.GetProperty("tokens").GetInt64());
+        Assert.Empty(daily.GetProperty("installationDuty").GetProperty("research").EnumerateArray());
+
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var repeated = await ReadOk(owner.GetAsync(path));
+        Assert.Equal(daily.GetProperty("key").GetString(), repeated.GetProperty("daily").GetProperty("key").GetString());
+        await ReadOk(owner.PostAsJsonAsync($"{path}/stop", new { }));
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(path))).GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task Persona_sessions_use_their_own_grants_instruction_sources_and_team_stop()
     {
         using var factory = BuildFactory();

@@ -80,7 +80,7 @@ public sealed class ModelCallEndpointTests
             Assert.Equal("AGT-1", card.Key);
             Assert.Equal(aggregate.Totals, card.Totals);
             var partial = (await owner.GetFromJsonAsync<ModelCallWindow>(partialRun))!;
-            Assert.Equal(new ModelCallTotals(9, 411, 0, 1, 70, 47, 83, 0, 411, 8, null, 211), partial.Totals);
+            Assert.Equal(new ModelCallTotals(9, 411, 0, 1, 70, 47, 83, 0, 411, 8, null, 211, 8), partial.Totals);
             Assert.Equal(first.Totals.Tokens + partial.Totals.Tokens, aggregate.Totals.Tokens);
             Assert.Equal(first.Totals.UnpricedTokens + partial.Totals.UnpricedTokens, aggregate.Totals.UnpricedTokens);
             var runs = (await owner.GetFromJsonAsync<ModelCallWindow>($"{reads}/query?{window}&card=AGT-1"))!;
