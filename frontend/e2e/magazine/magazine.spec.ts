@@ -19,6 +19,8 @@ const workspace = {
 const author = { principal: 'agent:orchestrator', persona: 'Aster', personaId: 'aster', roleId: 'editor' };
 const oldAuthor = { principal: 'agent:orchestrator', persona: 'Orchestrator', personaId: null, roleId: null };
 const updatedAt = new Date(Date.now() - 3 * 60_000).toISOString();
+const workspaceMagazine = '#/magazine/workspace%3Aws-demo';
+const projectMagazine = '#/magazine/project%3APROJ-002';
 const visibleCard = {
   id: 'AGT-3715', key: 'AGT-3715', taskKey: '/tmp/demo-project::AGT-3715',
   title: 'Visible magazine card', state: '2-ready', order: 0, agent: 'codex', createdAt: updatedAt,
@@ -76,8 +78,7 @@ function articleSummary(scope: string, slug: string, revision: number) {
   }
 }
 
-async function setup(page: Page, initialRevision = 1): Promise<{ revise: () => void }> {
-  let revision = initialRevision;
+async function setup(page: Page, edition = { revision: 1 }, path = '/'): Promise<{ revise: () => void }> {
   await page.route('**/api/v1/workspaces*', route => route.fulfill({ json: [workspace] }));
   await page.route('**/api/v1/projects*', route => route.fulfill({ json: [project] }));
   await page.route('**/api/v1/studio/board*', route => route.fulfill({ json: {
@@ -85,11 +86,26 @@ async function setup(page: Page, initialRevision = 1): Promise<{ revise: () => v
     codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [],
     gitStateAt: null, stale: false,
   } }));
+  await page.route('**/api/workspaces/ws-demo/personas/issues', route => {
+    const issue = {
+      id: 'weekly-2026-11-23', kind: 'weekly', workspaceId: workspace.id, masthead: 'Studio weekly',
+      periodStart: '2026-11-23', periodEnd: '2026-11-29', coverageLine: 'Weekly coverage', strapTotal: 0,
+      sideStories: [], decisionsNeeded: [], operationsWatch: [], sections: [], trends: [], corrections: [],
+      colophon: [], monthlyReview: [], articles: [{
+        scope: `workspace:${workspace.id}`, slug: securitySlug, revision: 1, title: 'Security report',
+        persona: 'Aster', role: 'Editor', summary: 'Access review findings.',
+      }],
+    };
+    return route.fulfill({ json: [{ ...issue, id: 'weekly-2026-11-30', articles: [] }, issue] });
+  });
+  await page.route('**/api/workspaces/ws-demo/personas/decks', route => route.fulfill({ json: [] }));
   await page.route('**/api/magazine**', route => {
+    const { revision } = edition;
     const url = new URL(route.request().url());
     const parts = url.pathname.split('/');
     const scope = parts[3] ? decodeURIComponent(parts[3]) : url.searchParams.get('scope') || 'installation';
-    const slug = parts[4] || 'decisions';
+    const slug = parts[4] ? decodeURIComponent(parts[4]) : 'decisions';
+    if (scope === 'project:private') return route.fulfill({ status: 403, json: { message: 'Private title and body' } });
     const currentRevision = slug === zeroSlug || slug === legacySlug ? 1 : revision;
     if (parts.length === 3) {
       const articles = scope === `workspace:${workspace.id}`
@@ -101,16 +117,18 @@ async function setup(page: Page, initialRevision = 1): Promise<{ revise: () => v
       revision: currentRevision - index, at: updatedAt, author: index ? oldAuthor : author, title: articleSummary(scope, slug, revision).title,
     })) } });
     const shown = Number(url.searchParams.get('revision')) || currentRevision;
+    if (shown > currentRevision) return route.fulfill({ status: 404, json: { message: 'Unpublished title and body' } });
     return route.fulfill({ json: { ...articleSummary(scope, slug, shown), currentRevision, author: shown === 1 ? oldAuthor : author,
+      ...(slug === securitySlug ? { sources: [{ kind: 'card', ref: shown === 1 ? 'AGT-2715' : 'AGT-3715' }] } : {}),
       ...(slug === legacySlug ? {} : { items: editorialItems(slug, shown) }),
       body: slug === securitySlug
         ? '## Review scope\n\nThe review covered worker access and release approvals for the November reporting window.'
         : '## Today\n\nAGT-3715, QS-144 and UNKNOWN-999 are mentioned. Demo Project is underway.\n\n<script>alert(1)</script>\n\nThe decision lives in docs/operations/decision-cards/.',
     } });
   });
-  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 45_000 });
+  await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await expect(page.getByTestId('studio-titlebar')).toBeVisible({ timeout: 30_000 });
-  return { revise: () => { revision = 2; } };
+  return { revise: () => { edition.revision = 2; } };
 }
 
 async function openInstallation(page: Page): Promise<void> {
@@ -133,12 +151,21 @@ test('installation, workspace and project magazines expose their articles and re
   const fixture = await setup(page);
   await openInstallation(page);
   await expect(page.getByTestId('magazine-entry-decisions')).toContainText('Aster · Editor');
+  await page.getByTestId('magazine-entry-decisions').click();
+  await expect(page).toHaveURL(/#\/magazine\/installation\/decisions$/);
+  await page.reload();
+  await expect(page.getByTestId('magazine-article')).toContainText('Revision 1 of 1');
+  await page.goBack();
+  await expect(page.getByTestId('magazine-entry-decisions')).toBeVisible();
   await page.getByTestId('magazine-view').getByRole('button', { name: 'Demo workspace' }).click();
   await expect(page.getByRole('heading', { name: 'Demo workspace magazine' })).toBeVisible();
   await expect(page.getByTestId(`magazine-entry-${securitySlug}`)).toBeVisible();
   await page.getByTestId('magazine-view').getByRole('button', { name: 'Demo Project' }).click();
   await expect(page.getByRole('heading', { name: 'Demo Project magazine' })).toBeVisible();
+  await expect(page).toHaveURL(/#\/projects\/PROJ-002\/magazine$/);
   await page.getByTestId('magazine-entry-pulse').click();
+  await expect(page).toHaveURL(url => url.hash === `${projectMagazine}/pulse`);
+  await page.reload();
   await expect(page.getByTestId('magazine-body')).toContainText('AGT-3715');
   await expect(page.getByTestId('magazine-body').locator('[data-task-ref="true"]')).toContainText('AGT-3715');
   await expect(page.getByTestId('magazine-body')).toContainText('UNKNOWN-999');
@@ -147,7 +174,9 @@ test('installation, workspace and project magazines expose their articles and re
   await expect(page.getByTestId('magazine-body')).not.toContainText('Hidden security card');
   await expect(page.getByTestId('magazine-body').locator('script')).toHaveCount(0);
   await expect(page.getByTestId('magazine-history')).toContainText('Revision 1');
-  await page.getByTestId('magazine-view').getByRole('button', { name: /Demo Project magazine/ }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/projects\/PROJ-002\/magazine$/);
+  await expect(page.getByTestId('magazine-entry-pulse')).toBeVisible();
   fixture.revise();
   await openInstallation(page);
   await page.getByTestId('magazine-view').getByRole('button', { name: 'Demo workspace' }).click();
@@ -155,7 +184,7 @@ test('installation, workspace and project magazines expose their articles and re
   await expect(page.getByTestId('magazine-entry-pulse')).toContainText('Updated');
   await page.getByTestId('magazine-entry-pulse').click();
   await expect(page.getByTestId('magazine-history')).toContainText('Revision 1');
-  await page.getByRole('button', { name: 'Revision 1' }).click();
+  await page.getByRole('link', { name: 'Revision 1' }).click();
   await expect(page.getByText('Earlier revision, read only.')).toBeVisible();
 });
 
@@ -170,9 +199,9 @@ test('lead importance distinguishes zero and legacy articles and follows the ope
   const article = magazine.getByTestId('magazine-article');
   const score = 'magazine-lead-importance';
   const findings = article.getByRole('region', { name: 'Findings' });
-  const back = magazine.getByRole('button', { name: /Demo workspace magazine/ });
+  const back = magazine.getByRole('link', { name: /Demo workspace magazine/ });
 
-  await expect(list.getByRole('button').getByTestId(score)).toHaveText([
+  await expect(list.getByRole('link').getByTestId(score)).toHaveText([
     '0', 'Unscored', '87',
   ]);
   await expect(zero).toContainText('Pinned');
@@ -202,14 +231,97 @@ test('lead importance distinguishes zero and legacy articles and follows the ope
   await expect(article.getByTestId('magazine-body').getByRole('heading', { name: 'Review scope' })).toBeVisible();
 
   const revisions = article.getByTestId('magazine-history');
-  await revisions.getByRole('button', { name: 'Revision 1' }).click();
-  await expect(revisions.getByRole('button', { name: 'Revision 1' })).toHaveAttribute('aria-current', 'true');
+  await revisions.getByRole('link', { name: 'Revision 1' }).click();
+  await expect(revisions.getByRole('link', { name: 'Revision 1' })).toHaveAttribute('aria-current', 'true');
   await expect(article.getByTestId(score)).toHaveText('87');
   await expect(findings.getByRole('listitem').filter({ has: page.getByRole('heading', { name: releaseFinding.headline }) })).toContainText('72');
   await expect(article.getByText('Earlier revision, read only.')).toBeVisible();
-  await article.getByRole('button', { name: 'Read latest' }).click();
+  await article.getByRole('link', { name: 'Read latest' }).click();
   await expect(article.getByTestId(score)).toHaveText('96');
-  await expect(revisions.getByRole('button', { name: 'Revision 2' })).toHaveAttribute('aria-current', 'true');
+  await expect(revisions.getByRole('link', { name: 'Revision 2' })).toHaveAttribute('aria-current', 'true');
+});
+
+test('a copied workspace revision opens in a fresh session after the head advances', async ({ page, browser }) => {
+  const edition = { revision: 1 };
+  const fixture = await setup(page, edition);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await openWorkspace(page);
+  await page.getByTestId(`magazine-entry-${securitySlug}`).click();
+  await expect(page).toHaveURL(url => url.hash === `${workspaceMagazine}/${securitySlug}`);
+  await page.getByRole('button', { name: 'Copy revision link' }).click();
+  await expect(page.getByText('Revision link copied')).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(copied).hash).toBe(`${workspaceMagazine}/${securitySlug}/1`);
+  fixture.revise();
+
+  const fresh = await browser.newContext({ serviceWorkers: 'block' });
+  try {
+    const reader = await fresh.newPage();
+    await setup(reader, edition, copied);
+    const article = reader.getByTestId('magazine-article');
+    const sources = article.getByRole('region', { name: 'Article sources' });
+    await expect(article).toContainText('Revision 1 of 2');
+    await expect(sources).toContainText('AGT-2715');
+    await expect(sources).not.toContainText('AGT-3715');
+    await reader.reload();
+    await expect(article).toContainText('Revision 1 of 2');
+    await reader.getByRole('link', { name: 'Read latest' }).click();
+    await expect(article).toContainText('Revision 2 of 2');
+    await expect(sources).toContainText('AGT-3715');
+    await reader.goBack();
+    await expect(article).toContainText('Revision 1 of 2');
+    await reader.goForward();
+    await expect(article).toContainText('Revision 2 of 2');
+
+    const absolute = new URL(copied);
+    await reader.goto(new URL('/#/feed', absolute).href);
+    await reader.reload();
+    await reader.getByTestId(`studio-tab-magazine:workspace:${workspace.id}`).getByRole('tab').click();
+    await expect(article).toContainText('Revision 2 of 2');
+  } finally {
+    await fresh.close();
+  }
+});
+
+test('the Team issue cites a frozen revision and browser Back restores its selection', async ({ page }) => {
+  await setup(page, { revision: 2 }, '/#/workspace/team/magazine');
+  const issue = page.getByTestId('weekly-issue');
+  await page.getByRole('button', { name: 'weekly-2026-11-23' }).click();
+  const link = issue.getByRole('link', { name: 'Security report' });
+  await expect(link).toHaveAttribute('href', `${workspaceMagazine}/${securitySlug}/1`);
+  await link.click();
+  await expect(page.getByTestId('magazine-article')).toContainText('Revision 1 of 2');
+  await page.goBack();
+  await expect(link).toBeVisible();
+});
+
+test('missing and denied article targets clear the reader and show the same scoped state', async ({ page }) => {
+  await setup(page, { revision: 2 }, `/${workspaceMagazine}/${securitySlug}`);
+  const article = page.getByTestId('magazine-article');
+  await expect(article).toContainText('Revision 2 of 2');
+  const articlePaths: string[] = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/api/magazine/')) articlePaths.push(pathname);
+  });
+  const unavailable = page.getByTestId('magazine-unavailable');
+  for (const [hash, label] of [
+    [`${workspaceMagazine}/${securitySlug}/99`, 'Demo workspace magazine'],
+    ['#/magazine/project%3Aprivate/private-report/1', 'Project magazine'],
+  ]) {
+    await page.evaluate(hash => { window.location.hash = hash; }, hash);
+    await expect(unavailable.getByRole('heading', { name: 'Article unavailable' })).toBeVisible();
+    await expect(unavailable).toContainText('This article or revision is unavailable in this magazine.');
+    await expect(page.getByRole('link', { name: `← ${label}` })).toBeVisible();
+    await expect(article).toHaveCount(0);
+    await expect(page.getByTestId('magazine-history')).toHaveCount(0);
+    await expect(page.getByTestId('magazine-view')).not.toContainText(/Security report|title and body/);
+  }
+  expect(articlePaths.filter(path => path.endsWith('/history'))).toEqual([]);
+  await page.goBack();
+  await expect(unavailable).toBeVisible();
+  await page.getByRole('link', { name: /Demo workspace magazine/ }).click();
+  await expect(page.getByTestId('magazine-list')).toBeVisible();
 });
 
 for (const width of [1280, 390]) {
@@ -219,7 +331,7 @@ for (const width of [1280, 390]) {
       const pageErrors: string[] = [];
       page.on('pageerror', error => pageErrors.push(error.message));
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-      await setup(page, 2);
+      await setup(page, { revision: 2 });
       await setTheme(page, theme);
       await openWorkspace(page);
       const magazine = page.getByTestId('magazine-view');
@@ -258,6 +370,16 @@ for (const width of [1280, 390]) {
       await page.screenshot({ path: join(resultDir, `magazine-evidence-${width}-${theme}.png`) });
       await page.keyboard.press('Enter');
       await expect(page.getByTestId(`studio-tab-task:${visibleCard.taskKey}`).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+
+      await page.evaluate(hash => { window.location.hash = hash; }, `${workspaceMagazine}/${securitySlug}/1`);
+      await expect(article).toContainText('Revision 1 of 2');
+      await expect(title).toBeInViewport();
+      await expectNoOverflow(magazine);
+      await page.screenshot({ path: join(resultDir, `magazine-revision-link-${width}-${theme}.png`) });
+      await page.evaluate(hash => { window.location.hash = hash; }, `${workspaceMagazine}/${securitySlug}/99`);
+      await expect(page.getByTestId('magazine-unavailable')).toBeVisible();
+      await expectNoOverflow(magazine);
+      await page.screenshot({ path: join(resultDir, `magazine-unavailable-${width}-${theme}.png`) });
       expect(pageErrors).toEqual([]);
     });
   }

@@ -451,7 +451,13 @@ export class StudioTabStateService {
       case 'feed':
         return { kind: 'feed' };
       case 'magazine':
-        return { kind: 'magazine', scope: tab.scope, label: tab.label };
+        return {
+          kind: 'magazine',
+          scope: tab.scope,
+          ...(tab.label ? { label: tab.label } : {}),
+          ...(tab.slug ? { slug: tab.slug } : {}),
+          ...(tab.slug && tab.revision !== undefined ? { revision: tab.revision } : {}),
+        };
       case 'task': {
         const scope = normalizeTaskTabScope(tab.scope);
         return { kind: 'task', taskKey: tab.taskKey, ...(scope ? { scope } : {}) };

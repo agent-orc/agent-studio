@@ -147,6 +147,21 @@ read-only revision history. Studio renders its Markdown without raw HTML and
 resolves references against the viewer's available cards, Dossiers and
 projects. Unresolved references remain text.
 
+### Studio article links
+
+Studio opens a scope list at `#/magazine/{scope}`, the current article at
+`#/magazine/{scope}/{slug}`, and a pinned revision at
+`#/magazine/{scope}/{slug}/{revision}`. Encode each scope and slug as its own
+path segment, for example `#/magazine/workspace%3Aws-demo/security-report/1`.
+The reader's **Copy revision link** action pins the revision currently on
+screen. Missing and denied articles show the same scoped unavailable state.
+
+Issue stories, Feed notices and decision receipts can pass their
+`{ scope, slug, revision }` reference to `magazineHref`. Omit the revision
+for a link that always opens the latest version. The reader checks access
+through the existing Magazine API on every open, including reloads and browser
+history traversal. [Studio route formatter](../../../frontend/src/app/features/studio-shell/services/studio-route.ts)
+
 ## Access
 
 `magazine.read` and `magazine.write` are project-level permissions:

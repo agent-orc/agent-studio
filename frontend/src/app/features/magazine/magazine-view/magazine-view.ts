@@ -2,12 +2,18 @@ import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
+import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import { NotificationService } from '@studio/ui/services/notification.service';
+import { catchError, of, switchMap, tap } from 'rxjs';
+import { copyTextToClipboard } from '../../../services/clipboard.util';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../services/task-reference-chat.provider';
 import { TaskReferenceNavigationService } from '../../../services/task-reference-navigation.service';
 import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { DossierReferenceNavigationService } from '../../../services/dossier-reference-navigation.service';
 import { resolveDossierReference } from '../../../services/dossier-reference.util';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { magazineHref } from '../../studio-shell/services/studio-route';
+import type { MagazineLocation } from '../../studio-shell/studio-shell.types';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
 export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
@@ -28,13 +34,15 @@ export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MagazineViewComponent implements OnDestroy {
   readonly scope = input.required<string>();
   readonly label = input<string>('Magazine');
+  readonly slug = input<string>();
+  readonly revision = input<number>();
   readonly children = input<readonly MagazineChild[]>([]);
   readonly projects = input<readonly MagazineChild[]>([]);
   private readonly http = inject(HttpClient);
@@ -42,6 +50,7 @@ export class MagazineViewComponent implements OnDestroy {
   private readonly tasks = inject(TaskReferenceNavigationService);
   private readonly dossier = inject(DossierCatalogueService);
   private readonly dossierNav = inject(DossierReferenceNavigationService);
+  private readonly notifications = inject(NotificationService);
   private readonly magazineRoot = viewChild<ElementRef<HTMLElement>>('magazineRoot');
   private readonly articleTitle = viewChild<ElementRef<HTMLElement>>('articleTitle');
   private readonly bodyHost = viewChild<ElementRef<HTMLElement>>('bodyHost');
@@ -61,8 +70,19 @@ export class MagazineViewComponent implements OnDestroy {
   constructor() {
     effect(onCleanup => {
       const scope = this.scope();
-      this.article.set(null); this.history.set(null); this.busy.set(true); this.error.set(false);
+      const slug = this.slug();
+      const revision = this.revision();
+      this.article.set(null);
+      this.history.set(null);
+      this.articles.set([]);
+      this.batchTarget.set(null);
+      this.busy.set(true);
+      this.error.set(false);
       try { this.revisionSeen.set(JSON.parse(localStorage.getItem('magazine-seen') || '{}')); } catch { this.revisionSeen.set({}); }
+      if (slug) {
+        onCleanup(this.loadArticle(scope, slug, revision));
+        return;
+      }
       const subscription = this.http.get<{ articles: MagazineSummary[] }>('/api/magazine', { params: new HttpParams().set('scope', scope) }).subscribe({
         next: result => { this.articles.set(result.articles ?? []); this.busy.set(false); },
         error: () => { this.error.set(true); this.busy.set(false); },
@@ -86,9 +106,10 @@ export class MagazineViewComponent implements OnDestroy {
       if (id && panel) panel.openBatch(id);
     });
     afterRenderEffect({ write: () => {
-      if (!this.article()) return;
+      const title = this.articleTitle()?.nativeElement;
+      if (!title) return;
       this.magazineRoot()?.nativeElement.scrollIntoView({ block: 'start' });
-      this.articleTitle()?.nativeElement.focus({ preventScroll: true });
+      title.focus({ preventScroll: true });
     } });
   }
 
@@ -111,20 +132,37 @@ export class MagazineViewComponent implements OnDestroy {
     const seen = this.revisionSeen()[`${article.scope}/${article.slug}`];
     return seen == null ? 'New' : seen < article.revision ? 'Updated' : null;
   }
-  open(summary: MagazineSummary, revision?: number): void {
-    const scope = encodeURIComponent(summary.scope), slug = encodeURIComponent(summary.slug);
-    const params = revision ? { params: new HttpParams().set('revision', revision) } : {};
-    this.http.get<MagazineArticle>(`/api/magazine/${scope}/${slug}`, params).subscribe({ next: article => {
-      this.article.set(article);
-      if (!revision) {
-        const seen = { ...this.revisionSeen(), [`${summary.scope}/${summary.slug}`]: article.currentRevision };
-        this.revisionSeen.set(seen);
-        try { localStorage.setItem('magazine-seen', JSON.stringify(seen)); } catch { /* private browsing */ }
-      }
-    }, error: () => this.error.set(true) });
-    this.http.get<MagazineHistory>(`/api/magazine/${scope}/${slug}/history`).subscribe({ next: history => this.history.set(history), error: () => this.history.set(null) });
+  link(location: MagazineLocation): string {
+    return magazineHref(location, window.location.hash);
   }
-  back(): void { this.article.set(null); this.history.set(null); }
+  async copyRevisionLink(article: MagazineArticle): Promise<void> {
+    const url = new URL(window.location.pathname + magazineHref(article), window.location.origin);
+    if (await copyTextToClipboard(url.href)) this.notifications.success('Revision link copied');
+    else this.notifications.error('Could not copy the revision link');
+  }
+  private loadArticle(scope: string, slug: string, revision?: number): () => void {
+    const path = `/api/magazine/${encodeURIComponent(scope)}/${encodeURIComponent(slug)}`;
+    const params = revision === undefined ? {} : { params: new HttpParams().set('revision', revision) };
+    const subscription = this.http.get<MagazineArticle>(path, params).pipe(
+      tap(article => {
+        this.article.set(article);
+        this.busy.set(false);
+        if (revision === undefined) {
+          const seen = { ...this.revisionSeen(), [`${scope}/${slug}`]: article.currentRevision };
+          this.revisionSeen.set(seen);
+          try { localStorage.setItem('magazine-seen', JSON.stringify(seen)); } catch { /* private browsing */ }
+        }
+      }),
+      switchMap(() => this.http.get<MagazineHistory>(`${path}/history`).pipe(catchError(() => of(null)))),
+    ).subscribe({
+      next: history => this.history.set(history),
+      error: () => {
+        this.error.set(true);
+        this.busy.set(false);
+      },
+    });
+    return () => subscription.unsubscribe();
+  }
   openScope(child: MagazineChild): void {
     if (child.scope.startsWith('project:')) {
       this.tabs.open({ kind: 'hub', projectName: child.label, section: 'magazine' });
