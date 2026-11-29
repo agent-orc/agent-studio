@@ -10,6 +10,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using AspNetTesting = Microsoft.AspNetCore.Mvc.Testing;
+using RunnerAccess = AgentStudio.Security;
 
 namespace AgentStudio.Tests;
 
@@ -283,6 +285,105 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.Equal(System.Net.HttpStatusCode.Conflict, fresh.StatusCode);
         Assert.Equal(terminal.TipSha, store.Read(project.Id).LastGreenSha);
         Assert.Single(store.Read(project.Id).Runs);
+    }
+
+    [Fact]
+    public async Task Networked_post_merge_routes_apply_project_binding_before_reading_or_writing()
+    {
+        using var factory = NetworkedHost();
+        var one = Register(factory.Services, "alpha");
+        var two = Register(factory.Services, "beta");
+        using var bound = RunnerClient(factory, "bound", [one.Id], [RunnerAccess.RunnerScopes.Claim, RunnerAccess.RunnerScopes.Completion]);
+        using var all = RunnerClient(factory, "all", [RunnerAccess.RunnerProjectBinding.AllProjects], [RunnerAccess.RunnerScopes.Claim]);
+        const string collection = "/api/runner/post-merge/projects";
+        var allowed = $"{collection}/{one.ShortCode}";
+        var foreign = $"{collection}/{two.DisplayName}";
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        factory.Services.GetRequiredService<AgentStudio.Runner.MonolithGateStore>();
+        var now = _clock.GetUtcNow();
+        var pending = new PostMergeWindowObservation(new string('b', 40), now.AddHours(-1), now, 30, "waiting");
+        store.ObserveWindow(two.Id, pending);
+        var stateFile = Path.Combine(store.Root, two.Id + ".json");
+        var original = File.ReadAllText(stateFile);
+        var closing = new PostMergeWindowClosure(pending.TipSha, now, "no test definition");
+        var run = new PostMergeRunRecord("foreign", two.DisplayName, "window", pending.TipSha, null, null, null,
+            1, ["test"], [], "running", now, null);
+
+        using (var response = await bound.GetAsync(foreign))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/placement", pending))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/close-window", closing))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/window", pending with { ObservedAtUtc = now.AddMinutes(1) }))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsync(foreign + "/escalation-check", null))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await bound.PostAsJsonAsync(foreign + "/runs", run))
+            Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(original, File.ReadAllText(stateFile));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, ".gate-subjects")));
+
+        using (var response = await bound.GetAsync(allowed))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(pending.TipSha,
+            (await all.GetFromJsonAsync<PostMergeProjectState>(foreign))!.PendingWindow!.TipSha);
+    }
+
+    private AspNetTesting.WebApplicationFactory<Program> NetworkedHost() => new TestHostFactory().WithWebHostBuilder(builder =>
+    {
+        builder.UseEnvironment("Test");
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root, ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test",
+        }));
+        builder.ConfigureServices(services =>
+        {
+            TestHostFactory.RemoveBackgroundHostedServices(services);
+            services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+            services.Replace(ServiceDescriptor.Singleton<AgentStudio.Runner.IGateExecutorDirectory, GateExecutors>());
+        });
+    });
+
+    private ProjectRecord Register(IServiceProvider services, string name)
+    {
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var security = services.GetRequiredService<RunnerAccess.AccessSecurityStore>();
+        var owner = security.ListUsers().SingleOrDefault()
+            ?? security.Bootstrap(new("owner", "fixture password " + Guid.NewGuid().ToString("N"), null)).User;
+        var path = Path.Combine(_root, name);
+        Directory.CreateDirectory(path);
+        var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+        registry.Update(project.Id, new UpdateProjectRequest { RepositoryUrl = $"https://example.invalid/{name}.git" },
+            services.GetRequiredService<WorkspaceRegistry>(), owner);
+        services.GetRequiredService<ProjectSettingsService>().SetTestingStrategy(name, TestingStrategies.Fast);
+        return project;
+    }
+
+    private static HttpClient RunnerClient(AspNetTesting.WebApplicationFactory<Program> factory, string name, string[] projects, string[] scopes)
+    {
+        var security = factory.Services.GetRequiredService<RunnerAccess.AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(new(name, scopes, null, null, projects)).Code);
+        var client = factory.CreateClient(new AspNetTesting.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", runner.Secret);
+        return client;
+    }
+
+    private sealed class GateExecutors : AgentStudio.Runner.IGateExecutorDirectory
+    {
+        public PostMergeHostAvailability PostMergeHosts() => new(true, true);
+
+        public bool TryGetGateExecutor(string runnerId, string instanceId, out string hostId, out IReadOnlySet<string> capabilities)
+        {
+            hostId = runnerId;
+            capabilities = new HashSet<string>
+            {
+                GateCapabilities.Executor, GateCapabilities.GitMaterialization, GateCapabilities.PostMerge,
+                CapabilityProtocol.RepositoryAccess, CapabilityProtocol.GitFetch,
+            };
+            return true;
+        }
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
