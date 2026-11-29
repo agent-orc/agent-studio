@@ -30,20 +30,24 @@ public sealed class EncryptedAttemptRootSecretStore(string directory, string wra
     private byte[] Key()
     {
         var info = new FileInfo(wrappingKeyFile);
-        if (!info.Exists) throw new InvalidOperationException("Attempt credential wrapping key is unavailable.");
+        const string setting = "TaskServer:AttemptCredentialWrappingKeyFile";
+        if (!info.Exists) throw new InvalidOperationException($"Check the key file configured by {setting}. Restore the original key for an existing store.");
         if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(wrappingKeyFile) &
             (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite)) != 0)
-            throw new InvalidOperationException("Attempt credential wrapping key is not restricted.");
-        var key = Convert.FromBase64String(File.ReadAllText(wrappingKeyFile).Trim());
-        if (key.Length != 32) throw new InvalidOperationException("Attempt credential wrapping key must be 32 bytes.");
+            throw new InvalidOperationException($"Restrict the key file configured by {setting} to its service account (mode 0600).");
+        var key = new byte[32];
+        if (!Convert.TryFromBase64String(File.ReadAllText(wrappingKeyFile).Trim(), key, out var length) || length != key.Length)
+            throw new InvalidDataException($"The key file configured by {setting} must contain a base64-encoded 32-byte key. Restore the original key for an existing store.");
         return key;
     }
 
     public async Task<string?> ReadAsync(string name, CancellationToken ct)
     {
         var path = Path.Combine(directory, SafeName(name) + ".enc");
-        if (!File.Exists(path)) return null;
-        var envelope = await File.ReadAllBytesAsync(path, ct);
+        byte[] envelope;
+        try { envelope = await File.ReadAllBytesAsync(path, ct); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
         if (envelope.Length < 1 + 12 + 16 || envelope[0] != 1)
             throw new InvalidDataException("Invalid root-secret envelope.");
         var plaintext = new byte[envelope.Length - 29];
@@ -53,11 +57,16 @@ public sealed class EncryptedAttemptRootSecretStore(string directory, string wra
         return Encoding.UTF8.GetString(plaintext);
     }
 
+    private void PrepareDirectory()
+    {
+        Directory.CreateDirectory(directory);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
     public async Task WriteAsync(string name, string value, CancellationToken ct)
     {
         SafeName(name);
-        Directory.CreateDirectory(directory);
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        PrepareDirectory();
         var plaintext = Encoding.UTF8.GetBytes(value);
         var envelope = new byte[1 + 12 + 16 + plaintext.Length];
         envelope[0] = 1;
@@ -81,7 +90,7 @@ public sealed class EncryptedAttemptRootSecretStore(string directory, string wra
     {
         ct.ThrowIfCancellationRequested();
         CryptographicOperations.ZeroMemory(Key());
-        Directory.CreateDirectory(directory);
+        PrepareDirectory();
         var probe = Path.Combine(directory, ".write-check-" + Guid.NewGuid().ToString("N") + ".tmp");
         File.WriteAllBytes(probe, []);
         File.Delete(probe);

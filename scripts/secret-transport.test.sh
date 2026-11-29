@@ -42,9 +42,21 @@ docker run --rm --volume "$secret_volume:/run/agent-studio-secrets" \
 docker run --rm --volume "$secret_volume:/run/agent-studio-secrets" \
     --volume "$repo_root/scripts/compose-secret-bootstrap.sh:/opt/bootstrap.sh:ro" \
     alpine:3.22 sh /opt/bootstrap.sh >/dev/null
+check_wrap_key() {
+    docker run --rm --user 10001:10001 --volume "$secret_volume:/secrets:ro" alpine:3.22 sh -ec '
+        key=/secrets/attempt_wrap_key
+        test "$(stat -c %a:%u:%g "$key")" = 600:10001:10001
+        set -o pipefail
+        bytes=$(base64 -d "$key" | wc -c)
+        test "$bytes" -eq 32
+        sha256sum "$key"
+    '
+}
+first_key=$(check_wrap_key)
 docker run --rm --volume "$secret_volume:/run/agent-studio-secrets" \
     --volume "$repo_root/scripts/compose-secret-bootstrap.sh:/opt/bootstrap.sh:ro" \
     alpine:3.22 sh /opt/bootstrap.sh >/dev/null
+test "$(check_wrap_key)" = "$first_key"
 docker run --rm --user 10001:10001 \
     --mount "type=volume,source=$secret_volume,target=/run/agent-studio-secrets,volume-subpath=studio,readonly" \
     alpine:3.22 sh -c 'test "$(cat /run/agent-studio-secrets/studio_token)" = legacy-fixture'
