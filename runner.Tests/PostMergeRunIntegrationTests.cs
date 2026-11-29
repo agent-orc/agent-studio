@@ -484,6 +484,54 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(["pass", "fail"], attempts["outer > inner > second"]);
     }
 
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("not ok", "ok", false, 1, "red", "fail")]
+    [InlineData("ok", "not ok", true, 1, "red", "pass")]
+    [InlineData("ok", "ok", true, 0, "green", "pass")]
+    [InlineData("skip", "ok", true, 0, "red", "unknown")]
+    public async Task Tap_retry_receipt_tracks_same_named_children_through_aggregate_summaries(
+        string firstRetry, string secondRetry, bool summaries, int exitCode, string status, string firstResult)
+    {
+        const string first = "outer > suite A > renewal";
+        const string second = "outer > suite B > renewal";
+        string Tap(string a, string b)
+        {
+            string Suite(string label, int index, string result)
+            {
+                var failed = result == "not ok";
+                var point = result == "skip" ? "ok 1 - renewal # SKIP disabled" : $"{result} 1 - renewal";
+                return $"    # Subtest: suite {label}\n        {point}\n"
+                    + (failed ? $"          ---\n          error: '{label} error'\n          ...\n" : "")
+                    + "        1..1\n"
+                    + (failed && !summaries ? "" : $"    {(failed ? "not ok" : "ok")} {index} - suite {label}\n");
+            }
+
+            var failed = a == "not ok" || b == "not ok";
+            return "TAP version 13\n# Subtest: outer\n" + Suite("A", 1, a) + Suite("B", 2, b)
+                + "    1..2\n"
+                + (failed && !summaries ? "" : failed
+                    ? "not ok 1 - outer\n  ---\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  ...\n"
+                    : "ok 1 - outer\n");
+        }
+
+        var receipt = await LintReceiptAsync("lint", Tap("not ok", "ok"), exitCode, Tap(firstRetry, secondRetry));
+        Assert.Equal(status, receipt.Status);
+        var verdict = Assert.Single(receipt.Verdicts);
+        Assert.Equal(firstResult != "pass" ? [first] : secondRetry == "not ok" ? [second] : [], verdict.FailedTests);
+        Assert.Equal(firstResult == "pass" ? [first] : [], verdict.FlakyTests);
+        var tests = receipt.TestVerdicts!.ToDictionary(test => test.Test,
+            test => test.Attempts.Select(attempt => attempt.Result).ToArray());
+        Assert.Equal(secondRetry == "not ok" ? 2 : 1, tests.Count);
+        Assert.Equal(["fail", firstResult], tests[first]);
+        if (secondRetry == "not ok")
+        {
+            Assert.Equal(["pass", "fail"], tests[second]);
+            Assert.Equal("B error", verdict.FailureMessages![second]);
+        }
+        Assert.Equal("A error", verdict.FailureMessages![first]);
+    }
+
     [Fact]
     public async Task SummaryOnlyRepeatLeavesMissingChildUnresolved()
     {
@@ -705,14 +753,22 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(changeMetadata ? new[] { "build" } : new[] { "build", "suite" }, executed);
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("owned", false)]
     [InlineData("owned", true)]
     [InlineData("external-gitdir", true)]
     [InlineData("external-commondir", true)]
     [InlineData("checkout-gitdir", true)]
+    [InlineData("covered-config-link", false)]
+    [InlineData("covered-config-link", true)]
+    [InlineData("checkout-git-config-link", true)]
+    [InlineData("checkout-bookkeeping-config-link", true)]
+    [InlineData("checkout-bookkeeping-link-chain", true)]
     public async Task RestartChecksLinkedWorktreeMetadata(string location, bool changeMetadata)
     {
+        var linkedConfig = location.Contains("link", StringComparison.Ordinal);
+        Skip.If(linkedConfig && OperatingSystem.IsWindows(), "The fixture creates Unix symlinks.");
+
         var fixture = DurableFixture();
         using var http = fixture.Http;
         var checkout = Path.Combine(_root, "durable");
@@ -726,7 +782,13 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             _ => Path.Combine(temp, "main", ".git"),
         };
         var gitDir = Path.Combine(location == "external-commondir" ? temp : common, "worktrees", "linked");
-        var branch = Path.Combine(common, "refs", "heads", "linked");
+        var metadata = location switch
+        {
+            "covered-config-link" or "checkout-bookkeeping-link-chain" => Path.Combine(temp, "config"),
+            "checkout-git-config-link" => Path.Combine(checkout, ".git", "config"),
+            "checkout-bookkeeping-config-link" => Path.Combine(checkout, ".post-merge-evidence", "config"),
+            _ => Path.Combine(common, "refs", "heads", "linked"),
+        };
         var executed = new List<string>();
         var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart(),
             executor: (command, _) =>
@@ -734,18 +796,31 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 executed.Add(command);
                 Directory.CreateDirectory(worktree);
                 Directory.CreateDirectory(gitDir);
-                Directory.CreateDirectory(Path.GetDirectoryName(branch)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
                 var pointer = location == "external-gitdir" ? gitDir : Path.GetRelativePath(worktree, gitDir);
                 File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {pointer}\n");
                 File.WriteAllText(Path.Combine(gitDir, "commondir"), Path.GetRelativePath(gitDir, common) + "\n");
                 File.WriteAllText(Path.Combine(gitDir, "HEAD"), "ref: refs/heads/linked\n");
-                File.WriteAllText(branch, new string('a', 40) + "\n");
+                File.WriteAllText(metadata, linkedConfig ? "[core]\n\tbare = false\n" : new string('a', 40) + "\n");
+                if (linkedConfig)
+                {
+                    var target = metadata;
+                    if (location == "checkout-bookkeeping-link-chain")
+                    {
+                        var evidence = Directory.CreateDirectory(Path.Combine(checkout, ".post-merge-evidence"));
+                        target = Path.Combine(evidence.FullName, "config");
+                        File.CreateSymbolicLink(target, metadata);
+                    }
+                    File.CreateSymbolicLink(Path.Combine(common, "config"), target);
+                }
                 return Task.FromResult((0, false, ""));
             });
 
         await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
-        Assert.Equal(location == "owned", worker.ReadJournal().WorkspaceDigest is not null);
-        if (changeMetadata) File.WriteAllText(branch, new string('b', 40) + "\n");
+        var covered = location is "owned" or "covered-config-link";
+        Assert.Equal(covered, worker.ReadJournal().WorkspaceDigest is not null);
+        if (changeMetadata)
+            File.WriteAllText(metadata, linkedConfig ? "[core]\n\tbare = true\n" : new string('b', 40) + "\n");
 
         var exit = await DurableWorker(http, executed).ExecuteJournalAsync(null, default);
         var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);

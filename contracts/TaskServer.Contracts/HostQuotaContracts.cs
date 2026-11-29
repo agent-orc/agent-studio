@@ -1,10 +1,36 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>Only a digest of a non-secret account identity crosses the host channel.</summary>
-public sealed record HostQuotaClaimRequest(string InstanceId, string Provider, string SubscriptionKey);
+public sealed record HostQuotaClaimRequest(string InstanceId, string Provider, string SubscriptionKey,
+    ProviderAccountObservation? Account = null);
 
 public sealed record HostQuotaClaimResponse(bool Granted, string? ProbeId, DateTime? NextAt, string? Reason,
-    HostQuotaReadingDto? Reading = null);
+    HostQuotaReadingDto? Reading = null, string? SubscriptionKey = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ProviderAccountObservation(string? Digest, string? Generation, bool IsAlias = false);
+
+public sealed record ProviderAccountBindingDto(string HostId, string RunnerId, string Provider,
+    string? ObservedAccountDigest, string? Generation, string Confidence, string SubscriptionKey,
+    bool RegistryMatched, string Revision, DateTime ObservedAt);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ConfirmProviderAccountRequest(string Revision, string AccountDigest);
+
+public static class ProviderAccountDigest
+{
+    public static string Create(string provider, string? identity)
+    {
+        var normalized = string.IsNullOrWhiteSpace(identity)
+            ? "provider:" + provider
+            : "account:" + provider + ":" + identity.Trim().ToLowerInvariant();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+    }
+}
 
 public sealed record HostQuotaWindowDto(string Label, double? UsedPct, DateTime? ResetAt, string? ResetLabel);
 

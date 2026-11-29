@@ -22,10 +22,6 @@ public sealed class OperatorDecisionPublisher : BackgroundService
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IReadOnlySet<string>? _published;
     private volatile FactSnapshot? _current;
-    private long _intervalWaits;
-
-    /// <summary>How often the loop started waiting for its interval; its timer exists once this is counted.</summary>
-    internal long IntervalWaits => Interlocked.Read(ref _intervalWaits);
 
     public OperatorDecisionPublisher(OperatorDecisionLog log, IEnumerable<IOperatorDecisionFactSource> sources,
         OperatorDecisionOptions options, TimeProvider clock, ILogger<OperatorDecisionPublisher> logger,
@@ -149,7 +145,6 @@ public sealed class OperatorDecisionPublisher : BackgroundService
             Task wake;
             lock (_wakeGate) wake = _wake.Task;
             var interval = Task.Delay(_options.SweepInterval, _clock, stoppingToken);
-            Interlocked.Increment(ref _intervalWaits);
             await Task.WhenAny(wake, interval).ConfigureAwait(false);
         }
     }

@@ -138,7 +138,7 @@ internal static class ReviewBaseChecks
     private static string Narrow(string command, string filter)
         => $"{ExistingFilter.Replace(command, string.Empty).Trim()} --filter \"({FilterExpression(command)})&({filter})\"";
 
-    private static bool HasWholeProjectFilter(string command)
+    internal static bool HasWholeProjectFilter(string command)
     {
         var filters = ExistingFilter.Matches(command);
         return filters.Count == 0 || (filters.Count == 1 && FilterExpression(command) == "Category!=MachineBound");

@@ -263,10 +263,11 @@ legacy generated-map path. Whole .NET routine invocations remain post-merge
 obligations in these opted-in fast reviews. Only an unfiltered invocation or
 one filtered solely by `Category!=MachineBound` is recognized as whole-project.
 Explicit class or trait selections and unrecognized filters remain selected
-even when they exactly match a declared command. The selection audit records the
-commands and their reasons without treating selection as execution: attempted
-commands and tests must come from execution receipts, and selected commands
-without receipts remain missing evidence. A narrowed check never claims a
+even when they exactly match a declared command. This also applies to .NET
+commands selected through a folder map without a fixed-check inventory. The
+selection audit records the commands and their reasons. Execution receipts
+identify attempted commands and tests. Selected commands without receipts
+remain missing evidence. A narrowed check never claims a
 complete routine suite. Docs-only and report-only reviews, balanced and strict
 strategies, batch gates, full and nightly verification keep their existing
 semantics. The opt-in file does not activate the shared `testSelection` map.
@@ -398,7 +399,11 @@ ignored. The runner state route
 (`affected` or `routine`), and the merge-window run selects from it.
 
 In a post-merge strategy develop is checked by T3. The coding daemon discovers
-fast and balanced projects through `GET /api/runner/post-merge/projects`.
+in-scope fast and balanced projects through `GET /api/runner/post-merge/projects`.
+It proves read access on the configured branch and claims project custody
+before fetching or writing window state. Studio fences window mutations with
+the renewable grant. Exact-tip run custody and terminal receipts use their
+existing fence. See [host placement and exclusion](../../operations/setup/linux-runner-host.md#post-merge-develop-checks).
 AGT-4075 places due merge windows and nightly runs on a connected gate executor
 advertising `gate:post-merge`, through the existing claimable gate transport.
 The gate subject freezes the tip, project, branch and run kind. The gate worker
@@ -408,11 +413,16 @@ envelope, attribution and post-merge receipts. The gate host needs the same
 URL differs from Studio. Older gate workers without that capability leave
 execution on the run host until they are upgraded.
 
-The run host is the fallback. Once the oldest pending integration reaches the
-project's `windowMinutes`, occupied coding slots and host load no longer veto
-that window. It runs sequentially inside the existing worker test envelope;
-its receipt retains starting occupancy, starting load and peak load. A nightly
-fallback still waits for free coding capacity. Gate queue ordering uses attempt
+The coding grant holder is the fallback. Studio issues execution grants to
+coding hosts with free capacity. It can issue placement-only grants when a
+connected gate can take work from a busy coding host. A coding host already
+handling a suite requests placement-only grants for other eligible projects
+so it can observe their windows even when the gate is offline.
+See the [after-merge API contract](../contracts/post-merge-api.md).
+The window still closes on its merge-count
+or age threshold. The fallback runs sequentially inside the existing worker
+test envelope. Its receipt retains the execution host, starting occupancy,
+starting load and peak load. Gate queue ordering uses attempt
 creation time first, with merge precedence only at the same instant. Both
 authorities scan bounded pages of 32 in that order until eligible work is found,
 so later arrivals cannot indefinitely overtake either queue. The daemon keeps
@@ -577,20 +587,19 @@ time and gate minutes per card for comparison after a project switches.
 
 ### Post-merge develop checks (T3, AGT-3311)
 
-`agent-host post-merge-run --mode window|nightly` is a scheduled, project-scoped
-runner unit. The window timer polls each minute; the pure close rule runs after
-six first-parent integration commits or 30 minutes from the oldest pending
-commit, whichever comes first. The worker fetches develop once and pins
+The coding role polls for project claims every minute while idle. The default
+window closes after six first-parent integration commits or 30 minutes from
+the oldest pending commit, whichever comes first. The worker fetches develop once and pins
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
-The nightly timer runs at 02:15 and 04:15 in
-the existing coverage slot window. It runs the routine full suite on the same
-exact-tip rule, using AGT-3232 class partitions across free local host slots.
+Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
+suite on the same exact-tip rule, using AGT-3232 class partitions across free
+local host slots.
 T3 treats a suite without `shards` as `auto`; a declared shard count still
 controls that suite. T1's opt-in sharding policy is unchanged.
-The timers use a dedicated checkout and a local exclusive claim file; the
-server fences the active run ID. A second claim waits. AGT-4117 adds durable
+The worker uses a dedicated checkout and a local exclusive claim file. The
+server grants access before checkout and fences the active run ID. AGT-4117 adds durable
 host custody in `.post-merge-journal.json` in that dedicated checkout. The host
 flushes the identity before admission, each completed command result before
 continuing, and the exact terminal receipt before delivery. The exclusive
@@ -608,9 +617,11 @@ the persisted owner, fence and recovery request ID, advances the fence, and
 retries the same recovery request idempotently if its acknowledgement was lost.
 If that replayed lease has expired, the host obtains fresh custody before
 executing a command. Older owners and unfenced receipts cannot settle a fenced active run. An exact
-terminal replay remains acceptable after lease expiry while its run is still
-current, and after successful settlement. It does not require waiting four or
-fourteen hours. A changed terminal receipt cannot replace recorded evidence.
+terminal replay remains acceptable after receipt custody expires while its run
+is current, and after successful settlement. A coding host first reacquires a
+project grant if that grant expired. It can use its persisted custody owner
+to recover its current run before the four-hour or fourteen-hour takeover
+bounds. A changed terminal receipt cannot replace recorded evidence.
 
 Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
@@ -625,8 +636,10 @@ under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
 (`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
 Git metadata in nested repositories. For a linked worktree, both the per-worktree
-and common Git directories must be covered by the digest. Recovery settles as
-`inconclusive` when Git metadata changes or points outside the hashed directories.
+and common Git directories must be covered by the digest. Each symlink hop must
+target a covered path, including when the link is in Git metadata. Recovery
+settles as `inconclusive` when the covered inputs change or a link points into
+an excluded or external directory.
 Accepted delivery removes both writable roots. Older journals retain their
 checkout-local temp path when resuming completed commands. Linux recovery reaps
 orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
@@ -668,8 +681,10 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. Extra arguments after the path do
-not prove coverage, even if the command ends with a valid shard filename.
+apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
+two leading separators followed by a name. Windows drive and UNC paths accept
+either separator, including mixed separators in the UNC prefix. Backslashes
+remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.

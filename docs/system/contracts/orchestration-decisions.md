@@ -7,7 +7,9 @@ runtime. It reads no files, configuration, clock, processes, or HTTP services.
 Every library type uses `AgentStudio.OrchestrationDecisions`. State, timeline,
 failure-domain, and outcome constants are shared from TaskServer.Contracts,
 so the hosts and library read the same persisted tokens. Verdicts classified
-`BlockWithoutCitation` do not open a finding round or count as a repeated block.
+`BlockWithoutCitation` do not open a finding round or count as a repeated block. Code-quality
+advice, uncorroborated claims, and citation downgrades also stay out of the
+automatic concern round. The recorded feedback remains available for review.
 
 The monolith still invokes these policies by default. AGT-3058 (I16) adds a
 file-backed orchestration occurrence journal and the v1 claim, lease and stage
@@ -1157,7 +1159,12 @@ delivery commits in its brief.
 
 `PostMergeSchedulingPolicy` owns window age promotion, the three-window owner
 deadline, gate queue priority and the last supersedable phase. Hosts collect
-clock, window and gate-phase facts. `PostMergeQueueOrder` places attempt age
+clock, window and gate-phase facts. A busy coding host can obtain
+placement-only custody when a gate is connected. A host already handling a
+suite can explicitly request that custody to observe another project while the
+gate is offline. Both paths require available custody and no active run that
+must be preserved. Recovering an active coding run requires coding capacity.
+`PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library
 also bounds daemon flights and protects the integration share of host grants.
