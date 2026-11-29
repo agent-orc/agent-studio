@@ -467,6 +467,135 @@ describe('TaskService', () => {
     http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
   });
 
+  describe('grouped reads racing push deltas', () => {
+    const watchPath = 'C:/projects/demo';
+    const original = {
+      id: 'job-1', taskKey: `${watchPath}::job-1`, watchPath, state: '2-ready', title: 'Old title',
+    } as TaskInfo;
+    const deleted = { ...original, id: 'job-2', taskKey: `${watchPath}::job-2`, title: 'Deleted card' };
+    const updated = { ...original, state: '3-progress', title: 'New title' };
+    const created = { ...original, id: 'job-3', taskKey: `${watchPath}::job-3`, title: 'Created card' };
+    const initial = { ...emptyGrouped, ready: [original, deleted] };
+    const latest = { ...emptyGrouped, ready: [created], progress: [updated] };
+    let handlers: JobsHubHandlers;
+
+    beforeEach(() => {
+      const hub = TestBed.inject(JobsHubClient) as unknown as JobsHubClientStub;
+      service.startLiveUpdates();
+      http.expectOne('/api/projects/settings').flush({});
+      handlers = hub.handlers!;
+    });
+
+    afterEach(() => {
+      service.stopLiveUpdates();
+    });
+
+    function startRead(silent: boolean) {
+      service.refresh(silent);
+      http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+      return http.expectOne(groupedRequest);
+    }
+
+    it.each([false, true])('keeps update, create and delete pushes across a stale 200 (silent=%s)', (silent) => {
+      startRead(false).flush(initial, { headers: { ETag: '"board-v1"' } });
+      const events: string[] = [];
+      service.taskEvents.subscribe(event => events.push(event.kind));
+      const stale = startRead(silent);
+      expect(stale.request.headers.get('If-None-Match')).toBe('"board-v1"');
+
+      handlers.jobUpdated?.(updated);
+      handlers.jobCreated?.(created);
+      handlers.jobDeleted?.(deleted);
+      http.expectNone(groupedRequest);
+
+      stale.flush(initial, { headers: { ETag: '"board-stale"' } });
+      expect(service.jobs()).toEqual([updated, created]);
+      expect(service.grouped().progress).toEqual([updated]);
+      expect(service.grouped().ready).toEqual([created]);
+      expect(events).toEqual(['upserted', 'upserted', 'deleted']);
+      expect(service.loading()).toBe(!silent);
+      expect(service.error()).toBeNull();
+
+      const reconciliation = http.expectOne(groupedRequest);
+      expect(reconciliation.request.headers.has('If-None-Match')).toBe(false);
+      const discovered = { ...original, id: 'job-4', taskKey: `${watchPath}::job-4`, title: 'Discovered in reconciliation' };
+      reconciliation.flush({ ...latest, ready: [created, discovered] }, { headers: { ETag: '"board-v2"' } });
+      expect(service.grouped().ready).toEqual([created, discovered]);
+      expect(service.jobs()).toHaveLength(3);
+      expect(events).toEqual(['upserted', 'upserted', 'deleted', 'snapshot']);
+      expect(service.loading()).toBe(false);
+      http.expectNone(groupedRequest);
+
+      const validation = startRead(true);
+      expect(validation.request.headers.get('If-None-Match')).toBe('"board-v2"');
+      validation.flush(null, { status: 304, statusText: 'Not Modified' });
+      expect(service.grouped().ready).toEqual([created, discovered]);
+    });
+
+    it('coalesces a raced 304 with a queued reconnect and a pending push hint', () => {
+      startRead(false).flush(initial, { headers: { ETag: '"board-v1"' } });
+      const stale = startRead(true);
+      vi.useFakeTimers();
+      try {
+        handlers.jobUpdated?.(updated);
+        handlers.jobsReordered?.({ projectName: 'demo', lane: '2-ready' });
+        handlers.reconnected?.();
+        http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+        stale.flush(null, { status: 304, statusText: 'Not Modified', headers: { ETag: '"board-v1"' } });
+
+        const reconciliation = http.expectOne(groupedRequest);
+        expect(reconciliation.request.headers.has('If-None-Match')).toBe(false);
+        http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+        vi.advanceTimersByTime(1000);
+        reconciliation.flush({ ...latest, ready: [deleted] }, { headers: { ETag: '"board-v2"' } });
+        http.expectNone(groupedRequest);
+        http.expectNone('/api/v1/studio/runner/status');
+        expect(service.grouped().progress).toEqual([updated]);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      handlers.jobCreated?.(created);
+      const afterIdlePush = startRead(true);
+      expect(afterIdlePush.request.headers.has('If-None-Match')).toBe(false);
+      afterIdlePush.flush({ ...latest, ready: [deleted, created] });
+    });
+
+    it('honours a delete push for a card that has yet to appear in the initial snapshot', () => {
+      const stale = startRead(false);
+      handlers.jobDeleted?.(deleted);
+      stale.flush({ ...emptyGrouped, ready: [deleted] }, { headers: { ETag: '"board-stale"' } });
+
+      expect(service.jobs()).toEqual([]);
+      expect(service.grouped().ready).toEqual([]);
+      http.expectOne(groupedRequest).flush(emptyGrouped);
+      http.expectNone(groupedRequest);
+    });
+
+    it.each([false, true])('reports a failed reconciliation with the original refresh mode (silent=%s)', (silent) => {
+      const showError = vi.spyOn(TestBed.inject(ErrorDialogService), 'show');
+      const stale = startRead(silent);
+      handlers.jobCreated?.(created);
+      stale.flush(emptyGrouped, { headers: { ETag: '"board-stale"' } });
+      expect(showError).not.toHaveBeenCalled();
+      expect(service.error()).toBeNull();
+
+      http.expectOne(groupedRequest).flush({ error: 'Board temporarily unavailable' }, {
+        status: 503, statusText: 'Service Unavailable',
+      });
+      expect(service.jobs()).toEqual([created]);
+      expect(service.error()).toBe('Board temporarily unavailable');
+      expect(service.loading()).toBe(false);
+      expect(showError).toHaveBeenCalledTimes(silent ? 0 : 1);
+      http.expectNone(groupedRequest);
+
+      const retry = startRead(silent);
+      expect(retry.request.headers.has('If-None-Match')).toBe(false);
+      retry.flush({ ...emptyGrouped, ready: [created] });
+      expect(service.error()).toBeNull();
+    });
+  });
+
   it('coalesces overlapping board and runner refreshes into one trailing request', () => {
     service.refresh(true);
     service.refresh(true);

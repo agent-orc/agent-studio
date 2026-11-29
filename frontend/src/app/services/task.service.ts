@@ -412,12 +412,13 @@ export class TaskService {
   private groupedRefreshInFlight = false;
   private groupedRefreshQueued = false;
   private groupedRefreshQueuedSilent = true;
+  private boardRevision = 0;
   /**
    * AGT-2703: validator of the board snapshot currently held in `grouped`.
    * Sent back as `If-None-Match` so an unchanged board answers 304 with an
    * empty body instead of re-sending the measured ~1.9 MB payload. Cleared
-   * whenever a response is rejected or dropped, so the tag can never claim we
-   * hold a snapshot we did not keep.
+   * when a response is rejected or a push changes the board, so the tag never
+   * claims we hold a snapshot we did not keep.
    */
   private groupedETag: string | null = null;
   private runnerRefreshInFlight = false;
@@ -595,7 +596,15 @@ export class TaskService {
 
     this.groupedRefreshInFlight = true;
 
+    const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
+    const rejectRacedSnapshot = () => {
+      if (this.boardRevision === revisionAtStart) return false;
+      // The push already invalidated the validator. Use the single-flight
+      // queue and carry forward the refresh mode until a snapshot can settle it.
+      this.refreshGrouped(silent);
+      return true;
+    };
     const acceptOptimisticTarget = () => {
       if (!silent) return true;
       if (this.mutationVersion !== versionAtStart) return false;
@@ -621,6 +630,7 @@ export class TaskService {
       finalize(() => this.finishGroupedRefresh()),
     ).subscribe({
       next: (response) => {
+        if (rejectRacedSnapshot()) return;
         const body = response.body;
         if (body && acceptOptimisticTarget()) {
           const { gitStateAt, stale, ...grouped } = body;
@@ -647,7 +657,8 @@ export class TaskService {
         // unchanged, so the last payload stays exactly as rendered and only the
         // validator is refreshed for the next poll.
         if (err instanceof HttpErrorResponse && err.status === 304) {
-          this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          if (rejectRacedSnapshot()) return;
+          if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
           if (silent) this.error.set(null);
           return;
         }
@@ -680,6 +691,13 @@ export class TaskService {
     const silent = this.groupedRefreshQueuedSilent;
     this.groupedRefreshQueued = false;
     this.groupedRefreshQueuedSilent = true;
+    if (this.pushRefreshHandle) {
+      // The trailing board read also covers push hints received before it
+      // starts. Preserve the runner part of the debounced refresh.
+      clearTimeout(this.pushRefreshHandle);
+      this.pushRefreshHandle = null;
+      if (this.shellAccess.operator()) this.refreshRunnerStatus(true);
+    }
     this.loading.set(!silent);
     this.refreshGrouped(silent);
   }
@@ -3375,6 +3393,11 @@ export class TaskService {
     }, TaskService.PUSH_DEBOUNCE_MS);
   }
 
+  private advanceBoardRevision(): void {
+    this.boardRevision++;
+    this.groupedETag = null;
+  }
+
   /**
    * Insert-or-update a single task in the local `jobs` + `grouped` signals,
    * keyed by `watchPath::id`. Removes the row from whatever lane currently
@@ -3384,6 +3407,7 @@ export class TaskService {
    */
   private upsertJobLocal(info: TaskInfo): void {
     if (!info || !info.id) return;
+    this.advanceBoardRevision();
     // A pushed card is published without the grouped snapshot pass, so restore
     // the values a board card may leave out here as well.
     info.taskKey ||= `${info.watchPath}::${info.id}`;
@@ -3417,6 +3441,8 @@ export class TaskService {
 
   /** Remove a task from the local `jobs` + `grouped` signals. Idempotent. */
   private removeJobLocal(jobId: string, watchPath: string): void {
+    // An in-flight snapshot may still contain a task the board has never seen.
+    this.advanceBoardRevision();
     const key = `${watchPath}::${jobId}`;
     const flat = this.jobs();
     const nextFlat = flat.filter((j) => `${j.watchPath}::${j.id}` !== key);
