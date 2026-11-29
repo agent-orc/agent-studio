@@ -272,15 +272,29 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 
         // Receipts written before command evidence validation remain replayable.
         const string testCommand = "dotnet test tests.csproj --no-build";
+        var sharded = terminal with
+        {
+            Commands = [testCommand],
+            Envelope = new PostMergeEnvelopeFingerprint("a", "b", "worker", null, 2, null, "tests=2", null, null),
+            SuiteSelection = new(["tests"], [], []) { SuiteCommands = new Dictionary<string, string> { ["tests"] = testCommand } },
+            Verdicts =
+            [
+                new(testCommand + " --settings '/tmp/post-merge-coverage/shard-00.runsettings'", 0, false) { SuiteId = "tests" },
+                new(testCommand + " --settings '/tmp/post-merge-coverage/shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+            ],
+        };
         var legacyReceipts = new[]
         {
             (terminal with { Commands = ["build", "build"],
                 Verdicts = [new("build", 0, false), new("build", 0, false)] }, System.Net.HttpStatusCode.Conflict),
             (terminal with { Commands = ["build", " "] }, System.Net.HttpStatusCode.BadRequest),
             (terminal with { Verdicts = [terminal.Verdicts[0], new(" ", 0, false)] }, System.Net.HttpStatusCode.BadRequest),
-            (terminal with { Commands = [testCommand], Verdicts =
-                [new(testCommand + " --settings '/tmp/post-merge-coverage/shard-00.runsettings'", 0, false)] },
-                System.Net.HttpStatusCode.Conflict),
+            (sharded, System.Net.HttpStatusCode.Conflict),
+            (sharded with { Verdicts =
+                [
+                    new(testCommand + " --settings '//host/post-merge-coverage/shard-0.runsettings'", 0, false) { SuiteId = "tests" },
+                    new(testCommand + " --settings '//host/post-merge-coverage/shard-1.runsettings'", 0, false) { SuiteId = "tests" },
+                ] }, System.Net.HttpStatusCode.Conflict),
         };
         foreach (var (legacy, rejection) in legacyReceipts)
         {

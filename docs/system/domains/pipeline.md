@@ -670,9 +670,11 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
-two leading backslashes. Windows drive and UNC paths accept either separator
-after the root prefix. Paths beginning with a slash preserve literal backslashes.
+apostrophes use the runner's `'\''` escape. UNC paths require a host and share
+before the run directory. They can begin with `\\` or use `/` throughout with
+a `//` prefix. Windows drive paths and UNC paths beginning with `\\` accept
+either separator after the prefix. POSIX paths begin with `/` and preserve
+literal backslashes within path components.
 The absolute path must name a shard file directly inside `post-merge-<run-id>`,
 with a decimal index and no leading zeros. Dot segments and extra arguments
 invalidate coverage.

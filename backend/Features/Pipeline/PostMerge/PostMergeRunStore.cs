@@ -281,9 +281,12 @@ public sealed class PostMergeRunStore
     {
         directory = "";
         index = -1;
-        // A leading slash can be POSIX even when followed by another slash or a backslash.
-        // Fold separators only for paths with a Windows drive or native UNC prefix.
-        var unc = path.StartsWith(@"\\", StringComparison.Ordinal);
+        // Both UNC spellings include a host and share before any directories.
+        // A forward-slash UNC path must use forward slashes throughout.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        if ((forwardUnc && path.Contains('\\')) || path.StartsWith(@"/\", StringComparison.Ordinal))
+            return false;
+        var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);
         var drive = path is [var letter, ':', '/' or '\\', ..] && char.IsAsciiLetter(letter);
         if (unc || drive) path = path.Replace('\\', '/');
         else if (!path.StartsWith('/')) return false;
