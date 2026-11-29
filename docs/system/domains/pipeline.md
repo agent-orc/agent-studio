@@ -263,10 +263,11 @@ legacy generated-map path. Whole .NET routine invocations remain post-merge
 obligations in these opted-in fast reviews. Only an unfiltered invocation or
 one filtered solely by `Category!=MachineBound` is recognized as whole-project.
 Explicit class or trait selections and unrecognized filters remain selected
-even when they exactly match a declared command. The selection audit records the
-commands and their reasons without treating selection as execution: attempted
-commands and tests must come from execution receipts, and selected commands
-without receipts remain missing evidence. A narrowed check never claims a
+even when they exactly match a declared command. This also applies to .NET
+commands selected through a folder map without a fixed-check inventory. The
+selection audit records the commands and their reasons. Execution receipts
+identify attempted commands and tests. Selected commands without receipts
+remain missing evidence. A narrowed check never claims a
 complete routine suite. Docs-only and report-only reviews, balanced and strict
 strategies, batch gates, full and nightly verification keep their existing
 semantics. The opt-in file does not activate the shared `testSelection` map.
