@@ -257,6 +257,50 @@ cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
 
+## Decide one delivery from Needs you
+
+Read `POST /api/operator/attention/detail` for the live card occurrence.
+Submit one of the following actions to
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}` while
+the delivery is in Human Review.
+
+| Action | Effect |
+|---|---|
+| `accept` | Run normal Human Review acceptance. |
+| `accept-with-reason` | Request a completion override with at least eight characters of written reason. The current attempt and all later completion gates still apply. |
+| `send-back` | Save the supplied `instruction` as the next round's follow-up and try to queue the card in Ready. |
+
+Send the detail's `occurrenceId` and `revision` in the JSON body, together
+with a written `reason` and an `idempotencyKey` chosen by the caller. Send
+`If-Match` with the detail's `delivery.cardRevision`. Send a nonblank
+`instruction` with `send-back`. API tokens also need the card attention
+lease. Human sessions use their project review permission for accept and
+send-back and need the normal card override permission for an override.
+
+Operator sessions use the card move or continue permission for the chosen
+action. Acceptance uses the `gate.bypass` approval tier of a direct move
+into Completed. A reasoned override uses `card.accept-override` and a
+send-back uses the `card.steer` standing grant. A pending approval returns
+HTTP 202 with its `approvalId`. After the Owner approves, repeat the exact
+request with `X-Operator-Approval` set to that ID.
+
+Read the receipt with
+`GET /api/operator/attention/{project}/receipts/{receiptId}` using
+`project.read` in that project. The receipt records the actor, written
+reason, UTC time, source revision, target lane, and available approval,
+grant, audit and timeline references. Its status is `recorded` while an
+admitted command is in progress, `pending-approval` while it awaits the
+approval handoff, `applied` once its effect is known, or `refused` or
+`failed` with the owning operation's reason. An applied send-back reports
+the resulting lane, `queued` or `saved`, and the durable follow-up intent ID.
+An uncovered publication refusal includes `uncoveredPublication` and
+`proofRoute`, the project route for attaching a covering verification.
+
+After a lost response, repeat the same action with the same key, revisions
+and terms. The original actor gets the same receipt even if the card has
+since left Human Review. A key reused with different terms returns 409.
+A new submission against stale card or occurrence evidence returns 412.
+
 ## Magazine
 
 `PUT /api/magazine/{scope}/{slug}` publishes an article for the installation

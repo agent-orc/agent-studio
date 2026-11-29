@@ -145,7 +145,8 @@ public class TaskStateMachine
         Func<TaskInfo, MoveJobOutcome?>? beforeMove = null,
         DateTime? expectedSourceEnteredLaneAt = null,
         long? expectedSourceTaskJsonWriteTicks = null,
-        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null)
+        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
+        string? operationId = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -316,7 +317,7 @@ public class TaskStateMachine
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
-                        transitionCause, transitionDetail);
+                        transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
                     _scanner.InvalidateCache();
                     _scanner.PublishCoreFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
@@ -398,7 +399,7 @@ public class TaskStateMachine
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
-                transitionCause, transitionDetail);
+                transitionCause, transitionDetail, operationId);
             RecordParkedBlocker(targetDir, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
             // Keep the canonical id in lockstep with the (possibly suffixed)
             // folder name so FindJob resolves the moved folder immediately,
@@ -502,7 +503,7 @@ public class TaskStateMachine
         string? transitionCause = null,
         string? transitionDetail = null,
         string? expectedSourceState = null,
-        bool beforePendingIntents = false)
+        bool beforePendingIntents = false, string? operationId = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return 0;
@@ -511,7 +512,7 @@ public class TaskStateMachine
         {
             var moved = MoveJob(jobId, TaskStates.Ready, watchPath, cause,
                 expectedSourceState: expectedSourceState,
-                transitionCause: transitionCause, transitionDetail: transitionDetail);
+                transitionCause: transitionCause, transitionDetail: transitionDetail, operationId: operationId);
             if (moved.Status != MoveJobStatus.Success) return 0;
         }
 
@@ -1046,7 +1047,8 @@ public class TaskStateMachine
         AttemptWriteReference? authorityWrite = null,
         string? reason = null,
         string? transitionCause = null,
-        string? transitionDetail = null)
+        string? transitionDetail = null,
+        string? operationId = null)
     {
         if (_timeline == null) return;
         try
@@ -1057,6 +1059,7 @@ public class TaskStateMachine
                 ["from"] = fromState ?? "",
                 ["to"] = toState ?? "",
             };
+            if (operationId is not null) details["operationId"] = operationId;
             if (!string.IsNullOrWhiteSpace(reason))
                 details["reason"] = reason.Trim();
             var resolvedCause = ResolveTransitionCause(actor, fromState, toState, transitionCause);

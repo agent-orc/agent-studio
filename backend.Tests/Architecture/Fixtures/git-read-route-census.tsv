@@ -138,6 +138,7 @@
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-

@@ -1,0 +1,370 @@
+using System.Text.Json;
+using AgentStudio.Registry;
+using AgentStudio.Runner;
+using AgentStudio.Security;
+using AgentStudio.Shared;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Operator;
+
+internal static class DecisionDeskActionEndpoints
+{
+    internal const string Prefix = "/api/operator/attention/";
+    internal const string Accept = "accept";
+    internal const string Override = "accept-with-reason";
+    internal const string SendBack = "send-back";
+
+    // The action is part of the route so IAM can classify the requested effect
+    // before a grant is used or an exact-request approval is opened.
+    internal sealed record Command(string Action, string Permission, string OperatorPermission);
+
+    internal static void MapDecisionDeskActionEndpoints(this RouteGroupBuilder group)
+    {
+        Command[] commands =
+        [
+            new(Accept, IamPermissions.ProjectCardsReview, IamPermissions.ProjectCardsWrite),
+            new(Override, IamPermissions.ProjectCardsWrite, IamPermissions.ProjectCardsWrite),
+            new(SendBack, IamPermissions.ProjectCardsReview, IamPermissions.ProjectRunsOperate),
+        ];
+        foreach (var command in commands)
+        {
+            group.MapPost("/attention/{project}/cards/{jobId}/" + command.Action,
+                (HttpContext context, DecisionDeskActions desk, CancellationToken ct) => desk.Submit(context, command, ct))
+                .WithMetadata(command).RequirePermission(command.Permission)
+                .WithPublicDemoExecutionDenied(command.Action == SendBack
+                    ? ExecutionAdmissionPath.Continue : ExecutionAdmissionPath.Start);
+        }
+        group.MapGet("/attention/{project}/receipts/{receiptId}", (string project, string receiptId, HttpContext context,
+            DecisionDeskActions desk, CancellationToken ct) => desk.Read(context, project, receiptId, ct))
+            .RequirePermission(IamPermissions.ProjectRead);
+    }
+}
+
+internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, DecisionDeskReadModel desk,
+    ProjectRegistry projects, TaskScannerService scanner, OperatorCoordinationStore attention, TimelineLog timeline,
+    TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
+    AgentStudio.Pipeline.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
+    AccessSecurityStore security, TimeProvider clock, ILogger<DecisionDeskActions> logger)
+{
+    private static readonly object PreparedItem = new();
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
+
+    internal sealed class Submission(SemaphoreSlim gate) : IDisposable
+    {
+        internal DecisionDeskReceipt? Receipt { get; set; }
+        internal IResult? Response { get; set; }
+        internal string? Reason { get; set; }
+        internal string? Instruction { get; set; }
+        public void Dispose() => gate.Release();
+    }
+
+    // Operator-session middleware opens the same submission before it consumes
+    // a grant or approval. A replay only reads the already admitted effect.
+    internal async Task<Submission> Open(HttpContext context, DecisionDeskActionEndpoints.Command command, CancellationToken ct)
+    {
+        await store.Gate.WaitAsync(ct);
+        var submission = new Submission(store.Gate);
+        try
+        {
+            submission.Response = await Prepare(context, command, submission, ct);
+            context.Items[PreparedItem] = submission;
+            return submission;
+        }
+        catch
+        {
+            submission.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<IResult?> Prepare(HttpContext context, DecisionDeskActionEndpoints.Command command,
+        Submission submission, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var project = Project(context.Request.RouteValues["project"] as string);
+        if (project is null || !CanRead(context, project)) return Results.NotFound();
+        var subjectKey = context.Request.RouteValues["jobId"] as string;
+        DecisionDeskActionRequest? request;
+        try { request = await context.Request.ReadFromJsonAsync<DecisionDeskActionRequest>(ct); }
+        catch (JsonException) { return Results.BadRequest(new { status = "refused", error = "invalid-decision-command" }); }
+        catch (InvalidOperationException) { return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType); }
+        var reason = request?.Reason?.Trim() ?? "";
+        var instruction = request?.Instruction?.Trim();
+        if (request?.OccurrenceId is not { Length: > 0 and <= 512 } occurrence || string.IsNullOrWhiteSpace(occurrence)
+            || request.Revision is not { Length: > 0 and <= 128 } revision || string.IsNullOrWhiteSpace(revision)
+            || request.IdempotencyKey is not { Length: > 0 and <= 128 } key || string.IsNullOrWhiteSpace(key)
+            || subjectKey is null || reason.Length > HumanReviewDecisionEndpoints.MaxNoteLength
+            || (command.Action == DecisionDeskActionEndpoints.SendBack
+                ? string.IsNullOrEmpty(instruction) || instruction.Length > HumanReviewDecisionEndpoints.MaxNoteLength
+                : instruction is not null))
+            return Results.BadRequest(new { status = "refused", error = "invalid-decision-command" });
+
+        var intent = new DecisionDeskIntent(project.Id, subjectKey.ToUpperInvariant(), occurrence, revision,
+            context.Request.Headers.IfMatch.ToString(), command.Action, OperatorCoordinationStore.Redact(reason),
+            instruction is null ? null : OperatorCoordinationStore.Redact(instruction));
+        var actor = OperatorEndpoints.Actor(context);
+        var id = DecisionDeskReceiptStore.Id(actor, key);
+        // Redacted receipt prose remains distinct when callers change the raw command.
+        var digest = ControlPlaneAuditLog.Sha256Hex(JsonSerializer.Serialize(intent with { Reason = reason, Instruction = instruction }));
+        var receipt = store.Read(id);
+        if (receipt is not null && receipt.IntentDigest != digest)
+            return Results.Conflict(new { status = "refused", error = "idempotency-key-reused" });
+        if (receipt is not null)
+        {
+            var known = Reconcile(project, receipt);
+            if (known.Status != "pending-approval")
+            {
+                if (known != receipt) store.Save(known);
+                return Reply(known);
+            }
+            var approvalHeader = context.Request.Headers[OperatorApprovalHeaders.Approval].ToString().Trim();
+            if (approvalHeader.Length == 0) return Reply(known);
+            if (approvalHeader != known.ApprovalId)
+                return Results.Conflict(new { status = "refused", error = "decision-approval-mismatch" });
+            receipt = known;
+        }
+
+        receipt ??= new DecisionDeskReceipt(id, intent, actor, clock.GetUtcNow())
+        {
+            IntentDigest = digest,
+            TargetLane = command.Action == DecisionDeskActionEndpoints.SendBack ? TaskStates.Ready : TaskStates.Completed,
+            DelegatedBy = OperatorActorScope.Current?.DelegatedBy,
+            Operation = command.Action switch
+            {
+                DecisionDeskActionEndpoints.Accept => HumanReviewDecisionEndpoints.AcceptOperation,
+                DecisionDeskActionEndpoints.SendBack => HumanReviewDecisionEndpoints.SendBackOperation,
+                _ => OperatorOperationIds.CardAcceptOverride,
+            },
+        };
+        submission.Receipt = receipt;
+        submission.Reason = reason;
+        if (command.Action == DecisionDeskActionEndpoints.Override)
+            context.Items[OperatorRequestClassifier.OverrideReasonItem] = reason;
+        submission.Instruction = instruction;
+
+        if (command.Action == DecisionDeskActionEndpoints.Override && !CompletionContractPolicy.IsUsableReason(reason))
+            return Finish(receipt, Results.BadRequest(new { error = TaskCrudEndpoints.OverrideReasonRequired }));
+        if (reason.Length == 0)
+            return Finish(receipt, Results.BadRequest(new { error = "reason-required" }));
+
+        if (scanner.FindJob(intent.SubjectKey, project.StorageLocation) is not { } card)
+            return Finish(receipt, StaleEvidence());
+        if (await CheckEvidence(context, receipt, card, ct) is { } refusal)
+            return Finish(receipt, refusal);
+        submission.Receipt = receipt with
+        {
+            SourceLane = card.State,
+            Timeline = "/api/tasks/" + Uri.EscapeDataString(card.Id) + "/timeline?project=" + Uri.EscapeDataString(project.Id),
+        };
+        return null;
+    }
+
+    internal IResult PendingApproval(HttpContext context, OperatorPolicyDecision decision)
+    {
+        var submission = (Submission)context.Items[PreparedItem]!;
+        var receipt = submission.Receipt! with { Status = "pending-approval", ApprovalId = decision.ApprovalId };
+        store.Save(receipt);
+        return Reply(receipt);
+    }
+
+    internal async Task<IResult> Submit(HttpContext context, DecisionDeskActionEndpoints.Command command, CancellationToken ct)
+    {
+        var prepared = context.Items[PreparedItem] as Submission;
+        using var local = prepared is null ? await Open(context, command, ct) : null;
+        var submission = prepared ?? local!;
+        if (submission.Response is { } response) return response;
+        var receipt = submission.Receipt!;
+        var project = Project(receipt.Intent.Project)!;
+        if (command.Action == DecisionDeskActionEndpoints.Override
+            && TaskCrudEndpoints.CheckAcceptanceOverride(context, project.Id, submission.Reason) is { } refusal)
+            return Finish(receipt, refusal);
+
+        var admission = context.Items[AccessSecurityMiddleware.OperatorPolicyItem] as OperatorPolicyDecision;
+        var accepted = receipt with
+        {
+            Status = "recorded",
+            ApprovalId = admission?.ApprovalId,
+            ApprovedBy = admission?.ApprovedBy,
+            GrantId = admission?.GrantId,
+            ArmingId = admission?.ArmingId,
+        };
+        // Use the host lifetime after admission. Losing the HTTP response must
+        // not cancel a move whose effects have started.
+        var applying = context.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        Task<IResult?> Begin(TaskInfo card) => BeginApply(context, accepted, card, applying, updated => accepted = updated);
+        IResult result;
+        try
+        {
+            result = command.Action switch
+            {
+                DecisionDeskActionEndpoints.Accept => await HumanReviewDecisionEndpoints.AcceptAsync(receipt.Intent.SubjectKey,
+                    project.StorageLocation, submission.Reason, context, applying, Begin, receipt.Id),
+                DecisionDeskActionEndpoints.SendBack => await HumanReviewDecisionEndpoints.SendBackAsync(receipt.Intent.SubjectKey,
+                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id),
+                _ => await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(receipt.Intent.SubjectKey, project.StorageLocation,
+                    new MoveJobRequest { TargetState = TaskStates.Completed, OperatorOverride = true, Reason = submission.Reason },
+                    context, transitions, scanner, leases, authority, timeline, isolation, applying,
+                    expectedState: TaskStates.HumanReview, beforeMove: Begin, operationId: receipt.Id,
+                    requireCoveringPublicationProof: true),
+            };
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Decision desk command {ReceiptId} interrupted", receipt.Id);
+            var recovered = RecoverEffect(project, accepted);
+            return recovered is not null ? Persist(Applied(accepted, recovered))
+                : Finish(accepted, Results.Json(new { error = "decision-apply-interrupted" }, statusCode: 500));
+        }
+
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
+        {
+            var review = (result as IValueHttpResult)?.Value as HumanReviewDecisionResponse;
+            return Persist(Applied(accepted, new DecisionDeskEffect(review?.State ?? TaskStates.Completed,
+                review?.FollowUp, review?.FollowUp is null ? null : receipt.Id)));
+        }
+        // A continuation's atomic intent write may be visible even when a
+        // later step failed. Report that effect only with its exact identity.
+        var effect = RecoverEffect(project, accepted);
+        return effect is null ? Finish(accepted, result) : Persist(Applied(accepted, effect));
+    }
+
+    private async Task<IResult?> BeginApply(HttpContext context, DecisionDeskReceipt receipt, TaskInfo card,
+        CancellationToken ct, Action<DecisionDeskReceipt> onRecorded)
+    {
+        if (await CheckEvidence(context, receipt, card, ct) is { } refusal) return refusal;
+        receipt = receipt with { SourceDecisionIds = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id) };
+        store.Save(receipt);
+        var audit = security.ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
+            ControlPlaneAuditStreams.Operator, receipt.Actor, "decision-desk.command", "recorded",
+            Target: $"project:{receipt.Intent.Project}/task:{receipt.Intent.SubjectKey}",
+            ParameterDigest: receipt.IntentDigest,
+            Details: new { operationId = receipt.Id, receipt.Operation, receipt.ApprovalId, receipt.ApprovedBy, receipt.GrantId }));
+        receipt = receipt with { AuditSequence = audit.Sequence };
+        store.Save(receipt);
+        onRecorded(receipt);
+        return null;
+    }
+
+    private async Task<IResult?> CheckEvidence(HttpContext context, DecisionDeskReceipt receipt, TaskInfo card, CancellationToken ct)
+    {
+        var intent = receipt.Intent;
+        if (card.State != TaskStates.HumanReview || card.Fixture) return StaleEvidence();
+        if (TaskCrudEndpoints.CheckCardWriteCoordination(context, card, attention, requireRevision: true) is { } refusal)
+            return refusal;
+        var detail = await desk.Read(context, new DecisionDeskQuery(intent.OccurrenceId, "card", intent.SubjectKey, intent.Project), ct);
+        return detail?.Delivery is { } delivery && detail.Revision == intent.SourceRevision
+            && delivery.CardRevision == intent.CardRevision ? null : StaleEvidence();
+    }
+
+    internal async Task<IResult> Read(HttpContext context, string project, string receiptId, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (Project(project) is not { } registered || !CanRead(context, registered)) return Results.NotFound();
+        // Receipts are atomically replaced. Readers can see the recorded
+        // command while the owner is still applying it.
+        var acquired = await store.Gate.WaitAsync(0, ct);
+        try
+        {
+            var receipt = store.Read(receiptId);
+            return receipt?.Intent.Project == registered.Id
+                ? Results.Ok(acquired ? Reconcile(registered, receipt) : receipt)
+                : Results.NotFound();
+        }
+        finally { if (acquired) store.Gate.Release(); }
+    }
+
+    private DecisionDeskReceipt Reconcile(ProjectRecord project, DecisionDeskReceipt receipt)
+    {
+        if (receipt is { Status: "pending-approval", ApprovalId: { } id })
+        {
+            var approval = security.ListOperatorApprovals().FirstOrDefault(candidate => candidate.Id == id);
+            var state = approval is null ? OperatorApprovalStates.Expired
+                : OperatorApprovalPolicy.State(approval, clock.GetUtcNow().UtcDateTime);
+            receipt = receipt with { ApprovedBy = approval is { Approved: true } ? approval.DecidedBy : null };
+            return state is OperatorApprovalStates.Pending or OperatorApprovalStates.Approved ? receipt
+                : receipt with
+                {
+                    Status = state == OperatorApprovalStates.Used ? "failed" : "refused",
+                    HttpStatus = StatusCodes.Status409Conflict,
+                    ResolvedAtUtc = clock.GetUtcNow(),
+                    Failure = JsonSerializer.SerializeToElement(new { error = "approval-" + state }),
+                };
+        }
+        if (receipt.Status != "recorded") return receipt;
+        return RecoverEffect(project, receipt) is { } effect
+            ? Applied(receipt, effect)
+            : receipt with
+            {
+                Status = "failed",
+                HttpStatus = StatusCodes.Status500InternalServerError,
+                ResolvedAtUtc = clock.GetUtcNow(),
+                Failure = JsonSerializer.SerializeToElement(new { error = "decision-effect-unconfirmed" }),
+            };
+    }
+
+    private DecisionDeskEffect? RecoverEffect(ProjectRecord project, DecisionDeskReceipt receipt)
+    {
+        var card = scanner.FindJob(receipt.Intent.SubjectKey, project.StorageLocation);
+        if (card is null) return null;
+        var entries = timeline.ReadAll(card.FolderPath);
+        var moved = entries.Any(row => row.Kind == TimelineEventKinds.LaneChanged
+            && row.Details?.GetValueOrDefault("operationId") == receipt.Id
+            && row.Details.GetValueOrDefault("to") == receipt.TargetLane);
+        if (receipt.Intent.Action != DecisionDeskActionEndpoints.SendBack)
+            return moved || card.CompletionClaim?.OperationId == receipt.Id && card.State is TaskStates.Completed or TaskStates.Archive
+                ? new DecisionDeskEffect(TaskStates.Completed) : null;
+
+        if (moved || entries.Any(row => row.Kind == TimelineEventKinds.FollowUpConsumed
+            && row.Details?.GetValueOrDefault("intentId") == receipt.Id))
+            return new DecisionDeskEffect(TaskStates.Ready, "queued", receipt.Id);
+        if (card.PendingIntent?.IntentId != receipt.Id
+            && mutations.ReadStashedPendingIntent(card.FolderPath)?.IntentId != receipt.Id) return null;
+        return new DecisionDeskEffect(receipt.SourceLane ?? TaskStates.HumanReview, "saved", receipt.Id);
+    }
+
+    private DecisionDeskReceipt Applied(DecisionDeskReceipt receipt, DecisionDeskEffect effect) => receipt with
+    {
+        Status = "applied",
+        Effect = effect,
+        ResolvedAtUtc = clock.GetUtcNow(),
+    };
+
+    private IResult Finish(DecisionDeskReceipt receipt, IResult result)
+    {
+        var httpStatus = (result as IStatusCodeHttpResult)?.StatusCode ?? 500;
+        var value = (result as IValueHttpResult)?.Value;
+        var failure = value is null ? JsonSerializer.SerializeToElement(new { error = "decision-refused" })
+            : JsonSerializer.SerializeToElement(value, WireJson);
+        var uncovered = failure.ValueKind == JsonValueKind.Object && failure.TryGetProperty("uncoveredPublication", out var sha)
+            ? sha.GetString() : null;
+        return Persist(receipt with
+        {
+            Status = httpStatus >= 500 ? "failed" : "refused",
+            HttpStatus = httpStatus,
+            Failure = failure,
+            ResolvedAtUtc = clock.GetUtcNow(),
+            UncoveredPublication = uncovered,
+            ProofRoute = uncovered is null ? null
+                : "/api/projects/" + Uri.EscapeDataString(receipt.Intent.Project) + "/external-verifications",
+        });
+    }
+
+    private IResult Persist(DecisionDeskReceipt receipt)
+    {
+        store.Save(receipt);
+        return Reply(receipt);
+    }
+
+    private static IResult Reply(DecisionDeskReceipt receipt)
+        => Results.Json(receipt, statusCode: receipt.Status == "pending-approval" ? 202 : receipt.HttpStatus);
+
+    private ProjectRecord? Project(string? project)
+        => project is null ? null : (projects.FindByIdOrDisplayName(project) ?? projects.FindByShortCode(project))
+            is { Archived: false } registered ? registered : null;
+
+    private bool CanRead(HttpContext context, ProjectRecord project)
+        => ProjectAccessAuthorization.AllowsTasks(context, [project.Id], IamPermissions.ProjectRead, projects);
+
+    private static IResult StaleEvidence()
+        => Results.Json(new { error = "stale-decision-evidence" }, statusCode: StatusCodes.Status412PreconditionFailed);
+}

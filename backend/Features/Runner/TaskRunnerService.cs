@@ -784,7 +784,7 @@ public class TaskRunnerService : BackgroundService
     /// continuation they asked for instead of a 400 - at the cost of conversation
     /// memory that wasn't already on disk.
     /// </summary>
-    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null)
+    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var info = _scanner.FindJob(jobId, watchPath);
@@ -865,13 +865,13 @@ public class TaskRunnerService : BackgroundService
         {
             if (fixRoundBase is not null)
                 return QueueFixRoundFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
-                    author, triggerMetadata, fixRoundBase);
+                    author, triggerMetadata, fixRoundBase, operationId);
             if (roundBase is { Action: ContinueRoundBaseAction.Use, Base: { } chosen })
                 return QueueFollowUpWithBase(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
                     author, triggerMetadata, chosen, roundBase.Source!,
                     folder => ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, chosen,
-                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime));
-            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata);
+                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId);
+            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata, operationId);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -1162,11 +1162,12 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author,
         RunTriggerMetadata? triggerMetadata,
-        ContinuationBaseRecord fixRoundBase)
+        ContinuationBaseRecord fixRoundBase,
+        string? operationId = null)
         => QueueFollowUpWithBase(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata,
             fixRoundBase, ContinueRoundBaseSources.ReviewFixRound,
             folder => ReviewFixRoundBase.RecordOnTimeline(_timeline, folder,
-                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime));
+                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId);
 
     /// <summary>
     /// Queues a round with its base written in the card folder first, so the
@@ -1184,14 +1185,15 @@ public class TaskRunnerService : BackgroundService
         RunTriggerMetadata? triggerMetadata,
         ContinuationBaseRecord continuationBase,
         string source,
-        Action<string> recordOnTimeline)
+        Action<string> recordOnTimeline,
+        string? operationId = null)
     {
         if (!ContinuationBaseStore.Save(info.FolderPath, continuationBase))
             throw new TaskOperationException("Could not record the round's continuation base.", 500);
         ContinueJobResponse response;
         try
         {
-            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata);
+            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId);
         }
         catch
         {
@@ -1217,7 +1219,8 @@ public class TaskRunnerService : BackgroundService
         string prompt,
         FollowUpAdmissionDecision decision,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null)
+        RunTriggerMetadata? triggerMetadata = null,
+        string? operationId = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1229,7 +1232,7 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: null,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata);
+                triggerMetadata: triggerMetadata, intentId: operationId);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
@@ -1238,7 +1241,7 @@ public class TaskRunnerService : BackgroundService
         var position = _states.PromoteToReadyTop(
             jobId, watchPath,
             transitionCause: LaneChangeCauses.ForOperatorMove(fromState, TaskStates.Ready),
-            transitionDetail: $"follow-up-queued-{reason}");
+            transitionDetail: $"follow-up-queued-{reason}", operationId: operationId);
 
         if (position == 0)
         {
