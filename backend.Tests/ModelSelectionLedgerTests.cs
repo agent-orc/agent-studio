@@ -55,6 +55,44 @@ public sealed class ModelSelectionLedgerTests : IDisposable
     }
 
     [Fact]
+    public void Task_server_reports_use_stored_routing_and_replay_once_after_restart()
+    {
+        var ledger = Create(_now);
+        var selected = Sample(_now) with { Host = "assigned-host", AttemptId = "decision" };
+        var unscoped = selected with { Id = "unscoped", AttemptId = null };
+        Assert.True(ledger.Append(selected));
+        Assert.True(ledger.Append(unscoped));
+        var report = new ModelSelectionEvent
+        {
+            Kind = "executed", Consumer = selected.Consumer, ExecutionId = selected.Id, ProviderFailure = true,
+        };
+
+        foreach (var unbound in new[]
+        {
+            report with { Host = "other-host" },
+            report with { Project = "other-project" },
+            report with { TaskKey = "other-task" },
+            report with { AttemptId = "other-decision" },
+            report with { ExecutionId = unscoped.Id },
+        })
+        {
+            Assert.Equal(ModelSelectionExecutionStatus.Rejected, ledger.RecordTaskServerExecution(unbound, out var rejectedProvider));
+            Assert.Null(rejectedProvider);
+        }
+        Assert.Equal(ModelSelectionExecutionStatus.Recorded, ledger.RecordTaskServerExecution(report, out var provider));
+        Assert.Equal(selected.To!.CliType, provider);
+
+        var restored = Create(_now);
+        var executed = Assert.Single(restored.Query().Events, entry => entry.Kind == "executed");
+        Assert.Equal(selected.Host, executed.Host);
+        Assert.Equal(selected.Project, executed.Project);
+        Assert.Equal(selected.AttemptId, executed.AttemptId);
+        Assert.Equal(selected.To.CliType, executed.ExecutionProvider);
+        Assert.Equal(ModelSelectionExecutionStatus.Duplicate, restored.RecordTaskServerExecution(report, out var replayedProvider));
+        Assert.Null(replayedProvider);
+    }
+
+    [Fact]
     public void RoundTrip_RedactsAndFiltersWithIdempotentIngestion()
     {
         var ledger = Create(_now);

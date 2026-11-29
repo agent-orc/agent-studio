@@ -137,6 +137,13 @@ public sealed class ModelSelectionService : IModelSelectionService
         return added;
     }
 
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelSelectionEvent report)
+    {
+        var status = ledger.RecordTaskServerExecution(report, out var provider);
+        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        return status;
+    }
+
     public bool IsOperatorSwitchActive(string? cliType)
         => _preference?.Get(cliType ?? CliTypes.Claude).Active == true;
 

@@ -1,4 +1,5 @@
-
+using AgentStudio.Registry;
+using AgentStudio.Security;
 
 namespace AgentStudio.Cli;
 
@@ -32,9 +33,12 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
-        app.MapPost("/api/model-selection/plan", (AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
+        app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
+            AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
             IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
         {
+            if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             var request = input.Request;
             var task = request.TaskKey is null ? null : scanner.FindJob(request.TaskKey);
             if (task is not null) request = request with { PipelineType = PipelineTypes.Resolve(task), TaskMode = task.Mode };
@@ -76,13 +80,7 @@ public static class CliEndpoints
             Results.Ok(ledger.Query(provider, project, consumer, rule, from, to, cursor,
                 taskKey: taskKey, eventId: eventId, since: since, until: until)));
         app.MapGet("/api/model-selection/active", (ModelSelectionLedger ledger) => Results.Ok(ledger.Active()));
-        app.MapPost("/api/model-selection/events", (ModelSelectionEvent entry, ModelSelectionLedger ledger, IModelSelectionService selection) =>
-        {
-            if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Kind)
-                || string.IsNullOrWhiteSpace(entry.Consumer)) return Results.BadRequest(new { error = "Missing selection event fields." });
-            return Results.Ok(new { added = entry.Kind == "executed" && entry.ExecutionId is not null
-                ? selection.RecordExecution(entry.ExecutionId, entry.ExecutionProvider, entry.ProviderFailure) : ledger.Append(entry), id = entry.Id });
-        });
+        app.MapPost(RoutePermissionCatalog.ModelSelectionEventsPath, IngestModelSelectionEvent);
 
         cliGroup.MapGet("/types", () => Results.Ok(CliTypes.All));
 
@@ -549,6 +547,55 @@ public static class CliEndpoints
             || model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
             ? CliTypes.Claude
             : CliTypes.Codex;
+    }
+
+    private static IResult IngestModelSelectionEvent(HttpContext context, ModelSelectionEvent entry,
+        ModelSelectionLedger ledger, ModelSelectionService selection, TaskScannerService scanner, ProjectRegistry projects)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Kind)
+            || string.IsNullOrWhiteSpace(entry.Consumer))
+            return Results.BadRequest(new { error = "Missing selection event fields." });
+
+        var taskServer = context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem);
+        if (string.Equals(entry.Kind.Trim(), "executed", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!taskServer) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (string.IsNullOrWhiteSpace(entry.ExecutionId))
+                return Results.BadRequest(new { error = "Missing execution selection ID." });
+            var result = selection.RecordTaskServerExecution(ledger, entry);
+            return result == ModelSelectionExecutionStatus.Rejected
+                ? Results.StatusCode(StatusCodes.Status403Forbidden)
+                : Results.Ok(new { added = result == ModelSelectionExecutionStatus.Recorded, id = entry.Id });
+        }
+
+        if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
+            || entry.ExecutionProvider is not null || entry.ProviderFailure)
+            return Results.BadRequest(new { error = "Execution fields require an execution event." });
+
+        if (!taskServer)
+        {
+            var runner = RunnerProjectBinding.Runner(context);
+            if (runner is null) return Results.Unauthorized();
+            if (!runner.Scopes.Contains(RunnerScopes.Events)
+                || entry.Kind is not ("health-marked" or "waiting")
+                || entry.Host is not null && !string.Equals(entry.Host, runner.RunnerId, StringComparison.Ordinal))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var task = entry.TaskKey is null ? null : scanner.FindJob(entry.TaskKey);
+            var project = task?.ProjectName ?? entry.Project;
+            if (task is not null && entry.Project is not null
+                && !ProjectAccessAuthorization.SameProject(task.ProjectName, entry.Project, projects))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var unscopedWait = entry.Kind == "waiting" && entry.TaskKey is null;
+            var projectAllowed = project is null
+                ? unscopedWait || runner.Projects.Contains(RunnerProjectBinding.AllProjects)
+                : RunnerProjectBinding.Allows(runner, project, projects);
+            if (!projectAllowed)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            entry = entry with { Host = runner.RunnerId, Project = project };
+        }
+
+        return Results.Ok(new { added = ledger.Append(entry), id = entry.Id });
     }
 
     private static bool SameThinking(string? left, string? right)

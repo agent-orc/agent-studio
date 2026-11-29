@@ -54,10 +54,14 @@ public sealed record ProviderRoutingUsage(string Provider, int Executions, int S
 public sealed record ModelSelectionDailySummary(DateOnly Day, string Provider, string Rule, string Consumer, int Count);
 public sealed record ModelSelectionEventPage(IReadOnlyList<ModelSelectionEvent> Events, string? NextCursor);
 
+internal enum ModelSelectionExecutionStatus { Rejected, Duplicate, Recorded }
+
 /// <summary>One synchronized writer for workspace model selection receipts.</summary>
 public sealed class ModelSelectionLedger
 {
+    private const string ExecutionIdPrefix = "executed:";
     public static string NewId() => ModelSelectionEventId.New();
+    internal static bool IsExecutionEventId(string id) => id.StartsWith(ExecutionIdPrefix, StringComparison.OrdinalIgnoreCase);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -124,8 +128,16 @@ public sealed class ModelSelectionLedger
             _events.Add(sanitized);
             _ids.Add(sanitized.Id);
             Project(sanitized);
-            WriteSummary(DateOnly.FromDateTime(sanitized.At.UtcDateTime));
-            Prune();
+            try
+            {
+                WriteSummary(DateOnly.FromDateTime(sanitized.At.UtcDateTime));
+                Prune();
+            }
+            catch (Exception ex) when (sanitized.Kind == "executed" && ex is IOException or UnauthorizedAccessException)
+            {
+                // The execution is already durable. Derived files must not suppress its health sample.
+                SilentCatch.Note(ex, "ModelSelectionLedger: execution summary maintenance failed");
+            }
             return true;
         }
     }
@@ -133,18 +145,44 @@ public sealed class ModelSelectionLedger
     public bool RecordExecution(string selectionId, bool providerFailure = false)
     {
         lock (_sync)
+            return FindLaunchSelection(selectionId) is { } selected && AppendExecution(selected, providerFailure);
+    }
+
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionEvent report, out string? provider)
+    {
+        lock (_sync)
         {
-            var selected = _events.FirstOrDefault(entry => entry.Id == selectionId);
-            return selected is not null && selected.Kind is "selected" or "switched" or "returned" && Append(selected with
-            {
-                Id = "executed:" + selectionId, ExecutionId = selectionId,
-                From = selected.Kind == "returned" ? selected.To : selected.From,
-                Kind = "executed", At = _time.GetUtcNow(), Count = 1,
-                ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
-                ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
-            });
+            // The Task Server confirms completion. The stored attempt value correlates the planning decision.
+            provider = null;
+            var selected = report.ExecutionId is null ? null : FindLaunchSelection(report.ExecutionId);
+            if (selected is null || string.IsNullOrWhiteSpace(selected.To?.CliType)
+                || string.IsNullOrWhiteSpace(selected.Host) || string.IsNullOrWhiteSpace(selected.Project)
+                || string.IsNullOrWhiteSpace(selected.TaskKey) || string.IsNullOrWhiteSpace(selected.AttemptId)
+                || (report.Host is not null && report.Host != selected.Host)
+                || (report.Project is not null && !string.Equals(report.Project, selected.Project, StringComparison.OrdinalIgnoreCase))
+                || (report.TaskKey is not null && report.TaskKey != selected.TaskKey)
+                || (report.AttemptId is not null && report.AttemptId != selected.AttemptId)
+                || (report.ExecutionProvider is not null
+                    && !string.Equals(report.ExecutionProvider, selected.To.CliType, StringComparison.OrdinalIgnoreCase)))
+                return ModelSelectionExecutionStatus.Rejected;
+
+            if (!AppendExecution(selected, report.ProviderFailure)) return ModelSelectionExecutionStatus.Duplicate;
+            provider = selected.To.CliType;
+            return ModelSelectionExecutionStatus.Recorded;
         }
     }
+
+    private ModelSelectionEvent? FindLaunchSelection(string selectionId) =>
+        _events.FirstOrDefault(entry => entry.Id == selectionId && entry.Kind is ("selected" or "switched" or "returned"));
+
+    private bool AppendExecution(ModelSelectionEvent selected, bool providerFailure) => Append(selected with
+    {
+        Id = ExecutionIdPrefix + selected.Id, ExecutionId = selected.Id,
+        From = selected.Kind == "returned" ? selected.To : selected.From,
+        Kind = "executed", At = _time.GetUtcNow(), Count = 1,
+        ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
+        ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
+    });
 
     public IReadOnlyList<ProviderRoutingUsage> ExecutionUsage(DateTimeOffset since,
         IReadOnlySet<string> projects, bool includeUnscoped = false)
