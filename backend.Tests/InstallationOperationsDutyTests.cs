@@ -46,6 +46,28 @@ public sealed class InstallationOperationsDutyTests
     }
 
     [Fact]
+    public void MissingRegisteredExecutorLeavesHostIntervalUnknown()
+    {
+        var first = new WardenHosts(Start.AddMinutes(2), true, true,
+            [new("host", [Executor("fresh"), Executor("fresh") with { Id = "review" }])],
+            [], new(), 90, 65536, 10);
+        var partial = first with
+        {
+            ObservedAtUtc = Start.AddMinutes(17),
+            Hosts = [new("host", [Executor("fresh")])],
+        };
+        var period = new MeasurementPeriod(Start, Start.AddMinutes(30), Start.AddMinutes(30));
+        var input = InstallationOperationsDuty.HostInput(period, [Receipt(first)], partial, Start);
+        var result = InstallationMeasurements.Evaluate(InstallationMeasurements.HostCoverage, period, period.EndUtc, input);
+
+        Assert.Equal(2, result.Denominator);
+        Assert.Equal(1, result.Numerator);
+        Assert.Equal(1, result.Sample);
+        Assert.Equal(1, result.Missing);
+        Assert.Equal("unknown", result.Status);
+    }
+
+    [Fact]
     public void OnlySuccessfulIsolatedDataAndKeyRecoveryClosesDrillProof()
     {
         var copy = new BackupAssuranceProof("copy", "archive", "off-host-copy", Start, true, false, false, false);

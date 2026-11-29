@@ -107,13 +107,15 @@ public sealed class InstallationOperationsSources(OperatorPressureReader fleet, 
         var pressure = fleet.ReadHostPosture(host, id, lastSeen, row?.Telemetry, now);
         var caps = row?.Capabilities.Where(cap => cap.Key is CapabilityProtocol.CodingExecutor
             or CapabilityProtocol.ReviewExecutor or GateCapabilities.Executor).ToArray() ?? [];
+        var firstExpiry = caps.MinBy(cap => cap.FreshUntil);
         var heartbeat = lastSeen is null || lastSeen > now || lastSeen == default(DateTime) ? "unknown"
             : now - lastSeen <= TimeSpan.FromMinutes(thresholds.HostHeartbeatMinutes) ? "fresh" : "stale";
         var capability = row is not null && !TaskServerProtocol.Supports(row.ProtocolVersion) ? "unavailable"
-            : caps.Length == 0 ? "unknown"
-            : caps.Any(cap => cap.AdvertisedAt <= now && cap.FreshUntil > now && cap.AdvertisedStatus == "ready"
+            : firstExpiry is null ? "unknown"
+            : firstExpiry.FreshUntil <= now ? "stale"
+            : caps.All(cap => cap.AdvertisedAt <= now && cap.AdvertisedStatus == "ready"
                 && cap.HealthState == CapabilityHealthStates.Healthy) ? "fresh"
-            : caps.All(cap => cap.FreshUntil <= now) ? "stale" : "unavailable";
+            : "unavailable";
         var memory = pressure.MemoryTotalBytes > 0 && pressure.MemoryUsedBytes >= 0
             ? 100d * pressure.MemoryUsedBytes / pressure.MemoryTotalBytes : null;
         var swap = pressure.SwapInBytesPerSecond is { } input && pressure.SwapOutBytesPerSecond is { } output
@@ -122,7 +124,7 @@ public sealed class InstallationOperationsSources(OperatorPressureReader fleet, 
             : memory is null ? "unknown" : "healthy";
         var limit = pressure.ClaimLoadGate?.Threshold ?? (loadTarget ?? thresholds.HostTargetPercent) / 100d;
         return new(Redact(id), registered, retired, lastSeen, heartbeat, capability,
-            caps.Select(cap => (DateTime?)cap.AdvertisedAt).Max(), caps.Select(cap => (DateTime?)cap.FreshUntil).Max(),
+            firstExpiry?.AdvertisedAt, firstExpiry?.FreshUntil,
             pressure.DiskLevel, pressure.Disk?.Select(disk => new WardenDisk(disk.FreeBytes, disk.TotalBytes, disk.FreePercent))
                 .ToArray() ?? [], pressure.ObservedAt, memory, swap, memoryState, pressure.LoadPerCore, limit,
             pressure.ClaimLoadGate?.State == "closed")

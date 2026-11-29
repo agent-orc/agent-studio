@@ -169,10 +169,11 @@ public sealed class InstallationOperationsDuty(InstallationModelWatch installati
                 expected++;
                 var hostSample = sample.Facts?.Hosts.FirstOrDefault(row => row.Id == host.Key);
                 if (sample.Facts?.RegistryRead != true || hostSample is null) continue;
-                var roles = hostSample.Executors.Where(row => !row.Retired).ToArray();
-                if (roles.Length == 0) continue;
-                var met = roles.All(row => row.Heartbeat == "fresh" && row.Capability == "fresh");
-                var failed = roles.Any(row => row.Heartbeat == "stale" || row.Capability is "stale" or "unavailable");
+                var executors = host.Select(expectedExecutor =>
+                    hostSample.Executors.FirstOrDefault(row => row.Id == expectedExecutor.Executor)).ToArray();
+                var met = executors.All(row => row is { Retired: false, Heartbeat: "fresh", Capability: "fresh" });
+                var failed = executors.Any(row => row is { Retired: false }
+                    && (row.Heartbeat == "stale" || row.Capability is "stale" or "unavailable"));
                 if (met || failed) known++;
                 if (met) healthy++;
                 evidence.Add(sample.Key);
