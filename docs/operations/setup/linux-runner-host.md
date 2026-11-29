@@ -1187,6 +1187,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
 | `RUNNER_RUN_TIMEOUT_SECONDS` | | `3600` | Hard cap on a single CLI run. |
+| `RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS` | env only | `120` | Deadline for each coding or review model acceptance probe, in seconds. Positive integers are capped at `600`. A timeout stops the probe tree and records an inconclusive result that expires after ten minutes. |
 | `RUNNER_MAX_PARALLELISM` | `--max-parallelism` | `2` | Bootstrap slot ceiling for both roles. Neither role uses it as the live control any more. Coding is bounded by the centrally managed Execution Hosts ceiling; since AGT-2820 Review adopts the review plane's own `RoleMaxParallelism` recommendation from the minutely capability advertisement and falls back to this value only until the first advertisement is answered. Managed hosts accept only values 1 through 6 through the sanctioned role-config command below. |
 | `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | A review command that produces no output at all for this long is killed and typed `ReviewInfra` / `CommandStalled` instead of holding its slot for the rest of its budget. Engaged only when it is strictly tighter than that command's budget. Set to `0` to disable the watchdog and rely on the command budget alone. Separate from `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` above: that one watches CPU, this one watches output. A tree blocked on a host-shared handle can trip both; whichever detector reaches its own threshold first claims the kill and the report names it (`detector=silence` or `detector=no-cpu-progress`), so raising this above the no-CPU-progress window no longer mislabels a CPU-progress kill as silence (AGT-2851). `ReviewPlanResourcePolicy` adds `--logger "console;verbosity=normal"` to every review `dotnet test` command so a healthy `ParallelizeTestCollections=false` suite keeps producing progress lines for this watchdog to reset against. |
 | `RUNNER_POLL_SECONDS` | `--poll-seconds` | `5` | Delay after an empty claim poll. |
@@ -2744,6 +2745,22 @@ recovery. Review alone also loads `RefuseManualStop=true`, so direct
 `Restart=on-failure` override restarts crashes but leaves a successful drain
 stopped. Installing or changing the unit requires root, followed by
 `systemctl daemon-reload`.
+
+The coding and review daemons stop and await model acceptance probes on
+shutdown. The unit's post-stop hook also reaps probe processes after the main
+process exits, including after a forced stop. At startup each daemon sweeps
+the probe workspace and the legacy workspace in its own unit before contacting
+the Task Server. Cancellation checks the marker inherited from the current
+probe. The unit sweeps also recognise the dedicated probe directories. On Linux,
+cleanup verifies and signals each process through the same open `/proc` descriptor
+so a recycled PID cannot redirect the signal. Detached task workers remain eligible
+for reattachment.
+
+The runner consults `codex debug models` for the service sign-in before
+starting acceptance requests. The catalogue filters configured routes and
+built-in candidates. If model discovery is unsupported or returns no usable
+catalogue, the runner uses the configured candidates and installed CLI version
+checks. A listed model still needs acceptance evidence from a real request.
 
 ### Restart, drain, handoff
 
