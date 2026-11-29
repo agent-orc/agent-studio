@@ -426,7 +426,16 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
         ]);
 
         var task = scanner.FindJob(JobId, _watchPath)!;
-        Assert.Equal(first, receipts.PersistFromLog(task, Attempt, "host").StatusCommands);
+        File.Delete(TaskJsonPath());
+        var failed = receipts.PersistFromLog(task, Attempt, "host");
+        Assert.False(failed.Persisted);
+        Assert.Equal(first, failed.StatusCommands);
+        Assert.Equal("The status command receipt could not be persisted.", failed.Warning);
+        WriteTask(tokenSummary: null);
+
+        var retried = receipts.PersistFromLog(task, Attempt, "host");
+        Assert.True(retried.Persisted);
+        Assert.Equal(first, retried.StatusCommands);
         Assert.Equal(second, receipts.PersistFromLog(task, LaterAttempt, "host").StatusCommands);
         var beforeReplay = File.ReadAllText(TaskJsonPath());
         receipts.PersistFromLog(task, Attempt, "host");
