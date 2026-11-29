@@ -1216,9 +1216,12 @@ unreported claim expires with its lease and is queued again.
   the covering test classes plus new or changed tests, run the guard tests with
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
-  `commands.test` entries and coverage runs stay with the gates. Concept,
-  planning and research framing omit it. Failure continuation
-  briefs (`TaskFailureContinuationService`) carry the reason of the current
+  `commands.test` entries and coverage runs stay with the gates. Managed coding
+  runs use `scripts/agent-check.sh` for supported worktree checks. The command
+  returns a bounded summary with the full log path for targeted diagnostics.
+  Project commands cover unsupported checks and hosts or worktrees without
+  a usable wrapper. Concept, planning and research framing omit it. Failure
+  continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
   attempt's failed `post-build-test-gate` step, bounded to 2 KB, even when a
   later escalation step is the selected failure, and
   `IntegrationContinuationPrompt` asks the agent to fix that failure first:

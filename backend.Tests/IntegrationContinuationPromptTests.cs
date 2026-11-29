@@ -109,6 +109,7 @@ public sealed class IntegrationContinuationPromptTests
 
         Assert.Contains(branchMarker, prompt);
         Assert.Contains(IntegrationContinuationPrompt.VerificationScope.Trim(), prompt);
+        Assert.Contains("scripts/agent-check.sh", prompt);
         Assert.Contains(GuardFirstGatePlan.GuardFilter, prompt);
         Assert.Contains("leave whole test projects to the gates", prompt);
         Assert.DoesNotContain("relevant tests", prompt, StringComparison.OrdinalIgnoreCase);
