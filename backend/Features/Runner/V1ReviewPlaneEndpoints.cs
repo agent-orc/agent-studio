@@ -489,16 +489,14 @@ public static class V1ReviewPlaneEndpoints
             {
                 Capabilities = registry.AdmittedReviewCapabilities(runnerId, request.InstanceId),
             };
-            // A drained capability pauses this executor rather than feeding it
-            // attempts it just reported itself unable to materialize. The pause
-            // lifts on cooldown expiry or on the next full registration (a
-            // restarted daemon), so no operator action is needed to resume - but a
-            // routine capability advertisement does not cut the drain short.
+            // A drained capability can pause claims. A checkout-read failure
+            // keeps that feature blocked even after general claims resume.
             if (registry.TryGetCapabilityPause(runnerId, out var pause))
                 return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                     Contract.ReviewClaimEmptyReasons.ExecutorPaused,
                     $"Review executor is paused until {pause.CooldownUntil:O} after a "
-                    + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}"));
+                    + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}")
+                    with { AdmissionReason = pause.CapabilityKey });
 
             // Card state owns admission. Revoke stale terminal-card attempts
             // before the legacy-envelope sweep can classify them as an
@@ -4149,6 +4147,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, CapabilityState> _capabilityStates =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ReviewClaimEmptyObservation> _lastEmptyReviewClaims =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, CapabilityFailureState>> _capabilityFailures =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, CapabilityFailureDelivery> _capabilityFailureDeliveries =
@@ -4313,9 +4313,12 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 _capabilityStates.Remove(runnerId);
             }
             if (previousInstanceId is not null)
+            {
                 _reprobeRequests.Remove(runnerId);
-            // A registration re-declares this identity's health, so a restarted
-            // executor is never born paused by a previous instance's failures.
+                _lastEmptyReviewClaims.Remove(runnerId);
+            }
+            // A new instance re-declares its health. A registration from the
+            // same instance preserves its checkout failure and its scope.
             var checkoutFailure = previousInstanceId is null
                 ? _capabilityFailures.GetValueOrDefault(runnerId)?.GetValueOrDefault(Contract.ReviewCapabilities.CodexCheckoutRead)
                 : null;
@@ -4737,7 +4740,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 occurredAt,
                 cooldownUntil,
                 consecutive,
-                wholeHost);
+                wholeHost,
+                previous?.ScopedToCapability == true);
 
             var response = new Contract.CapabilityFailureResponse(
                 "accepted",
@@ -4745,7 +4749,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 state,
                 cooldownUntil,
                 wholeHost,
-                state == Contract.CapabilityHealthStates.Draining
+                state == Contract.CapabilityHealthStates.Draining && previous?.ScopedToCapability != true
                     ? "Claims for this runner are paused until the cooldown expires or it "
                       + "registers again."
                     : null);
@@ -4759,9 +4763,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     /// <summary>
     /// True while a drained capability holds this runner's claims. The pause is
     /// self-healing but not free: it lifts when the cooldown expires, or when the
-    /// runner re-registers (a restarted daemon). A capability advertisement alone
-    /// does not lift it - the daemon repeats that every minute and would otherwise
-    /// never actually be drained.
+    /// runner re-registers with a new instance. The stagnation watchdog can also
+    /// scope a checkout-read pause to the failed capability.
     /// </summary>
     public bool TryGetCapabilityPause(string runnerId, out CapabilityPause pause)
     {
@@ -4772,6 +4775,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             {
                 var drained = failures.Values
                     .Where(state => state.CooldownUntil > now
+                        && !state.ScopedToCapability
                         && !state.Key.StartsWith("provider-auth:", StringComparison.Ordinal))
                     .OrderByDescending(state => state.CooldownUntil)
                     .FirstOrDefault();
@@ -4789,6 +4793,59 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
         pause = default!;
         return false;
+    }
+
+    internal void ObserveReviewClaim(string runnerId, string instanceId, Contract.ReviewClaimResponse response)
+    {
+        lock (_gate)
+        {
+            if (!TryGetReviewExecutor(runnerId, instanceId, out _)) return;
+            if (response.Status == "empty")
+                _lastEmptyReviewClaims[runnerId] = new(runnerId, instanceId, response.Reason ?? "unspecified",
+                    response.AdmissionReason, _time.GetUtcNow().UtcDateTime);
+            else if (response.Status == "claimed")
+                _lastEmptyReviewClaims.Remove(runnerId);
+        }
+    }
+
+    internal IReadOnlyList<ReviewClaimEmptyObservation> ReadRecentEmptyReviewClaims(DateTime now)
+    {
+        lock (_gate)
+            return _lastEmptyReviewClaims.Values
+                .Where(answer => answer.ObservedAt >= now - ReviewExecutorHeartbeatStaleAfter)
+                .OrderByDescending(answer => answer.ObservedAt)
+                .ThenBy(answer => answer.ExecutorId, StringComparer.Ordinal)
+                .ToArray();
+    }
+
+    internal void ScopeReviewCheckoutPauses(IReadOnlyList<ReviewClaimEmptyObservation> answers,
+        Action<IReadOnlyList<string>> recordRepair)
+    {
+        lock (_gate)
+        {
+            var key = Contract.ReviewCapabilities.CodexCheckoutRead;
+            var repairs = new List<string>();
+            foreach (var answer in answers)
+            {
+                if (_lastEmptyReviewClaims.TryGetValue(answer.ExecutorId, out var current)
+                    && current.InstanceId == answer.InstanceId && current.ObservedAt >= answer.ObservedAt
+                    && current.Reason == Contract.ReviewClaimEmptyReasons.ExecutorPaused && current.AdmissionReason == key
+                    && _capabilityFailures.TryGetValue(answer.ExecutorId, out var failures)
+                    && failures.TryGetValue(key, out var failure)
+                    && !failure.ScopedToCapability
+                    && failure.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification
+                    && failure.LastFailureAt <= current.ObservedAt)
+                    repairs.Add(answer.ExecutorId);
+            }
+
+            if (repairs.Count == 0) return;
+            recordRepair(repairs);
+            foreach (var executorId in repairs)
+            {
+                var failures = _capabilityFailures[executorId];
+                failures[key] = failures[key] with { ScopedToCapability = true };
+            }
+        }
     }
 
     /// <summary>
@@ -5673,7 +5730,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         DateTime LastFailureAt,
         DateTime? CooldownUntil,
         int ConsecutiveFailures,
-        bool WholeHost);
+        bool WholeHost,
+        bool ScopedToCapability);
 
     private sealed record CapabilityFailureDelivery(
         string PayloadHash,
