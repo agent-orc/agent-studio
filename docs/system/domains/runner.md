@@ -56,7 +56,10 @@ measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
 absolute ceiling. The sweep resolves a symlinked work directory and visits each
-shared `.runs` target once. For a relocated store, the runner records ownership
+shared `.runs` target once. If the runner cannot list a store or inspect a copy,
+it logs the affected path, continues with readable copies, and retries on the
+next sweep. The reported byte total covers the copies it could measure.
+For a relocated store, the runner records ownership
 before populating a copy and scopes the marker to its resolved work directory.
 The sweep also recognizes copies named by a current slot and deferred-release
 markers from older runners. A GUID directory name alone gives no ownership
@@ -367,7 +370,7 @@ exits with a matching zero-attempt acknowledgement. Use the
 [gate enrollment and canary runbook](../../operations/remote-hosts.md#enrol-a-gate-adapter-and-run-a-merge-canary)
 to try one project's merge gate under `RemoteGate:Transport=canary` and return
 to the bridge. The bridge remains the default. Existing claimed workers with
-a coding or review credential must follow the
+an unset, coding or review credential role must follow the
 [credential upgrade steps](../../operations/remote-hosts.md#upgrade-an-existing-claimed-gate-worker).
 
 ## Dynamic placement work container executor, DP-S3
@@ -812,7 +815,7 @@ instance-scoped artifact store.
 
 `RUNNER_ROLE=gate` starts `RemoteGateDaemon` as a polling Agent Host service.
 Use a stable `RUNNER_ID`, a unique runner instance, the normal Task Server URL
-and runner credential with `tasks:read`, `runs:write`, `reviews:claim`, and
+and an owner-enrolled gate credential with `tasks:read`, `runs:write`, `reviews:claim`, and
 `reviews:write` scopes, and a gate work directory separate from coding and
 review work. The host registers the `gate-executor` role and advertises fresh
 `gate-executor`, `gate:git` or `gate:source-bundle`, repository, and toolchain

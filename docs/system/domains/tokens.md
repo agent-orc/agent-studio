@@ -31,7 +31,16 @@ known token subtotals. Otherwise output already includes reasoning. A
 response's exact token total remains null until both prompt and output are
 known, and the query counts such responses as incomplete usage.
 
-A Task Server management principal can post a validated historical batch to
+Compose browser reads and imports require a signed-in Studio user. The Task
+Server resolves the project name or ID and checks the canonical project ID
+against the user's grants. Installation owners can access every project.
+Interactive imports require an operator or owner and a Studio management
+credential.
+
+For unattended imports, provision a separate Studio principal with explicit
+`management` and `model-calls:import` scopes. Existing management-only
+importers need the additional grant on a newly provisioned credential. The
+importer posts a validated historical batch directly to the Task Server at
 `POST /api/v1/management/model-calls/{project}/historical-import`. Use
 [`scripts/import-model-call-night.py`](../../../scripts/import-model-call-night.py)
 for the approved AGT-4375 reference with a project that already contains the
