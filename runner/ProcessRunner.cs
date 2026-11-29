@@ -39,8 +39,10 @@ public static class ProcessRunner
         bool clearEnvironment = false,
         bool isolateProcessGroup = false,
         Action<int>? onStarted = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        TimeSpan? terminationBudget = null)
     {
+        ct.ThrowIfCancellationRequested();
         var actualFileName = fileName;
         IReadOnlyList<string> actualArguments = arguments;
         if (isolateProcessGroup && OperatingSystem.IsLinux())
@@ -74,9 +76,8 @@ public static class ProcessRunner
         WorkerBuildServerHygiene.ApplyTo(psi.Environment);
 
         using var process = new Process { StartInfo = psi };
-        // Each stream's DataReceived events are serialised by the runtime and the
-        // two buffers are independent, so no locking is needed; WaitForExit() below
-        // drains both readers before the result is materialised.
+        // Each stream has one reader. WaitForExitAsync waits for redirected EOF
+        // as well as process exit, so only a completed wait can read the buffers.
         var outBuf = new BoundedOutputBuffer(StdOutBudgetChars);
         var errBuf = new BoundedOutputBuffer(StdErrBudgetChars);
 
@@ -102,49 +103,56 @@ public static class ProcessRunner
         // the whole tree from the moment it exists.
         onStarted?.Invoke(process.Id);
 
-        if (stdin != null)
-        {
-            try
-            {
-            await process.StandardInput.WriteAsync(stdin);
-            }
-            catch (IOException)
-            {
-                // A child may close stdin as it exits after already producing a
-                // terminal response. Preserve its captured output and exit code
-                // instead of replacing that truthful result with a pipe error.
-            }
-            finally
-            {
-                try { process.StandardInput.Close(); }
-                catch (IOException) { /* the child already closed its pipe */ }
-            }
-        }
-
         try
         {
+            if (stdin != null)
+            {
+                try
+                {
+                    await process.StandardInput.WriteAsync(stdin.AsMemory(), ct);
+                    await process.StandardInput.FlushAsync(ct);
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // A child may close stdin after producing its result.
+                }
+            }
+
             await process.WaitForExitAsync(ct);
         }
         catch (OperationCanceledException)
         {
-            TryKill(process, isolateProcessGroup);
+            using var cleanup = new CancellationTokenSource(
+                terminationBudget ?? TimeSpan.FromSeconds(3));
+            var pid = process.Id;
+            var kill = Task.Run(() => TryKill(process, pid, isolateProcessGroup));
+            try
+            {
+                await kill.WaitAsync(cleanup.Token);
+                await process.WaitForExitAsync(cleanup.Token);
+            }
+            catch (OperationCanceledException) when (cleanup.IsCancellationRequested)
+            {
+                // An escaped descendant can keep the pipes open after exit.
+                process.CancelOutputRead();
+                process.CancelErrorRead();
+            }
             throw;
         }
 
-        // WaitForExitAsync returns before the async readers have flushed the
-        // last buffered lines. The synchronous wait drains both readers.
-        process.WaitForExit();
         return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
     }
 
-    private static void TryKill(Process process, bool isolatedProcessGroup)
+    private static void TryKill(Process process, int pid, bool isolatedProcessGroup)
     {
         if (isolatedProcessGroup && OperatingSystem.IsLinux())
         {
             try
             {
-                if (!process.HasExited)
-                    ProcessSignalGuard.TrySignalProcessGroup(process.Id, 9, "process-runner-group");
+                // The group can outlive the leader and keep its pipes open.
+                if (ProcessSignalGuard.TrySignalProcessGroup(pid, 9, "process-runner-group"))
+                    return;
             }
             catch (InvalidOperationException)
             {

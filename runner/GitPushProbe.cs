@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace AgentRunner;
 
 /// <summary>One startup proof that the daemon can publish run salvage before it accepts work.</summary>
@@ -14,33 +17,43 @@ public static class GitPushProbe
         => workspace.Ready ? product : new(ReadOnly,
             $"Workspace repository access failed ({workspace.Status}); product fallback status was {product.Status}.");
 
-    public static async Task<GitPushProbeResult> RunAsync(RunnerOptions options, Action<string> log, CancellationToken ct)
+    public static Task<GitPushProbeResult> RunAsync(RunnerOptions options, Action<string> log, CancellationToken ct)
+        => RunAsync(options, log, RunnerGitDeadlines.FromEnvironment(), ct);
+
+    internal static async Task<GitPushProbeResult> RunAsync(
+        RunnerOptions options, Action<string> log, RunnerGitDeadlines deadlines, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(options.GitRemote))
             return new(ReadOnly, "RUNNER_GIT_REMOTE is required for the startup push probe.");
 
         Directory.CreateDirectory(options.WorkDir);
         var probePath = Path.Combine(options.WorkDir, $".git-push-probe-{Environment.ProcessId}-{Guid.NewGuid():N}");
-        var workflowProbeRef =
-            $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-{Guid.NewGuid():N}";
-        var workflowProbeMayExist = false;
+        var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
+        var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
+            $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
+            deadlines, (args, token) => deadlines.RunAsync(args, probePath, token));
+        string? pendingProbe = null;
+        CancellationTokenSource? cleanup = null;
         try
         {
             log($"runner-git-push-probe-started fetchRemote={options.GitRemote} pushRemote={(options.GitPushRemote ?? "same-as-fetch")}");
-            var clone = await ProcessRunner.RunAsync("git", ["clone", "--no-checkout", "--depth", "1", options.GitRemote, probePath], options.WorkDir, ct: ct);
+            var clone = await deadlines.RunAsync(
+                ["clone", "--no-checkout", "--depth", "1", options.GitRemote, probePath], options.WorkDir, ct);
             if (!clone.Success) return Failed("fetch", clone);
             if (!string.IsNullOrWhiteSpace(options.GitPushRemote))
             {
-                var pushUrl = await ProcessRunner.RunAsync("git", ["remote", "set-url", "--push", "origin", options.GitPushRemote], probePath, ct: ct);
+                var pushUrl = await deadlines.RunAsync(
+                    ["remote", "set-url", "--push", "origin", options.GitPushRemote], probePath, ct);
                 if (!pushUrl.Success) return Failed("pushurl", pushUrl);
             }
 
             var probeRef = $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}";
-            var push = await ProcessRunner.RunAsync("git", ["push", "--dry-run", "origin", $"HEAD:{probeRef}"], probePath, ct: ct);
+            if (await probes.RepairAsync(ct) is { } repairFailure)
+                return Failed("previous workflow probe cleanup", repairFailure);
+            var push = await deadlines.RunAsync(["push", "--dry-run", "origin", $"HEAD:{probeRef}"], probePath, ct);
             if (!push.Success) return Failed("push-dry-run", push);
 
-            var checkout = await ProcessRunner.RunAsync(
-                "git", ["checkout", "--detach", "HEAD"], probePath, ct: ct);
+            var checkout = await deadlines.RunAsync(["checkout", "--detach", "HEAD"], probePath, ct);
             if (!checkout.Success) return Failed("workflow-checkout", checkout);
 
             var workflowDirectory = Path.Combine(probePath, ".github", "workflows");
@@ -62,28 +75,26 @@ public static class GitPushProbe
                       - run: echo "scope probe"
                 """,
                 ct);
-            var add = await ProcessRunner.RunAsync(
-                "git", ["add", "--", ".github/workflows"], probePath, ct: ct);
+            var add = await deadlines.RunAsync(["add", "--", ".github/workflows"], probePath, ct);
             if (!add.Success) return Failed("workflow-add", add);
-            var commit = await ProcessRunner.RunAsync(
-                "git",
+            var commit = await deadlines.RunAsync(
                 [
                     "-c", "user.name=Agent Studio Runner",
                     "-c", "user.email=runner@agent-studio.invalid",
                     "commit", "-m", "chore(runner): probe workflow token scope [skip ci]"
                 ],
                 probePath,
-                ct: ct);
+                ct);
             if (!commit.Success) return Failed("workflow-commit", commit);
 
-            workflowProbeMayExist = true;
-            var workflowPush = await ProcessRunner.RunAsync(
-                "git", ["push", "origin", $"HEAD:{workflowProbeRef}"], probePath, ct: ct);
+            var workflowProbeRef = pendingProbe = probes.Track();
+            var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"], probePath, ct);
             if (!workflowPush.Success)
             {
                 if (IsWorkflowScopeFailure(workflowPush))
                 {
-                    workflowProbeMayExist = false;
+                    probes.Forget(workflowProbeRef);
+                    pendingProbe = null;
                     return new(
                         ReadyNoWorkflowScope,
                         WorkflowScopeFix(
@@ -92,14 +103,18 @@ public static class GitPushProbe
                 return Failed("workflow-push", workflowPush);
             }
 
-            var delete = await ProcessRunner.RunAsync(
-                "git", ["push", "origin", $":{workflowProbeRef}"], probePath, ct: ct);
-            workflowProbeMayExist = !delete.Success;
+            pendingProbe = null;
+            cleanup = deadlines.BeginCleanup();
+            var delete = await probes.DeleteAsync(workflowProbeRef, cleanup.Token);
             if (!delete.Success) return Failed("workflow-probe-cleanup", delete);
 
             return new(
                 Ready,
                 $"contents push dry-run succeeded for {probeRef}; workflow push succeeded and {workflowProbeRef} was deleted");
+        }
+        catch (RunnerGitTimeoutException ex)
+        {
+            return new(ReadOnly, ex.Message) { TimedOutOperation = ex.Operation };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -107,16 +122,20 @@ public static class GitPushProbe
         }
         finally
         {
-            if (workflowProbeMayExist && Directory.Exists(probePath))
+            using var budget = cleanup ?? deadlines.BeginCleanup();
+            if (pendingProbe is not null)
+                await probes.DeleteAfterFailureAsync(pendingProbe, log, budget.Token);
+
+            // The disposable clone can be repaired separately from its remote ref.
+            try
             {
-                var cleanup = await ProcessRunner.RunAsync(
-                    "git", ["push", "origin", $":{workflowProbeRef}"], probePath, ct: CancellationToken.None);
-                if (!cleanup.Success)
-                    log($"runner-git-workflow-probe-cleanup-failed ref={workflowProbeRef} error={OneLine(cleanup.StdErr)}");
+                await Task.Run(() => ResilientDirectory.Delete(probePath), budget.Token)
+                    .WaitAsync(budget.Token);
             }
-            // probePath is a clone: read-only git objects defeat a plain delete.
-            try { ResilientDirectory.Delete(probePath); }
-            catch (Exception ex) { log($"runner-git-push-probe-cleanup-failed path={probePath} error={OneLine(ex.Message)}"); }
+            catch (Exception ex)
+            {
+                log($"runner-git-push-probe-cleanup-failed path={probePath} error={OneLine(ex.Message)}");
+            }
         }
     }
 
@@ -158,6 +177,85 @@ public static class GitPushProbe
 
 public sealed record GitPushProbeResult(string Status, string Detail)
 {
+    public RunnerGitOperation? TimedOutOperation { get; init; }
     public bool CanPush => Status is GitPushProbe.Ready or GitPushProbe.ReadyNoWorkflowScope;
     public bool CanPushWorkflows => Status == GitPushProbe.Ready;
+}
+
+/// <summary>Records a probe ref before publication so an interrupted push can be cleaned up later.</summary>
+internal sealed class PendingGitProbeCleanup(
+    string directory, string pushRemote, string refPrefix, RunnerGitDeadlines deadlines,
+    Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> git)
+{
+    private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
+
+    public string Track()
+    {
+        var reference = refPrefix + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(_pending);
+        using var file = File.Open(Marker(reference), FileMode.CreateNew, FileAccess.Write);
+        return reference;
+    }
+
+    public void Forget(string reference) => File.Delete(Marker(reference));
+
+    public async Task<ProcessResult?> RepairAsync(CancellationToken ct)
+    {
+        if (!Directory.Exists(_pending)) return null;
+        using var cleanup = deadlines.BeginCleanup(ct);
+        foreach (var marker in Directory.EnumerateFiles(_pending, "*.pending"))
+        {
+            var id = Path.GetFileNameWithoutExtension(marker);
+            if (!Guid.TryParseExact(id, "N", out _)) continue;
+            var repair = await DeleteAsync(refPrefix + id, cleanup.Token, ct);
+            if (!repair.Success) return repair;
+        }
+        return null;
+    }
+
+    public async Task<ProcessResult> DeleteAsync(string reference)
+    {
+        using var cleanup = deadlines.BeginCleanup();
+        return await DeleteAsync(reference, cleanup.Token);
+    }
+
+    public async Task<ProcessResult> DeleteAsync(string reference, CancellationToken token,
+        CancellationToken caller = default)
+    {
+        try
+        {
+            var result = await git(["push", "origin", $":{reference}"], token);
+            if (!result.Success)
+            {
+                // A killed or rejected publish may have left no ref to delete.
+                var check = await git(["ls-remote", "--exit-code", "--refs", pushRemote, reference], token);
+                if (check.ExitCode != 2) return result;
+            }
+            Forget(reference);
+            return new(0, result.StdOut, result.StdErr);
+        }
+        catch (OperationCanceledException ex) when (!caller.IsCancellationRequested && token.IsCancellationRequested)
+        {
+            throw deadlines.CleanupTimeout("delete probe ref", ex);
+        }
+    }
+
+    public async Task DeleteAfterFailureAsync(string reference, Action<string> log, CancellationToken? token = null)
+    {
+        try
+        {
+            var result = token is { } budget
+                ? await DeleteAsync(reference, budget)
+                : await DeleteAsync(reference);
+            if (!result.Success)
+                log($"runner-git-probe-cleanup-pending ref={reference} error={result.StdErr.Trim()}");
+        }
+        catch (Exception ex)
+        {
+            log($"runner-git-probe-cleanup-pending ref={reference} error={ex.Message}");
+        }
+    }
+
+    private string Marker(string reference) => Path.Combine(_pending, reference[refPrefix.Length..] + ".pending");
 }
