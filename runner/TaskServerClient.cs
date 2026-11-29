@@ -1198,7 +1198,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         {
             var body = await response.Content.ReadAsStringAsync(ct);
             var error = TryReadError<RepositoryCredentialError>(body);
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
+            var code = error?.Error;
+            // Older local servers use the same write refusal as the service credential route.
+            // The reloading service handler can replace the host key before sending the request.
+            if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
+                && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
+                    hostKey, StringComparison.Ordinal))
+                code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code)
             {
                 RepositoryAppConnected = error?.AppConnected,
             };
