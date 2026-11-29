@@ -355,7 +355,8 @@ public sealed class ReviewDecisionOrchestrator : BackgroundService
         _blockerExecutors = blockerExecutors;
         _blockerHttpClients = blockerHttpClients;
         _reportReview = reportReview
-            ?? new ReportContentReviewService(aspectRunner, configuration, projectSettings, attemptAuthority);
+            ?? new ReportContentReviewService(aspectRunner, configuration, projectSettings, attemptAuthority,
+                pipelineLog: pipelineLog);
 
         _statusSnapshot.ConfigureEscalationRateAlert(
             _configuration.GetValue(

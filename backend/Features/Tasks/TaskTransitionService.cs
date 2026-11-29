@@ -370,6 +370,11 @@ public sealed class TaskTransitionService
         }
 
         ReleaseCliOutputResourcesBeforeMove(info);
+        var laneReason = fromState == TaskStates.Progress
+            && targetState is TaskStates.AutoReview or TaskStates.HumanReview
+            && ReportDeliverable.DeliverySummaryNotice(info) is { } summaryNotice
+                ? string.IsNullOrWhiteSpace(reason) ? summaryNotice : $"{reason} {summaryNotice}"
+                : reason;
         MoveJobOutcome MoveCore()
         {
             MoveJobOutcome? EnsureResultAfterAdmission(TaskInfo admitted)
@@ -390,7 +395,7 @@ public sealed class TaskTransitionService
                 cause,
                 authorityWrite,
                 expectedSourceState,
-                reason,
+                laneReason,
                 transitionCause,
                 transitionDetail,
                 decisionReopenPermit, archiveOverride,
