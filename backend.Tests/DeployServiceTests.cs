@@ -846,8 +846,17 @@ public sealed class DeployServiceTests : IDisposable
             busy.EnsureSuccessStatusCode();
             Assert.Contains(await busy.Content.ReadAsStringAsync(), new[] { "", "null" });
         }
+        _clock.Advance(ProjectEnvironmentService.RunbookLeaseDuration);
+        Assert.Equal("claimed", environments.Read("demo")!.Jobs.Single(job => job.Id == requested.Id).Status);
+        using var reclaim = await Claim(client, "stage-host", host.Secret, requested.Id);
+        reclaim.EnsureSuccessStatusCode();
+        var reclaimed = (await reclaim.Content.ReadFromJsonAsync<DeployJob>())!;
+        Assert.Equal((requested.Id, 2), (reclaimed.Id, reclaimed.Claims));
+        Assert.NotEqual(leased.LeaseToken, reclaimed.LeaseToken);
         Assert.Equal("queued", environments.Read("demo")!.Jobs.Single(job => job.Id == older.Id).Status);
-        Assert.True(environments.Report("demo", leased.Id, new(leased.LeaseToken!, true, "health-ok",
+        Assert.False(environments.Report("demo", leased.Id, new(leased.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true)])));
+        Assert.True(environments.Report("demo", reclaimed.Id, new(reclaimed.LeaseToken!, true, "health-ok",
             RunbookResults: [new(0, true)])));
         using var legacy = await Claim(client, "stage-host", host.Secret);
         legacy.EnsureSuccessStatusCode();

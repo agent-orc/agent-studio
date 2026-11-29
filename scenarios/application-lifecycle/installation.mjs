@@ -7,7 +7,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, wr
 import http from 'node:http';
 import path from 'node:path';
 import { SessionClient, totp } from '../../scripts/release/product-scenario/session.mjs';
-import { deployFixtureJob, deployHostId, queuedFixtureJob } from './deploy-job.mjs';
+import { deployFixtureJob, deployHostId, findFixtureJob } from './deploy-job.mjs';
 import { serveGit, startWorker } from './worker.mjs';
 import { ProductApi } from '../../scripts/release/product-scenario/studio-api.mjs';
 
@@ -146,8 +146,8 @@ export async function installation() {
   const deployJob = jobId => deployFixtureJob((route, data) => runnerRequest(deployToken, route, data), applyDeployment, jobId);
   async function deploy(environmentId, artifact, operation) {
     const view = await owner.environments(projectName);
-    const job = queuedFixtureJob(view, environmentId, [artifact], operation);
-    assert.ok(job, `Studio queued no matching job for ${environmentId} and ${artifact}`);
+    const job = findFixtureJob(view, environmentId, [artifact], operation);
+    assert.ok(job, `Studio has no matching queued or claimed job for ${environmentId} and ${artifact}`);
     const result = await deployJob(job.id);
     assert.ok(result, `Studio did not grant deployment job ${job.id}`);
     return result;

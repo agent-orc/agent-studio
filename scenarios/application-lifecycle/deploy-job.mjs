@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 
 export const deployHostId = 'scenario-host';
 
-export function queuedFixtureJob(view, environmentId, artifacts, { isStop = false, isRollback = false } = {}) {
-  return view.jobs.findLast(job => job.status === 'queued' && job.hostId === deployHostId
+export function findFixtureJob(view, environmentId, artifacts, { isStop = false, isRollback = false } = {}) {
+  // Expired leases still appear as claimed. Studio decides whether the job can be leased again.
+  return view.jobs.findLast(job => (job.status === 'queued' || job.status === 'claimed') && job.hostId === deployHostId
     && job.environmentId === environmentId && artifacts.includes(job.artifact)
     && job.kind === 'standard' && job.template === 'static' && !job.runbookName && !job.tenant
     && Boolean(job.isStop) === isStop && Boolean(job.isRollback) === isRollback);

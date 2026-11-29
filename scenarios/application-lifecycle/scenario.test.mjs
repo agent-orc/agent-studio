@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { scenarioSteps } from '../../scripts/release/product-scenario/steps.mjs';
-import { deployFixtureJob, queuedFixtureJob } from './deploy-job.mjs';
+import { deployFixtureJob, findFixtureJob } from './deploy-job.mjs';
 import { runFixtureRelease } from './release.mjs';
 import { waitForCompletion } from './completion.mjs';
 
@@ -88,30 +88,25 @@ test('a failed fixture restart replaces stale evidence and preserves the other s
   assert.doesNotMatch(recovered, /Signed in this time|exited with code 13/);
 });
 
-test('the reviewed release claims the queued stage and approved production jobs for the card digest', async () => {
+test('the reviewed release reclaims expired staging and claims approved production for the card digest', async () => {
   const release = { id: 'reviewed', version: '2', cardKeys: ['CC-1'], artifactDigests: ['wish-digest'] };
   const unrelated = { id: 'other', cardKeys: [], artifactDigests: ['other-digest'] };
   const queue = [];
   const addJob = (id, status, environmentId, artifact) =>
     queue.push({ id, status, environmentId, artifact, hostId: 'scenario-host', kind: 'standard', template: 'static' });
   addJob('older-job', 'queued', 'production', 'other-digest');
-  // An expired claim is eligible again even though the environment view lists it as claimed.
-  addJob('expired-stage', 'claimed', 'stage', 'wish-digest');
+  addJob('reviewed-stage', 'claimed', 'stage', 'wish-digest');
   let activeLease;
   const promotions = [];
   const environments = ['stage', 'production'].map(kind => ({
     declaration: { id: kind, kind }, health: 'healthy', deployedArtifact: 'baseline',
   }));
   const events = [];
+  const claimAttempts = [];
   let reads = 0;
   const owner = {
     releases: async () => ++reads < 2 ? [unrelated] : [unrelated, release],
-    environments: async () => {
-      if (reads >= 3 && !queue.some(job => job.id === 'reviewed-stage')) {
-        addJob('reviewed-stage', 'queued', 'stage', 'wish-digest');
-      }
-      return structuredClone({ jobs: queue, environments, promotions });
-    },
+    environments: async () => structuredClone({ jobs: queue, environments, promotions }),
   };
   const page = { openAddress: async () => ({ status: 200 }), screenshot: async name => name,
     measureButton: async () => ({ found: true, status: 200, pixels: { width: 80, height: 28 } }) };
@@ -131,8 +126,11 @@ test('the reviewed release claims the queued stage and approved production jobs 
     if (route === '/api/deploy/jobs/claim') {
       assert.equal(body.hostId, 'scenario-host');
       assert.equal(activeLease, undefined, 'report the current lease before claiming another');
-      const job = queue.find(job => job.id === body.jobId && job.status === 'queued');
-      if (!job) return null;
+      claimAttempts.push(body.jobId);
+      const job = queue.find(job => job.id === body.jobId);
+      assert.ok(job, 'claim by job ID');
+      // Studio declines the first poll while the original staging lease is live.
+      if (job.id === 'reviewed-stage' && claimAttempts.length === 1) return null;
       job.status = 'claimed';
       activeLease = { ...job, project: 'Click Counter', leaseToken: 'lease-' + job.id };
       return activeLease;
@@ -140,7 +138,7 @@ test('the reviewed release claims the queued stage and approved production jobs 
     assert.equal(route, '/api/deploy/jobs/Click%20Counter/' + activeLease.id + '/report');
     assert.deepEqual(body, { leaseToken: activeLease.leaseToken, healthy: true, evidence: 'health-ok' });
     const job = queue.find(job => job.id === activeLease.id);
-    job.status = 'succeeded';
+    job.status = 'healthy';
     environments.find(env => env.declaration.id === job.environmentId).deployedArtifact = job.artifact;
     if (job.environmentId === 'stage') promotions.push({ artifact: job.artifact, status: 'pending' });
     activeLease = undefined;
@@ -165,6 +163,7 @@ test('the reviewed release claims the queued stage and approved production jobs 
   };
   const step = scenarioSteps().find(step => step.id === 'release');
   await runFixtureRelease(step, ctx, record, { deployJob });
+  assert.deepEqual(claimAttempts, ['reviewed-stage', 'reviewed-stage', 'reviewed-production']);
   assert.deepEqual(events, [
     ['stage', 'wish-digest'], ['pm', 'wish-digest'], ['manager', 'wish-digest'], ['production', 'wish-digest'],
   ]);
@@ -172,7 +171,7 @@ test('the reviewed release claims the queued stage and approved production jobs 
   assert.equal(evidence.sameDigestAsStage, true);
   assert.equal(evidence.stageJob.healthStatus, 200);
   assert.equal(evidence.productionJob.healthStatus, 200);
-  assert.deepEqual(queue.map(job => job.status), ['queued', 'claimed', 'succeeded', 'succeeded']);
+  assert.deepEqual(queue.map(job => job.status), ['queued', 'healthy', 'healthy']);
 });
 
 test('fixture job selection distinguishes deploy, rollback and stop for the same digest', () => {
@@ -180,15 +179,16 @@ test('fixture job selection distinguishes deploy, rollback and stop for the same
     hostId: 'scenario-host', kind: 'standard', template: 'static' };
   const view = { jobs: [
     { ...base, id: 'deploy' },
-    { ...base, id: 'rollback', isRollback: true },
-    { ...base, id: 'stop', isStop: true },
+    { ...base, id: 'rollback', status: 'claimed', isRollback: true },
+    { ...base, id: 'stop', status: 'claimed', isStop: true },
     { ...base, id: 'other-host', hostId: 'other-host' },
     { ...base, id: 'tenant', tenant: 'customer' },
+    { ...base, id: 'finished', status: 'healthy' },
   ] };
-  assert.equal(queuedFixtureJob(view, 'production', ['digest']).id, 'deploy');
-  assert.equal(queuedFixtureJob(view, 'production', ['digest'], { isRollback: true }).id, 'rollback');
-  assert.equal(queuedFixtureJob(view, 'production', ['digest'], { isStop: true }).id, 'stop');
-  assert.equal(queuedFixtureJob(view, 'stage', ['digest']), undefined);
+  assert.equal(findFixtureJob(view, 'production', ['digest']).id, 'deploy');
+  assert.equal(findFixtureJob(view, 'production', ['digest'], { isRollback: true }).id, 'rollback');
+  assert.equal(findFixtureJob(view, 'production', ['digest'], { isStop: true }).id, 'stop');
+  assert.equal(findFixtureJob(view, 'stage', ['digest']), undefined);
 });
 
 test('a fixture deployment error reports the granted lease before surfacing the error', async () => {
