@@ -19,8 +19,7 @@ internal static partial class DecisionDeskBrief
         var authored = AuthoredPortion(prompt);
         var hasDifference = difference is not null && SameVersion(difference.ToVersion, currentVersion);
         var current = hasDifference ? difference!.After
-            : currentVersion is null || prompt is null || SameVersion(RunDispositionPolicy.BriefVersion(prompt), currentVersion)
-                || SameVersion(RunDispositionPolicy.BriefVersion(authored ?? ""), currentVersion) ? authored : null;
+            : currentVersion is null || MatchesPromptVersion(prompt, authored, currentVersion) ? authored : null;
         var deliveryVersion = content?.DeliveryBriefVersion;
         var reviewVersion = content?.ReviewBriefVersion;
         var changed = hasDifference || deliveryVersion is not null && !SameVersion(deliveryVersion, currentVersion);
@@ -29,8 +28,9 @@ internal static partial class DecisionDeskBrief
             return new(currentVersion, deliveryVersion, reviewVersion, Summarize(current, promptLink), null, null);
 
         var original = hasDifference && (deliveryVersion is null || SameVersion(deliveryVersion, difference!.FromVersion))
-            ? difference!.Before : null;
-        return new(currentVersion, deliveryVersion, reviewVersion, Summarize(AuthoredPortion(original), differenceLink),
+            ? Summarize(AuthoredPortion(difference!.Before), differenceLink)
+            : Summarize(MatchesPromptVersion(prompt, authored, deliveryVersion) ? authored : null, promptLink);
+        return new(currentVersion, deliveryVersion, reviewVersion, original,
             Summarize(AuthoredPortion(current), hasDifference ? differenceLink : promptLink),
             difference is null ? null : differenceLink);
     }
@@ -77,6 +77,16 @@ internal static partial class DecisionDeskBrief
         if (markdown is null) return null;
         var suffix = GeneratedSuffix().Match(markdown);
         return suffix.Success ? markdown[..suffix.Index] : markdown;
+    }
+
+    private static bool MatchesPromptVersion(string? prompt, string? authored, string? version)
+    {
+        if (prompt is null || authored is null || string.IsNullOrWhiteSpace(version)) return false;
+        if (SameVersion(RunDispositionPolicy.BriefVersion(prompt), version)) return true;
+        if (authored == prompt) return false;
+        // The continuation writer prepends a newline when the original has no trailing newline.
+        return SameVersion(RunDispositionPolicy.BriefVersion(authored), version)
+            || authored.EndsWith('\n') && SameVersion(RunDispositionPolicy.BriefVersion(authored[..^1]), version);
     }
 
     private static bool SameVersion(string? left, string? right)

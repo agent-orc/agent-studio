@@ -97,7 +97,7 @@ internal sealed partial class DecisionDeskReadModel(
         var currentReport = DecisionDeskDelivery.ReportLink(content?.ReportRef ?? currentReview.Value?.ReportRef, Url);
         var events = DecisionDeskBrief.ReadOptional(() => timeline.ReadAll(card.FolderPath));
         var stop = Stop(item, card, admission, content, proof, subject?.RunAttemptId,
-            attemptId ?? currentReview.Value?.AttemptId, currentReview.Value?.ReceivedAt, currentReport);
+            currentReview.Value?.AttemptId ?? attemptId, currentReview.Value?.ReceivedAt, currentReport);
         var brief = DecisionDeskBrief.Read(card, content, Url);
         var resultFiles = DecisionDeskDelivery.Results(card, Url, context);
         var commitFiles = DecisionDeskDelivery.Commits(card, integrationRequired, Url);
@@ -178,8 +178,7 @@ internal sealed partial class DecisionDeskReadModel(
             integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
             currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps);
         var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
-            currentReview, projected.Attempts, content, proof?.State, proof?.Sha, proof?.UncoveredPublication,
-            proof?.Evidence, proof?.GateVerdict, proof?.GateNeutralCommits,
+            currentReview, projected.Attempts, content, proof, stop,
             resultFiles, followUps, events, park?.Reason, park?.RecallStatus, park?.Decision,
             publication?.Status, ready?.Readiness, ready?.Stage);
         return new(item.Id, "card", item.CardKey!, project.Id, revision, card.Title, owner, park?.Decision?.Question,

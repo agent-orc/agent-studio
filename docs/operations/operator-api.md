@@ -199,6 +199,7 @@ The attention list and its counts use their existing path.
 
 The first response includes a `revision`. Supply it on a later read to
 require the same evidence revision. A changed revision returns an empty 412.
+For deliveries, a change to the covering-proof explanation changes the revision.
 Missing, closed, mismatched or out-of-scope occurrences return an empty 404
 after route authorization. Installation-wide attention requires workspace
 scope. Dossiers use the Workbench fingerprint when available. A configured

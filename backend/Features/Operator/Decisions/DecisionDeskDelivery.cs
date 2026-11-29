@@ -44,11 +44,15 @@ internal static class DecisionDeskDelivery
     public static DeskEvidence<ReviewAttempt> CurrentReview(TaskInfo card, ReviewProjectionView projection,
         CompletionContentFacts? content, string? resultSha, string? currentAttemptId)
     {
+        if (content is { ReportRef: { } reportRef } && reportRef == $"aspect-{content.RequiredAspect}.json")
+            return CurrentLocalReview(card, projection, content, resultSha, reportRef);
+
         // An explicit attempt owns the verdict even when an older attempt has a
         // readable report for the same commit.
         if (currentAttemptId is not null)
         {
-            var projected = projection.Attempts.FirstOrDefault(attempt => attempt.AttemptId == currentAttemptId);
+            var projected = projection.Attempts.FirstOrDefault(attempt =>
+                attempt.Plane == ReviewPlane.Remote && attempt.AttemptId == currentAttemptId);
             var journal = RemoteReviewSettlementJournal.Read(card.FolderPath, currentAttemptId);
             if (journal.Status == RemoteReviewSettlementReadStatus.Ready && journal.Entry is { } entry)
             {
@@ -79,24 +83,33 @@ internal static class DecisionDeskDelivery
                 ?? $"Review {currentAttemptId} has no readable report.") : DeskEvidence<ReviewAttempt>.Known(projected);
         }
 
-        var local = resultSha is null ? null : projection.Attempts.FirstOrDefault(attempt =>
+        var matching = resultSha is null ? null : projection.Attempts.FirstOrDefault(attempt =>
             string.Equals(attempt.SubjectSha, resultSha, StringComparison.OrdinalIgnoreCase));
-        if (content is { ContentStatus: { } status, ReportRef: { } reportRef })
-        {
-            var aspect = new ReviewAspectVerdict
-            {
-                Aspect = content.RequiredAspect, Status = status, Summary = content.ContentSummary ?? "",
-            };
-            var aspects = LocalAspects(card, content, aspect);
-            return DeskEvidence<ReviewAttempt>.Known((local ?? new ReviewAttempt
-            {
-                Plane = ReviewPlane.Local, AttemptId = content.RunAttemptId ?? reportRef,
-                ReceivedAt = content.ReviewedAtUtc, ReportRef = reportRef, BuildTestsResult = "not-proven",
-            }) with { Aspects = local is { Aspects.Count: > 0 } ? local.Aspects : aspects });
-        }
+        return matching is null ? DeskEvidence<ReviewAttempt>.Unavailable("No readable review is bound to this delivery.")
+            : DeskEvidence<ReviewAttempt>.Known(matching);
+    }
 
-        return local is null ? DeskEvidence<ReviewAttempt>.Unavailable("No readable review is bound to this delivery.")
-            : DeskEvidence<ReviewAttempt>.Known(local);
+    private static DeskEvidence<ReviewAttempt> CurrentLocalReview(TaskInfo card, ReviewProjectionView projection,
+        CompletionContentFacts content, string? resultSha, string reportRef)
+    {
+        // A delivery SHA identifies the reviewed tree. The content evidence
+        // identifies the review plane, even if another plane reviewed that tree.
+        var grade = projection.Attempts.FirstOrDefault(attempt => attempt.Plane == ReviewPlane.Local
+            && (content.ReviewAttemptId is { } id ? attempt.AttemptId == id
+                : resultSha is not null && string.Equals(attempt.SubjectSha, resultSha, StringComparison.OrdinalIgnoreCase)));
+        if (content.ContentStatus is not { } status)
+            return grade is null ? DeskEvidence<ReviewAttempt>.Unavailable(content.AdmissionProblem
+                ?? "No readable local verdict is bound to this delivery.") : DeskEvidence<ReviewAttempt>.Known(grade);
+
+        var required = new ReviewAspectVerdict
+        {
+            Aspect = content.RequiredAspect, Status = status, Summary = content.ContentSummary ?? "",
+        };
+        return DeskEvidence<ReviewAttempt>.Known((grade ?? new ReviewAttempt
+        {
+            Plane = ReviewPlane.Local, AttemptId = content.ReviewAttemptId ?? content.RunAttemptId ?? reportRef,
+            ReceivedAt = content.ReviewedAtUtc, ReportRef = reportRef, BuildTestsResult = "not-proven",
+        }) with { Aspects = LocalAspects(card, content, required) });
     }
 
     private static IReadOnlyList<ReviewAspectVerdict> LocalAspects(TaskInfo card, CompletionContentFacts content,

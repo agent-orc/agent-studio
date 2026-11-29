@@ -133,6 +133,62 @@ public sealed class DecisionDeskReadTests : IDisposable
         Assert.DoesNotContain(detail["permittedActions"]!.AsArray(), action => Value(action!, "id") == "accept-with-reason");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Remote_grade_on_the_same_sha_stays_in_history_when_local_content_owns_the_verdict(bool hasLocalGrade)
+    {
+        const string key = "ALPHA-10";
+        var card = WriteCard(key, TaskStates.HumanReview, TaskModes.Coding);
+        var sha = new string('c', 40);
+        CompletionContentEvidence.WriteLocalContext(card, RunDispositionPolicy.BriefVersion(Prompt), "local-run", At);
+        File.WriteAllText(Path.Combine(card, "aspect-requirement-fit.json"),
+            """{"aspect":"requirement-fit","status":"concerns","summary":"The local review found a missing result."}""");
+        if (hasLocalGrade)
+            File.WriteAllText(Path.Combine(card, "code-review-grade-current.md"), $"""
+                ---
+                type: code-review-grade
+                runAt: 2026-11-28T10:00:00Z
+                commit: {sha}
+                grade: B
+                verdict: pass
+                ---
+
+                Local grade.
+                """);
+        File.WriteAllText(Path.Combine(card, "remote-review-grade-review-8.md"), $"""
+            ---
+            type: remote-review-grade
+            attemptId: review-8
+            receivedAt: 2026-11-28T10:01:00Z
+            outcome: Pass
+            expectedResultSha: {sha}
+            ---
+
+            ## Aspect verdicts
+
+            | Aspect | Status | Classification | Summary |
+            | --- | --- | --- | --- |
+            | requirement-fit | pass | Scope | The remote review found all results. |
+            """);
+
+        using var factory = Build();
+        factory.Services.GetRequiredService<TaskIntegrationStatusService>().TestStatusOverride = task => task.Key == key
+            ? new TaskIntegrationStatus { Status = IntegrationStatuses.Integrated, Sha = sha } : null;
+        using var http = LocalClient(factory);
+        using var response = await Read(http, await Occurrence(http, key), key);
+        var delivery = (await Body(response))["delivery"]!;
+        var review = delivery["currentReview"]!["value"]!;
+        var selectedId = hasLocalGrade ? "code-review-grade-current" : "local-run";
+        Assert.Equal(selectedId, Value(review, "attemptId"));
+        Assert.Equal(selectedId, Value(delivery["stop"]!, "reviewAttemptId"));
+        Assert.Equal(hasLocalGrade ? "pass" : null, review["outcome"]?.GetValue<string>());
+        var aspect = Assert.Single(review["aspects"]!.AsArray())!;
+        Assert.Equal("concerns", Value(aspect, "status"));
+        Assert.Equal("The local review found a missing result.", Value(aspect, "summary"));
+        Assert.Contains(delivery["review"]!["attempts"]!.AsArray(), attempt => Value(attempt!, "attemptId") == "review-8");
+    }
+
     [Fact]
     public async Task Covering_proof_refusal_keeps_the_uncovered_publication_and_cannot_be_answered_with_a_reason()
     {
@@ -142,6 +198,7 @@ public sealed class DecisionDeskReadTests : IDisposable
         File.WriteAllText(Path.Combine(card, "aspect-requirement-fit.json"),
             """{"aspect":"requirement-fit","status":"pass","summary":"The delivery fits the brief."}""");
         var uncovered = new string('b', 40);
+        var explanation = "No covering gate has passed on the later publication.";
         using var factory = Build();
         factory.Services.GetRequiredService<TaskIntegrationStatusService>().TestStatusOverride = task => task.Key == key
             ? new TaskIntegrationStatus
@@ -150,11 +207,12 @@ public sealed class DecisionDeskReadTests : IDisposable
                 Verification = new TaskIntegrationVerification
                 {
                     State = IntegrationVerificationStates.Unverified, Sha = uncovered,
-                    Reason = "No covering gate has passed on the later publication.",
+                    Reason = explanation,
                 },
             } : null;
         using var http = LocalClient(factory);
-        using var response = await Read(http, await Occurrence(http, key), key);
+        var occurrence = await Occurrence(http, key);
+        using var response = await Read(http, occurrence, key);
         var detail = await Body(response);
         var delivery = detail["delivery"]!;
         var proof = delivery["coveringProof"]!["value"]!;
@@ -164,6 +222,44 @@ public sealed class DecisionDeskReadTests : IDisposable
         Assert.Equal(Value(proof, "reason"), Value(delivery["stop"]!, "reason"));
         Assert.Contains("No covering gate", Value(proof, "reason"));
         Assert.DoesNotContain(detail["permittedActions"]!.AsArray(), action => Value(action!, "id").StartsWith("accept"));
+
+        explanation = "The covering gate reported a failure on the later publication.";
+        using var stale = await Read(http, occurrence, key, Value(detail, "revision"));
+        Assert.Equal(HttpStatusCode.PreconditionFailed, stale.StatusCode);
+        Assert.Empty(await stale.Content.ReadAsStringAsync());
+        using var updated = await Read(http, occurrence, key);
+        var updatedDelivery = (await Body(updated))["delivery"]!;
+        Assert.Contains(explanation, Value(updatedDelivery["coveringProof"]!["value"]!, "reason"));
+        Assert.Contains(explanation, Value(updatedDelivery["stop"]!, "reason"));
+    }
+
+    [Fact]
+    public async Task Matching_authored_prompt_survives_a_continuation_without_a_brief_version_record()
+    {
+        const string key = "ALPHA-11";
+        var card = WriteCard(key, TaskStates.HumanReview, TaskModes.Research);
+        var deliveredVersion = RunDispositionPolicy.BriefVersion(Prompt);
+        WriteResult(card, "report.html", "<html>Research</html>");
+        CompletionContentEvidence.WriteLocalContext(card, deliveredVersion, "report-run", At);
+        File.WriteAllText(Path.Combine(card, "aspect-requirement-fit.json"),
+            """{"aspect":"requirement-fit","status":"pass","summary":"Research reviewed."}""");
+        using var factory = Build();
+        Assert.True(factory.Services.GetRequiredService<TaskMutationService>().AppendContinuationNote(key,
+            "## Wanted\nDeliver a replacement.", Store));
+        Assert.False(File.Exists(Path.Combine(card, ".metadata", "brief-version")));
+        using var http = LocalClient(factory);
+        var before = Snapshot(card);
+        using var response = await Read(http, await Occurrence(http, key), key);
+        var brief = (await Body(response))["delivery"]!["brief"]!;
+        Assert.Equal(deliveredVersion, Value(brief, "deliveryVersion"));
+        var original = brief["original"]!;
+        Assert.Equal("complete", Value(original, "state"));
+        Assert.Equal("Measure a clean-host restore.", Value(original["goal"]!, "sentence"));
+        Assert.Equal("Deliver a report with a captured timeline.", Value(original["expectedOutput"]!, "sentence"));
+        Assert.Equal("Record archive loss and time to sign-in.", Value(original["acceptance"]!, "sentence"));
+        using var linked = await http.GetAsync(Value(original["goal"]!["source"]!, "href"));
+        Assert.Equal(HttpStatusCode.OK, linked.StatusCode);
+        Assert.Equal(before, Snapshot(card));
     }
 
     [Fact]
