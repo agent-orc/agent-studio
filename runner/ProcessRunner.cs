@@ -41,19 +41,9 @@ public static class ProcessRunner
         Action<int>? onStarted = null,
         CancellationToken ct = default)
     {
-        var actualFileName = fileName;
-        IReadOnlyList<string> actualArguments = arguments;
-        if (isolateProcessGroup && OperatingSystem.IsLinux())
-        {
-            var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
-                : File.Exists("/bin/setsid") ? "/bin/setsid"
-                : throw new InvalidOperationException("Process-group isolation requires the Linux 'setsid' utility.");
-            actualFileName = setsid;
-            actualArguments = [fileName, .. arguments];
-        }
         var psi = new ProcessStartInfo
         {
-            FileName = actualFileName,
+            FileName = fileName,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = stdin != null,
@@ -62,7 +52,9 @@ public static class ProcessRunner
             WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory,
         };
         if (clearEnvironment) psi.Environment.Clear();
-        foreach (var arg in actualArguments) psi.ArgumentList.Add(arg);
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+        if (isolateProcessGroup && OperatingSystem.IsLinux())
+            IsolateLinuxProcessGroup(psi);
         if (environment != null)
             foreach (var (key, value) in environment)
                 psi.Environment[key] = value;
@@ -137,14 +129,22 @@ public static class ProcessRunner
         return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
     }
 
+    internal static void IsolateLinuxProcessGroup(ProcessStartInfo start)
+    {
+        var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
+            : File.Exists("/bin/setsid") ? "/bin/setsid"
+            : throw new InvalidOperationException("Process-group isolation requires the Linux 'setsid' utility.");
+        start.ArgumentList.Insert(0, start.FileName);
+        start.FileName = setsid;
+    }
+
     private static void TryKill(Process process, bool isolatedProcessGroup)
     {
         if (isolatedProcessGroup && OperatingSystem.IsLinux())
         {
             try
             {
-                if (!process.HasExited)
-                    ProcessSignalGuard.TrySignalProcessGroup(process.Id, 9, "process-runner-group");
+                ProcessSignalGuard.TrySignalProcessGroup(process.Id, 9, "process-runner-group");
             }
             catch (InvalidOperationException)
             {
@@ -235,7 +235,10 @@ internal sealed record SignalCapturingInvocation(
     IReadOnlyList<string> Arguments,
     string StatusPath);
 
-internal sealed class SignalRecordingCliSpawner(IReadOnlyList<string>? extraArguments = null)
+internal sealed class SignalRecordingCliSpawner(
+    IReadOnlyList<string>? extraArguments = null,
+    Action<ProcessStartInfo>? prepare = null,
+    Action<int>? started = null)
     : CodingAgentRunner.Abstractions.ICliProcessSpawner, IDisposable
 {
     private string? _statusPath;
@@ -248,9 +251,11 @@ internal sealed class SignalRecordingCliSpawner(IReadOnlyList<string>? extraArgu
         startInfo.FileName = wrapped.FileName;
         startInfo.ArgumentList.Clear();
         foreach (var argument in wrapped.Arguments) startInfo.ArgumentList.Add(argument);
+        prepare?.Invoke(startInfo);
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         process.Start();
+        started?.Invoke(process.Id);
         return new CodingAgentRunner.Abstractions.CliSpawn(
             process,
             startInfo.RedirectStandardInput ? process.StandardInput.BaseStream : Stream.Null,

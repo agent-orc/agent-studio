@@ -22,6 +22,19 @@ public sealed class RunnerServiceUnitTests
         Assert.Contains("RestartSec=10s", content);
     }
 
+    [Theory]
+    [InlineData("deploy/systemd/agent-host.service")]
+    [InlineData("deploy/agent-host/systemd/agent-host.service")]
+    [InlineData("scripts/remote-runner-onboard.sh")]
+    [InlineData("setup/NativeInstaller.cs")]
+    public void Installed_units_run_probe_cleanup_after_main_process_exit(string relativePath)
+    {
+        var content = File.ReadAllText(Path.Combine(RepoRoot(), relativePath));
+
+        Assert.Matches(@"(?m)^\s*ExecStopPost=\S+ model-probe-cleanup --help\s*$", content);
+        Assert.Contains("KillMode=process", content);
+    }
+
     /// <summary>
     /// PrivateTmp=true tears the unit's private /tmp mount away on every
     /// restart, including from underneath a detached worker that KillMode=process
