@@ -3746,6 +3746,13 @@
           <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
           <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
         </tr>
+        <tr id="case-agt-4241-capability-inventory">
+          <td>2026-11-29</td>
+          <td><code>AGT-4241</code><br><span class="small">stale-verification-inventory</span></td>
+          <td>No CLI crash. The reviewed cache could revoke a runnable review or remove an available optional check at the deadline.</td>
+          <td>Inventory collected before a host recovered could still be used to conclude that verification was unavailable.</td>
+          <td>Deadline effects require a fresh negative observation. An outage leaves the same review pending. Confirmed absence reaches the existing optional-check disposition or machine quarantine.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
