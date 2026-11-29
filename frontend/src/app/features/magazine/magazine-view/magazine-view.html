@@ -1,14 +1,68 @@
-<section class="magazine" data-testid="magazine-view">
+<ng-template #leadImportance let-score>
+  <span class="magazine__importance" [class.magazine__importance--unscored]="score === null || score === undefined">
+    <span class="magazine__metric-label">Lead importance</span>
+    <span data-testid="magazine-lead-importance">{{ score ?? 'Unscored' }}</span>
+  </span>
+</ng-template>
+
+<section #magazineRoot class="magazine" data-testid="magazine-view">
   @if (article(); as current) {
     <button class="magazine__back" type="button" (click)="back()">← {{ label() }} magazine</button>
     <article class="magazine__article" data-testid="magazine-article">
       <header class="magazine__article-head">
         <p class="magazine__kicker">{{ current.kind }}</p>
-        <h1>{{ current.title }}</h1>
+        <div class="magazine__title-line">
+          <h1 #articleTitle tabindex="-1">{{ current.title }}</h1>
+          <ng-container *ngTemplateOutlet="leadImportance; context: { $implicit: current.leadImportance }" />
+        </div>
         <p class="magazine__lede">{{ current.summary }}</p>
         <div class="magazine__meta"><span>{{ byline(current.author) }}</span><span>Updated {{ relativeTime(current.updatedAt) }}</span><span>Revision {{ current.revision }} of {{ current.currentRevision }}</span></div>
       </header>
       @if (current.revision < current.currentRevision) { <p class="magazine__earlier">Earlier revision, read only. <button type="button" (click)="open(current)">Read latest</button></p> }
+      @if (current.items?.length) {
+        <section class="magazine__findings" aria-label="Findings">
+          <h2>Findings</h2>
+          <p class="magazine__scale">Importance ranges from 0 to 100. Higher scores indicate greater importance.</p>
+          <ol class="magazine__findings-list" role="list">
+            @for (item of current.items; track item.id) {
+              <li>
+                <div class="magazine__title-line">
+                  <h3>{{ item.headline }}</h3>
+                  <span class="magazine__importance">
+                    <span class="magazine__metric-label">Importance</span>
+                    <span>{{ item.importance }}</span>
+                  </span>
+                </div>
+                <p class="magazine__owner">{{ item.needsOwner ? 'Owner needed' : 'Owner not needed' }}</p>
+                <dl class="magazine__finding-details">
+                  <dt>Reason</dt>
+                  <dd>{{ item.howDerived }}</dd>
+                  <dt>Evidence</dt>
+                  <dd>
+                    @if (item.evidence.length) {
+                      <ul class="magazine__evidence">
+                        @for (reference of item.evidence; track $index) {
+                          <li>
+                            @if (evidenceSource(reference, current.sources); as source) {
+                              <button type="button" (click)="sourceLink(source)">{{ reference }}</button>
+                            } @else {
+                              {{ reference }}
+                            }
+                          </li>
+                        }
+                      </ul>
+                    } @else {
+                      None cited.
+                    }
+                  </dd>
+                  <dt>Proposed action</dt>
+                  <dd>{{ item.proposal }}</dd>
+                </dl>
+              </li>
+            }
+          </ol>
+        </section>
+      }
       <div #bodyHost class="magazine__body" data-testid="magazine-body" [attr.data-dossier-reference-scope]="scope().startsWith('project:') ? label() : null">
         <cac-markdown [source]="current.body.replaceAll('<', '&lt;').replaceAll('>', '&gt;')" />
       </div>
@@ -35,15 +89,22 @@
     @if (busy()) { <p>Loading articles…</p> }
     @else if (error()) { <p>Magazine could not be loaded.</p> }
     @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and personas write and refresh its articles as work changes.</p></div> }
-    @else { <div class="magazine__list" data-testid="magazine-list">
-      @for (entry of sortedArticles(); track entry.slug) {
-        <button type="button" class="magazine__entry" (click)="open(entry)" [attr.data-testid]="'magazine-entry-' + entry.slug">
-          <span class="magazine__entry-top"><span class="magazine__kind">{{ entry.kind }}</span>@if (entry.pinned) { <span class="magazine__badge">Pinned</span> }@if (marker(entry); as mark) { <span class="magazine__badge magazine__badge--fresh">{{ mark }}</span> }</span>
-          <strong>{{ entry.title }}</strong><span class="magazine__summary">{{ entry.summary }}</span>
-          <span class="magazine__meta">{{ authors(entry) }} · Updated {{ relativeTime(entry.updatedAt) }} · {{ entry.revision }} {{ entry.revision === 1 ? 'revision' : 'revisions' }}</span>
-        </button>
-      }
-    </div> }
+    @else {
+      <p class="magazine__scale magazine__list-scale">Lead importance is the highest finding score. Scores range from 0 to 100.</p>
+      <div class="magazine__list" data-testid="magazine-list">
+        @for (entry of sortedArticles(); track entry.slug) {
+          <button type="button" class="magazine__entry" (click)="open(entry)" [attr.data-testid]="'magazine-entry-' + entry.slug">
+            <span class="magazine__entry-top"><span class="magazine__kind">{{ entry.kind }}</span>@if (entry.pinned) { <span class="magazine__badge">Pinned</span> }@if (marker(entry); as mark) { <span class="magazine__badge magazine__badge--fresh">{{ mark }}</span> }</span>
+            <span class="magazine__title-line">
+              <strong class="magazine__entry-title">{{ entry.title }}</strong>
+              <ng-container *ngTemplateOutlet="leadImportance; context: { $implicit: entry.leadImportance }" />
+            </span>
+            <span class="magazine__summary">{{ entry.summary }}</span>
+            <span class="magazine__meta">{{ authors(entry) }} · Updated {{ relativeTime(entry.updatedAt) }} · {{ entry.revision }} {{ entry.revision === 1 ? 'revision' : 'revisions' }}</span>
+          </button>
+        }
+      </div>
+    }
     @if (children().length) { <section class="magazine__scopes"><h2>Magazines below this scope</h2><div>@for (child of children(); track child.scope) { <button type="button" (click)="openScope(child)">{{ child.label }}</button> }</div></section> }
   }
 </section>
