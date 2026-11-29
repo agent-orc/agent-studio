@@ -13,8 +13,18 @@ internal static class RunnerEnrollmentCommand
         TextWriter error,
         CancellationToken ct,
         HttpClient? client = null,
-        string? configDirectory = null)
+        string? configDirectory = null,
+        TextReader? input = null)
     {
+        if (code == "--code-stdin")
+        {
+            if (input is null)
+            {
+                error.WriteLine("Redirect the one-time enrollment code to standard input.");
+                return 2;
+            }
+            code = await input.ReadLineAsync(ct) ?? string.Empty;
+        }
         if (!Uri.TryCreate(installationUrl, UriKind.Absolute, out var uri)
             || uri.Scheme != Uri.UriSchemeHttps || uri.UserInfo.Length != 0
             || uri.Query.Length != 0 || uri.Fragment.Length != 0
@@ -41,7 +51,7 @@ internal static class RunnerEnrollmentCommand
             return 2;
         }
 
-        using var ownedClient = client is null ? new HttpClient() : null;
+        using var ownedClient = client is null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) : null;
         var http = client ?? ownedClient!;
         try
         {

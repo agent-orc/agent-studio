@@ -450,10 +450,14 @@ export class RemoteHostsService {
       next: runners => {
         const enrolled = new Map((runners ?? []).filter(runner => !runner.revokedAt)
           .map(runner => [runner.id, runner]));
-        this.capabilityRunnerIds = new Set(enrolled.keys());
+        // Enrollment itself creates a client with a fresh lastSeenAt. A daemon
+        // poll records runnerDaemonState even when it receives no work.
+        const observed = this.monolithClients.filter(client => enrolled.has(client.id) && !this.runHostIds.has(client.id)
+          && (client.runnerDaemonState || client.runnerLastClaimAt || client.kind === 'retired'));
+        this.capabilityRunnerIds = new Set(observed.map(client => client.id));
         const now = Date.now();
         this.hosts.update(current => [...current.filter(host => host.clientId === 'api-host'
-          || host.clientId.startsWith('gate-ssh:')), ...this.monolithClients.filter(client => enrolled.has(client.id)).map(client => {
+          || host.clientId.startsWith('gate-ssh:') || this.runHostIds.has(host.clientId)), ...observed.map(client => {
           const runner = enrolled.get(client.id)!;
           return projectClient({
             id: client.id, name: runner.name, role: 'remote', address: null,

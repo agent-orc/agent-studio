@@ -31,7 +31,8 @@ if (args is ["host-agent", ..])
 
 if (args is ["--enroll", var installationUrl, var enrollmentCode])
     return await RunnerEnrollmentCommand.RunAsync(
-        installationUrl, enrollmentCode, Console.Out, Console.Error, CancellationToken.None);
+        installationUrl, enrollmentCode, Console.Out, Console.Error, CancellationToken.None,
+        input: Console.IsInputRedirected ? Console.In : null);
 
 if (args is ["deploy-poll", ..])
     return await DeployHostCommand.RunAsync(args[1..], CancellationToken.None);
@@ -560,7 +561,7 @@ static void PrintUsage()
           agent-host <TASK-KEY> [options]
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
-          agent-host --enroll <installation-url> <one-time-code>
+          agent-host --enroll <installation-url> --code-stdin
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]
           agent-host --restart-guard --role review [--hold-admission] [--force]

@@ -148,11 +148,12 @@ binding keeps all projects, and its credentials keep no expiry, until you
 choose its projects and rotate; Settings > Access shows both notices. See
 [Runner credential binding](../security/overview.md#runner-credential-binding-sm-9).
 
-Transfer the returned `enr.*` code over the SSH administration channel. On each
-Runner, Review, or Gate host, run the enrollment command as that service user:
+For manual enrollment, deliver the issuer's one-time code through the SSH
+administration channel. Run the client as the service user with the code on
+standard input. For example, with the code in an owner-readable local file:
 
 ```bash
-sudo -u agent-runner -H /opt/agent-host/current/agent-host --enroll https://tasks.example.com 'enr.<one-time-code>'
+ssh -T build-02 sudo -n -u agent-runner -H /opt/agent-host/current/agent-host --enroll https://tasks.example.com --code-stdin < enrollment.code
 ```
 
 The command validates HTTPS with the host system trust store, then writes a

@@ -322,15 +322,13 @@ test.describe('Execution Hosts settings section', () => {
     await stubBackgroundApis(page);
     await stubOnlineJobsHub(page);
     if (renewalCase) await page.goto('/', { waitUntil: 'commit', timeout: 60_000 });
-    else {
-      await page.goto('/');
-      await page.waitForLoadState('domcontentloaded');
-    }
+    else await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await page.waitForTimeout(400);
     await dismissDevErrorDialog(page);
   });
 
   test('networked profile shows the measured API host without seeded phantom runners', async ({ page }) => {
+    page.setDefaultTimeout(60_000);
     const networkedAuth = {
       profile: 'networked', bootstrapRequired: false, authenticated: true,
       user: { id: 'operator', username: 'operator', displayName: 'Operator', role: 'owner',
@@ -345,8 +343,8 @@ test.describe('Execution Hosts settings section', () => {
     }));
     await page.route('**/api/auth/status', respond);
     await page.route('**/api/v1/studio/auth/status', respond);
-    await page.reload();
-    await page.goto('/#/workspace/settings/execution-hosts');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.goto('/#/workspace/settings/execution-hosts', { waitUntil: 'commit', timeout: 60_000 });
     await dismissDevErrorDialog(page);
     await expect(page.getByTestId('remote-hosts-panel')).toBeVisible();
     await expect(page.getByTestId('remote-host-card')).toHaveCount(1);
@@ -358,7 +356,25 @@ test.describe('Execution Hosts settings section', () => {
     await expect(filesystems).toContainText('/data');
     await expect(filesystems).toContainText('gate evidence');
     await filesystems.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(SHOT_DIR, 'networked-hosts-no-phantoms.png'), fullPage: false });
+    await page.screenshot({ path: join(SHOT_DIR, 'networked-hosts-no-phantoms--mocked.png'), fullPage: false });
+
+    const client = { id: 'runner_enrolled', displayName: 'build-02', kind: 'service',
+      registeredAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() };
+    let reported = false;
+    await page.route('**/api/clients', route => route.fulfill({ json: [{
+      ...client, runnerDaemonState: reported ? 'running' : null,
+    }] }));
+    await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({ status: 404 }));
+    await page.route('**/api/auth/runners', route => route.fulfill({ json: [{ id: client.id, name: client.displayName }] }));
+    const directory = page.waitForResponse(response => response.url().endsWith('/api/auth/runners'));
+    await page.getByTestId('remote-hosts-refresh').click();
+    await directory;
+    const role = page.getByTestId('remote-host-role-row').filter({ hasText: client.displayName });
+    await expect(role).toHaveCount(0);
+    reported = true;
+    await page.getByTestId('remote-hosts-refresh').click();
+    await expect(role).toHaveAttribute('data-host-row', client.id);
+    await expect(role).toHaveAttribute('data-status', 'online');
   });
 
   test('fresh local profile has no invented remote machine', async ({ page }) => {
@@ -2470,7 +2486,7 @@ test.describe('Execution Hosts settings section', () => {
     await page.getByTestId('add-host-next').click();
     for (const theme of ['dark', 'light'] as const) {
       await setTheme(page, theme);
-      await page.screenshot({ path: join(SHOT_DIR, `remote-host-registration-${theme}.png`), timeout: 60_000 });
+      await page.screenshot({ path: join(SHOT_DIR, `remote-host-registration-${theme}--mocked.png`), timeout: 60_000 });
     }
     await page.getByTestId('add-host-smoke-check').check();
     await page.getByTestId('add-host-next').click();

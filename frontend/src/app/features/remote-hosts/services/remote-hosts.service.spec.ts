@@ -125,6 +125,34 @@ describe('RemoteHostsService client registry hydration', () => {
     flushRunnerInfrastructureFailures(http);
     http.verify();
   });
+  it('waits for daemon activity after a networked monolith enrollment exchange', () => {
+    TestBed.configureTestingModule({
+      providers: [RemoteHostsService, provideHttpClient(), provideHttpClientTesting()],
+    });
+    TestBed.inject(AuthSessionState).status.set({
+      profile: 'networked', authenticated: true, bootstrapRequired: false,
+    });
+    const svc = TestBed.inject(RemoteHostsService);
+    const http = TestBed.inject(HttpTestingController);
+    const now = new Date().toISOString();
+    const client = { id: 'runner_enrolled', displayName: 'build-02', kind: 'service',
+      registeredAt: now, lastSeenAt: now };
+    for (const runnerDaemonState of [null, 'running']) {
+      svc.reload();
+      http.expectOne('/api/clients').flush([{ ...client, runnerDaemonState }]);
+      http.expectOne('/api/deploy/run-hosts').flush([{ id: 'runner_deploy', name: 'deploy', state: 'reachable',
+        projects: [], lastSeenAt: now, lastClaimAt: now, lastReportAt: null }]);
+      http.expectOne('/api/v1/management/remote-hosts').flush(null, { status: 404, statusText: 'Not Found' });
+      http.expectOne('/api/auth/runners').flush([{ id: client.id, name: client.displayName }]);
+      expect(svc.hosts().find(host => host.id === 'runner_deploy')?.serviceRole).toBe('deploy');
+      expect(svc.hosts().filter(host => host.id === client.id)).toEqual(runnerDaemonState
+        ? [expect.objectContaining({ id: client.id, status: 'online' })] : []);
+      flushHostHydration(http);
+      flushRunnerInfrastructureFailures(http);
+    }
+    http.verify();
+  });
+
   it('lists a run host in the networked profile from its last claim, not a heartbeat (F4)', () => {
     vi.useRealTimers();
     TestBed.configureTestingModule({
