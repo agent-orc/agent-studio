@@ -222,6 +222,40 @@ public sealed class PerCardReviewPlanTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Fast_review_with_activation_candidate_keeps_fixed_checks_and_the_changed_engine_test()
+    {
+        var root = RepositoryRoot.Find();
+        Write(".agent-studio/project.yml", File.ReadAllText(Path.Combine(root,
+            "testdata/project-test-selection.project.yml")));
+        foreach (var path in new[] { ".agent-studio/review-base.json", ".nvmrc", "global.json",
+                     "backend/packages.lock.json", "frontend/package-lock.json" })
+            Write(path, File.ReadAllText(Path.Combine(root, path)));
+        var read = Contract.ProjectDefinitionReader.ReadWorkspace(_repo);
+        Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        Write("orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
+        const string changed = "orchestrator-engine.Tests/SelectedEngineTests.cs";
+        Write(changed, """
+            namespace OrchestratorEngine.Tests;
+            public sealed class SelectedEngineTests { [Fact] public void Runs() { } }
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "activation candidate and engine test");
+
+        var plan = Build(Settings(TestingStrategies.Fast), Commit(changed), changed);
+        var commands = plan.Commands.SelectMany(command => command.Arguments).ToArray();
+        Assert.Contains(commands, command => command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        Assert.Contains(commands, command => command.Contains(
+            "FullyQualifiedName~OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests", StringComparison.Ordinal));
+        var engineSlice = Assert.Single(commands, command => command.Contains(
+            "FullyQualifiedName~SelectedEngineTests", StringComparison.Ordinal));
+        Assert.StartsWith("dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build", engineSlice);
+        Assert.DoesNotContain(BackendTest, commands);
+        Assert.DoesNotContain("dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound",
+            commands);
+        Assert.NotNull(plan.TestSelectionDigest);
+    }
+
     [Theory]
     [InlineData("docs/notes.md", null)]
     [InlineData("backend/FooService.cs", "research")]
