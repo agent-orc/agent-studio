@@ -2565,10 +2565,10 @@ public class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedPersona)
+            if (authenticatedPersona || declaration is not null)
             {
                 // The scanner only recognizes a card once its metadata is
-                // visible. Make that the commit point for a complete draft.
+                // visible. Publish it after the required prompt is written.
                 File.WriteAllText(promptPath, prompt!);
                 (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
             }
