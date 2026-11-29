@@ -90,7 +90,7 @@ public static class ReviewFindingIdentity
                 return clean;
 
             var claims = new List<ReviewFindingClaim>();
-            var changedPaths = report.Workspace.ChangedPaths ?? [];
+            var changedPaths = report.Workspace.ReviewedPaths ?? [];
             if (blocking)
                 claims.AddRange((verdict.FindingClaims ?? []).Where(Valid)
                     .Select(item => Identify(taskId, item))

@@ -1044,14 +1044,22 @@ verdict naming the missing after evidence. Nonvisual changes skip this aspect.
 
 `runner/RemoteReviewWorkspace.cs` materializes the immutable delivery
 Result-SHA in a disposable candidate checkout. Before the first semantic aspect
-runs, it freshly fetches the frozen plan's integration ref and resolves the Git
-merge-base between that ref and the Result-SHA. It then appends the same
-authoritative material to every semantic aspect prompt:
+runs, it fetches the frozen plan's integration ref and resolves its merge base
+with the Result-SHA. This is the baseline for deterministic checks and records
+target containment. Semantic aspects receive the target tip, merge base,
+containment, delivery base, Result-SHA, changed paths and unified delivery diff.
 
-- the integration ref, resolved merge-base SHA, and delivery Result-SHA;
-- the changed-file list from `git diff --name-only <merge-base> <result-sha>`;
-- the unified delivery diff from
-  `git diff --find-renames --unified=3 --full-index <merge-base> <result-sha>`.
+For an uncontained result the delivery base is the target merge base. Once
+the target contains the result, the review claim supplies the original range
+from the earliest accepted review with matching subject, source run, repository,
+head and integration ref. The executor verifies its merge base against that
+review's recorded target tip. In the absence of such a receipt, the fenced
+source run's immutable envelope can supply its checkout base. The executor
+checks its ancestry before reading the diff. An attested empty range yields
+zero paths. Missing provenance or a base that fails verification yields
+`DeliveryRangeUnavailable`. The same delivery paths support semantic citations
+and visual evidence checks. An independent measured product failure retains
+its existing disposition.
 
 Both diffs run with pinned settings (`MergeBaseDiffMaterial.PinnedConfiguration`:
 no prefix overrides, no colour, no textconv, full object names in `index`
@@ -1059,7 +1067,7 @@ lines), so the bytes do not depend on the Git configuration or object count of
 the host that computes them.
 
 Since AGT-3318 the material is a diff object (AGT-3017 D1) keyed by repository,
-merge-base SHA, Result-SHA, options and renderer version. The fenced source
+delivery base SHA, Result-SHA, options and renderer version. The fenced source
 facts producer on the coding runner host computes it at result handoff, with
 path history and blame for the touched files, and publishes it to the Task
 Server (`/api/v1/source-facts/{repositoryId}/diffs`). The review reads that

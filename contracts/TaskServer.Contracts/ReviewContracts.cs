@@ -204,6 +204,39 @@ public sealed record ReviewSubjectDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? OpenFindings { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewDeliveryRange? DeliveryRange { get; init; }
+}
+
+/// <summary>The delivery base attested by a fenced handoff or an accepted review of this subject.</summary>
+public sealed record ReviewDeliveryRange(string BaseSha, string? ReviewAttemptId = null, string? ReviewedTargetTipSha = null)
+{
+    public const string Unavailable = "DeliveryRangeUnavailable";
+
+    public static bool MissingFromContainedReview(ReviewReportRequest report)
+        => report.Outcome == "ReviewInfra" && report.FailureClassification == Unavailable
+           && report.Workspace.MergeBaseSha is { Length: 40 or 64 } sha
+           && string.Equals(sha, report.Workspace.ExpectedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    public static ReviewDeliveryRange? FromHandoff(ReviewSubjectDto subject, ImmutableResultEnvelope? envelope)
+        => envelope is not null && envelope.SourceRunAttemptId == subject.SourceRunId
+           && envelope.RepositoryId == subject.RepositoryId
+           && string.Equals(envelope.ResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && envelope.ImmutableRemoteRef == subject.ResultRef
+           && string.Equals(envelope.SourceBundleDigest, subject.SourceBundleSha256, StringComparison.OrdinalIgnoreCase)
+            ? new(envelope.BaseSha) : null;
+
+    public static ReviewDeliveryRange? FromReviewedWorkspace(
+        ReviewSubjectDto subject, string attemptId, ReviewWorkspaceProofDto workspace)
+        => workspace.RepositoryId == subject.RepositoryId && workspace.IntegrationRef == subject.Plan.IntegrationRef
+           && !workspace.DirtyBefore && !workspace.DirtyAfter
+           && string.Equals(workspace.ExpectedResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && string.Equals(workspace.ActualHead, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && workspace.IntegrationTipSha is { Length: 40 or 64 } tip && tip.All(Uri.IsHexDigit)
+           && workspace.MergeBaseSha is { Length: 40 or 64 } sha && sha.All(Uri.IsHexDigit)
+           && !string.Equals(sha, workspace.ActualHead, StringComparison.OrdinalIgnoreCase)
+            ? new(sha, attemptId, tip) : null;
 }
 
 public sealed record ReviewAttemptDto(
@@ -624,7 +657,15 @@ public sealed record ReviewWorkspaceProofDto(
     string? IntegrationRef = null,
     string? MergeBaseSha = null,
     string? IntegrationTipSha = null,
-    IReadOnlyList<string>? ChangedPaths = null);
+    IReadOnlyList<string>? ChangedPaths = null)
+{
+    // ChangedPaths retains the target-baseline scope for deterministic diagnosis.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? DeliveryChangedPaths { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string>? ReviewedPaths => DeliveryChangedPaths ?? ChangedPaths;
+}
 
 public sealed record ReviewEnvironmentDto(
     string HostId,

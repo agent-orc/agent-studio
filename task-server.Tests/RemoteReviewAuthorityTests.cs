@@ -373,6 +373,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         var claim = await store.ClaimReviewAsync(
             new ReviewClaimRequest("review-a", "review-instance-a"), "review-a", default);
         Assert.Equal(source.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(new ReviewDeliveryRange(new string('1', 40)), claim.Subject.DeliveryRange);
         Assert.Equal(ResultSha, claim.Subject.ExpectedResultSha);
         Assert.NotEqual(source.SourceRunId, claim.Attempt!.AttemptId);
 
@@ -2603,7 +2604,33 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Fact]
-    public async Task Coding_agent_verdict_citing_changed_file_keeps_existing_delivery_grade()
+    public async Task Repeat_claim_recovers_the_first_accepted_range_for_the_same_delivery()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
+        await store.InitializeAsync();
+        var first = await SeedReviewSubjectAsync(store);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        var report = PassingReport(claim);
+        var priorBase = new string('b', 40);
+        var tip = new string('c', 40);
+        report = report with { Workspace = report.Workspace with
+            { IntegrationRef = first.Plan.IntegrationRef, MergeBaseSha = priorBase, IntegrationTipSha = tip } };
+        Assert.Equal("Pass", (await store.ReportReviewAsync(claim.Attempt!.AttemptId, report, "review-a", default)).Outcome);
+        var repeat = await store.CreateReviewSubjectAsync(new(first.TaskId, first.SourceRunId, first.RepositoryId,
+            first.RepositoryUrl, first.ExpectedResultSha, first.ResultRef, null, null, first.CodingHostId,
+            first.ReviewPolicyHash, first.Plan, "repeat-review"), "orchestrator", default);
+        var fresh = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        Assert.Equal(repeat.SubjectId, fresh.Subject!.SubjectId);
+        Assert.Equal(new ReviewDeliveryRange(priorBase, claim.Attempt.AttemptId, tip), fresh.Subject.DeliveryRange);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Coding_review_grades_changed_paths_or_reports_the_missing_delivery_range(bool contained, bool unavailable)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
@@ -2624,7 +2651,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         {
             Workspace = PassingReport(claim).Workspace with
             {
-                ChangedPaths = ["docs/implementation.md"],
+                MergeBaseSha = contained ? ResultSha : new string('1', 40),
+                ChangedPaths = contained ? [] : ["docs/implementation.md"],
+                DeliveryChangedPaths = contained && !unavailable ? ["docs/implementation.md"] : null,
             },
             Verdicts = [new ReviewVerdictDto(
                 "requirements", "block", "RemoteAspectVerdict",
@@ -2633,11 +2662,15 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 Missing: "specified behavior")],
         };
 
+        if (unavailable)
+            request = request with { Outcome = "ReviewInfra", FailureClassification = ReviewDeliveryRange.Unavailable,
+                Commands = [], Artifacts = [], Verdicts = [], Summary = "Original delivery range unavailable." };
+
         var report = await store.ReportReviewAsync(
             claim.Attempt!.AttemptId, request, "review-a", default);
 
-        Assert.Equal("ProductFailure", report.Outcome);
-        Assert.Equal("ReviewFinding", report.FailureClassification);
+        Assert.Equal(unavailable ? "ReviewInfra" : "ProductFailure", report.Outcome);
+        Assert.Equal(unavailable ? ReviewDeliveryRange.Unavailable : "ReviewFinding", report.FailureClassification);
     }
 
     [Fact]
