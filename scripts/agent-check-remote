@@ -1,24 +1,36 @@
 #!/usr/bin/env python3
-"""Block for the opted-in named remote check and print its advisory receipt."""
+"""Block for an approved remote check and print its advisory receipt."""
 
 import argparse
 import json
 import os
+import re
 import socket
 import struct
 import uuid
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("check", metavar="CHECK")
     parser.add_argument("--remote", required=True, action="store_true")
     parser.add_argument("--add", action="append", default=[], metavar="PATH")
     parser.add_argument("--request-id", type=uuid.UUID)
     parser.add_argument("--reconnect", action="store_true")
+    parser.add_argument("--test-class", action="append", default=[], metavar="NAMESPACE.CLASS")
+    parser.add_argument("--timeout-seconds", type=int, metavar="SECONDS")
     args = parser.parse_args()
-    if args.reconnect and (args.request_id is None or args.add):
-        parser.error("--reconnect requires --request-id and uses the original file selection")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", args.check):
+        parser.error("choose an approved check name")
+    if args.reconnect and (args.request_id is None or args.add or args.test_class or args.timeout_seconds is not None):
+        parser.error("--reconnect requires --request-id and uses the original inputs")
+    if args.test_class and (args.check != "test" or len(args.test_class) != 1
+                            or len(args.test_class[0]) > 256 or not re.fullmatch(
+                                r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+(\+[A-Za-z_][A-Za-z0-9_]*)*",
+                                args.test_class[0])):
+        parser.error("--test-class accepts one fully qualified test class on the test check")
+    if args.timeout_seconds is not None and not 1 <= args.timeout_seconds <= 600:
+        parser.error("--timeout-seconds must be between 1 and 600 and within the approved plan limit")
     request_id = args.request_id or uuid.uuid4()
     print(f"agent-check {args.check} | request {request_id}", flush=True)
     address = os.environ.get("STUDIO_AUTHOR_CHECK_SOCKET")
@@ -31,6 +43,8 @@ def main():
         "name": args.check,
         "additions": args.add,
         "reconnect": args.reconnect,
+        "testClass": {"fullyQualifiedName": args.test_class[0]} if args.test_class else None,
+        "timeoutSeconds": args.timeout_seconds,
     }).encode()
     try:
         with socket.socket(socket.AF_UNIX) as connection:
@@ -43,22 +57,48 @@ def main():
         print("unavailable | command host disconnected")
         return 2
     if error := result.get("error"):
-        print(f"unavailable | {error}")
+        print_line(f"unavailable | {error}")
         return 2
     receipt = result["receipt"]
-    print(f"{receipt['status']} | {receipt['checkId']} | tree {receipt['tree']}")
-    print(f"Input {receipt['inputBytes']} bytes | ignored and undeclared untracked files excluded")
-    if receipt.get("hostId"):
-        print(f"Host {receipt['hostId']} | exit {receipt.get('exitCode')} | "
-              f"elapsed {receipt.get('elapsedMs')} ms | queued {receipt.get('queueMs')} ms")
-    if receipt.get("logPath"):
-        print(f"{receipt['logPath']} | {receipt['logBytes']} bytes | "
-              f"{receipt['omittedLogBytes']} omitted | redacted {receipt['logRedacted']}")
-    if receipt.get("reason"):
-        print(receipt["reason"])
-    for line in (receipt.get("diagnostics") or [])[:12]:
-        print("".join(char for char in line if char.isprintable())[:300])
+    summary = receipt_summary(receipt, args.check)
+    for line in summary:
+        print_line(line)
     return {"passed": 0, "failed": 1, "timed-out": 124}.get(receipt["status"], 2)
+
+
+def print_line(line):
+    print("".join(char for char in line if char.isprintable())[:300])
+
+
+def receipt_summary(receipt, requested_name):
+    name = receipt.get("name") or requested_name
+    lines = [f"{receipt['status']} | {name} | {receipt['checkId']} | tree {receipt['tree']} | advisory",
+             f"Input {receipt['inputBytes']} bytes | ignored and undeclared untracked files excluded"]
+    if receipt.get("profileDigest"):
+        lines.append(f"Plan {receipt['planDigest']} | profile {receipt['profileDigest']}")
+    if receipt.get("testClass"):
+        lines.append(f"Test class {receipt['testClass']['fullyQualifiedName']}")
+    if receipt.get("hostId"):
+        lines.append(f"Host {receipt['hostId']} | exit {receipt.get('exitCode')} | "
+                     f"elapsed {receipt.get('elapsedMs')} ms | queued {receipt.get('queueMs')} ms")
+    if receipt.get("timeoutSeconds"):
+        lines.append(f"Execution budget {receipt['timeoutSeconds']}s")
+    steps = []
+    for step in receipt.get("steps") or []:
+        exit_code = step.get("exitCode")
+        outcome = "interrupted" if exit_code is None else str(exit_code)
+        if step.get("testsMatched") is False:
+            outcome = "no match"
+        steps.append(f"{step['id']}={outcome}")
+    lines.extend("Steps run | " + ", ".join(steps[index:index + 8]) for index in range(0, len(steps), 8))
+    if receipt.get("logPath"):
+        omitted = receipt["omittedLogBytes"]
+        retention = f"incomplete, {omitted} bytes omitted" if omitted else "0 bytes omitted"
+        lines.append(f"{receipt['logPath']} | {receipt['logBytes']} bytes | "
+                     f"{retention} | redacted {receipt['logRedacted']}")
+    if receipt.get("reason"):
+        lines.append(receipt["reason"])
+    return lines + (receipt.get("diagnostics") or [])[:max(0, 19 - len(lines))]
 
 
 if __name__ == "__main__":

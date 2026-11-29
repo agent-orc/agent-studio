@@ -36,6 +36,7 @@ internal sealed class AuthorCheckWorker(
             ? request with
             {
                 AcceptAuthorCheck = true, AuthorCheckImage = options.Image, AuthorCheckDiskFreeBytes = freeBytes,
+                AcceptAuthorCheckPlans = true, AcceptAuthorCheckTypedPlans = true,
             }
             : request;
     }
@@ -46,17 +47,19 @@ internal sealed class AuthorCheckWorker(
         using var lost = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var watch = Stopwatch.StartNew();
         var localClock = clock ?? TimeProvider.System;
-        var executionDeadline = work.ExecutionDeadlineUtc ?? lease.AcquiredAt.AddSeconds(work.Profile.TimeoutSeconds);
+        var executionDeadline = work.ExecutionDeadlineUtc ?? lease.AcquiredAt.AddSeconds(work.Plan?.TimeoutSeconds ?? work.Profile.TimeoutSeconds);
         var safetyMargin = TimeSpan.FromSeconds(3);
         var confirmedExpiry = DateTime.MinValue;
         var renewalLock = new object();
         SetLocalDeadline(lease.ExpiresAt);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
         var budget = executionDeadline - localClock.GetUtcNow().UtcDateTime;
-        execution.CancelAfter(budget > TimeSpan.Zero ? budget : TimeSpan.Zero);
+        if (budget <= TimeSpan.Zero) execution.Cancel();
+        else execution.CancelAfter(budget);
         using var stopRenewal = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
         var renew = RenewAsync();
         var output = new AuthorCheckOutput();
+        var steps = new List<AuthorCheckStepResult>();
         string status;
         int? exit = null;
         FileStream? recovery = null;
@@ -67,21 +70,45 @@ internal sealed class AuthorCheckWorker(
                 Directory.CreateDirectory(directory);
                 if (baseRepository is null || work.Profile.Image != options.Image || work.Profile.HalfCores != lease.GrantHalfCores)
                     throw new InvalidDataException("The host's author-check image or grant differs from the approved profile.");
-                var bundle = Path.Combine(directory, "source.bundle");
-                await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, execution.Token);
+                if (work.Plan is not null || work.Profile.PlanRevision is not null)
+                {
+                    if (work.Plan is not { } plan || work.Profile.PlanRevision is not { } revision
+                        || work.PlanDigest != AuthorCheckProtocol.PlanDigest(revision, plan.Name)
+                        || plan.ProfileDigest != AuthorCheckProtocol.ProfileDigest(work.Profile)
+                        || plan.TimeoutSeconds < 1
+                        || plan.TimeoutSeconds > Math.Min(work.Profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds)
+                        || plan.Steps.Count is < 1 or > AuthorCheckProtocol.MaxPlanSteps
+                        || AuthorCheckProtocol.SelectionError(plan.Name, plan.TestClass, plan.TimeoutSeconds) is not null)
+                        throw new InvalidDataException("The named check does not match its approved plan or profile.");
+                }
                 if (work.Snapshot.Base != work.Profile.Base || string.IsNullOrWhiteSpace(work.Profile.RepositoryId))
                     throw new InvalidDataException("The source prerequisite does not match the approved repository profile.");
+                execution.Token.ThrowIfCancellationRequested();
+                var bundle = Path.Combine(directory, "source.bundle");
+                await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, execution.Token);
                 await AuthorCheckGit.VerifyAndMaterializeAsync(baseRepository, directory, work.Snapshot, execution.Token);
                 // Reserve an independent checkpoint before starting a build we must be able to report.
                 recovery = new FileStream(SettlementPath(directory) + ".reserve", SettlementOptions(
                     FileMode.CreateNew, SettlementReservationBytes));
                 recovery.Flush(flushToDisk: true);
                 // Refresh authority after import, immediately before a command can start.
-                var renewed = await client.RenewPostWorkAsync(lease.AttemptId,
-                    new(authority, AuthorCheckProtocol.LeaseSeconds), execution.Token);
+                var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), execution.Token);
                 ConfirmRenewal(renewed);
-                exit = await RunPlanAsync(work.Profile, lease, directory, executionDeadline, output, execution.Token);
-                status = exit switch { 0 => "passed", 124 or 137 => "timed-out", 125 or 126 or 127 => "unavailable", _ => "failed" };
+                exit = await ExecuteAsync(work, lease, directory, executionDeadline, output, steps, execution.Token);
+                status = exit switch
+                {
+                    0 => "passed",
+                    _ when steps.LastOrDefault()?.ExitCode == exit => "failed",
+                    124 => "timed-out",
+                    _ when work.Plan is not null => "unavailable",
+                    137 => "timed-out",
+                    125 or 126 or 127 => "unavailable",
+                    _ => "failed",
+                };
+                if (work.Plan is { } completedPlan && exit == 0
+                    && (steps.Count != completedPlan.Steps.Count || steps.Any(step => step.ExitCode != 0)
+                        || (completedPlan.TestClass is not null && !steps.Any(step => step.TestsMatched == true))))
+                    throw new InvalidDataException("The named check finished without complete step evidence.");
             }
             catch (OperationCanceledException) when (lost.IsCancellationRequested)
             {
@@ -90,8 +117,8 @@ internal sealed class AuthorCheckWorker(
             }
             catch (OperationCanceledException) when (execution.IsCancellationRequested)
             {
-                output.Add("Author-check execution budget expired.\n"u8);
                 status = "timed-out";
+                exit = 124;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
                 or TaskServerException or HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
@@ -100,8 +127,11 @@ internal sealed class AuthorCheckWorker(
                 status = "unavailable";
             }
 
+            if (status == "timed-out")
+                output.Add("Execution deadline reached. The retained log may be partial.\n"u8);
             var (log, omitted, redacted) = output.Complete();
-            var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted);
+            var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted,
+                work.Plan is null ? null : steps);
             var saved = await TrySaveSettlementAsync(directory, report, recovery);
             while (!await CleanupAsync(lease, directory, CancellationToken.None))
                 await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
@@ -314,14 +344,40 @@ internal sealed class AuthorCheckWorker(
             && PostWorkProcess.TryDeleteDirectory(directory, _ => { });
     }
 
-    private async Task<int> RunPlanAsync(AuthorCheckProfile profile, PostWorkLease lease, string directory,
-        DateTime deadline, AuthorCheckOutput output, CancellationToken ct)
+    private const string TypedPlanScript = """
+            exec 2>&1
+            mkdir /tmp/work
+            cp -R /snapshot/. /tmp/work
+            cd /tmp/work
+            while [ "$#" -gt 0 ]; do
+                kind=$1
+                target=$2
+                shift 2
+                printf "Author check step %s %s\n" "$kind" "$target"
+                result=0
+                case "$kind" in
+                    dotnet-restore) dotnet restore "$target" --source /opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
+                    dotnet-build) dotnet build "$target" --source /opt/author-check/feed -p:NuGetAudit=false --disable-build-servers || result=$? ;;
+                    dotnet-test) dotnet test "$target" --disable-build-servers -p:RestoreSources=/opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
+                    dotnet-format) dotnet format "$target" --no-restore --verify-no-changes || result=$? ;;
+                    *) exit 125 ;;
+                esac
+                printf "Author check step exit %s %s\n" "$kind" "$result"
+                [ "$result" -eq 0 ] || exit "$result"
+            done
+        """;
+
+    private async Task<int> ExecuteAsync(AuthorCheckWork work, PostWorkLease lease, string directory, DateTime deadline,
+        AuthorCheckOutput output, List<AuthorCheckStepResult> steps, CancellationToken ct)
     {
+        var profile = work.Profile;
         var path = Path.Combine(directory, "source");
-        var steps = profile.Plan?.Steps ?? [new AuthorCheckStep("dotnet-build", profile.Solution)];
-        if (path.Contains(',') || steps.Count is < 1 or > 8 || steps.Any(step =>
+        if (path.Contains(','))
+            throw new InvalidDataException("The author-check staging path cannot contain a comma.");
+        var typedSteps = profile.TypedPlan?.Steps ?? [new AuthorCheckStep("dotnet-build", profile.Solution)];
+        if (work.Plan is null && (typedSteps.Count is < 1 or > 8 || typedSteps.Any(step =>
             !(AuthorCheckProtocol.IsTarget(step.Target, ".sln") || AuthorCheckProtocol.IsTarget(step.Target, ".csproj"))
-            || !File.Exists(Path.Combine(path, step.Target))))
+            || !File.Exists(Path.Combine(path, step.Target)))))
             throw new InvalidDataException("An approved check target is absent from the snapshot or invalid.");
         var start = new ProcessStartInfo(options.ContainerRuntime)
         {
@@ -339,46 +395,52 @@ internal sealed class AuthorCheckWorker(
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=4g", "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp",
             "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env", "DOTNET_CLI_USE_MSBUILD_SERVER=0",
             "--env", "MSBUILDDISABLENODEREUSE=1", "--env", "NUGET_PACKAGES=/tmp/packages",
+        }) start.ArgumentList.Add(arg);
+        if (work.Plan is not null)
+            foreach (var arg in new[]
+            {
+                "--env", "RestoreSources=/opt/author-check/feed", "--env", "NuGetAudit=false",
+                "--env", "DOTNET_CLI_UI_LANGUAGE=en-US", "--env", "NPM_CONFIG_OFFLINE=true",
+                "--env", "NPM_CONFIG_CACHE=/tmp/npm", "--env", "COREPACK_HOME=/opt/author-check/corepack",
+                "--env", "COREPACK_ENABLE_NETWORK=0", "--env", "COREPACK_DEFAULT_TO_LATEST=0",
+                "--env", "PLAYWRIGHT_BROWSERS_PATH=/opt/author-check/browsers",
+                "--env", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1",
+            }) start.ArgumentList.Add(arg);
+        foreach (var arg in new[]
+        {
             "--mount", $"type=bind,src={path},dst=/snapshot,readonly",
             "--entrypoint", "/bin/sh", profile.Image, "-ec",
             """
-            remaining=$(("$1" - $(date +%s)))
+            remaining=$(($1 - $(date +%s)))
             [ "$remaining" -gt 0 ] || exit 124
             shift
-            exec /usr/bin/timeout --kill-after=5s "${remaining}s" /bin/sh -ec '
-                exec 2>&1
-                mkdir /tmp/work
-                cp -R /snapshot/. /tmp/work
-                cd /tmp/work
-                while [ "$#" -gt 0 ]; do
-                    kind=$1
-                    target=$2
-                    shift 2
-                    printf "Author check step %s %s\n" "$kind" "$target"
-                    result=0
-                    case "$kind" in
-                        dotnet-restore) dotnet restore "$target" --source /opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
-                        dotnet-build) dotnet build "$target" --source /opt/author-check/feed -p:NuGetAudit=false --disable-build-servers || result=$? ;;
-                        dotnet-test) dotnet test "$target" --disable-build-servers -p:RestoreSources=/opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
-                        dotnet-format) dotnet format "$target" --no-restore --verify-no-changes || result=$? ;;
-                        *) exit 125 ;;
-                    esac
-                    printf "Author check step exit %s %s\n" "$kind" "$result"
-                    [ "$result" -eq 0 ] || exit "$result"
-                done
-            ' author-check "$@"
+            exec /usr/bin/timeout --kill-after=5s "${remaining}s" /bin/sh -ec "$@"
             """,
             "author-check", new DateTimeOffset(deadline).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
         }) start.ArgumentList.Add(arg);
-        foreach (var step in steps)
+        if (work.Plan is { } plan)
         {
-            start.ArgumentList.Add(step.Kind);
-            start.ArgumentList.Add("./" + step.Target);
+            foreach (var arg in AuthorCheckPlanExecution.Arguments(plan)) start.ArgumentList.Add(arg);
+        }
+        else
+        {
+            start.ArgumentList.Add(TypedPlanScript);
+            start.ArgumentList.Add("author-check");
+            foreach (var step in typedSteps)
+            {
+                start.ArgumentList.Add(step.Kind);
+                start.ArgumentList.Add("./" + step.Target);
+            }
         }
         ct.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Container runtime could not start.");
         using var kill = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
-        await Task.WhenAll(CopyAsync(process.StandardOutput.BaseStream), CopyAsync(process.StandardError.BaseStream),
+        // Drain step evidence through EOF even when the budget kills the process.
+        // The step that was interrupted can then be reported without an exit.
+        var stdout = work.Plan is { } stepPlan
+            ? AuthorCheckPlanExecution.ReadStepsAsync(process.StandardOutput, stepPlan, steps, CancellationToken.None)
+            : CopyAsync(process.StandardOutput.BaseStream);
+        await Task.WhenAll(stdout, CopyAsync(process.StandardError.BaseStream),
             process.WaitForExitAsync(ct));
         return process.ExitCode;
 

@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
 
-public static class AuthorCheckProtocol
+public static partial class AuthorCheckProtocol
 {
     public const string Kind = "author-check";
     public const string Name = "build";
@@ -17,6 +20,8 @@ public static class AuthorCheckProtocol
     public const int RegistrationSeconds = 600;
     public const int SourceRetentionSeconds = 3600;
     public const int SettlementSeconds = 30;
+    public const int DefaultExecutionSeconds = 600;
+    public const int MaxPlanSteps = 32;
 
     public static bool IsName(string? value)
         => value is { Length: >= 1 and <= 64 } && char.IsAsciiLetterLower(value[0])
@@ -27,6 +32,32 @@ public static class AuthorCheckProtocol
             && value.Split('/').All(part => part.Length > 0 && part[0] != '-'
                 && part is not ("." or "..") && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'));
 
+    public static string? SelectionError(string name, AuthorCheckTestClass? selector, int? timeoutSeconds)
+    {
+        if (!IsName(name)) return "Choose an approved check name of up to 64 lowercase letters, digits or hyphens.";
+        if (selector is not null && (name != "test" || selector.FullyQualifiedName is not { Length: > 0 and <= 256 } className
+            || !QualifiedClass().IsMatch(className)))
+            return "A test check accepts one fully qualified test class, for example Project.Tests.ExampleTests.";
+        if (timeoutSeconds is < 1 or > DefaultExecutionSeconds)
+            return "Execution timeout must be between 1 and 600 seconds and within the approved plan limit.";
+        return null;
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+(\+[A-Za-z_][A-Za-z0-9_]*)*\z")]
+    private static partial Regex QualifiedClass();
+
+    public static string PlanDigest(string revision, string name)
+        => Digest($"author-check-plan-v1\n{revision}\n{name}");
+
+    public static string ProfileDigest(AuthorCheckProfile profile)
+        => Digest(FormattableString.Invariant(
+            $"author-check-container-v1\n{profile.RepositoryId}\n{profile.Base}\n{profile.Solution}\n{profile.Image}\n{profile.TimeoutSeconds}\n{profile.HalfCores}\n{profile.MemoryMiB}"));
+
+    public static string ReuseKey(string planDigest, string profileDigest, string? testClass, int timeoutSeconds)
+        => Digest(FormattableString.Invariant($"{planDigest}\n{profileDigest}\n{testClass}\n{timeoutSeconds}"));
+
+    private static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
     public static bool IsHex(string? value, int length)
         => value?.Length == length && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 }
@@ -36,32 +67,55 @@ public sealed record AuthorCheckParent(string RunId, string RunnerId, string Ins
 public sealed record AuthorCheckSnapshot(
     string Base, string Commit, string Tree, string Sha256, int Bytes);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckSubmission(
-    AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot);
+    AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AuthorCheckTestClass(string FullyQualifiedName);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AuthorCheckSelection(
+    string PlanDigest, string ProfileDigest, AuthorCheckTestClass? TestClass = null, int? TimeoutSeconds = null);
 
 public sealed record AuthorCheckStep(string Kind, string Target);
 
-public sealed record AuthorCheckPlan(string Revision, IReadOnlyList<AuthorCheckStep> Steps, int? TimeoutSeconds = null);
+public sealed record AuthorCheckTypedPlan(string Revision, IReadOnlyList<AuthorCheckStep> Steps, int? TimeoutSeconds = null);
 
 public sealed record AuthorCheckProfile(
     string RepositoryId, string Base, string Solution, string Image, int TimeoutSeconds, int HalfCores, int MemoryMiB,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckPlan? Plan = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PlanRevision = null,
+    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AuthorCheckTypedPlan? TypedPlan = null);
+
+public sealed record AuthorCheckPlanStep(string Id, string Command, string? TestProject = null, string? TestFilter = null);
+
+public sealed record AuthorCheckPlan(
+    string Name, string ProfileDigest, int TimeoutSeconds, IReadOnlyList<AuthorCheckPlanStep> Steps,
+    AuthorCheckTestClass? TestClass = null);
+
+public sealed record AuthorCheckStepResult(string Id, int? ExitCode, bool? TestsMatched = null);
 
 public sealed record AuthorCheckWork(
     AuthorCheckSnapshot Snapshot, AuthorCheckProfile Profile, string PlanDigest, DateTime DeadlineUtc,
-    DateTime? ExecutionDeadlineUtc = null);
+    DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null);
 
 public sealed record AuthorCheckReceipt(
     string CheckId, string Status, string Tree, string PlanDigest, int InputBytes,
     string? HostId = null, int? ExitCode = null, long? ElapsedMs = null, long? QueueMs = null,
     int LogBytes = 0, long OmittedLogBytes = 0, string? LogPath = null,
     IReadOnlyList<string>? Diagnostics = null, string? Reason = null, bool LogRedacted = false,
-    string? Name = null, string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null,
-    string? Commit = null);
+    string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
+    AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null)
+{
+    public string Purpose => "advisory";
+}
 
 public sealed record AuthorCheckSettlement(
     PostWorkAuthority Authority, string Status, int? ExitCode, long ElapsedMs,
-    byte[] Log, long OmittedLogBytes, bool LogRedacted);
+    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null);
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 

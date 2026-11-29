@@ -672,12 +672,14 @@ public static class AgentOutcomeAnalyzer
         @"\b(starting|working|investigating|reading|searching|exploring|analy[sz]ing|building|running)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private const int NeedsInputTailLines = 6;
+
     private static (AgentOutcomeKind Kind, string Summary) HeuristicClassify(string agentText)
     {
         if (string.IsNullOrWhiteSpace(agentText))
             return (AgentOutcomeKind.Unknown, "No agent text to classify.");
 
-        var tail = TailLines(agentText, 6);
+        var tail = TailLines(agentText, NeedsInputTailLines);
         var endsWithQuestion = tail.TrimEnd().EndsWith("?", StringComparison.Ordinal);
         if (endsWithQuestion || NeedsInputPattern.IsMatch(tail))
             return (AgentOutcomeKind.NeedsInput, "Agent appears to be waiting for input (heuristic).");
@@ -1251,19 +1253,36 @@ public static class AgentOutcomeAnalyzer
     private static string? ExtractNeedsInputMessage(string agentText)
         => ExtractTerminalMessage(agentText, "NEEDS_INPUT");
 
-    private static string? ExtractTerminalMessage(string agentText, string expectedKeyword)
+    /// <summary>
+    /// Supplies local decision evidence when the canonical NeedsInput payload
+    /// is absent. Reuse the classifier's sentinel precedence and tail window.
+    /// </summary>
+    internal static string? ExtractFinalAssistantMessage(IReadOnlyList<CliOutputLine> lines)
     {
+        var agentText = JoinAgentText(lines);
         var matches = SentinelRegex.Matches(agentText);
+        if (matches.Count == 0) matches = TolerantSentinelRegex.Matches(agentText);
+        return matches.Count > 0
+            ? ExtractTerminalMessage(agentText, "NEEDS_INPUT", matches)
+            : BoundAssistantMessage(TailLines(agentText, NeedsInputTailLines));
+    }
+
+    private static string? ExtractTerminalMessage(string agentText, string expectedKeyword)
+        => ExtractTerminalMessage(agentText, expectedKeyword, SentinelRegex.Matches(agentText));
+
+    private static string? ExtractTerminalMessage(string agentText, string expectedKeyword, MatchCollection matches)
+    {
         if (matches.Count == 0) return null;
         var terminal = matches[^1];
         var keyword = Regex.Replace(terminal.Groups["keyword"].Value, @"[\s_-]+", "_")
             .ToUpperInvariant();
         if (keyword != expectedKeyword) return null;
         var start = matches.Count > 1 ? matches[^2].Index + matches[^2].Length : 0;
-        var message = agentText[start..terminal.Index].Trim('\r', '\n');
-        if (string.IsNullOrWhiteSpace(message)) return null;
-        return TruncateUtf8(message, MaxNeedsInputMessageBytes);
+        return BoundAssistantMessage(agentText[start..terminal.Index].Trim('\r', '\n'));
     }
+
+    private static string? BoundAssistantMessage(string message)
+        => string.IsNullOrWhiteSpace(message) ? null : TruncateUtf8(message, MaxNeedsInputMessageBytes);
 
     private static string TruncateUtf8(string value, int maximumBytes)
     {

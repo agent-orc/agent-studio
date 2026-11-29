@@ -183,6 +183,53 @@ returns 204 and records the actor, reason and occurrences in the control-plane
 audit. A changed or invisible group returns 409. A new occurrence appears
 again, including a recurring host condition after an observed recovery.
 
+### Read one decision
+
+Send `POST /api/operator/attention/detail` with `occurrenceId`,
+`subjectKind`, `subjectKey` and `project`. The project can be its registry ID,
+display name or short code. This is a read-only query, like acceptance
+readiness. It can evaluate the selected delivery's live completion checks.
+The attention list and its counts use their existing path.
+
+| Subject kind | Select the subject |
+| --- | --- |
+| `card` | Use the attention item's `id`, `cardKey` and `project`. A settled native decision can also be read with its last open occurrence ID. |
+| `attention` | Use the attention item's `id` for both keys. Omit `project` for an installation-wide notice. |
+| `dossier` | Use the Workbench ID as `subjectKey` and `dossier\|<workbench-id>\|` as the occurrence ID. A single open point is selected automatically. For several points, use a returned `decisionPoints` entry's `occurrenceId` and supply its `id` as `decisionId`. A caller with the point ID can use `dossier\|<workbench-id>\|<decision-id>` directly. |
+
+The first response includes a `revision`. Supply it on a later read to
+require the same evidence revision. A changed revision returns an empty 412.
+For deliveries, a change to the covering-proof explanation changes the revision.
+Missing, closed, mismatched or out-of-scope occurrences return an empty 404
+after route authorization. Installation-wide attention requires workspace
+scope. Dossiers use the Workbench fingerprint when available. A configured
+wiki branch must already have a published or cached source.
+
+The response includes the owning surface, requester, reason for attention,
+waiting work, no-answer outcome and time, available options, recommendation
+and its provenance, permitted actions, and any recorded choice. Evidence
+values use `known`, `unavailable`, or `inapplicable`. A known empty list is
+distinct from unavailable evidence. A recorded choice with no written reason
+carries an unavailable reason. A due date indicates when a decision is overdue.
+
+For deliveries, the response includes the lane and mode, authored brief
+sentences and links for the goal, expected output and acceptance, plus any
+known brief difference. It includes the Result inventory, attributed commits
+and their file links, publication and covering proof, current review and
+attempt history, readiness or park, timeline and transferred findings. The
+original brief is marked incomplete or unavailable when the authored source
+cannot support all three sentences. An overall result and aspect verdicts
+are independent fields.
+
+Use `delivery.stop` for the completion refusal and its evidence. The
+`run-attempt-missing`, `completion-content-gap` and `integration-dead-end`
+codes identify separate checks. A missing report blocks completion. Covering
+proof carries the authority's explanation and uncovered publication SHA when
+known. The desk includes `accept-with-reason` only for a lineage or content
+gap that the reasoned preview admits and the caller has permission to override.
+Actions link to their existing owning surfaces, where admission runs again.
+The read records no choice and makes no model call.
+
 ## Operator log and card attention
 
 `POST /api/operator/log` appends an entry with `project`, `kind` (`observed`,
@@ -209,6 +256,53 @@ ends an operator lease and appends a `handoff` entry to the log. An operator
 cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
+
+## Decide one delivery from Needs you
+
+Read `POST /api/operator/attention/detail` for the live card occurrence.
+Submit one of the following actions to
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}` while
+the delivery is in Human Review.
+
+| Action | Effect |
+|---|---|
+| `accept` | Run normal Human Review acceptance. |
+| `accept-with-reason` | Request a completion override with at least eight characters of written reason. The current attempt and all later completion gates still apply. |
+| `send-back` | Save the supplied `instruction` as the next round's follow-up and try to queue the card in Ready. |
+
+Send the detail's `occurrenceId` and `revision` in the JSON body, together
+with a written `reason` and an `idempotencyKey` chosen by the caller. Send
+`If-Match` with the detail's `delivery.cardRevision`. Send a nonblank
+`instruction` with `send-back`. API tokens also need the card attention
+lease. Human sessions use their project review permission for accept and
+send-back and need the normal card override permission for an override.
+
+Operator sessions use the card move or continue permission for the chosen
+action. Acceptance uses the `gate.bypass` approval tier of a direct move
+into Completed. A reasoned override uses `card.accept-override` and a
+send-back uses the `card.steer` standing grant. A pending approval returns
+HTTP 202 with its `approvalId`. After the Owner approves, repeat the exact
+request with `X-Operator-Approval` set to that ID.
+
+Read the receipt with
+`GET /api/operator/attention/{project}/receipts/{receiptId}` using
+`project.read` in that project. The receipt records the actor, written
+reason, UTC time, source revision, target lane, and available approval,
+grant, audit and timeline references. Its status is `recorded` while an
+admitted command is in progress, `pending-approval` while it awaits the
+approval handoff, `applied` once its effect is known, or `refused` or
+`failed` with the owning operation's reason. An applied send-back reports
+the resulting lane, `queued` or `saved`, and the durable follow-up intent ID.
+An uncovered publication refusal includes `uncoveredPublication` and
+`proofRoute`, the project route for attaching a covering verification.
+
+After a lost response, repeat the same action with the same key, revisions
+and terms. The original actor gets the same receipt even if the card has
+since left Human Review. Receipt recovery retains the original send-back
+lane and follow-up status and finishes the corresponding review records.
+A saved follow-up can still require a Ready move. A key reused with different
+terms returns 409. A new submission against stale card or occurrence evidence
+returns 412.
 
 ## Magazine
 

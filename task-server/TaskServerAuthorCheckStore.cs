@@ -22,15 +22,25 @@ public sealed class AuthorCheckPilotOptions
     public string Image { get; set; } = "";
     public int HalfCores { get; set; } = 2;
     public int MemoryMiB { get; set; } = 4096;
-    public int TimeoutSeconds { get; set; } = 600;
-    public Dictionary<string, AuthorCheckPlan> Plans { get; set; } = new(StringComparer.Ordinal);
+    public int TimeoutSeconds { get; set; } = 1200;
+    public string? ProjectDefinitionPath { get; set; }
+    public string? ProjectDefinitionSha256 { get; set; }
+    public Dictionary<string, AuthorCheckTypedPlan> Plans { get; set; } = new(StringComparer.Ordinal);
 
     internal AuthorCheckProfile? Profile(string name = AuthorCheckProtocol.Name)
     {
         var pin = Image.Split("@sha256:", StringSplitOptions.None);
         if (!AuthorCheckProtocol.IsName(name)) return null;
-        Plans.TryGetValue(name, out var plan);
-        if (plan is null && name != AuthorCheckProtocol.Name) return null;
+        var hasProjectDefinition = ProjectDefinitionPath is not null || ProjectDefinitionSha256 is not null;
+        AuthorCheckTypedPlan? plan = null;
+        if (hasProjectDefinition)
+        {
+            if (!Path.IsPathFullyQualified(ProjectDefinitionPath ?? "")
+                || !AuthorCheckProtocol.IsHex(ProjectDefinitionSha256, 64) || Plans.Count != 0)
+                return null;
+        }
+        else if (!Plans.TryGetValue(name, out plan) && name != AuthorCheckProtocol.Name)
+            return null;
         if (plan is not null && (string.IsNullOrWhiteSpace(plan.Revision) || plan.Revision.Length > 160
             || plan.TimeoutSeconds is <= 0 || plan.TimeoutSeconds > TimeoutSeconds
             || plan.Steps is not { Count: >= 1 and <= 8 } || !plan.Steps.All(ValidStep)))
@@ -43,7 +53,7 @@ public sealed class AuthorCheckPilotOptions
             && pin.Length == 2 && pin[0].Length > 0 && AuthorCheckProtocol.IsHex(pin[1], 64)
             && HalfCores is >= 1 and <= 8 && MemoryMiB is >= 512 and <= 8192
             && TimeoutSeconds is >= 1 and <= 1200
-            ? new(RepositoryId, Base, Solution, Image, plan?.TimeoutSeconds ?? TimeoutSeconds, HalfCores, MemoryMiB, plan)
+            ? new(RepositoryId, Base, Solution, Image, plan?.TimeoutSeconds ?? TimeoutSeconds, HalfCores, MemoryMiB, ProjectDefinitionSha256, plan)
             : null;
     }
 
@@ -65,7 +75,7 @@ public sealed partial class TaskServerStore
     private string SourcePath(string checkId) => Path.Combine(AuthorCheckSourceRoot, checkId + ".bundle");
 
     private sealed record CheckRow(
-        string Id, AuthorCheckSubmission Submission, AuthorCheckProfile Profile, string PlanDigest,
+        string Id, AuthorCheckSubmission Submission, AuthorCheckProfile Profile, string ReuseKey,
         DateTime Enqueued, string? AttemptId, DateTime? Deadline, string? Grant,
         AuthorCheckReceipt? Receipt, DateTime? SettledAt, DateTime? ExecutionDeadline);
 
@@ -146,7 +156,7 @@ public sealed partial class TaskServerStore
         var requestId = submission.RequestId.ToString("N");
         var requestKey = Hash(Encoding.UTF8.GetBytes(requestJson));
         AuthorCheckReceipt? receipt = null;
-        AuthorCheckProfile? profile = null;
+        string? reuseKey = null;
         await InWriteTransactionAsync(async (connection, tx) =>
         {
             RequireAdmission();
@@ -154,9 +164,11 @@ public sealed partial class TaskServerStore
             await CheckParentAsync(connection, tx, submission.Parent, principalId, pilot, ct);
             receipt = await ReplayAsync(connection, tx);
             if (receipt is not null) return;
-            profile = RequirePilot(pilot, submission.Parent, submission.Name);
+            var profile = RequirePilot(pilot, submission.Parent, submission.Name);
             if (source.Base != profile.Base)
                 throw new ArgumentException("The author-check source prerequisite differs from the approved prerequisite.");
+            ResolvePlan(submission, profile, pilot);
+            reuseKey = ReuseKey(submission, profile);
             await RecordAuthorCheckTrafficAsync(connection, tx, pilot.ProjectId, "submit",
                 AuthorCheckPolicy.SubmissionMinuteLimit, ct, requestKey);
         }, ct);
@@ -191,10 +203,12 @@ public sealed partial class TaskServerStore
                 RequireAdmission();
                 var pilot = Pilot;
                 var parent = await CheckParentAsync(connection, tx, submission.Parent, principalId, pilot, upload.Token);
+                receipt = await ReplayAsync(connection, tx);
+                if (receipt is not null) return;
                 var current = RequirePilot(pilot, submission.Parent, submission.Name);
-                var plan = PlanDigest(submission.Name, profile!);
-                if (PlanDigest(submission.Name, current) != plan)
+                if (ReuseKey(submission, current) != reuseKey)
                     throw new TaskServerConflictException("author-check-profile-changed", "The approved check plan changed.");
+                ResolvePlan(submission, current, pilot);
                 var now = UtcNow;
                 var cardChecks = await ReadAuthorChecksAsync(connection, tx, """
                     SELECT a.id FROM author_checks a JOIN post_work_subjects p ON p.id = a.id
@@ -207,7 +221,7 @@ public sealed partial class TaskServerStore
                 for (var i = 0; i < cardChecks.Count; i++)
                     cardChecks[i] = await ReapCheckAsync(connection, tx, cardChecks[i], upload.Token);
                 bool SameKey(CheckRow item) => item.Submission.Parent == submission.Parent
-                    && item.Submission.Snapshot.Tree == source.Tree && item.PlanDigest == plan;
+                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey;
                 var matching = cardChecks.LastOrDefault(item => SameKey(item)
                     && (item.Receipt is null || AuthorCheckPolicy.Reusable(item.Receipt.Status, item.SettledAt, now)));
                 var checkId = matching?.Id ?? $"ac_{Guid.NewGuid():N}";
@@ -232,7 +246,7 @@ public sealed partial class TaskServerStore
                     await CheckParentAsync(connection, tx, submission.Parent, principalId, latest, upload.Token);
                     RequireAdmission();
                     if (latest.ProjectId != pilot.ProjectId
-                        || PlanDigest(submission.Name, RequirePilot(latest, submission.Parent, submission.Name)) != plan)
+                        || ReuseKey(submission, RequirePilot(latest, submission.Parent, submission.Name)) != reuseKey)
                         throw new TaskServerConflictException("author-check-profile-changed", "The approved check plan changed.");
                     await ExecuteAsync(connection, """
                         INSERT INTO post_work_subjects(id, idempotency_key, project_id, task_id, lane_entry_id,
@@ -241,12 +255,13 @@ public sealed partial class TaskServerStore
                         VALUES ($id, $id, $project, $task, '', $run, $json, $plan, 'host', 'retired',
                             'author-check', 'excluded', '[]', $now, $now);
                         INSERT INTO author_checks(id, submission_json, profile_json, plan_digest, enqueued_at)
-                        VALUES ($id, $submission, $profile, $plan, $now);
+                        VALUES ($id, $submission, $profile, $key, $now);
                         """, upload.Token, tx, ("$id", checkId), ("$project", pilot.ProjectId), ("$task", parent.TaskId),
                         ("$run", parent.RunId), ("$json", JsonSerializer.Serialize(
                             new PostWorkImmutable([AuthorCheckProtocol.Kind], [], []), PostWorkJson)),
-                        ("$plan", plan), ("$now", Iso(now)), ("$submission", requestJson),
-                        ("$profile", JsonSerializer.Serialize(profile, PostWorkJson)));
+                        ("$plan", submission.Selection?.PlanDigest ?? reuseKey), ("$key", reuseKey),
+                        ("$now", Iso(now)), ("$submission", requestJson),
+                        ("$profile", JsonSerializer.Serialize(current, PostWorkJson)));
                     await AuditAsync(connection, tx, principalId, "author-check.enqueued", AuthorCheckProtocol.Kind,
                         checkId, JsonSerializer.Serialize(source, PostWorkJson),
                         upload.Token);
@@ -379,6 +394,16 @@ public sealed partial class TaskServerStore
         foreach (var check in candidates)
         {
             if (check.Receipt is not null || check.AttemptId is not null) continue;
+            if (check.Submission.Selection is not null && !request.AcceptAuthorCheckPlans) continue;
+            if (check.Profile.TypedPlan is not null && !request.AcceptAuthorCheckTypedPlans) continue;
+            AuthorCheckPlan? plan;
+            try { plan = ResolvePlan(check.Submission, check.Profile, pilot); }
+            catch (Exception ex) when (ex is ArgumentException or TaskServerConflictException)
+            {
+                await CloseCheckAsync(connection, tx, check,
+                    ReceiptFor(check) with { Status = "unavailable", Reason = ex.Message }, ct);
+                continue;
+            }
             if (!File.Exists(SourcePath(check.Id)))
             {
                 await CloseCheckAsync(connection, tx, check,
@@ -390,7 +415,7 @@ public sealed partial class TaskServerStore
                 request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
                 capacity.AllocationVersion, check.Profile.HalfCores, now, ct);
             var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            var executionDeadline = now.AddSeconds(check.Profile.TimeoutSeconds);
+            var executionDeadline = now.AddSeconds(plan?.TimeoutSeconds ?? check.Profile.TimeoutSeconds);
             var deadline = executionDeadline.AddSeconds(AuthorCheckProtocol.SettlementSeconds);
             await ExecuteAsync(connection, """
                 UPDATE author_checks SET attempt_id = $attempt, deadline = $deadline, source_grant = $grant,
@@ -405,7 +430,7 @@ public sealed partial class TaskServerStore
                     BridgeSlots = bridge.ReservedSlots,
                 }, PostWorkJson), ct);
             return new("claimed", subject, lease,
-                AuthorCheck: new(check.Submission.Snapshot, check.Profile, check.PlanDigest, deadline, executionDeadline),
+                AuthorCheck: new(check.Submission.Snapshot, check.Profile, ReceiptFor(check).PlanDigest, deadline, executionDeadline, plan),
                 SourceGrant: grant);
         }
         return null;
@@ -502,16 +527,26 @@ public sealed partial class TaskServerStore
         if (report.Log is null || report.Log.Length > AuthorCheckProtocol.LogLimit || report.OmittedLogBytes < 0
             || report.ElapsedMs is < 0 or > AuthorCheckProtocol.WorkSeconds * 1000L
             || report.Status is not ("passed" or "failed" or "timed-out" or "unavailable")
+            || report.Steps is { } steps && (steps.Count > AuthorCheckProtocol.MaxPlanSteps
+                || steps.Any(step => step?.Id is not { Length: > 0 and <= 16 }
+                    || !step.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')
+                    || step.ExitCode is < 0 or > 255))
             || (report.Status == "passed" && report.ExitCode != 0)
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
         AuthorCheckReceipt? result = null;
         var reportDigest = Hash(JsonSerializer.SerializeToUtf8Bytes(report, PostWorkJson));
+        var legacyReportDigest = report.Steps is null ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            report.Authority, report.Status, report.ExitCode, report.ElapsedMs, report.Log,
+            report.OmittedLogBytes, report.LogRedacted,
+        }, PostWorkJson)) : null;
         await InWriteTransactionAsync(async (connection, tx) =>
         {
             var (check, attempt) = await ReadOwnedAuthorCheckAsync(connection, tx, attemptId, report.Authority, ct);
             var pilot = Pilot;
-            if (attempt.State == "reported" && attempt.ReportDigest == reportDigest
+            if (attempt.State == "reported" && attempt.ReportDigest is not null
+                && (attempt.ReportDigest == reportDigest || attempt.ReportDigest == legacyReportDigest)
                 && await AuthorCheckParentCurrentAsync(connection, tx, check, pilot, ct)
                 && await AuthorCheckExecutorCurrentAsync(connection, tx, check, pilot, ct))
             {
@@ -534,14 +569,14 @@ public sealed partial class TaskServerStore
                 ("$digest", digest), ("$log", report.Log), ("$bytes", report.Log.Length),
                 ("$fence", parent.Fence), ("$now", Iso(now)));
             var lines = Encoding.UTF8.GetString(report.Log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var diagnostics = lines.Where(line => line.Contains("error", StringComparison.OrdinalIgnoreCase))
-                .Concat(lines.TakeLast(4)).Distinct().Take(12).Select(line => Bound(line.Trim(), 300)).ToArray();
+            var diagnostics = status == "passed" ? [] : lines.Select(line => line.Trim()).Where(IsAuthorCheckDiagnostic)
+                .Concat(lines.TakeLast(4).Select(line => line.Trim())).Distinct().Take(12).Select(line => Bound(line, 300)).ToArray();
             result = ReceiptFor(check) with
             {
                 Status = status, HostId = attempt.HostId, ExitCode = report.ExitCode, ElapsedMs = report.ElapsedMs,
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
                 LogBytes = report.Log.Length, OmittedLogBytes = report.OmittedLogBytes, Diagnostics = diagnostics,
-                LogRedacted = report.LogRedacted,
+                LogRedacted = report.LogRedacted, Steps = report.Steps,
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """
@@ -605,7 +640,7 @@ public sealed partial class TaskServerStore
         try
         {
             var approved = RequirePilot(pilot, check.Submission.Parent, check.Submission.Name);
-            if (PlanDigest(check.Submission.Name, approved) != check.PlanDigest) return false;
+            if (ReuseKey(check.Submission, approved) != check.ReuseKey) return false;
             await CheckParentAsync(connection, tx, check.Submission.Parent, null, pilot, ct);
             return true;
         }
@@ -759,9 +794,16 @@ public sealed partial class TaskServerStore
             """, ct, tx, ("$receipt", JsonSerializer.Serialize(receipt, PostWorkJson)),
             ("$now", Iso(UtcNow)), ("$id", check.Id), ("$log", logArtifactId));
 
-    private static string PlanDigest(string name, AuthorCheckProfile profile)
-        => Hash(Encoding.UTF8.GetBytes((profile.Plan is null ? "dotnet-solution-build-v1" : $"author-check-plan-v1:{name}")
-            + "\n" + JsonSerializer.Serialize(profile, PostWorkJson)));
+    private static string ReuseKey(AuthorCheckSubmission submission, AuthorCheckProfile profile)
+    {
+        if (submission.Selection is { } selection && profile.PlanRevision is { } revision)
+            return AuthorCheckProtocol.ReuseKey(AuthorCheckProtocol.PlanDigest(revision, submission.Name),
+                AuthorCheckProtocol.ProfileDigest(profile), selection.TestClass?.FullyQualifiedName,
+                selection.TimeoutSeconds ?? Math.Min(profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds));
+
+        var kind = profile.TypedPlan is null ? "dotnet-solution-build-v1" : $"author-check-plan-v1:{submission.Name}";
+        return Hash(Encoding.UTF8.GetBytes(kind + "\n" + JsonSerializer.Serialize(profile, PostWorkJson)));
+    }
 
     private static AuthorCheckProfile RequirePilot(AuthorCheckPilotOptions pilot, AuthorCheckParent parent,
         string name = AuthorCheckProtocol.Name)
@@ -809,11 +851,43 @@ public sealed partial class TaskServerStore
             Read(8) is { } settled ? Parse(settled) : null, Read(9) is { } execution ? Parse(execution) : null);
     }
 
+    private static AuthorCheckPlan? ResolvePlan(
+        AuthorCheckSubmission submission, AuthorCheckProfile profile, AuthorCheckPilotOptions pilot)
+    {
+        var selection = submission.Selection;
+        if (AuthorCheckProtocol.SelectionError(submission.Name, selection?.TestClass, selection?.TimeoutSeconds) is { } error)
+            throw new ArgumentException(error);
+        if (profile.PlanRevision is not { } revision)
+        {
+            if (selection is not null)
+                throw new ArgumentException("A plan selection requires an approved project definition.");
+            return null;
+        }
+        if (selection is null || selection.PlanDigest != AuthorCheckProtocol.PlanDigest(revision, submission.Name)
+            || selection.ProfileDigest != AuthorCheckProtocol.ProfileDigest(profile))
+            throw new TaskServerConflictException("author-check-plan-pin", "The approved author-check plan or execution profile changed.");
+        return AuthorCheckPlanResolver.Resolve(pilot.ProjectDefinitionPath ?? "", profile, submission.Name, selection);
+    }
+
     private static AuthorCheckReceipt ReceiptFor(CheckRow check)
-        => check.Receipt ?? new(check.Id, check.AttemptId is null ? "queued" : "running",
-            check.Submission.Snapshot.Tree, check.PlanDigest, check.Submission.Snapshot.Bytes,
-            Name: check.Submission.Name, ParentRunId: check.Submission.Parent.RunId, ParentFence: check.Submission.Parent.Fence,
+    {
+        if (check.Receipt is { } settled) return settled;
+        var selection = check.Submission.Selection;
+        return new(check.Id, check.AttemptId is null ? "queued" : "running",
+            check.Submission.Snapshot.Tree, selection?.PlanDigest ?? check.ReuseKey, check.Submission.Snapshot.Bytes,
+            Name: check.Submission.Name, RunId: check.Submission.Parent.RunId, ProfileDigest: selection?.ProfileDigest,
+            TimeoutSeconds: selection is null ? null : selection.TimeoutSeconds
+                ?? Math.Min(check.Profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds),
+            TestClass: selection?.TestClass, ParentRunId: check.Submission.Parent.RunId, ParentFence: check.Submission.Parent.Fence,
             RepositoryId: check.Profile.RepositoryId, Commit: check.Submission.Snapshot.Commit);
+    }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    private static bool IsAuthorCheckDiagnostic(string line)
+        => line.StartsWith("error", StringComparison.OrdinalIgnoreCase)
+           || line.Contains(": error", StringComparison.OrdinalIgnoreCase)
+           || line.StartsWith("failed", StringComparison.OrdinalIgnoreCase)
+           || line.StartsWith("No tests matched", StringComparison.Ordinal)
+           || line.StartsWith("Execution deadline reached", StringComparison.Ordinal);
 }

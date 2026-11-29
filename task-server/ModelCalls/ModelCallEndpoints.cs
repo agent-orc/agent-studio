@@ -10,12 +10,14 @@ internal static class ModelCallEndpoints
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 
         calls.MapGet("/query", async (HttpContext http, string project, long fromMs, long untilMs,
-            string? card, int? run, string? cursor, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            string? card, int? run, string? cursor, bool? waitCounts, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeAsync(async () =>
             {
                 var scope = await ReadScopeAsync(http, tasks, project, ct);
                 ModelCallStore.ValidateWindow(fromMs, untilMs, card, run, cursor);
-                return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct);
+                if (waitCounts == true && cursor is not null)
+                    throw new ArgumentException("Wait counts do not support response paging.");
+                return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, waitCounts == true);
             }));
 
         calls.MapGet("/{id}", async (HttpContext http, string project, string id,

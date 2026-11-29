@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -10,6 +12,38 @@ namespace AgentRunner.Tests;
 
 public sealed class AuthorCheckWorkerTests
 {
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public async Task Command_host_returns_input_errors_and_accepts_the_next_connection()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var root = new TemporaryDirectory();
+        using var http = new HttpClient(new Handler(_ => throw new InvalidOperationException("Invalid requests cannot call Task Server.")));
+        using var client = new TaskServerClient(http, "coding");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var parent = new AuthorCheckParent("run", "coding", "instance", "lease", 1);
+        await using var host = new AuthorCheckCommandHost(client, parent, root.Path, deadline.Token);
+        foreach (var (input, error) in new[]
+        {
+            (""" "name":"dotnet build" """, "approved check names"),
+            (""" "name":"test","testClass":{"fullyQualifiedName":"A.B|C.D"} """, "one fully qualified test class"),
+            (""" "name":"build","environment":{"OTHER":"value"} """, "invalid or unsupported fields"),
+        })
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(host.SocketPath), deadline.Token);
+            using var stream = new NetworkStream(socket);
+            var request = Encoding.UTF8.GetBytes($"{{\"requestId\":\"{Guid.NewGuid()}\",\"additions\":[],{input}}}");
+            var size = new byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(size, request.Length);
+            await stream.WriteAsync(size, deadline.Token);
+            await stream.WriteAsync(request, deadline.Token);
+            using var response = await JsonDocument.ParseAsync(stream, cancellationToken: deadline.Token);
+            Assert.Contains(error, response.RootElement.GetProperty("error").GetString());
+        }
+    }
+
     [Fact]
     public async Task Advertises_free_space_on_the_mount_used_for_staging()
     {
@@ -78,7 +112,8 @@ public sealed class AuthorCheckWorkerTests
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, now, now.AddSeconds(30), 1, 4);
         var work = new AuthorCheckWork(snapshot, new("repository", prerequisite, "check.sln", Options(runtime).Image!,
-            10, 4, 512, namedPlan ? new("revision", [new("dotnet-restore", "check.sln"), new("dotnet-format", "check.sln")]) : null),
+            10, 4, 512, TypedPlan: namedPlan
+                ? new("revision", [new("dotnet-restore", "check.sln"), new("dotnet-format", "check.sln")]) : null),
             "plan", now.AddMinutes(2));
         var reports = new List<AuthorCheckSettlement>();
         var contained = 0;
@@ -218,6 +253,162 @@ public sealed class AuthorCheckWorkerTests
         Assert.Equal(shutdownDuringImport ? null : "timed-out", result?.Status);
     }
 
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData("prepare", "passed")]
+    [InlineData("build", "passed")]
+    [InlineData("test", "passed")]
+    [InlineData("class", "passed")]
+    [InlineData("missing-class", "failed")]
+    [InlineData("lint", "passed")]
+    [InlineData("red-build", "failed")]
+    [InlineData("exit-124", "failed")]
+    [InlineData("unavailable-build", "unavailable")]
+    [InlineData("slow-build", "timed-out")]
+    [InlineData("expired-build", "timed-out")]
+    public async Task Named_worker_runs_approved_steps_and_settles_observed_results(string scenario, string expectedStatus)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var root = new TemporaryDirectory();
+        var repo = Directory.CreateDirectory(Path.Combine(root.Path, "repo")).FullName;
+        var capture = Directory.CreateDirectory(Path.Combine(root.Path, "capture")).FullName;
+        var checkout = Path.Combine(root.Path, "work");
+        if (scenario == "unavailable-build") Directory.CreateDirectory(checkout);
+        var project = "Fixture.Tests.csproj";
+        var fixtureClass = typeof(AuthorCheckExactClassFixture).FullName!;
+        var assembly = typeof(AuthorCheckExactClassFixture).Assembly.Location;
+        await File.WriteAllTextAsync(Path.Combine(repo, project),
+            $"<Project><PropertyGroup><TargetPath>{System.Security.SecurityElement.Escape(assembly)}</TargetPath></PropertyGroup></Project>");
+        await File.WriteAllTextAsync(Path.Combine(repo, "source.txt"), "fixture\n");
+        await Git(repo, "init", "--template=");
+        await Git(repo, "add", ".");
+        await Git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Base");
+        var prerequisite = (await Git(repo, "rev-parse", "HEAD")).Trim();
+        var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
+        var runtime = Path.Combine(root.Path, scenario == "slow-build" ? "slow-runtime" : "runtime");
+        await File.WriteAllTextAsync(runtime, """
+            #!/bin/sh
+            set -eu
+            [ "$1" = run ] || exit 0
+            shift
+            while [ "$1" != --entrypoint ]; do
+                if [ "$1" = --mount ]; then
+                    snapshot=${2#type=bind,src=}
+                    snapshot=${snapshot%,dst=/snapshot,readonly}
+                    shift
+                fi
+                shift
+            done
+            shift 7
+            script=$1 label=$2
+            shift 4
+            if [ "${0##*/}" = slow-runtime ]; then
+                set -- /bin/sh -ec "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
+                exec timeout 2s "$@"
+            fi
+            exec /bin/sh -ec "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
+            """);
+        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = Options(runtime);
+        const int budget = 240;
+        var profile = new AuthorCheckProfile("repository", prerequisite, "check.sln", options.Image!, budget, 4, 512,
+            new string('b', 64));
+        var name = scenario switch
+        {
+            "class" or "missing-class" => "test",
+            "red-build" or "exit-124" or "unavailable-build" or "slow-build" or "expired-build" => "build",
+            _ => scenario,
+        };
+        var planSteps = new List<AuthorCheckPlanStep> { new("prepare", "test -f source.txt; touch prepared") };
+        if (name is "build" or "test")
+            planSteps.Add(new("build-1", scenario switch
+            {
+                "red-build" => "test -f prepared; printf 'Error: fixture build failed\n'; exit 9",
+                "exit-124" => "exit 124",
+                "slow-build" => "printf 'Started slow build\n'; sleep 20",
+                _ => "test -f prepared; touch built",
+            }));
+        if (name == "lint")
+            planSteps.Add(new("lint-1", "test -f prepared; printf 'Fixture lint passed\n'"));
+        AuthorCheckTestClass? selector = null;
+        if (name == "test")
+        {
+            if (scenario == "test")
+                planSteps.Add(new("test-1", $"test -f built; dotnet vstest '{assembly}' " +
+                    $"'/TestCaseFilter:FullyQualifiedName={fixtureClass}.ExercisesTheory'"));
+            else
+            {
+                selector = new(scenario == "class" ? fixtureClass : "AgentRunner.Tests.MissingClass");
+                planSteps.Add(new("test-1", "unused by the adapter", project));
+            }
+        }
+
+        var clock = new FakeTimeProvider();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var acquired = scenario == "expired-build" ? now.AddSeconds(-budget - 1) : now;
+        var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
+            "host", 1, 1, acquired, now.AddSeconds(30), 1, 4);
+        var work = new AuthorCheckWork(snapshot, profile, AuthorCheckProtocol.PlanDigest(profile.PlanRevision!, name),
+            now.AddSeconds(AuthorCheckProtocol.WorkSeconds), Plan: new(name, AuthorCheckProtocol.ProfileDigest(profile), budget, planSteps, selector));
+        AuthorCheckSettlement? settlement = null;
+        using var http = new HttpClient(new Handler(async request =>
+        {
+            switch (request.RequestUri!.Segments[^1])
+            {
+                case "source":
+                    Assert.NotEqual("expired-build", scenario);
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(await File.ReadAllBytesAsync(Path.Combine(capture, "source.bundle"))),
+                    };
+                case "renew":
+                    return JsonResponse(lease);
+                case "settle":
+                    settlement = await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>();
+                    return JsonResponse(new AuthorCheckReceipt("ac_check", expectedStatus, snapshot.Tree, work.PlanDigest, snapshot.Bytes));
+                default:
+                    throw new InvalidOperationException($"Unexpected author-check request {request.RequestUri}.");
+            }
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, "executor", usesDurableTaskServer: true);
+        var worker = new AuthorCheckWorker(client, options, repo, clock);
+        await worker.RunAsync(work, "grant", lease, Path.Combine(root.Path, "staging"), default);
+
+        Assert.NotNull(settlement);
+        var log = Encoding.UTF8.GetString(settlement.Log);
+        Assert.True(expectedStatus == settlement.Status, $"Expected {expectedStatus}, got {settlement.Status}.\n{log}");
+        var observed = settlement.Steps!;
+        if (scenario == "expired-build")
+        {
+            Assert.Empty(observed);
+            Assert.False(Directory.Exists(checkout));
+        }
+        else if (scenario == "unavailable-build")
+            Assert.Empty(observed);
+        else
+            Assert.Equal(planSteps.Select(step => step.Id), observed.Select(step => step.Id));
+        if (scenario is "test" or "class") Assert.Matches(@"Total:\s+2\b", log);
+        if (scenario == "class") Assert.True(observed[^1].TestsMatched);
+        if (scenario == "missing-class")
+        {
+            Assert.False(observed[^1].TestsMatched);
+            Assert.Contains("No tests matched the exact class AgentRunner.Tests.MissingClass.", log);
+        }
+        if (scenario == "red-build")
+        {
+            Assert.Equal(9, observed[^1].ExitCode);
+            Assert.Contains("Error: fixture build failed", log);
+        }
+        if (scenario == "exit-124") Assert.Equal(124, observed[^1].ExitCode);
+        if (expectedStatus == "timed-out")
+        {
+            Assert.Equal(124, settlement.ExitCode);
+            Assert.Contains("Execution deadline reached", log);
+            if (scenario == "slow-build") Assert.Null(observed[^1].ExitCode);
+        }
+    }
+
     private sealed class RecoveryAuthority(Action onPoll) : IPostWorkAuthorityPort
     {
         public bool Polled { get; private set; }
@@ -261,4 +452,18 @@ public sealed class AuthorCheckWorkerTests
         public string Path => _directory.FullName;
         public void Dispose() => _directory.Delete(recursive: true);
     }
+}
+
+public sealed class AuthorCheckExactClassFixture
+{
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ExercisesTheory(int value) => Assert.InRange(value, 1, 2);
+}
+
+public sealed class AuthorCheckExactClassFixtureSibling
+{
+    [Fact]
+    public void NeighbouringClass() => Assert.True(typeof(AuthorCheckExactClassFixtureSibling).IsClass);
 }
