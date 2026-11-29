@@ -278,7 +278,8 @@ public sealed record RunSpecDto(
     string? BriefVersion = null,
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
-    string? TaskTitle = null);
+    string? TaskTitle = null,
+    bool AllowWebAccess = false);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,
@@ -481,7 +482,8 @@ public sealed record ArtifactIngestRequest(
     long? Fence = null,
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
-    bool FinalizeResult = false);
+    bool FinalizeResult = false,
+    string? ResultSha = null);
 
 public sealed record ArtifactIngestResponse(
     string TaskKey,

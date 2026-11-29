@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -97,6 +99,171 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Pending, successor.State);
         Assert.DoesNotContain(ReadTimeline(TaskStates.AutoReview),
             entry => entry.GetProperty("kind").GetString() == TimelineEventKinds.ReviewInfrastructureRetryDropped);
+    }
+
+    [Fact]
+    public async Task Retry_claim_excludes_the_host_that_reported_the_checkout_failure()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var failed = await ReportExecutorRestartedAsync(factory, Contract.ReviewCheckoutReadPolicy.FailureClassification);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().RunOnce());
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var successor = authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!;
+        Assert.Equal(failed, successor.SourceReviewAttemptId);
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        const string sibling = "review-sibling";
+        const string alternate = "review-alternate";
+        async Task<Contract.ReviewClaimResponse> Claim(string runner, string host)
+        {
+            await RegisterReviewerAsync(http, runner, runner, host);
+            var response = await http.PostAsJsonAsync($"/api/v1/runners/{runner}/review-claims",
+                new Contract.ReviewClaimRequest(runner, runner));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+        }
+
+        var sameHost = await Claim(sibling, "review-host");
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, sameHost.Reason);
+        var retry = await Claim(alternate, "alternate-host");
+        Assert.Equal(successor.AttemptId, retry.Attempt!.AttemptId);
+        Assert.Equal("alternate-host", retry.Lease!.HostId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Review_claim_routes_checkout_reads_or_scans_past_them_when_Codex_lacks_proof(bool claudeReady)
+    {
+        const string nextTask = "AGT-MATERIAL-ONLY-REVIEW";
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime, nextTask);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+
+        static Contract.ReviewPlanDto Plan(bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
+            new Contract.ReviewPlanDto(
+                [new("aspect-code-quality", "code-quality", CliTypes.Codex, [],
+                    ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                    CliType: CliTypes.Codex, Model: ModelIds.Gpt6Sol, ThinkingLevel: "medium",
+                    RequiresCheckoutReads: requiresCheckoutReads)],
+                ["code-quality"], LibraryVersion: 1), ResultSha);
+
+        var unreadable = SeedReviewAttempt(factory.Services, plan: Plan(requiresCheckoutReads: true));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var materialOnly = SeedReviewAttempt(factory.Services, nextTask, Plan(requiresCheckoutReads: null));
+        var capabilities = ReviewExecutorCapabilities.Concat(
+            [Contract.CapabilityProtocol.CliExecution(CliTypes.Claude),
+             Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude)]).ToArray();
+        (await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}",
+            new Contract.RegisterRunnerRequest(RunnerId, "review-host", Instance, "1.0.0",
+                Contract.TaskServerProtocol.Current, capabilities))).EnsureSuccessStatusCode();
+        (await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}/capabilities",
+            new Contract.CapabilityAdvertisementRequest(RunnerId, Instance,
+                Contract.CapabilityProtocol.CurrentSchemaVersion, _time.GetUtcNow().UtcDateTime, 300, 1,
+                [
+                    new(Contract.CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", "ready"),
+                    new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
+                    new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
+                    new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
+                    new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol),
+                        "model-acceptance", "ready"),
+                    new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5),
+                        "model-acceptance", claudeReady ? "ready" : "unknown"),
+                ]))).EnsureSuccessStatusCode();
+
+        using var reviewer = new Runner::AgentRunner.TaskServerClient(http, RunnerId, usesDurableTaskServer: true);
+        Task<Contract.ReviewClaimResponse> ClaimAsync()
+            => reviewer.ClaimReviewAsync(new Contract.ReviewClaimRequest(RunnerId, Instance), CancellationToken.None);
+
+        if (claudeReady)
+        {
+            var routed = await ClaimAsync();
+            Assert.True(routed.Status == "claimed", routed.Message ?? routed.Reason);
+            Assert.Equal(unreadable, routed.Attempt!.AttemptId);
+            var plan = routed.Subject!.Plan;
+            Assert.Equal(CliTypes.Claude, Assert.Single(plan.Commands).CliType);
+            Assert.DoesNotContain(Contract.ReviewCapabilities.CodexCheckoutRead,
+                Contract.ReviewLibraryStepPolicy.ExecutionCapabilities(plan));
+            Assert.True(Contract.ReviewLibraryStepPolicy.ValidPlan(plan, ResultSha));
+        }
+
+        var claim = await ClaimAsync();
+        Assert.True(claim.Status == "claimed", claim.Message ?? claim.Reason);
+        Assert.Equal(materialOnly, claim.Attempt!.AttemptId);
+        Assert.Equal(CliTypes.Codex, Assert.Single(claim.Subject!.Plan.Commands).CliType);
+        if (claudeReady) return;
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(unreadable)!.State);
+
+        var empty = await ClaimAsync();
+        Assert.Equal("empty", empty.Status);
+        Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, empty.MissingCapabilities!);
+        Assert.Equal(unreadable, Assert.Single(empty.UnclaimableAttempts!).AttemptId);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Operator_can_retry_after_a_platform_scaffold_replacement(bool enginePark, bool edited)
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime.AddHours(-2));
+        using var factory = BuildFactory();
+        var failed = await ReportExecutorRestartedAsync(factory);
+        var path = Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey);
+        const string original = TaskTransitionService.ResultScaffoldMarker + "\n# Status\n\n- Result: Delivery awaiting review.\n";
+        File.WriteAllText(Path.Combine(path, "status.md"), original);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        if (enginePark)
+        {
+            var review = authority.GetReview(failed)!;
+            var parked = await factory.Services.GetRequiredService<TaskTransitionService>().MoveAsync(
+                TaskKey, TaskStates.Escalated, _watchPath, cause: "engine-decision",
+                reason: "Review infrastructure requires a bounded retry or operator intervention.",
+                authorityWrite: new AttemptWriteReference(failed, review.LastFence, review.AuthorityEpoch, "engine-review-park"),
+                expectedSourceState: TaskStates.AutoReview, suppressProductExecution: true,
+                transitionDetail: nameof(TransitionAction.Escalate));
+            Assert.Equal(MoveJobStatus.Success, parked.Status);
+            factory.Services.GetRequiredService<ResultVersionStore>().Replace(
+                parked.NewFolderPath!, TaskTransitionService.ResultScaffoldMarker + "\n# Status\n\n- Result: Parked.\n",
+                ResultProducer.Scaffold(), TaskStates.Escalated, actor: TimelineActors.System);
+        }
+        else
+        {
+            _time.Advance(TimeSpan.FromMinutes(7));
+            Assert.Equal(1, await factory.Services.GetRequiredService<AutoReviewStrandingWatchdog>().RunOnceAsync());
+        }
+        Assert.Contains(ReadTimeline(TaskStates.Escalated), entry =>
+            entry.GetProperty("kind").GetString() == TimelineEventKinds.ResultReplaced
+            && entry.GetProperty("summary").GetString()!.StartsWith("Result replaced by scaffold", StringComparison.Ordinal));
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        if (edited)
+        {
+            var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+            var parkedFolder = Path.Combine(_watchPath, TaskStates.Escalated, TaskKey);
+            Assert.True(TaskJsonFile.UpdateField(parkedFolder, "title", "Edited after the park",
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance));
+            scanner.PublishCoreFromKnownFolder(parkedFolder);
+        }
+        var response = await http.PostAsync($"/api/tasks/{TaskKey}/review/retry", null);
+        if (edited)
+        {
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("card-changed-since-park", await response.Content.ReadAsStringAsync());
+            return;
+        }
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var retried = authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!;
+        Assert.NotEqual(failed, retried.AttemptId);
+        Assert.Equal(ResultSha, retried.Subject.ExpectedResultSha);
     }
 
     [Fact]
@@ -243,28 +410,53 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     /// <summary>Claims the seeded review and reports the review host's restart loss.</summary>
-    private async Task<string> ReportExecutorRestartedAsync(WebApplicationFactory<Program> factory)
+    private async Task<string> ReportExecutorRestartedAsync(WebApplicationFactory<Program> factory,
+        string classification = "ExecutorRestarted")
     {
         SeedReviewAttempt(factory.Services);
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
-        (await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}",
-            new Contract.RegisterRunnerRequest(RunnerId, "review-host", Instance, "1.0.0",
-                Contract.TaskServerProtocol.Current, ReviewExecutorCapabilities))).EnsureSuccessStatusCode();
+        await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
         var claimed = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
             new Contract.ReviewClaimRequest(RunnerId, Instance, 120));
         claimed.EnsureSuccessStatusCode();
         var claim = (await claimed.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
-        Assert.Equal("claimed", claim.Status);
+        Assert.True(claim.Status == "claimed", claim.Message ?? claim.Reason);
 
+        var request = ExecutorRestartedReport(claim) with { FailureClassification = classification };
+        if (classification == Contract.ReviewCheckoutReadPolicy.FailureClassification)
+        {
+            request = request with
+            {
+                Summary = "The reviewer could not read the checkout on host 'review-host': bwrap: Operation not permitted",
+                Commands = [new Contract.ReviewCommandEvidenceDto(
+                    "code-quality", "code-quality", "codex", [],
+                    claim.Subject!.ExpectedResultSha, request.Workspace.ActualHead, request.Workspace.TreeHash,
+                    _time.GetUtcNow().UtcDateTime, _time.GetUtcNow().UtcDateTime, 127, null,
+                    new string('a', 64), new string('b', 64),
+                    ExecutionKind: Contract.ReviewCommandKinds.AgentAspect)],
+            };
+        }
         var reported = await http.PostAsJsonAsync(
-            $"/api/v1/reviews/attempts/{claim.Attempt!.AttemptId}/report",
-            ExecutorRestartedReport(claim));
+            $"/api/v1/reviews/attempts/{claim.Attempt!.AttemptId}/report", request);
         reported.EnsureSuccessStatusCode();
         var report = (await reported.Content.ReadFromJsonAsync<Contract.ReviewReportDto>())!;
+        Assert.Equal(classification, report.FailureClassification);
         Assert.True(report.RetryScheduled);
         Assert.Equal(TaskStates.AutoReview, report.TaskState);
         return claim.Attempt.AttemptId;
+    }
+
+    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host)
+    {
+        (await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
+            new Contract.RegisterRunnerRequest(runner, host, instance, "1.0.0",
+                Contract.TaskServerProtocol.Current, ReviewExecutorCapabilities))).EnsureSuccessStatusCode();
+        (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
+            runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion,
+            _time.GetUtcNow().UtcDateTime, 300, 1,
+            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")])))
+            .EnsureSuccessStatusCode();
     }
 
     private static Contract.ReviewReportRequest ExecutorRestartedReport(Contract.ReviewClaimResponse claim)
@@ -301,11 +493,12 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             [],
             claim.Lease.AuthorityEpoch);
 
-    private void SeedReviewAttempt(IServiceProvider services)
+    private string SeedReviewAttempt(IServiceProvider services, string taskKey = TaskKey,
+        Contract.ReviewPlanDto? plan = null)
     {
         var repositoryId = Contract.RepositoryIdentityContract.FromUrl(RepositoryUrl)!;
         var authority = services.GetRequiredService<AttemptAuthorityService>();
-        var run = authority.AcquireRun(TaskKey, repositoryId, null, "coding-runner", "coding-host", 120,
+        var run = authority.AcquireRun(taskKey, repositoryId, null, "coding-runner", "coding-host", 120,
             "seed-review-run").RunAttempt!;
         Assert.True(authority.SettleRun(new SettleRunAttemptRequest
         {
@@ -318,19 +511,21 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
                 "refs/heads/agent-studio/results/stranded-retry", null, new string('a', 64),
                 RepositoryUrl: RepositoryUrl),
         }).Accepted);
-        Assert.True(authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
-            TaskKey, repositoryId, ResultSha, run.AttemptId, "requirements", "policy", [],
-            "seed-review-attempt", RepositoryUrl: RepositoryUrl)).Accepted);
+        var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            taskKey, repositoryId, ResultSha, run.AttemptId, "requirements", "policy", [],
+            "seed-review-attempt", RepositoryUrl: RepositoryUrl, Plan: plan));
+        Assert.True(created.Accepted);
+        return created.ReviewAttempt!.AttemptId;
     }
 
-    private void SeedTask(string state, DateTime enteredLaneAt)
+    private void SeedTask(string state, DateTime enteredLaneAt, string taskKey = TaskKey)
     {
-        var folder = Path.Combine(_watchPath, state, TaskKey);
+        var folder = Path.Combine(_watchPath, state, taskKey);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new Dictionary<string, object?>
         {
-            ["id"] = TaskKey,
-            ["key"] = TaskKey,
+            ["id"] = taskKey,
+            ["key"] = taskKey,
             ["title"] = "Review host restarted",
             ["state"] = state,
             ["order"] = 1,

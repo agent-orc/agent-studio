@@ -161,6 +161,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
+builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
+builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("AgentStudio-ModelWatch/1.0"))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();
@@ -507,6 +513,9 @@ builder.Services.AddSingleton<AgentStudio.GitHubApp.ICredentialLifecycleNotifier
 builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.CredentialLifecycleMonitor(
     Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "credential-lifecycle.json"),
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<AgentStudio.GitHubApp.ICredentialLifecycleNotifier>()));
+builder.Services.AddSingleton(sp => new AgentStudio.GitHubApp.GitHubOperationReceiptStore(
+    Path.Combine(sp.GetRequiredService<AccessSecurityStore>().SecurityFolder, "github-operation-receipts.json"),
+    sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<AgentStudio.GitHubApp.CredentialInventoryService>();
 builder.Services.AddHostedService<AgentStudio.GitHubApp.CredentialLifecycleHostedService>();
 builder.Services.AddSingleton<AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness>();
@@ -639,6 +648,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.PublishedGateEvidenceBackfill
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Pipeline.PublishedGateEvidenceBackfill>());
 builder.Services.AddSingleton<ProjectThroughputService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.GateSlotUsageTracker>();
+builder.Services.AddHostedService<AgentStudio.Pipeline.AuthorCheckProtectedWorkPublisher>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.GateCapacitySettings(
     sp.GetRequiredService<IConfiguration>(),
     Path.Combine(AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
@@ -718,6 +728,7 @@ builder.Services.AddSingleton<OperatorReviewRequeueService>();
 // folds the per-task chip signal onto accepted cards (O(projects), no per-card git).
 builder.Services.AddSingleton<PublishTargetService>();
 builder.Services.AddSingleton<TaskPublishableService>();
+builder.Services.AddSingleton<GitHubPublishClient>();
 builder.Services.AddSingleton<PublishActionService>();
 builder.Services.AddHttpClient("structure-registry", client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddSingleton<AgentStudio.Management.StructureLibraryService>();
@@ -2626,14 +2637,8 @@ workbenchHubBroadcaster.InitializeSnapshotsAfterBoot(jobIndexCache);
     }
 }
 
-// Best-effort Codex model-catalog warm-up (AGT-2025). Publishing the detected
-// default (gpt-5.6-* when the installed CLI advertises it) into
-// ModelMetadataRegistry makes new-task creation resolve the current default
-// before the first UI catalog fetch. Fire-and-forget so a slow or absent codex
-// CLI never delays boot; discovery's own disk-cache TTL means a warm cache
-// skips the PTY spawn, and any failure just leaves the gpt-5.5 baseline in
-// place. Skipped under the test host and when explicitly opted out so the
-// integration suite never spawns a real codex process.
+// Warm the local Codex catalogue for local execution diagnostics. The standard
+// route and the execution-host catalogue are independent of this probe.
 if (!app.Environment.IsEnvironment("Test")
     && !app.Environment.IsEnvironment("Testing")
     && !publicDemoExecutionProfile

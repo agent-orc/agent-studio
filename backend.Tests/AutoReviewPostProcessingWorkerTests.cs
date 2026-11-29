@@ -1062,7 +1062,7 @@ public sealed class AutoReviewPostProcessingWorkerTests : IDisposable
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             attemptAuthority: attemptAuthority,
             integrationStatus: integration);
-        orchestrator.CliRunner = (_, _, _, _, _) => Task.FromResult("");
+        orchestrator.CliRunner = (_, _) => Task.FromResult("");
 
         return new Deps(config, scanner, mutations, new AutoReviewPostProcessingQueue(), orchestrator, integration);
     }

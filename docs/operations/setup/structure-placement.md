@@ -244,3 +244,84 @@ returns `nodes`, `links`, `revision`, `generatedAt` and `schemaVersion` (3). The
 
 Observed hosts show in the workspace picture. A project or environment excerpt
 stays declaration driven.
+
+## Where work runs
+
+Open **Operations → Structure → Where work runs** to compare the kinds of work
+each host can take. Containers and services contribute to their enclosing
+execution host. Use the project selector to see which coding runners match a
+project's execution location and host policy. The matrix uses current
+registrations, available telemetry, and gate transport settings. A specific
+job can require additional capabilities.
+
+### Studio work placement API
+
+`GET /api/v1/operations/structure/work-placement` requires the
+`workspace.operate` permission. It returns a read-only workspace snapshot as
+JSON with HTTP 200 and `Cache-Control: no-store`. The view polls it every ten seconds
+while open. The optional `?project={id}` selects a non-archived project by
+its exact registry ID. The selection applies the project's coding location,
+runner project policy and gate canary route while retaining the workspace
+host list. An absent or unmatched ID returns the workspace view with
+`project: null`. If the workspace Structure snapshot is unavailable, the
+endpoint returns a 503 problem response with its error detail.
+
+| Response field | Meaning |
+|---|---|
+| `hosts[]` | Each entry has `id` (an execution host ID in the Structure namespace), `name`, `taskServer`, `publicWeb`, `load` (one-minute load average), `cores`, `cpu` (percent), `observedAt` and `pressure`. The entry's `cells[]` lists its work types. |
+| `projects[]` | Non-archived projects with `id`, `name`, effective coding `location` (`local`, `class:{platform}` or a runner ID or name) and `claimedGate` (whether that project's merge gate resolves to the claimed transport). |
+| `project` | Selected project ID or null. |
+| `blocks[]` | Each readiness block has a stable `id`, a `state` (`in-use`, `off`, `missing` or `unknown`), a `source` (setting, capability, enrolment surface or card) and a nullable `mode`. An `in-use` block can represent canary use. |
+| `enrollOnHost` | Name of the first idle host with a runner registration and a missing coding role, or null when there is no such suggestion. |
+| `sshHost` | Structure host label for the fixed gate route when SSH applies and the target resolves to a host in the view, otherwise null. |
+| `unevenLoad` | True when the snapshot contains both a full and an idle host. |
+
+The pressure values are `full` (CPU at least 90 percent or one-minute load
+at least the reported positive core count), `idle` (CPU at most 10 percent
+and load below that core threshold, if reported), `normal` or `unknown`.
+An expired or missing performance sample gives `unknown` with null metrics.
+The expiry comes from the performance sample's `freshUntil`, or 90 seconds
+after its measurement for older samples. `observedAt` can still carry the
+last measurement time. Role registrations are considered connected when
+their status is active or online and their heartbeat is at most three minutes old.
+
+Each cell identifies its `work` as `coding`, `review`, `gate`,
+`integration`, `post-merge` or `one-shot`. The `state` is `runs` for work
+running or assigned to that host, `available` for a host that can take it,
+`waiting` for a temporary hold, `blocked` for a missing requirement or
+route, or `special` for work handled centrally on the Task Server.
+
+The localized UI uses the cell's `reason` code and these supporting fields.
+
+| Fields | Meaning |
+|---|---|
+| `reason`, `subject` | Machine-readable explanation, with `subject` carrying the location or project name for `project-pinned`, `project-class` and `project-policy`. Other codes include `role-missing`, `provider`, `push`, `fixed-ssh` and `studio-only`. |
+| `busy`, `free`, `slots` | Observed slot counts where available. A cell can sum counts from several role registrations on a host. A fixed SSH gate cell can report `slots` when occupancy is unavailable. |
+| `loadPerCore`, `limit` | The runner's measured load per core and its claim threshold when the reason is `claim-load`. |
+| `runnerId` | The runner behind the selected explanation, when applicable. |
+
+Nullable metrics and slot counts represent unavailable or inapplicable data.
+Zero is a reported or derived value. Cell states explain the current
+registration, settings and telemetry. Claim admission still checks the
+requirements of each job.
+
+### Task Server placement modes API
+
+`GET /api/v1/management/work-placement-modes` on the standalone Task Server
+requires the `management` scope and the versioned
+[`X-Task-Protocol-Version` header](./task-server.md#configuration-and-health). It takes no query
+parameters and returns the following configured values as JSON with HTTP 200.
+
+| Field | Setting and default |
+|---|---|
+| `dynamicPlacementMode` | `TaskServer:DynamicPlacementMode`, default `shadow`. |
+| `gateAdmissionMode` | `TaskServer:GateAdmissionMode`, default `slot`. `canary` reserves host grants for the configured cohort and `grant` uses host grants across the fleet. |
+| `attemptCredentialCanaryEnabled` | Boolean from `TaskServer:AttemptCredentialCanaryEnabled`, default `false`. |
+
+Studio calls this route through its configured Task Server client with a
+four-second deadline. If the older server lacks the route, or the request
+fails, times out or returns unreadable JSON, the matrix still returns the
+workspace projection with the affected modes marked `unknown`. When Studio
+has no standalone Task Server configured, it uses `off` for dynamic placement,
+`slot` for gate admission and `false` for the credential canary. Work
+container mode comes separately from fresh runner containment advertisements.

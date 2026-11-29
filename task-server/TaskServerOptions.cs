@@ -24,6 +24,7 @@ public sealed class TaskServerOptions
     /// drained cohorts; <c>off</c> refuses subject materialization.
     /// </summary>
     public string PostWorkMode { get; set; } = "shadow";
+    public AuthorCheckPilotOptions AuthorCheck { get; set; } = new();
     /// <summary>
     /// DP-S4 gate admission: <c>slot</c> keeps one fixed gate slot per host
     /// (default); <c>canary</c> reserves a host grant only on
@@ -91,8 +92,8 @@ public sealed class TaskServerOptions
     public bool WorkspaceExportPush { get; set; }
     public string WorkspaceExportBranch { get; set; } = "main";
     public int WorkspaceExportPushTimeoutSeconds { get; set; } = 600;
-    public string CodexCliTargetVersion { get; set; } = "0.166.0";
-    public string ClaudeCliTargetVersion { get; set; } = "2.1.305";
+    public string CodexCliTargetVersion { get; set; } = "0.172.0";
+    public string ClaudeCliTargetVersion { get; set; } = "2.1.332";
 
     public string ResolveRetentionArchivePath()
         => string.IsNullOrWhiteSpace(RetentionArchivePath)

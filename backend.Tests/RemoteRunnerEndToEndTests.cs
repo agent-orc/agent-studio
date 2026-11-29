@@ -352,9 +352,14 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Fact]
-    public async Task Completed_run_in_ready_keeps_newer_queued_continuation_for_next_claim()
+    public async Task Continue_during_live_run_preserves_the_brief_and_claims_from_its_delivery()
     {
         SeedTask(TaskStates.Ready, TaskKey, "Queued second continuation", "Original prompt.");
+        var readyFolder = Path.Combine(_watchPath, TaskStates.Ready, TaskKey);
+        var previousSha = new string('a', 40);
+        var previousRef = Contract.FencedGitRefs.ImmutableResult("run_reviewed", 1, previousSha);
+        Assert.True(ContinuationBaseStore.Save(readyFolder,
+            ReviewFixRoundBase.Decide("rev_previous", previousRef, previousSha, DateTime.UnixEpoch)!));
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -364,14 +369,22 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
             RunnerId, ProjectName, "coding-host", 4242, "codex"));
         Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(previousRef, claim.ContinuationBaseRef);
 
-        var states = factory.Services.GetRequiredService<TaskStateMachine>();
-        Assert.Equal(MoveJobStatus.Success,
-            states.MoveJob(TaskKey, TaskStates.Ready, _watchPath,
-                TimelineActors.Human("operator")).Status);
-        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
-        Assert.NotNull(mutations.SavePendingIntent(TaskKey, ContinueModes.Continue,
-            "Run the second continuation", "operator", null, _watchPath));
+        var continued = await http.PostAsJsonAsync(
+            $"/api/tasks/{TaskKey}/continue?watchPath={Uri.EscapeDataString(_watchPath)}",
+            new { prompt = "Run the second continuation" });
+        Assert.True(continued.StatusCode == HttpStatusCode.Accepted, await continued.Content.ReadAsStringAsync());
+        var queued = (await continued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("queued");
+        Assert.Equal("remote-execution", queued.GetProperty("reason").GetString());
+        Assert.Equal(1, queued.GetProperty("position").GetInt32());
+
+        var continuedAgain = await http.PostAsJsonAsync(
+            $"/api/tasks/{TaskKey}/continue?watchPath={Uri.EscapeDataString(_watchPath)}",
+            new { prompt = "Use the final continuation instruction." });
+        Assert.True(continuedAgain.StatusCode == HttpStatusCode.Accepted, await continuedAgain.Content.ReadAsStringAsync());
+        Assert.Equal("Original prompt.", File.ReadAllText(Path.Combine(readyFolder, "prompt.md")));
+        Assert.Equal(claim.RunSpec!.BriefVersion, BriefVersionStore.ReadCurrent(readyFolder));
 
         var sha = new string('b', 40);
         var completionRequest = new RRemoteComplete(
@@ -387,8 +400,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var completion = await client.CompleteRunAsync(completionRequest, CancellationToken.None);
 
         Assert.Equal(TaskStates.Ready, completion!.TargetState);
-        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)));
-        Assert.Contains("Run the second continuation", File.ReadAllText(Path.Combine(
+        Assert.Null(OlderBriefDeliveryStore.Read(readyFolder));
+        var settled = factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(claim.Lease.AttemptId!);
+        Assert.Equal(AttemptLifecycleState.Completed, settled!.State);
+        Assert.Equal(sha, settled.ResultSha);
+        Assert.Contains("Use the final continuation instruction.", File.ReadAllText(Path.Combine(
             _watchPath, TaskStates.Ready, TaskKey, "pending-intent.json")));
         Assert.Contains(ReadTimelineAt(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)),
             item => item.GetProperty("kind").GetString() == "run-completion-superseded");
@@ -408,7 +424,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             RunnerId, ProjectName, "coding-host", 4242, "codex",
             IdempotencyKey: "second-continuation-claim"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Claimed, next.Status);
-        Assert.Equal("Run the second continuation", next.RunSpec!.FollowUp!.Prompt);
+        Assert.Equal("Use the final continuation instruction.", next.RunSpec!.FollowUp!.Prompt);
         Assert.Equal(completionRequest.ImmutableResultRef, next.ContinuationBaseRef);
         Assert.Equal(sha, next.ContinuationBaseSha);
         var oldReplay = await http.PostAsJsonAsync("/api/runner/completion", completionRequest);
@@ -1089,7 +1105,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             AuthorityEpoch: lease.Lease.AuthorityEpoch,
             IdempotencyKey: "remote-done-logs"), ct);
 
-        var artifactUpload = await client.UploadArtifactsAsync(new RArtifactIngest(TaskKey,
+        var upload = new RArtifactIngest(TaskKey,
         [
             new RArtifact(
                 "deliverables.md",
@@ -1105,7 +1121,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Fence: lease.Lease.FencingToken,
             AuthorityEpoch: lease.Lease.AuthorityEpoch,
             IdempotencyKey: "remote-done-artifacts",
-            FinalizeResult: true), ct);
+            FinalizeResult: true,
+            ResultSha: resultSha);
+        var artifactUpload = await client.UploadArtifactsAsync(upload, ct);
         Assert.NotNull(artifactUpload);
         Assert.Equal(2, artifactUpload!.Uploaded);
         Assert.True(artifactUpload.ResultDocumentGenerated, artifactUpload.ResultDocumentStatus);
@@ -1119,6 +1137,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var progressStatus = File.ReadAllText(Path.Combine(activeFolder, "status.md"));
         Assert.Contains("Done and verified by the remote result fixture.", progressStatus);
         Assert.DoesNotContain(TaskTransitionService.ResultScaffoldMarker, progressStatus);
+        Assert.Equal(resultSha, SummaryAssessmentStore.ReadFor(activeFolder, progressStatus)?.EvidenceVersion?.ResultSha);
+
+        var acknowledgement = await client.UploadArtifactsAsync(upload, ct);
+        Assert.True(acknowledgement!.ResultDocumentGenerated, acknowledgement.ResultDocumentStatus);
+        Assert.Equal(2, summaryOneShot.Calls);
 
         var completionRequest = new RRemoteComplete(
             TaskKey,
@@ -1614,7 +1637,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Fence: lease.Lease.FencingToken,
             AuthorityEpoch: lease.Lease.AuthorityEpoch,
             IdempotencyKey: "remote-cancelled-summary-artifacts",
-            FinalizeResult: true), ct);
+            FinalizeResult: true,
+            ResultSha: resultSha), ct);
         Assert.NotNull(artifactUpload);
         Assert.Equal(1, artifactUpload!.Uploaded);
         Assert.Equal(["results/proof.txt"], artifactUpload.Files);
@@ -1671,6 +1695,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var published = File.ReadAllText(Path.Combine(reviewFolder, "status.md"));
         Assert.DoesNotContain(TaskTransitionService.ResultScaffoldMarker, published);
         Assert.Contains("Done and verified by the remote result fixture.", published);
+        Assert.Equal(resultSha, SummaryAssessmentStore.ReadFor(reviewFolder, published)?.EvidenceVersion?.ResultSha);
     }
 
     [Fact]
@@ -4172,6 +4197,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
                 - Result: Success
                 - Case: bugfix
+                - Duration: Unknown
 
                 ## Overview
 
@@ -4248,6 +4274,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
                 - Result: Success
                 - Case: bugfix
+                - Duration: Unknown
 
                 ## Overview
 
@@ -4373,6 +4400,12 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 Contract.TaskServerProtocol.Current,
                 ReviewExecutorCapabilities));
         registration.EnsureSuccessStatusCode();
+        var registered = (await registration.Content.ReadFromJsonAsync<Contract.RunnerDto>())!;
+        var capability = await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}/capabilities",
+            new Contract.CapabilityAdvertisementRequest(runnerId, instanceId,
+                Contract.CapabilityProtocol.CurrentSchemaVersion, registered.LastSeenAt, 300, 1,
+                [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
+        capability.EnsureSuccessStatusCode();
     }
 
     /// <summary>

@@ -125,7 +125,7 @@ public sealed class PersonaItemStore
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
         lock (_gate)
         {
-            var items = Load(workspaceId);
+            var items = Load(workspaceId).ToList();
             var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
@@ -162,6 +162,7 @@ public sealed class PersonaItemStore
                 items.Add(item);
             }
             Save(workspaceId, items);
+            _states[workspaceId] = items;
             return item;
         }
     }

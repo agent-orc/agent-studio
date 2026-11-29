@@ -28,7 +28,8 @@ public sealed record CredentialInventoryItemDto(
     DateTime? RotationBasisAt = null,
     bool Refreshable = false,
     bool Active = true,
-    string RotationPlanSource = "inventory-default")
+    string RotationPlanSource = "inventory-default",
+    RunnerCredentialRenewalStatus? Renewal = null)
 {
     public string LifetimeClass => CredentialLifecyclePolicy.Classify(this);
     public string Expiry => ExpiresAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "none";
@@ -36,7 +37,8 @@ public sealed record CredentialInventoryItemDto(
 
 public sealed record CredentialInventoryDto(
     DateTime GeneratedAt,
-    IReadOnlyList<CredentialInventoryItemDto> Items)
+    IReadOnlyList<CredentialInventoryItemDto> Items,
+    GitHubApp.GitHubOperationManifest? GitHubOperations = null)
 {
     public IReadOnlyList<CredentialLifecycleWarningDto> Warnings => CredentialLifecyclePolicy.Warnings(Items, GeneratedAt);
 }
