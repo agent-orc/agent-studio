@@ -96,6 +96,45 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task StaleMaintenanceCannotLetAnOlderReceiptDischargeNightlyVerification()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var oldTip = new string('a', 40);
+        var nextTip = new string('b', 40);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        var nightly = await scheduler.PlaceAsync(project, oldTip, work, default);
+        authority.Phase = GateStates.Running;
+
+        var resumePlacement = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        authority.BeforeNextHostsRead = () => resumePlacement.Task;
+        var placement = scheduler.PlaceAsync(project, oldTip, work, default);
+        var maintenance = scheduler.MaintainAsync(default);
+        try
+        {
+            Assert.False(maintenance.IsCompleted);
+            var now = _clock.GetUtcNow();
+            store.ObserveWindow(project.Id, new(nextTip, now, now, 30, "new tip"));
+        }
+        finally
+        {
+            resumePlacement.SetResult();
+            await Task.WhenAll(placement, maintenance);
+        }
+
+        Assert.Single(authority.Created);
+        Assert.Equal(0, authority.Cancelled);
+
+        RecordMeasurement(store, project, nightly.SubjectId!, oldTip, "nightly", "green");
+        Assert.Equal(nextTip, store.Read(project.Id).NightlyRequiredTipSha);
+
+        authority.Phase = GateStates.Passed;
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(2, authority.Created.Count);
+        Assert.Equal(nextTip, authority.Created.Last().ExpectedSha);
+        Assert.Equal("nightly", authority.Created.Last().Plan.PostMerge!.Kind);
+    }
+
+    [Fact]
     public async Task NightlyDeferredBehindRunningWindowResumesAfterRestartAndAdmissionEnds()
     {
         _clock.SetUtcNow(new DateTimeOffset(2026, 11, 28, 6, 14, 0, TimeSpan.Zero));
@@ -699,10 +738,17 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         public PostMergeHostAvailability Hosts { get; init; } = new(false, false);
         public List<CreateGateSubjectRequest> Created { get; } = [];
         public string Phase { get; set; } = GateStates.Queued;
+        public Func<Task>? BeforeNextHostsRead { get; set; }
         public bool LoseCreateResponse { get; set; }
         public int Cancelled { get; private set; }
         private GateStatus? _status;
-        public Task<PostMergeHostAvailability> PostMergeHostsAsync(CancellationToken ct) => Task.FromResult(Hosts);
+        public async Task<PostMergeHostAvailability> PostMergeHostsAsync(CancellationToken ct)
+        {
+            var beforeRead = BeforeNextHostsRead;
+            BeforeNextHostsRead = null;
+            if (beforeRead is not null) await beforeRead();
+            return Hosts;
+        }
         public Task<GateStatus> CreateAsync(CreateGateSubjectRequest request, CancellationToken ct)
         {
             if (_status?.Subject.SourceRunId == request.SourceRunId)

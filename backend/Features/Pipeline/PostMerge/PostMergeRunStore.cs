@@ -88,12 +88,28 @@ public sealed class PostMergeRunStore
         lock (_gate)
         {
             var state = ReadLocked(projectId);
-            var required = requested.IncludeNightly(state.NightlyRequiredTipSha);
-            if (required.NightlyTipSha == state.NightlyRequiredTipSha) return state;
-            state = state with { NightlyRequiredTipSha = required.NightlyTipSha };
-            WriteLocked(projectId, state);
-            return state;
+            return WriteNightlyRequirementLocked(projectId, state,
+                requested.IncludeNightly(state.NightlyRequiredTipSha).NightlyTipSha);
         }
+    }
+
+    internal PostMergeProjectState PreserveGateVerification(string projectId, GateSubject? subject, string? requestedTip = null)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            // Recover the requirement for a gate queued before nightly debt was persisted.
+            var missing = PostMergeVerification.MissingNightlyFromGate(state, subject, requestedTip);
+            return missing is null ? state : WriteNightlyRequirementLocked(projectId, state, missing);
+        }
+    }
+
+    private PostMergeProjectState WriteNightlyRequirementLocked(string projectId, PostMergeProjectState state, string? tip)
+    {
+        if (tip == state.NightlyRequiredTipSha) return state;
+        state = state with { NightlyRequiredTipSha = tip };
+        WriteLocked(projectId, state);
+        return state;
     }
 
     public void EndGateRun(string projectId, string id, DateTimeOffset now, string reason)

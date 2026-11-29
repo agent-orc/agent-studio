@@ -12,14 +12,18 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
 {
     private readonly SemaphoreSlim _queue = new(1);
 
-    public async Task<PostMergePlacement> PlaceAsync(ProjectRecord project, string tip,
+    public Task<PostMergePlacement> PlaceAsync(ProjectRecord project, string tip,
         PostMergeGateWork work, CancellationToken ct)
+        => PlaceAsync(project, work, new PostMergeVerification(tip, work.Kind), ct);
+
+    private async Task<PostMergePlacement> PlaceAsync(ProjectRecord project, PostMergeGateWork work,
+        PostMergeVerification? requested, CancellationToken ct)
     {
         await _queue.WaitAsync(ct);
         try
         {
-            var requested = new PostMergeVerification(tip, work.Kind);
-            var state = store.RequireVerification(project.Id, requested);
+            var state = requested is { } demand
+                ? store.RequireVerification(project.Id, demand) : store.Read(project.Id);
             var hosts = await gates.PostMergeHostsAsync(ct);
             if (state.NightlyRequiredTipSha is not null && store.ReadGateCreation(project.Id) is { } creation)
             {
@@ -28,8 +32,10 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
             }
             var status = state.GateSubjectId is { } subjectId
                 ? await gates.GetAsync(subjectId, ct) : null;
-            state = PreserveGateVerification(project.Id, state, status, tip);
-            var required = requested.IncludeNightly(state.NightlyRequiredTipSha);
+            state = store.PreserveGateVerification(project.Id, status?.Subject, requested?.TipSha);
+            if (PostMergeVerification.ForPlacement(state, requested, clock.GetUtcNow()) is not { } required)
+                return new("closed", "no post-merge verification due");
+            var tip = required.TipSha;
             if (state.GateSubjectId is { } existing)
             {
                 if (status is not null && !GateStates.IsTerminal(status.Phase))
@@ -80,20 +86,6 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
         return queued.Subject.SubjectId;
     }
 
-    private PostMergeProjectState PreserveGateVerification(string projectId, PostMergeProjectState state,
-        GateStatus? status, string? latestTip)
-    {
-        // A subject queued before the nightly requirement was introduced still owns that work.
-        if (state.NightlyRequiredTipSha is null && status?.Subject.Plan.PostMerge is { } work)
-        {
-            var verification = new PostMergeVerification(status.Subject.ExpectedSha, work.Kind);
-            if (verification.NightlyTipSha is not null
-                && !state.Runs.Any(run => run.Id == status.Subject.SubjectId && verification.IsMeasuredBy(run)))
-                return store.RequireVerification(projectId, verification with { TipSha = latestTip ?? verification.TipSha });
-        }
-        return state;
-    }
-
     /// <summary>Reconciles gate placement when the discovery host is idle or offline.</summary>
     public async Task MaintainAsync(CancellationToken ct)
     {
@@ -109,7 +101,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 if (state.GateSubjectId is { } subjectId)
                 {
                     var status = await gates.GetAsync(subjectId, ct);
-                    state = PreserveGateVerification(project.Id, state, status, state.PendingWindow?.TipSha);
+                    state = store.PreserveGateVerification(project.Id, status?.Subject);
                     if (status is null || GateStates.IsTerminal(status.Phase))
                     {
                         store.EndGateRun(project.Id, subjectId, clock.GetUtcNow(), "gate ended without a completed measurement");
@@ -128,17 +120,12 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                     if (state.GateSubjectId is { } id && !await gates.CancelBeforeTestsAsync(id, ct)) continue;
                     store.CloseWindow(project.Id, reason, clock.GetUtcNow());
                 }
-                else if (hosts.Gate)
+                else if (hosts.Gate && PostMergeVerification.ForPlacement(state, requested: null, clock.GetUtcNow()) is not null)
                 {
-                    var tip = state.NightlyRequiredTipSha;
-                    if (tip is null && state.PendingWindow is { } window
-                        && MonolithTransitionAdapter.PostMergeDeadlineReached(window.OpenedAtUtc,
-                            window.WindowMinutes, clock.GetUtcNow()))
-                        tip = window.TipSha;
-                    if (tip is null) continue;
                     var branch = settings.Get(project.DisplayName).IntegrationBranch;
-                    await PlaceAsync(project, tip,
-                        new(project.DisplayName, string.IsNullOrWhiteSpace(branch) ? "develop" : branch, "window"), ct);
+                    await PlaceAsync(project,
+                        new(project.DisplayName, string.IsNullOrWhiteSpace(branch) ? "develop" : branch, "window"),
+                        requested: null, ct);
                 }
             }
             finally { guard.Release(); }
