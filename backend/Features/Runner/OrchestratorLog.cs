@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,7 @@ namespace AgentStudio.Runner;
 /// it references, outside the transition batch's runtime exclusions.
 /// </summary>
 /// <remarks>
-/// The index contains the last published segment number as a decimal integer.
+/// The index identifies the last published segment number (normally decimal).
 /// Read <c>0000000001.jsonl</c> through that number in order as one UTF-8 byte
 /// stream. A record can span segments. Indexed history takes precedence over
 /// any legacy file left behind by an interrupted local migration. An artifact
@@ -71,7 +72,8 @@ public class OrchestratorLog
             {
                 var directory = Path.Combine(watchPath, JournalDirectory);
                 var legacy = Path.Combine(watchPath, LegacyRelativePath);
-                var last = ReadIndex(directory);
+                var index = ReadIndex(directory);
+                var last = index.Last;
                 var durable = matchesReceipt != null;
                 // Replays still seal a torn tail and retry any failed durability flush.
                 var alreadyPublished = matchesReceipt != null
@@ -82,7 +84,10 @@ public class OrchestratorLog
                     return true;
 
                 if (last == 0 && File.Exists(legacy))
-                    last = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
+                {
+                    index = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
+                    last = index.Last;
+                }
 
                 if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
                     return true;
@@ -91,7 +96,7 @@ public class OrchestratorLog
                 if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
                 pending.Write(line);
                 pending.Position = 0;
-                PublishSegments(watchPath, directory, last, pending, _maximumFileBytes);
+                PublishSegments(watchPath, directory, index, pending, _maximumFileBytes);
                 return true;
             }
         }
@@ -109,10 +114,16 @@ public class OrchestratorLog
         lock (JournalGates[GateIndex(watchPath)])
         {
             var directory = Path.Combine(watchPath, JournalDirectory);
-            var last = ReadIndex(directory);
             var legacy = Path.Combine(watchPath, LegacyRelativePath);
-            if (last == 0 && !File.Exists(legacy)) return [];
-            return ReadEntries(directory, legacy, last, requireComplete: false).ToList();
+            var hasSource = File.Exists(legacy);
+            try
+            {
+                return ReadEntries(directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource).ToList();
+            }
+            catch (FileNotFoundException) when (hasSource)
+            {
+                return ReadEntries(directory, legacy, 0, requireComplete: true).ToList();
+            }
         }
     }
 
@@ -148,48 +159,95 @@ public class OrchestratorLog
     /// Callers hold the journal gate through staging and the Git commit, which
     /// may reread working-tree content for a path-scoped commit.
     /// </summary>
-    internal static int PrepareForEvidence(string watchPath, long limit, bool migrateSmall)
+    internal static JournalIndex PrepareForEvidence(string watchPath, long limit, bool migrateSmall)
     {
         var directory = Path.Combine(watchPath, JournalDirectory);
         var legacy = Path.Combine(watchPath, LegacyRelativePath);
-        var last = ReadIndex(directory);
+        var index = ReadIndex(directory, allowIncomplete: true);
+        if (index.UnavailablePart != null) return index;
         var temporary = Path.Combine(watchPath, IndexTempRelativePath);
         if (File.Exists(temporary)) File.Delete(temporary);
-        if (last != 0)
+        if (index.Last != 0)
         {
-            RemoveUnpublishedSegments(directory, last);
-            if (File.Exists(legacy))
-            {
-                FlushPublishedIndex(directory);
-                File.Delete(legacy);
-            }
-            return last;
+            RemoveUnpublishedSegments(directory, index.Last);
+            if (index.Bank == null && index.Last.ToString(CultureInfo.InvariantCulture).Length > limit)
+                index = PublishIndex(watchPath, directory, index, index.Last, limit);
+            // A surviving source belongs to an interrupted migration. The
+            // committer finalizes it only after checking the replacement.
+            return index;
         }
 
         if (!File.Exists(legacy) || (!migrateSmall && new FileInfo(legacy).Length <= limit))
-            return 0;
+            return default;
 
-        using (var source = File.OpenRead(legacy)) last = PublishSegments(watchPath, directory, 0, source, limit);
+        using (var source = File.OpenRead(legacy)) index = PublishSegments(watchPath, directory, default, source, limit);
         File.Delete(legacy);
-        return last;
+        return index;
     }
 
-    private static int PublishSegments(string watchPath, string directory, int last, Stream source, long limit)
+    internal static void FinishInterruptedMigration(string directory, string legacy, int last)
+    {
+        // A complete set of names alone does not prove that the legacy bytes
+        // survived. Later appends may extend the final migrated segment.
+        using (var source = File.OpenRead(legacy))
+        using (var segments = new SegmentStream(directory, last, requireComplete: true))
+        {
+            var original = new byte[64 * 1024];
+            var replacement = new byte[original.Length];
+            int count;
+            while ((count = source.Read(original)) > 0)
+            {
+                segments.ReadExactly(replacement, 0, count);
+                if (!original.AsSpan(0, count).SequenceEqual(replacement.AsSpan(0, count)))
+                    throw new InvalidDataException($"Indexed journal differs from its legacy source at {legacy}");
+            }
+        }
+        FlushPublishedIndex(directory);
+        File.Delete(legacy);
+    }
+
+    private static JournalIndex PublishSegments(string watchPath, string directory, JournalIndex previous, Stream source, long limit)
     {
         Directory.CreateDirectory(directory);
-        RemoveUnpublishedSegments(directory, last);
-        var next = WriteSegments(directory, last, source, limit);
+        RemoveUnpublishedSegments(directory, previous.Last);
+        var next = WriteSegments(directory, previous.Last, source, limit);
+        return PublishIndex(watchPath, directory, previous, next, limit);
+    }
+
+    private static JournalIndex PublishIndex(string watchPath, string directory, JournalIndex previous, int next, long limit)
+    {
+        var value = next.ToString(CultureInfo.InvariantCulture);
+        var published = new JournalIndex(next);
+        if (value.Length > limit)
+        {
+            // Each bank holds four one-byte files. Fill the inactive bank
+            // before atomically switching the one-byte selector.
+            // A prior selector rename may still await its directory flush.
+            // Make that switch durable before reusing the bank it retired.
+            if (previous.Last != 0) FlushPublishedIndex(directory);
+            value = previous.Bank == "a" ? "b" : "a";
+            published = new JournalIndex(next, value);
+            var bytes = new byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32BigEndian(bytes, next);
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                using var part = File.Create(Path.Combine(directory, published.PartName(i)));
+                part.WriteByte(bytes[i]);
+                part.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
+            }
+            AtomicJsonFileWriter.FlushDirectory(Path.Combine(directory, IndexName));
+        }
         var temporary = Path.Combine(watchPath, IndexTempRelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(temporary)!);
         using (var stream = File.Create(temporary))
         {
-            stream.Write(Encoding.UTF8.GetBytes(next.ToString(CultureInfo.InvariantCulture)));
+            stream.Write(Encoding.ASCII.GetBytes(value));
             stream.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
         }
         var index = Path.Combine(directory, IndexName);
         File.Move(temporary, index, overwrite: true);
         FlushPublishedIndex(directory);
-        return next;
+        return published;
     }
 
     private static void FlushPublishedIndex(string directory)
@@ -232,13 +290,38 @@ public class OrchestratorLog
         }
     }
 
-    private static int ReadIndex(string directory)
+    internal readonly record struct JournalIndex(int Last, string? Bank = null, string? UnavailablePart = null)
+    {
+        public string PartName(int i) => $"{IndexName}-{Bank}-{i}";
+    }
+
+    private static JournalIndex ReadIndex(string directory, bool allowIncomplete = false)
     {
         var path = Path.Combine(directory, IndexName);
-        if (!File.Exists(path)) return 0;
-        if (int.TryParse(File.ReadAllText(path), NumberStyles.None, CultureInfo.InvariantCulture, out var last)
-            && last > 0)
-            return last;
+        if (!File.Exists(path)) return default;
+        var value = File.ReadAllText(path);
+        if (value is "a" or "b")
+        {
+            var index = new JournalIndex(0, value);
+            var bytes = new byte[sizeof(int)];
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                var name = index.PartName(i);
+                var partPath = Path.Combine(directory, name);
+                if (allowIncomplete && !File.Exists(partPath)) return index with { UnavailablePart = name };
+                using var part = File.OpenRead(partPath);
+                if (part.Length != 1)
+                {
+                    if (allowIncomplete) return index with { UnavailablePart = name };
+                    throw new InvalidDataException($"Invalid orchestrator journal index part at {partPath}");
+                }
+                bytes[i] = checked((byte)part.ReadByte());
+            }
+            var number = BinaryPrimitives.ReadInt32BigEndian(bytes);
+            if (number > 0) return index with { Last = number };
+        }
+        else if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var last) && last > 0)
+            return new JournalIndex(last);
         throw new InvalidDataException($"Invalid orchestrator journal index at {path}");
     }
 
