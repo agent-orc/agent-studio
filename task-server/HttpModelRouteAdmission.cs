@@ -70,7 +70,8 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
                 });
             }
             if (cachedAccountExpired)
-                return Task.FromResult(Wait(request, "Waiting for a fresh quota reading for the bound account.", SelectionRules.AccountQuota));
+                return Task.FromResult(Wait(request, "Waiting for a fresh quota reading for the bound account.",
+                    SelectionRules.AccountQuota, cached.Result!.Primary));
         }
         return Task.FromResult(Wait(request, "Model routing read pending; claim waits for fresh installation routing."));
     }
@@ -97,10 +98,12 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
                 ?? throw new InvalidDataException("Model routing authority returned an empty result.");
             if (result.ShouldLaunch && request.Request.AccountBindings is { } bindings
                 && HostQuotaCoordinator.SupportsProvider(result.Route.CliType)
-                && (result.AccountQuota is not { ValidUntil: { } validUntil } account
-                    || validUntil <= _time.GetUtcNow().UtcDateTime
-                    || account.Binding.Provider != result.Route.CliType || !bindings.Contains(account.Binding)))
-                return Wait(request, "Waiting for a fresh quota receipt for the bound account.", SelectionRules.AccountQuota);
+                && (result.AccountQuota is not { Binding: { } binding, ObservedAt: { } observedAt, ValidUntil: { } validUntil }
+                    || binding.Provider != result.Route.CliType || !bindings.Contains(binding)
+                    || validUntil <= observedAt
+                    || !HostQuotaCoordinator.IsFreshForAdmission(observedAt, null, _time.GetUtcNow().UtcDateTime, validUntil - observedAt)))
+                return Wait(request, "Waiting for a fresh quota receipt for the bound account.",
+                    SelectionRules.AccountQuota, result.Primary);
             return result;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
@@ -110,10 +113,11 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         }
     }
 
-    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason, string rule = SelectionRules.Capacity)
+    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason,
+        string rule = SelectionRules.Capacity, SelectionRoute? primary = null)
     {
         var pins = request.Request.Pins;
-        var route = new SelectionRoute(pins.CliType ?? "claude", pins.Model, pins.ThinkingLevel);
+        var route = primary ?? new SelectionRoute(pins.CliType ?? "claude", pins.Model, pins.ThinkingLevel);
         return new() { Outcome = SelectionOutcome.Wait, Primary = route, Route = route,
             Rule = rule, Reason = reason };
     }

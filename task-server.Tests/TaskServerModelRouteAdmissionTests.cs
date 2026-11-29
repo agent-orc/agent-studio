@@ -9,8 +9,10 @@ namespace TaskServer.Tests;
 
 public sealed class TaskServerModelRouteAdmissionTests
 {
-    [Fact]
-    public async Task A_cached_launch_requires_the_selected_binding_and_expires_at_the_reading_deadline()
+    [Theory]
+    [InlineData(SelectionPinMode.Preference)]
+    [InlineData(SelectionPinMode.Hard)]
+    public async Task A_cached_launch_requires_the_selected_binding_and_expires_at_the_reading_deadline(SelectionPinMode pinMode)
     {
         var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
         var now = clock.GetUtcNow().UtcDateTime;
@@ -26,7 +28,13 @@ public sealed class TaskServerModelRouteAdmissionTests
             Options.Create(new TaskServerOptions { QuotaAdmissionBaseUrl = "https://routing.invalid" }), clock);
         var request = new ModelRouteAdmissionRequest(new SelectionRequest
         {
-            Pins = new("codex", route.Model, route.ThinkingLevel), AccountBindings = [account]
+            Pins = pinMode == SelectionPinMode.Hard
+                ? new("codex", route.Model, route.ThinkingLevel, pinMode)
+                : new("claude", "fixture-claude", "high", pinMode),
+            Continuation = pinMode == SelectionPinMode.Hard
+                ? new("claude", "fixture-claude", "high")
+                : new(route.CliType, route.Model, route.ThinkingLevel),
+            AccountBindings = [account],
         }, [route], []);
         Assert.False((await client.SelectAsync(request, default)).ShouldLaunch);
         await client.RefreshesIdle();
@@ -40,8 +48,38 @@ public sealed class TaskServerModelRouteAdmissionTests
         var expired = await client.SelectAsync(request, default);
         Assert.Equal(SelectionOutcome.Wait, expired.Outcome);
         Assert.Equal(SelectionRules.AccountQuota, expired.Rule);
+        Assert.Equal(route, expired.Primary);
+        Assert.Equal(route, expired.Route);
         await client.RefreshesIdle();
-        Assert.Equal(SelectionRules.AccountQuota, (await client.SelectAsync(request, default)).Rule);
+        var refreshed = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionRules.AccountQuota, refreshed.Rule);
+        Assert.Equal(route, refreshed.Route);
+    }
+
+    [Fact]
+    public async Task A_future_receipt_deadline_without_a_quota_observation_cannot_admit_work()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "fixture"), "revision");
+        var route = new SelectionRoute("codex", "fixture-codex", "medium");
+        var selected = new SelectionResult
+        {
+            Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+            Rule = SelectionRules.Pin, Reason = "Fixture quota clear.",
+            AccountQuota = new(account, ObservedAt: null, ValidUntil: clock.GetUtcNow().UtcDateTime.AddMinutes(1)),
+        };
+        var client = new HttpModelRouteAdmission(new Clients(new Handler(false, selected)),
+            Options.Create(new TaskServerOptions { QuotaAdmissionBaseUrl = "https://routing.invalid" }), clock);
+        var request = new ModelRouteAdmissionRequest(new SelectionRequest
+        {
+            Pins = new(route.CliType, route.Model, route.ThinkingLevel), AccountBindings = [account],
+        }, [route], []);
+
+        await client.SelectAsync(request, default);
+        await client.RefreshesIdle();
+        var result = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionOutcome.Wait, result.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, result.Rule);
     }
 
     [Theory]
