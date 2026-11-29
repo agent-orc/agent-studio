@@ -1502,6 +1502,7 @@ public sealed class AccessSecurityMiddleware
            && (path.Equals("/api/tasks/reference-status", StringComparison.OrdinalIgnoreCase)
                // AGT-3753: a dry run of the completion checks; it changes nothing.
                || path.Equals("/api/tasks/acceptance-readiness", StringComparison.OrdinalIgnoreCase)
+               || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
                || IsProjectionPost(method, path));
 

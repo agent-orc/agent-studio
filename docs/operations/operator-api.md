@@ -183,6 +183,52 @@ returns 204 and records the actor, reason and occurrences in the control-plane
 audit. A changed or invisible group returns 409. A new occurrence appears
 again, including a recurring host condition after an observed recovery.
 
+### Read one decision
+
+Send `POST /api/operator/attention/detail` with `occurrenceId`,
+`subjectKind`, `subjectKey` and `project`. The project can be its registry ID,
+display name or short code. This is a read-only query, like acceptance
+readiness. It can evaluate the selected delivery's live completion checks.
+The attention list and its counts use their existing path.
+
+| Subject kind | Select the subject |
+| --- | --- |
+| `card` | Use the attention item's `id`, `cardKey` and `project`. A settled native decision can also be read with its last open occurrence ID. |
+| `attention` | Use the attention item's `id` for both keys. Omit `project` for an installation-wide notice. |
+| `dossier` | Use the Workbench ID as `subjectKey` and `dossier\|<workbench-id>\|` as the occurrence ID. A single open point is selected automatically. For several points, use a returned `decisionPoints` entry's `occurrenceId` and supply its `id` as `decisionId`. A caller with the point ID can use `dossier\|<workbench-id>\|<decision-id>` directly. |
+
+The first response includes a `revision`. Supply it on a later read to
+require the same evidence revision. A changed revision returns an empty 412.
+Missing, closed, mismatched or out-of-scope occurrences return an empty 404
+after route authorization. Installation-wide attention requires workspace
+scope. Dossiers use the Workbench fingerprint when available. A configured
+wiki branch must already have a published or cached source.
+
+The response includes the owning surface, requester, reason for attention,
+waiting work, no-answer outcome and time, available options, recommendation
+and its provenance, permitted actions, and any recorded choice. Evidence
+values use `known`, `unavailable`, or `inapplicable`. A known empty list is
+distinct from unavailable evidence. A recorded choice with no written reason
+carries an unavailable reason. A due date indicates when a decision is overdue.
+
+For deliveries, the response includes the lane and mode, authored brief
+sentences and links for the goal, expected output and acceptance, plus any
+known brief difference. It includes the Result inventory, attributed commits
+and their file links, publication and covering proof, current review and
+attempt history, readiness or park, timeline and transferred findings. The
+original brief is marked incomplete or unavailable when the authored source
+cannot support all three sentences. An overall result and aspect verdicts
+are independent fields.
+
+Use `delivery.stop` for the completion refusal and its evidence. The
+`run-attempt-missing`, `completion-content-gap` and `integration-dead-end`
+codes identify separate checks. A missing report blocks completion. Covering
+proof carries the authority's explanation and uncovered publication SHA when
+known. The desk includes `accept-with-reason` only for a lineage or content
+gap that the reasoned preview admits and the caller has permission to override.
+Actions link to their existing owning surfaces, where admission runs again.
+The read records no choice and makes no model call.
+
 ## Operator log and card attention
 
 `POST /api/operator/log` appends an entry with `project`, `kind` (`observed`,
