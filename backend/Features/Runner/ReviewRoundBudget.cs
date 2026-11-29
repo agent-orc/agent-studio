@@ -66,9 +66,7 @@ public static class ReviewRoundBudgetStore
             || !MonolithTransitionAdapter.ReviewRoundBudgetPolicyIsDeliveredOutcome(payload.ReviewOutcome))
             return;
         var blocked = MonolithTransitionAdapter.ReviewRoundBudgetPolicyCountedBlockingAspects(
-            MonolithTransitionAdapter.MergeReviewFindings((payload.Verdicts ?? []).Select(verdict =>
-                new ReviewFollowUpFinding(verdict.Aspect, verdict.Status, verdict.Summary,
-                    verdict.EvidenceChecked, verdict.Missing, verdict.Classification))));
+            payload.Verdicts ?? []);
         var seed = payload.DeliveredRounds ?? ReviewRoundBudgetLedger.Empty;
         var decision = MonolithTransitionAdapter.ReviewRoundBudget(seed, payload.ReviewAttemptId, blocked,
             payload.MaximumDeliveredRounds, ReviewRoundBudgetPolicy.DefaultConsecutiveBlockRounds,

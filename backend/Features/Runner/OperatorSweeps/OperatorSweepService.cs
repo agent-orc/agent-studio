@@ -307,6 +307,10 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
             is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased;
 
         var latestReview = LatestSettledReview(projection);
+        var fixRoundReport = job.State == TaskStates.HumanReview
+            && latestReview is { Outcome: ReviewTerminalOutcome.ProductFailure }
+            ? RemoteReviewSettlementJournal.Read(job.FolderPath, latestReview.AttemptId).Entry?.Report
+            : null;
         var deliverySha = ReviewSubjectStore.Read(job.FolderPath)?.ResultSha;
         var salvage = OperatorSweepTriggers.ReadSalvage(timeline);
         var triggers = new Dictionary<string, OperatorSweepTrigger?>(StringComparer.Ordinal)
@@ -318,7 +322,8 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
                     : new OperatorSweepReviewFacts(latestReview.AttemptId, latestReview.Outcome,
                         latestReview.Subject.ExpectedResultSha),
                 deliverySha,
-                timeline),
+                timeline,
+                fixRoundReport),
             [OperatorSweepKinds.GateTriage] = job.State is TaskStates.HumanReview or TaskStates.Escalated
                 ? OperatorSweepTriggers.GateTriage(job.State, _gateFacts.Read(job), timeline)
                 : null,
@@ -344,11 +349,9 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
                 var fixBase = sweep == OperatorSweepKinds.FixRounds && latestReview is not null
                     ? ReviewFixRoundBase.ForReview(latestReview,
                         ReviewSubjectStore.Read(job.FolderPath), Now()) : null;
-                var report = latestReview is null ? null
-                    : RemoteReviewSettlementJournal.Read(job.FolderPath, latestReview.AttemptId).Entry?.Report;
                 var followUp = sweep == OperatorSweepKinds.FixRounds && latestReview is not null
                     ? OperatorSweepActions.BuildFixRoundFollowUp(latestReview.AttemptId,
-                        report, latestReview, budget.Used + 1, budget.Allowed, fixBase is not null)
+                        fixRoundReport, latestReview, budget.Used + 1, budget.Allowed, fixBase is not null)
                     : null;
                 var payload = new OperatorSweepStagePayload(sweep, trigger, facts,
                     latestReview?.AttemptId, followUp, fixBase?.Ref, fixBase?.CommitSha,
@@ -379,7 +382,8 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
             string? detail = null;
             if (decision.Action == OperatorSweepAction.Act)
             {
-                var result = await ActAsync(sweep, job, trigger!, latestReview, salvage, budget, ct).ConfigureAwait(false);
+                var result = await ActAsync(sweep, job, trigger!, latestReview, fixRoundReport, salvage, budget, ct)
+                    .ConfigureAwait(false);
                 detail = result.Detail;
                 if (result.Started)
                 {
@@ -415,6 +419,7 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
         TaskInfo job,
         OperatorSweepTrigger trigger,
         ReviewAttemptDto? latestReview,
+        AgentStudio.TaskServer.Contracts.ReviewReportRequest? fixRoundReport,
         OperatorSweepSalvageFacts? salvage,
         CardRoundBudgetState budget,
         CancellationToken ct)
@@ -423,12 +428,11 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
         {
             case OperatorSweepKinds.FixRounds:
             {
-                var report = RemoteReviewSettlementJournal.Read(job.FolderPath, latestReview!.AttemptId).Entry?.Report;
                 // AGT-3056: the round continues on the delivery the review graded.
                 var fixRoundBase = ReviewFixRoundBase.ForReview(
-                    latestReview, ReviewSubjectStore.Read(job.FolderPath), Now());
+                    latestReview!, ReviewSubjectStore.Read(job.FolderPath), Now());
                 var followUp = OperatorSweepActions.BuildFixRoundFollowUp(
-                    latestReview.AttemptId, report, latestReview, budget.Used + 1, budget.Allowed,
+                    latestReview!.AttemptId, fixRoundReport, latestReview, budget.Used + 1, budget.Allowed,
                     fixRoundBase is not null);
                 var opened = await _actions.OpenFixRoundAsync(
                     job, new OperatorSweepFixRound(latestReview.AttemptId, followUp, fixRoundBase), ct).ConfigureAwait(false);

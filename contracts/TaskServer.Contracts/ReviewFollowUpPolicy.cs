@@ -29,7 +29,7 @@ public sealed record ReviewFollowUpFinding(
     {
         var item = new ReviewFollowUpFinding(verdict.Aspect, verdict.Status, verdict.Summary,
             verdict.EvidenceChecked, verdict.Missing, verdict.Classification);
-        if (ReviewGradingPolicy.IsBlockingToken(verdict.Status) && verdict.FindingClaims is { Count: > 0 } claims)
+        if (ReviewGradingPolicy.IsBlockingToken(verdict.Status) && verdict.FindingClaims is { } claims)
             return claims.Select(claim => item with
             {
                 FindingId = claim.Id,
