@@ -52,7 +52,7 @@ export class AttentionControlComponent {
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
   readonly deskActive = input(false);
-  readonly deskRequested = output<void>();
+  readonly deskOpened = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -94,6 +94,13 @@ export class AttentionControlComponent {
       this.cancelHandoff?.();
       this.releaseModal?.();
     });
+  }
+
+  openDesk(): void {
+    this.attention.refresh();
+    this.tabs.open({ kind: 'decision-desk' });
+    this.panels.noteEditorActivation();
+    this.deskOpened.emit();
   }
 
   toggle(): void {
@@ -234,6 +241,10 @@ export class AttentionControlComponent {
     if (!project) return false;
     this.references.openCreatedTask(project.storageLocation, task.id, { focusDecision });
     return true;
+  }
+
+  followDecisionTask(task: DecisionTaskLink, event: MouseEvent): void {
+    if (this.openLinkedTask(task)) event.preventDefault();
   }
 
   openStandingGrants(): void {
