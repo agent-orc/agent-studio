@@ -95,6 +95,7 @@ public sealed class TaskIntegrationStatusService
     private readonly GenerationSingleFlightCache<RepoIntegration> _cache;
     private readonly GenerationSingleFlightCache<bool?> _contentCache;
     private readonly GenerationSingleFlightCache<IReadOnlyList<string>> _pathCache;
+    private readonly GenerationSingleFlightCache<DateTime?> _tipDates;
     private readonly ConcurrentDictionary<string, (long Version, IntegrationVerificationRecord? Record)> _verificationRecords
         = new(FileSystemPathComparer.Instance);
     private readonly ConcurrentDictionary<string, string> _netChangeSources = new(StringComparer.OrdinalIgnoreCase);
@@ -149,6 +150,7 @@ public sealed class TaskIntegrationStatusService
         _cache = new GenerationSingleFlightCache<RepoIntegration>(timeProvider);
         _contentCache = new GenerationSingleFlightCache<bool?>(timeProvider);
         _pathCache = new GenerationSingleFlightCache<IReadOnlyList<string>>(timeProvider);
+        _tipDates = new GenerationSingleFlightCache<DateTime?>(timeProvider);
     }
 
     /// <summary>
@@ -173,6 +175,10 @@ public sealed class TaskIntegrationStatusService
     public TaskIntegrationStatus BuildForAcceptance(TaskInfo job)
         => WithAcceptanceReason(job, BuildForCompletion(job));
 
+    // A preview must not refresh an origin tracking ref to test replayability.
+    internal TaskIntegrationStatus ReadForAcceptance(TaskInfo job)
+        => WithAcceptanceReason(job, BuildLookupCore([job], deliveredOnly: false, allowRefRefresh: false)[job.TaskKey]);
+
     private PostMergeAcceptanceEvidence? PostMergeEvidence(string projectName)
     {
         try
@@ -189,7 +195,8 @@ public sealed class TaskIntegrationStatusService
 
     internal string? PostMergeEvidenceVersion(string projectName) => PostMergeEvidence(projectName)?.Version;
 
-    private TaskIntegrationStatus WithAcceptanceReason(TaskInfo job, TaskIntegrationStatus status)
+    private TaskIntegrationStatus WithAcceptanceReason(TaskInfo job, TaskIntegrationStatus status,
+        VerificationEvidenceReads? evidence = null)
     {
         if (status.Status != IntegrationStatuses.Integrated
             || status.Verification is not { State: IntegrationVerificationStates.Unverified, Sha: { } tip } verification
@@ -197,13 +204,15 @@ public sealed class TaskIntegrationStatusService
             || VerifyDefinitionPolicy.DescribesMissingDefinition(verification.Reason)) return status;
 
         var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
-        var postMerge = PostMergeEvidence(job.ProjectName);
+        var postMerge = evidence is null ? PostMergeEvidence(job.ProjectName) : evidence.PostMerge(job.ProjectName);
         var pending = postMerge?.PendingWindow;
         var now = _clock.GetUtcNow();
         string Since(DateTimeOffset at) =>
             $"{at.UtcDateTime:yyyy-MM-dd HH:mm} UTC ({Math.Max(0, (long)(now - at).TotalMinutes)} minutes ago)";
-        var age = root is not null && _git.GetTipCommitDateUtc(root, tip) is { } date
-            ? $" from {Since(date)}" : "";
+        var date = root is null ? null : _tipDates.GetOrCreateVersioned(
+            $"{root}\0{tip}", string.Empty, value => value is null ? TimeSpan.Zero : TimeSpan.FromDays(1),
+            () => _git.GetTipCommitDateUtc(root, tip));
+        var age = date is { } committed ? $" from {Since(committed)}" : "";
         var reason = $"An owner can record a verification for {status.IntegrationBranch} tip {tip}{age}.";
         if (pending?.TipSha == tip && pending.AdmissionReason is { Length: > 0 } cause)
         {
@@ -213,7 +222,9 @@ public sealed class TaskIntegrationStatusService
         }
         if (root is not null && pending?.TipSha != tip)
         {
-            var active = PendingBatchContaining(root, tip, job.ProjectName, status.IntegrationBranch);
+            var active = evidence is null
+                ? PendingBatchContaining(root, tip, job.ProjectName, status.IntegrationBranch)
+                : evidence.PendingBatch(root, tip, job.ProjectName, status.IntegrationBranch);
             if (active is not null)
                 reason = $"Tip {tip} is awaiting the running gate of {active.CandidateSha}, started {Since(active.StartedAtUtc)}. " + reason;
         }
@@ -224,17 +235,18 @@ public sealed class TaskIntegrationStatusService
         } };
     }
 
-    private BatchGateRunRecord? PendingBatchContaining(string root, string tip, string project, string branch)
+    private BatchGateRunRecord? PendingBatchContaining(string root, string tip, string project, string branch,
+        Func<IReadOnlyList<BatchGateManifest>>? manifests = null)
     {
         try
         {
-            return _batchGates.ListManifests()
+            return (manifests?.Invoke() ?? _batchGates.ListManifests())
                 .Where(manifest => manifest.Scope.Project == project
                     && IntegrationVerificationProjection.SameBranch(manifest.Scope.IntegrationBranch, branch))
                 .SelectMany(manifest => _batchGates.ListRuns(manifest.BatchId)
                     .Where(run => _batchGates.ReadVerdict(manifest.BatchId, run.BatchRunId) is null))
                 .FirstOrDefault(run => ReviewSubjectStore.IsValidResultSha(run.CandidateSha)
-                    && _git.TryIsAncestor(root, tip, run.CandidateSha) == true);
+                    && _git.IsObservedDeliveryPublished(root, tip, run.CandidateSha, exactCommit: true));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -244,7 +256,8 @@ public sealed class TaskIntegrationStatusService
     }
 
     private Dictionary<string, TaskIntegrationStatus> BuildLookupCore(
-        IReadOnlyCollection<TaskInfo> jobs, bool deliveredOnly, bool memoizeVerification = false)
+        IReadOnlyCollection<TaskInfo> jobs, bool deliveredOnly, bool memoizeVerification = false,
+        bool allowRefRefresh = true)
     {
         Interlocked.Increment(ref _lookupCount);
         var result = new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal);
@@ -253,6 +266,7 @@ public sealed class TaskIntegrationStatusService
         using var _t = GitProcessTelemetry.BeginRequest(
             deliveredOnly ? "board/integration-status" : "task/completion-integration-status", _logger);
 
+        var verificationEvidence = new VerificationEvidenceReads(this);
         var work = new Dictionary<TaskInfo, CardIntegrationWork>();
         var repoKeys = new HashSet<RepoBranchKey>();
         // One origin read per primary repository in this computation. The read
@@ -277,7 +291,7 @@ public sealed class TaskIntegrationStatusService
             if (TestStatusOverride?.Invoke(job) is { } testStatus)
             {
                 result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
-                    ? WithAcceptanceReason(job, testStatus) : testStatus;
+                    ? WithAcceptanceReason(job, testStatus, verificationEvidence) : testStatus;
                 continue;
             }
             var primaryRoot = RootFor(job);
@@ -323,7 +337,7 @@ public sealed class TaskIntegrationStatusService
                     IntegrationBranch = ConfiguredIntegrationBranch(job),
                     Detail = "The delivery contract expects no repository change.",
                 }
-                : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches));
+                : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches), allowRefRefresh);
             var fingerprint = string.Join("|", card.Groups.Select(group => group.Key)
                 .Append(card.PrimaryKey)
                 .Where(key => key is not null)
@@ -333,22 +347,25 @@ public sealed class TaskIntegrationStatusService
                 .Select(key => reaches.TryGetValue(key!, out var reach)
                     ? $"{key!.Root}:{key.Branch}:{reach.PublishedHead ?? "missing"}"
                     : $"{key!.Root}:{key.Branch}:unavailable"));
+            var integrationSha = CurrentIntegrationSha(classified, card, reaches);
             result[job.TaskKey] = classified with
             {
                 TargetRefFingerprint = fingerprint,
+                ContainingPublishedTip = classified.Status == IntegrationStatuses.Integrated ? integrationSha : null,
                 Verification = IntegrationStatuses.IsMerged(classified.Status)
                     ? ResolveVerification(
                         job,
                         classified,
-                        CurrentIntegrationSha(classified, card, reaches),
+                        integrationSha,
                         classified.IntegrationBranch,
                         CurrentReviewSubject(job)?.ResultSha ?? classified.Sha,
-                        BranchHistory(classified, card, reaches), memoizeVerification)
+                        BranchHistory(classified, card, reaches), memoizeVerification,
+                        card.PrimaryKey?.Root, verificationEvidence)
                     : null,
             };
             // The card detail and the completion preview share the admission remedy.
             if (memoizeVerification && job.State == TaskStates.HumanReview)
-                result[job.TaskKey] = WithAcceptanceReason(job, result[job.TaskKey]);
+                result[job.TaskKey] = WithAcceptanceReason(job, result[job.TaskKey], verificationEvidence);
         }
 
         return result;
@@ -387,9 +404,9 @@ public sealed class TaskIntegrationStatusService
     /// integration base can also be resolved. Runs only on the Git-derived
     /// lookup; cache-only card reads stay free of Git processes.
     /// </summary>
-    private TaskIntegrationStatus WithServerCheckoutReplay(TaskInfo job, TaskIntegrationStatus status)
+    private TaskIntegrationStatus WithServerCheckoutReplay(TaskInfo job, TaskIntegrationStatus status, bool allowRefRefresh)
         => status.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: false } failure
-           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch)
+           && HasServerCheckoutAndIntegrationBase(job, status.IntegrationBranch, allowRefRefresh)
             ? status with { Failure = failure with { ReplayAvailable = true } }
             : status;
 
@@ -398,7 +415,7 @@ public sealed class TaskIntegrationStatusService
     /// a Git checkout and its selected base ref. A local developer branch is
     /// not a substitute for a missing origin tracking ref.
     /// </summary>
-    private bool HasServerCheckoutAndIntegrationBase(TaskInfo job, string branch)
+    private bool HasServerCheckoutAndIntegrationBase(TaskInfo job, string branch, bool allowRefRefresh)
     {
         if (!_git.HasConfiguredRepository(job.WatchPath)) return false;
         var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
@@ -407,9 +424,9 @@ public sealed class TaskIntegrationStatusService
                 && !File.Exists(Path.Combine(root, ".git"))) return false;
         if (string.IsNullOrWhiteSpace(branch)) return false;
         var baseRef = _git.IntegrationBaseRef(root, branch);
-        if (baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
+        if (allowRefRefresh && baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
             && _git.GetBranchTip(root, baseRef) is null)
-            _git.RefreshIntegrationBranch(root, branch);
+            _git.ObservePublishedIntegrationTip(root, branch, timeProvider: _clock);
         return _git.GetBranchTip(root, baseRef) is not null;
     }
 
@@ -651,7 +668,9 @@ public sealed class TaskIntegrationStatusService
         string currentIntegrationBranch,
         string? currentDeliverySha,
         Func<string, bool>? branchHistory,
-        bool memoizeVerification)
+        bool memoizeVerification,
+        string? root,
+        VerificationEvidenceReads evidence)
     {
         try
         {
@@ -665,7 +684,6 @@ public sealed class TaskIntegrationStatusService
             }
             var ownRecord = memoizeVerification ? ReadVerificationRecord(job.FolderPath)
                 : IntegrationVerificationStore.Read(job.FolderPath);
-            var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             bool Published(string sha) => branchHistory?.Invoke(sha) == true && root is not null
                 && currentIntegrationSha is not null && VerificationGraph(root, currentIntegrationSha).IsPublication(sha);
             var projected = IntegrationVerificationProjection.Resolve(
@@ -751,7 +769,7 @@ public sealed class TaskIntegrationStatusService
             if (legacy is not null)
                 return WithInheritance(PassedPublication(legacy.IntegrationSha!,
                     $"Integration record {legacy.Id} verified published tree {legacy.IntegrationSha}."));
-            var external = ExternalPublishedVerificationStore.Read(job.WatchPath)
+            var external = evidence.External(job.WatchPath)
                 .FirstOrDefault(record => IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, currentIntegrationBranch)
                     && Covers(record.CandidateSha));
             if (external is not null)
@@ -763,14 +781,14 @@ public sealed class TaskIntegrationStatusService
                     Reason = $"External suite verification on {external.VerificationHost} covered published tree {external.CandidateSha}.",
                 });
             var publishedGate = IntegrationVerificationProjection.FindPublishedGate(
-                PublishedGateEvidenceStore.Read(job.WatchPath).Where(gate => gate.TestLevel is null or TestExecutionLevels.Full
+                evidence.Published(job.WatchPath).Where(gate => gate.TestLevel is null or TestExecutionLevels.Full
                     || gate.SourceJobId == job.Id || gate.TreeSha == currentDeliverySha),
                 currentIntegrationBranch, Published, Covers);
             if (publishedGate is not null)
                 return WithInheritance(IntegrationVerificationProjection.FromPublishedGate(
                     publishedGate, currentIntegrationBranch, currentIntegrationSha));
 
-            var postMerge = PostMergeEvidence(job.ProjectName);
+            var postMerge = evidence.PostMerge(job.ProjectName);
             var green = postMerge?.GreenReceipts.FirstOrDefault(receipt => Covers(receipt.TipSha));
             if (green is not null)
                 return WithInheritance(PassedPublication(green.TipSha,
@@ -779,7 +797,7 @@ public sealed class TaskIntegrationStatusService
             if (postMerge?.LastGreenSha is { } retained && Covers(retained))
                 return WithInheritance(PassedPublication(retained, $"Post-merge verification passed on {retained}."));
 
-            var baseVerdicts = _batchGates.ListBaseVerdicts(job.ProjectName);
+            var baseVerdicts = evidence.BaseVerdicts(job.ProjectName);
             var batch = IntegrationVerificationProjection.FindPublishedBatchBaseVerdict(baseVerdicts, Published, Covers);
             if (batch is not null)
                 return WithInheritance(IntegrationVerificationProjection.FromPublishedBatchBaseVerdict(
@@ -793,7 +811,7 @@ public sealed class TaskIntegrationStatusService
                         _settings.Get(job.ProjectName).BuildProfile, root))
                     return WithInheritance(PassedPublication(verdict.BaseSha,
                         $"Full-suite batch base gate passed on {verdict.BaseSha} at {verdict.RecordedAtUtc:O}."));
-            foreach (var manifest in _batchGates.ListManifests())
+            foreach (var manifest in evidence.Manifests)
             {
                 if (manifest.Scope.Project != job.ProjectName
                     || !IntegrationVerificationProjection.SameBranch(manifest.Scope.IntegrationBranch, currentIntegrationBranch)
@@ -825,6 +843,35 @@ public sealed class TaskIntegrationStatusService
                 Reason = "The integration verification evidence could not be read for the current tree.",
             };
         }
+    }
+
+    private sealed class VerificationEvidenceReads(TaskIntegrationStatusService owner)
+    {
+        private readonly Dictionary<string, IReadOnlyList<ExternalPublishedVerification>> _external
+            = new(FileSystemPathComparer.Instance);
+        private readonly Dictionary<string, IReadOnlyList<PublishedGateEvidence>> _published
+            = new(FileSystemPathComparer.Instance);
+        private readonly Dictionary<string, IReadOnlyList<BatchGateBaseVerdict>> _baseVerdicts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, PostMergeAcceptanceEvidence?> _postMerge = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Root, string Tip, string Project, string Branch), BatchGateRunRecord?> _pending
+            = new();
+        private IReadOnlyList<BatchGateManifest>? _manifests;
+
+        public IReadOnlyList<BatchGateManifest> Manifests => _manifests ??= owner._batchGates.ListManifests();
+        public BatchGateRunRecord? PendingBatch(string root, string tip, string project, string branch)
+        {
+            var key = (root, tip, project, branch);
+            return _pending.TryGetValue(key, out var found) ? found
+                : _pending[key] = owner.PendingBatchContaining(root, tip, project, branch, () => Manifests);
+        }
+        public IReadOnlyList<ExternalPublishedVerification> External(string path)
+            => _external.TryGetValue(path, out var found) ? found : _external[path] = ExternalPublishedVerificationStore.Read(path);
+        public IReadOnlyList<PublishedGateEvidence> Published(string path)
+            => _published.TryGetValue(path, out var found) ? found : _published[path] = PublishedGateEvidenceStore.Read(path);
+        public IReadOnlyList<BatchGateBaseVerdict> BaseVerdicts(string project)
+            => _baseVerdicts.TryGetValue(project, out var found) ? found : _baseVerdicts[project] = owner._batchGates.ListBaseVerdicts(project);
+        public PostMergeAcceptanceEvidence? PostMerge(string project)
+            => _postMerge.TryGetValue(project, out var found) ? found : _postMerge[project] = owner.PostMergeEvidence(project);
     }
 
     private static TaskIntegrationVerification PassedPublication(string tree, string reason) => new()

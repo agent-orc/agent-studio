@@ -1,28 +1,25 @@
+using AgentStudio.Pipeline;
 
 namespace AgentStudio.Review;
 
-/// <summary>Resolves the standard Codex route for the automatic review grade.</summary>
+/// <summary>Selects the automatic grade and manual review defaults.</summary>
 public static class CodeReviewGradeModelSelector
 {
-    public const string DefaultModel = ModelIds.Gpt62Sol;
-    public const string DefaultCli = CliTypes.Codex;
-    public static string? DefaultThinkingLevel =>
-        ModelMetadataRegistry.DefaultThinkingLevelForCli(DefaultCli, DefaultModel);
+    public const string DefaultCli = PipelineStepModelDefaults.DefaultCli;
+    public const string DefaultModel = PipelineStepModelDefaults.QualityModel;
+    public const string DefaultThinkingLevel = PipelineStepModelDefaults.QualityThinkingLevel;
 
-    /// <summary>
-    /// Resolve the effective (model, cli) for the grade pass, layering the
-    /// per-deployment config over the standard defaults. A blank or
-    /// whitespace-only override falls back to the default rather than running
-    /// the grade on an empty model id.
-    /// </summary>
+    public static string? ThinkingDefault(string cli, string? configuredThinking) =>
+        string.IsNullOrWhiteSpace(configuredThinking)
+            ? (CliTypes.Normalize(cli) == CliTypes.Codex ? DefaultThinkingLevel : null)
+            : configuredThinking.Trim();
+
     public static (string Model, string Cli) Resolve(string? configuredModel, string? configuredCli)
     {
+        var cli = string.IsNullOrWhiteSpace(configuredCli) ? DefaultCli : configuredCli.Trim();
         var model = string.IsNullOrWhiteSpace(configuredModel)
-            ? DefaultModel
+            ? (CliTypes.Normalize(cli) == DefaultCli ? DefaultModel : ModelMetadataRegistry.DefaultForCli(cli) ?? DefaultModel)
             : configuredModel.Trim();
-        var cli = string.IsNullOrWhiteSpace(configuredCli)
-            ? DefaultCli
-            : configuredCli.Trim();
         return (model, cli);
     }
 }

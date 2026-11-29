@@ -388,15 +388,19 @@ class HostAdapterTests(unittest.TestCase):
                        "fields": [commit, agent_sha, "2026-11-09T10:12:03.456789Z"]}
             with patch.object(remote, "run", fake_run):
                 result = remote.main(request)
+                dockerfile = seen["dockerfile"]
+                self.assertEqual(result["planDigest"], remote.main(request)["planDigest"])
+                with patch.object(remote, "CODEX_CLI_VERSION", "0.166.0"):
+                    self.assertNotEqual(result["planDigest"], remote.main(request)["planDigest"])
         self.assertEqual(result["releaseId"], "20261109T101203Z-review-3d61e8b0c4ab")
         self.assertEqual(result["builtAt"], "2026-11-09T10:12:03Z")
-        self.assertIn("RUNNER_RELEASE_ID=20261109T101203Z-review-3d61e8b0c4ab", seen["dockerfile"])
-        self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", seen["dockerfile"])
-        self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", seen["dockerfile"])
-        self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", seen["dockerfile"])
-        self.assertIn("npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305", seen["dockerfile"])
-        self.assertIn("USER root\nRUN npm install", seen["dockerfile"])
-        self.assertIn("USER agent\nCOPY", seen["dockerfile"])
+        self.assertIn("RUNNER_RELEASE_ID=20261109T101203Z-review-3d61e8b0c4ab", dockerfile)
+        self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", dockerfile)
+        self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
+        self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
+        self.assertIn("npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn("USER root\nRUN npm install", dockerfile)
+        self.assertIn("USER agent\nCOPY", dockerfile)
 
 
 

@@ -90,6 +90,14 @@ public static class GitHubAppEndpoints
             => Run(context, async () => Results.Ok(await broker.StatusAsync(refresh == true, ct))))
             .RequireStudioRole(StudioUserRoles.Owner);
 
+        group.MapGet("/provisioning-coverage", (string repositoryUrl, bool personalOwner, HttpContext context,
+            GitHubAppBroker broker, CancellationToken ct) => Run(context, async () =>
+        {
+            if (GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository)
+                return Error(StatusCodes.Status400BadRequest, "invalid-repository", "A GitHub repository URL is required.");
+            return Results.Ok(await broker.CheckProvisioningCoverageAsync(repository, personalOwner, ct));
+        })).RequireStudioRole(StudioUserRoles.Owner);
+
         group.MapPost("/registration", (StartGitHubAppRegistrationRequest request, HttpContext context, GitHubAppBroker broker,
             CancellationToken ct) => Run(context, async () => Results.Ok(await broker.StartRegistrationAsync(request, ct))))
             .RequireStudioRole(StudioUserRoles.Owner);
@@ -130,7 +138,7 @@ public static class GitHubAppEndpoints
             // Every Runner principal may claim runs, so that scope says nothing about the
             // host's role. A review host's principal is enrolled without this one.
             if (access == RepositoryAccess.Write && !principal.Scopes.Contains(TaskServerScopes.RepositoriesWrite))
-                return Error(StatusCodes.Status403Forbidden, "write-access-denied", "This host may only read repositories.");
+                return Error(StatusCodes.Status403Forbidden, RepositoryCredentialErrors.WriteDenied, "This host may only read repositories.");
             // SM-9: a host receives tokens only for the repositories of its bound projects.
             var binding = await RunnerRouteAuthorization.BindingAsync(context, principal, store);
             if (binding.Projects.IsEmpty) return Results.NoContent();

@@ -8,22 +8,24 @@ public sealed class HostQuotaCoordinator
     public const int DefaultTtlSeconds = 600;
     private static readonly TimeSpan ProbeLease = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan FailedHostCooldown = TimeSpan.FromMinutes(5);
-    private static readonly Regex Digest = new("^[a-f0-9]{64}$", RegexOptions.Compiled);
+    private static readonly Regex Digest = new(@"\A[a-f0-9]{64}\z", RegexOptions.Compiled);
     private static readonly Regex SafeLabel = new("^[A-Za-z0-9 ()-]{1,80}$", RegexOptions.Compiled);
     private static readonly Regex SafeReset = new("^[A-Za-z0-9_ /:(),+.-]{1,120}$", RegexOptions.Compiled);
     private static readonly Regex SafeVersion = new("^[A-Za-z0-9 .+-]{1,80}$", RegexOptions.Compiled);
     private readonly object _gate = new();
     private readonly Dictionary<string, State> _subscriptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, State> _activeProbes = new(StringComparer.Ordinal);
     private readonly TimeSpan _ttl;
 
     public HostQuotaCoordinator(int ttlSeconds = DefaultTtlSeconds)
         => _ttl = TimeSpan.FromSeconds(ttlSeconds);
 
-    public static bool Valid(string provider, string subscriptionKey)
-        => provider is "claude" or "codex" && Digest.IsMatch(subscriptionKey);
+    public static bool Valid(string provider, string? subscriptionKey)
+        => provider is "claude" or "codex" && subscriptionKey is not null && Digest.IsMatch(subscriptionKey);
 
     public HostQuotaClaimResponse Claim(string runnerId, HostQuotaClaimRequest request,
-        DateTime nowUtc, bool hasHealthyCapability, IReadOnlySet<string> healthyRunnerIds)
+        DateTime nowUtc, bool hasHealthyCapability, IReadOnlySet<string> healthyRunnerIds,
+        string? canonicalKey = null)
     {
         if (!Valid(request.Provider, request.SubscriptionKey))
             return new(false, null, null, "Invalid provider or subscription digest.");
@@ -31,17 +33,21 @@ public sealed class HostQuotaCoordinator
             return new(false, null, null, $"No healthy host holds a {request.Provider} sign-in.");
         lock (_gate)
         {
-            var state = Get(request.Provider, request.SubscriptionKey);
+            var key = canonicalKey ?? request.SubscriptionKey;
+            var state = Get(request.Provider, key);
             if (state.Reading is { } reading && IsFreshForAdmission(reading.ObservedAt, reading.Error, nowUtc, _ttl))
-                return new(false, null, reading.ObservedAt + _ttl, "Subscription reading is fresh.", reading);
+                return new(false, null, reading.ObservedAt + _ttl, "Subscription reading is fresh.", reading, key);
             if (state.FailedHosts.TryGetValue(runnerId, out var failedUntil) && failedUntil > nowUtc)
-                return new(false, null, failedUntil, "This host's last probe failed; another healthy host may take over.");
+                return new(false, null, failedUntil, "This host's last probe failed; another healthy host may take over.", SubscriptionKey: key);
             if (state.Lease is { } lease && lease.ExpiresAt > nowUtc
                 && healthyRunnerIds.Contains(lease.RunnerId))
-                return new(false, null, lease.ExpiresAt, "Another host is probing this subscription.");
+                return new(false, null, lease.ExpiresAt, "Another host is probing this subscription.", SubscriptionKey: key);
             var probeId = Guid.NewGuid().ToString("N");
-            state.Lease = new Lease(runnerId, request.InstanceId, probeId, nowUtc + ProbeLease);
-            return new(true, probeId, null, null);
+            if (state.Lease is { } expired) _activeProbes.Remove(expired.ProbeId);
+            state.Lease = new Lease(runnerId, request.InstanceId, probeId, nowUtc + ProbeLease,
+                request.Provider, request.SubscriptionKey, key);
+            _activeProbes.Add(probeId, state);
+            return new(true, probeId, null, null, SubscriptionKey: key);
         }
     }
 
@@ -59,23 +65,25 @@ public sealed class HostQuotaCoordinator
             || report.ObservedAt < nowUtc.AddMinutes(-2)) return false;
         lock (_gate)
         {
-            var state = Get(report.Provider, report.SubscriptionKey);
-            if (state.Lease is not { } lease || lease.RunnerId != runnerId
-                || lease.InstanceId != report.InstanceId || lease.ProbeId != report.ProbeId
-                || lease.ExpiresAt <= nowUtc || !hasHealthyCapability) return false;
+            if (!hasHealthyCapability || string.IsNullOrEmpty(report.ProbeId)
+                || !_activeProbes.TryGetValue(report.ProbeId, out var state)
+                || state.Lease is not { } active || active.RunnerId != runnerId
+                || active.InstanceId != report.InstanceId || active.ExpiresAt <= nowUtc
+                || active.Provider != report.Provider || active.RequestKey != report.SubscriptionKey) return false;
+            _activeProbes.Remove(report.ProbeId);
             state.Lease = null;
             if (report.Error is { Length: > 0 })
             {
                 state.FailedHosts[runnerId] = nowUtc + FailedHostCooldown;
                 state.Reading = state.Reading is { } prior
                     ? prior with { Error = SafeError(report.Provider, report.Error), ProbeFailedAt = report.ObservedAt }
-                    : new(report.Provider, report.SubscriptionKey, runnerId, report.ObservedAt,
+                    : new(report.Provider, active.CanonicalKey, runnerId, report.ObservedAt,
                         null, null, [], SafeError(report.Provider, report.Error), report.ObservedAt, report.HostTimeZone);
             }
             else
             {
                 state.FailedHosts.Remove(runnerId);
-                state.Reading = new(report.Provider, report.SubscriptionKey, runnerId, report.ObservedAt,
+                state.Reading = new(report.Provider, active.CanonicalKey, runnerId, report.ObservedAt,
                     report.CliVersion, report.Plan, report.Windows, null, HostTimeZone: report.HostTimeZone);
             }
             return true;
@@ -119,5 +127,6 @@ public sealed class HostQuotaCoordinator
         public Dictionary<string, DateTime> FailedHosts { get; } = new(StringComparer.Ordinal);
     }
 
-    private sealed record Lease(string RunnerId, string InstanceId, string ProbeId, DateTime ExpiresAt);
+    private sealed record Lease(string RunnerId, string InstanceId, string ProbeId, DateTime ExpiresAt,
+        string Provider, string RequestKey, string CanonicalKey);
 }

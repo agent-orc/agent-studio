@@ -309,20 +309,24 @@ public sealed class ConceptPipelineTests : IDisposable
         Assert.Empty(updates);
     }
 
-    [Fact]
-    public void Promotion_UsesProjectDefaultsWhenConceptHasNoRoute()
+    [Theory]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol)]
+    [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5)]
+    public void Promotion_UsesProjectDefaultsWhenConceptHasNoRoute(string cli, string model)
     {
         var (taskStore, config, scanner, _, mutations, source) = PublishConceptWithTwoSlices();
         Assert.Null(source.CliType);
+        Assert.Null(source.Model);
+        Assert.Null(source.ThinkingLevel);
         var workspaces = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance);
         workspaces.EnsureDefaultWorkspace();
         var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var project = projects.EnsureProjectForStorage(taskStore, "Concept project", DefaultWorkspace.Id);
         projects.Update(project.Id, new UpdateProjectRequest
         {
-            CliDefault = CliTypes.Codex, ModelDefault = ModelIds.Gpt6Sol,
+            CliDefault = cli, ModelDefault = model,
         }, workspaces);
-        var thinking = ModelMetadataRegistry.DefaultThinkingLevelForCli(CliTypes.Codex, ModelIds.Gpt6Sol);
+        var thinking = ModelMetadataRegistry.DefaultThinkingLevelForCli(cli, model);
         var service = new ConceptPromotionService(scanner, mutations,
             new ManagedRepositoryMutationService(
                 new GitService(NullLogger<GitService>.Instance, scanner, config)),
@@ -330,16 +334,16 @@ public sealed class ConceptPipelineTests : IDisposable
             NullLogger<ConceptPromotionService>.Instance, projects: projects);
         var plan = scanner.BuildPromoteConceptPlan(source.Id, taskStore)!;
         var preview = service.WithPromotedSlices(source, plan);
-        Assert.Equal(CliTypes.Codex, preview.Route?.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, preview.Route?.Model);
+        Assert.Equal(cli, preview.Route?.CliType);
+        Assert.Equal(model, preview.Route?.Model);
         Assert.Equal(thinking, preview.Route?.ThinkingLevel);
 
         var result = service.Promote(source, plan, new PromoteConceptRequest());
         Assert.All(result.Created, promoted =>
         {
             var card = scanner.FindJob(promoted.JobId, taskStore)!;
-            Assert.Equal(CliTypes.Codex, card.CliType);
-            Assert.Equal(ModelIds.Gpt6Sol, card.Model);
+            Assert.Equal(cli, card.CliType);
+            Assert.Equal(model, card.Model);
             Assert.Equal(thinking, card.ThinkingLevel);
         });
     }

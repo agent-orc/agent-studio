@@ -12,9 +12,14 @@ internal static class CodexExecutionModelCatalogue
     public static async Task<CliModelCatalog> GetAsync(
         IConfiguration configuration, IHttpClientFactory clients,
         V1ReviewExecutorRegistry registry, CancellationToken ct)
+        => Build(await ReadHostsAsync(configuration, clients, registry, ct) ?? [], DateTime.UtcNow);
+
+    internal static async Task<IReadOnlyList<RunnerCapabilitySnapshotDto>?> ReadHostsAsync(
+        IConfiguration configuration, IHttpClientFactory clients, V1ReviewExecutorRegistry registry,
+        CancellationToken ct)
     {
         if (!TaskServerPlaneProxy.IsConfigured(configuration))
-            return Build(registry.ListCapabilitySnapshots(), DateTime.UtcNow);
+            return registry.ListCapabilitySnapshots();
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -22,12 +27,12 @@ internal static class CodexExecutionModelCatalogue
         {
             var hosts = await clients.CreateClient(TaskServerPlaneProxy.ClientName)
                 .GetFromJsonAsync<RunnerCapabilitySnapshotDto[]>("/api/v1/management/remote-hosts", deadline.Token);
-            return Build(hosts ?? [], DateTime.UtcNow);
+            return hosts;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested
             && ex is HttpRequestException or OperationCanceledException or JsonException)
         {
-            return Build([], DateTime.UtcNow);
+            return null;
         }
     }
 

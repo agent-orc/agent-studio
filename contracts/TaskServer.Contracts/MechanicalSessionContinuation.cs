@@ -7,7 +7,13 @@ public sealed record MechanicalRoundDelta(
     string DeliverySha,
     IReadOnlyList<string> ConflictPaths,
     string Steer,
-    string VerificationPlan);
+    string VerificationPlan)
+{
+    public const string ConflictVerification =
+        "If the preparation lists unresolved paths, check their edits with `git diff --check <integrationSha> -- <resolved paths>`, using the SHA and paths from the record. "
+        + "If the target is already present, confirm the preparation record and report that result. "
+        + "Finish immediately so the platform can save the merge. Leave builds, tests, lint and live probes to the normal review and integration pipeline.";
+}
 
 /// <summary>A policy-qualified route for a fresh mechanical recovery attempt.</summary>
 public sealed record MechanicalFreshRunRoute(
@@ -41,7 +47,8 @@ public sealed record SessionContinuationLedgerEntry(
     DateTime RecordedAtUtc,
     string? FallbackReason = null,
     string? Model = null,
-    string? ThinkingLevel = null)
+    string? ThinkingLevel = null,
+    bool IntegrationConflictResolved = false)
 {
     /// <summary>The worker's launch choice, independent of token-cache hit rates.</summary>
     public string SessionMode => InputSessionId is null ? "fresh" : "resumed";

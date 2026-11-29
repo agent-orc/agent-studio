@@ -143,7 +143,7 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) roles.Add(JsonSerializer.Deserialize<string[]>(reader.GetString(0), GateJson) ?? []);
         return new(roles.Any(role => role.Contains(GateCapabilities.Executor) && role.Contains(GateCapabilities.PostMerge)),
-            roles.Any(role => role.Contains(ReviewCapabilities.CodingExecutor) || role.Contains(CapabilityProtocol.CodingExecutor)));
+            roles.Any(role => role.Contains(CapabilityProtocol.CodingPostMerge)));
     }
 
     public async Task<GateStatus> CreateGateSubjectAsync(CreateGateSubjectRequest request, string actorId, CancellationToken ct)
@@ -323,6 +323,11 @@ public sealed partial class TaskServerStore
                 if (!capabilities.Contains(GateCapabilities.Executor, StringComparer.Ordinal))
                     throw new TaskServerConflictException("gate-capability-required", "Runner is not a gate executor.");
                 hostId = reader.GetString(0);
+            }
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct))
+            {
+                response = new GateClaimResponse("empty", Message: "The physical host has no free gate slot.");
+                return;
             }
             var occupied = Convert.ToInt32(await ScalarAsync(connection, """
                 SELECT count(*) FROM gate_attempts

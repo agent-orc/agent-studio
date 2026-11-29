@@ -132,6 +132,10 @@ command. The file contains a single-use enrolment code and no management bearer.
 The installer exchanges it for the host's bound runner credential. A new token
 must be issued if the file expires or is spent.
 
+Choose the coding role to let the host read and push repositories. Choose the
+review role to grant read access. The GitHub App supplies short-lived repository
+tokens automatically.
+
 An owner session is required. Operators and viewers receive
 `403 owner-role-required`. An edge bearer without a session receives `401`.
 
@@ -179,11 +183,17 @@ Run on the host whose configured Task Server registration host ID matches
 `hostId`. The host ID is a logical name. Transfer the file through the owner's
 trusted administration channel.
 
-For an interrupted install, the owner can reissue a code for the same runner,
-host and role after another step-up. An exchange of that replacement revokes
-the previous runner credential. Routine same-scope rotation uses
-`/management/principals/{id}/rotate`. Pending coding codes minted before
-this step-up requirement must be reissued.
+After a fresh step-up, the owner can reissue a code for the same runner, host
+and role to resume an interrupted install. To give an existing coding runner
+write access, follow the same process with `"repositoryWrite": true` for the
+same active runner principal and runner ID. Redeem the replacement code into a
+new owner-only credential file. Redemption revokes the previous credential, so
+install the new file and restart the runner service before it resumes work.
+An enrolment for a revoked principal or one with a mismatched identity is
+rejected with `409 principal-exists`.
+
+Routine same-scope rotation uses `/management/principals/{id}/rotate`.
+Pending coding codes minted before this step-up requirement must be reissued.
 
 ## Loss of a host
 

@@ -344,6 +344,15 @@ test('usage errors and help', async () => {
   assert.match(help.stdout, /studio-op watch/);
 });
 
+test('routing rejects an unknown subcommand before reading Studio', async () => {
+  const requestsBefore = studio.requests.length;
+  const result = await run(['routing', 'frobnicate', '--json'], { home: makeHome() });
+  assert.equal(result.code, 2, result.stdout + result.stderr);
+  assert.equal(result.json.command, 'routing frobnicate');
+  assert.equal(result.json.error, 'unknown-command');
+  assert.equal(studio.requests.length, requestsBefore);
+});
+
 function articleFile(name, { summary = '29 cards wait for you: 24 can be accepted, 4 need your decision, 1 gets rework.',
   body = '## Waiting\n\n- AGT-1 can be accepted.\n', extra = '' } = {}) {
   const file = path.join(path.dirname(promptFile), name);

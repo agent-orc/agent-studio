@@ -191,6 +191,43 @@ public sealed class CredentialRegistryTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CredentialRegistryRecordDto>(json));
     }
 
+    [Fact]
+    public async Task Account_binding_uses_only_role_local_registry_evidence_for_the_same_generation()
+    {
+        using var temp = new TempDirectory();
+        var now = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
+        var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
+        var clock = new ManualTimeProvider(now);
+        var store = new TaskServerStore(options, clock);
+        await store.InitializeAsync();
+        await RegisterSourceAsync(store, "instance-a");
+        var digest = ProviderAccountDigest.Create("claude", "fixture-observed");
+        var registryDigest = ProviderAccountDigest.Create("claude", "fixture-registry");
+        var registry = Fixture("claude_native_login") with
+        {
+            Provider = "claude",
+            Generation = "native-cli-store:100",
+            AccountRef = registryDigest,
+            Locator = new("native-cli-store", "private-locator", "active")
+        };
+        await store.UpsertCredentialRegistryAsync(new(registry, "instance-a", null, now.UtcDateTime), "test", default);
+        var claim = new HostQuotaClaimRequest("instance-a", "claude", digest, new(digest, registry.Generation));
+        Assert.Equal(ProviderAccountDigest.Create("claude", null),
+            await store.ObserveProviderAccountAsync("credential-source", claim, default));
+
+        var reopened = new TaskServerStore(options, clock);
+        await reopened.InitializeAsync();
+        var binding = Assert.Single(await reopened.ListProviderAccountBindingsAsync(default));
+        Assert.True(binding.RegistryMatched);
+        Assert.Equal("unknown", binding.Confidence);
+        Assert.Equal(digest, binding.ObservedAccountDigest);
+        Assert.DoesNotContain(registryDigest, JsonSerializer.Serialize(binding));
+        Assert.DoesNotContain("private-locator", JsonSerializer.Serialize(binding));
+        Assert.Equal(binding.SubscriptionKey, await reopened.ObserveProviderAccountAsync("credential-source",
+            claim with { Account = new(digest, "native-cli-store:200") }, default));
+        Assert.False(Assert.Single(await reopened.ListProviderAccountBindingsAsync(default)).RegistryMatched);
+    }
+
     private static CredentialRegistryRecordDto Fixture(string kind) => new(
         "installation", "host", kind, "provider", "owner", "recovery-owner",
         "generation-a", CredentialRegistryProtocol.RenewalMethods[kind], 1, kind, null, ["scope:host"],

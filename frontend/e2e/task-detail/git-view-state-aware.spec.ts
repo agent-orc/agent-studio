@@ -393,26 +393,20 @@ test.describe('Commit file read states', () => {
         await expect(empty).toHaveCount(0);
         await capture('aggregate-populated');
 
-        // A returns after B, on both terminal paths. No part of A may be installed.
-        for (const failed of [false, true]) {
-          await commitButton(0).click();
-          const staleA = await nextRead();
-          await commitButton(1).click();
-          await respond(await nextRead(), filesFor(1));
-          await expect(page.getByTestId('git-tree-col')).toContainText('card.ts');
-          const staleResponse = page.waitForResponse(response => response.request() === staleA.request());
-          await respond(staleA, filesFor(0), failed);
-          await (await staleResponse).finished();
-          await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-          await expect(commitButton(1)).toHaveAttribute('aria-pressed', 'true');
-          await expect(page.getByTestId('git-commit-sha')).toContainText(COMMITS[1].shortSha);
-          await expect(page.getByTestId('git-commit-message')).toContainText(COMMITS[1].message);
-          await expect(page.getByTestId('git-tree-col')).toContainText('card.ts');
-          await expect(page.getByTestId('git-tree-col')).not.toContainText('settings.ts');
-          await expect(page.getByTestId('git-diff-wrap')).toContainText('src/card.ts');
-          await expect(error).toHaveCount(0);
-          await expect(loading).toHaveCount(0);
-        }
+        await commitButton(0).click();
+        const staleA = await nextRead();
+        const cancelled = page.waitForEvent('requestfailed', request => request === staleA.request());
+        await commitButton(1).click();
+        await respond(await nextRead(), filesFor(1));
+        expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
+        await expect(commitButton(1)).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByTestId('git-commit-sha')).toContainText(COMMITS[1].shortSha);
+        await expect(page.getByTestId('git-commit-message')).toContainText(COMMITS[1].message);
+        await expect(page.getByTestId('git-tree-col')).toContainText('card.ts');
+        await expect(page.getByTestId('git-tree-col')).not.toContainText('settings.ts');
+        await expect(page.getByTestId('git-diff-wrap')).toContainText('src/card.ts');
+        await expect(error).toHaveCount(0);
+        await expect(loading).toHaveCount(0);
         await capture('commit-populated');
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         expect(pageErrors).toEqual([]);

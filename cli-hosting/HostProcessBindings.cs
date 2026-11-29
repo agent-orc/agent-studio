@@ -1,16 +1,8 @@
-using System.Runtime.InteropServices;
-
 namespace AgentStudio.CliHosting;
 
 /// <summary>Finds live Linux processes that reference any of the supplied directory trees.</summary>
 public static class HostProcessBindings
 {
-    // On Linux realpath(path, NULL) resolves all symlinked ancestors. The string
-    // return marshaller copies and frees the buffer allocated by libc.
-    [DllImport("libc", EntryPoint = "realpath")]
-    [return: MarshalAs(UnmanagedType.LPUTF8Str)]
-    private static extern string? RealPath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, nint buffer);
-
     // A child can exec with a clean environment and keep its cwd, file descriptors
     // or mapped files. Scan procfs once per batch.
     private static readonly string[] BindingVariables =
@@ -23,7 +15,7 @@ public static class HostProcessBindings
         var spellings = new List<(string Prefix, string Root)>();
         foreach (var root in candidates)
         {
-            var physical = RealPath(root, 0);
+            var physical = PhysicalPath.ResolveDirectory(root);
             if (physical is null)
             {
                 referenced.Add(root); // Retry when we can check the physical path.
@@ -54,21 +46,10 @@ public static class HostProcessBindings
 
     private static IEnumerable<string> ProcessPaths(string process, string[] parents)
     {
-        var environment = ReadProcFile(process, "environ");
-        foreach (var entry in environment.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var supplied in ProcessSuppliedPaths(process))
         {
-            var split = entry.IndexOf('=');
-            if (split > 0 && BindingVariables.Contains(entry[..split], StringComparer.OrdinalIgnoreCase)
-                && Path.IsPathFullyQualified(entry[(split + 1)..]))
-                yield return Path.GetFullPath(entry[(split + 1)..]);
-        }
-
-        // Some tools receive a package or browser path as an argument and open it later.
-        var arguments = ReadProcFile(process, "cmdline");
-        foreach (var argument in arguments.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var value = argument.StartsWith('-') ? argument[(argument.IndexOf('=') + 1)..] : argument;
-            if (Path.IsPathFullyQualified(value)) yield return Path.GetFullPath(value);
+            yield return Path.GetFullPath(supplied);
+            foreach (var entry in Traverse(supplied)) yield return entry;
         }
 
         if (new DirectoryInfo(Path.Combine(process, "cwd")).LinkTarget is { } cwd) yield return cwd;
@@ -87,6 +68,59 @@ public static class HostProcessBindings
         {
             var start = line.IndexOf('/');
             if (start >= 0) yield return line[start..];
+        }
+    }
+
+    private static IEnumerable<string> ProcessSuppliedPaths(string process)
+    {
+        foreach (var entry in ReadProcFile(process, "environ").Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var split = entry.IndexOf('=');
+            if (split > 0 && BindingVariables.Contains(entry[..split], StringComparer.OrdinalIgnoreCase)
+                && Path.IsPathFullyQualified(entry[(split + 1)..]))
+                yield return entry[(split + 1)..];
+        }
+
+        // Some tools receive a path as an argument and open it later.
+        foreach (var argument in ReadProcFile(process, "cmdline").Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var value = argument.StartsWith('-') ? argument[(argument.IndexOf('=') + 1)..] : argument;
+            if (Path.IsPathFullyQualified(value)) yield return value;
+        }
+    }
+
+    private static IEnumerable<string> Traverse(string path)
+    {
+        // The binding depends on every directory it crosses, even when a
+        // symlink leads back out or the final cache directory does not exist yet.
+        const int linuxSymlinkLimit = 40;
+        var directory = "/";
+        var links = 0;
+        while (path.Length > 0)
+        {
+            path = path.TrimStart('/');
+            var separator = path.IndexOf('/');
+            var component = separator < 0 ? path : path[..separator];
+            path = separator < 0 ? "" : path[(separator + 1)..];
+            if (component is "" or ".") continue;
+            if (component == "..")
+            {
+                directory = Path.GetDirectoryName(directory) ?? "/";
+                continue;
+            }
+
+            var entry = Path.Combine(directory, component);
+            yield return entry;
+            if (new FileInfo(entry).LinkTarget is { } target)
+            {
+                if (++links > linuxSymlinkLimit) yield break;
+                if (target.StartsWith('/')) directory = "/";
+                path = path.Length == 0 ? target : target + "/" + path;
+                continue;
+            }
+
+            if (path.Length > 0 && !Directory.Exists(entry)) yield break;
+            directory = entry;
         }
     }
 

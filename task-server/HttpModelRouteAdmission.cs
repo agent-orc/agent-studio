@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -12,6 +13,8 @@ namespace AgentStudio.TaskServer;
 public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions<TaskServerOptions> options,
     TimeProvider? timeProvider = null) : IModelRouteAdmission
 {
+    private const string CredentialError =
+        "Model routing authority rejected the configured credential. Set TaskServer:ModelSelectionBearerToken to a Studio runner credential scoped to 'runner.events'.";
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _refreshGate = new(1);
@@ -73,18 +76,52 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         lock (_sync) return Task.WhenAll(_pending.Values.ToArray());
     }
 
+    internal async Task<bool> VerifyCredentialAsync(CancellationToken ct)
+    {
+        using var client = clients.CreateClient(nameof(HttpModelRouteAdmission));
+        using var request = CreateRequest(HttpMethod.Get, "/api/auth/runner");
+        try
+        {
+            using var response = await client.SendAsync(request, ct);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new InvalidOperationException(CredentialError);
+            if (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                || (int)response.StatusCode >= 500)
+                return false;
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException(
+                    $"Model routing credential verification returned HTTP {(int)response.StatusCode}. Check TaskServer:QuotaAdmissionBaseUrl for the Studio backend that issued the credential.");
+
+            var identity = await response.Content.ReadFromJsonAsync<RunnerIdentity>(Json, ct);
+            if (identity?.Scopes?.Contains("runner.events", StringComparer.Ordinal) != true)
+                throw new InvalidOperationException(CredentialError);
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException(
+                "Model routing credential verification returned an invalid runner identity. Check TaskServer:QuotaAdmissionBaseUrl for the Studio backend that issued the credential.");
+        }
+    }
+
     private async Task<SelectionResult> ReadAuthorityAsync(ModelRouteAdmissionRequest request)
     {
         try
         {
-            using var message = new HttpRequestMessage(HttpMethod.Post,
-                options.Value.QuotaAdmissionBaseUrl!.TrimEnd('/') + "/api/model-selection/plan")
-            {
-                Content = JsonContent.Create(request),
-            };
-            var token = options.Value.ModelSelectionBearerToken;
-            if (!string.IsNullOrWhiteSpace(token)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var response = await clients.CreateClient(nameof(HttpModelRouteAdmission)).SendAsync(message);
+            using var client = clients.CreateClient(nameof(HttpModelRouteAdmission));
+            using var message = CreateRequest(HttpMethod.Post, "/api/model-selection/plan");
+            message.Content = JsonContent.Create(request);
+            using var response = await client.SendAsync(message);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return Wait(request, CredentialError);
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<SelectionResult>(Json)
                 ?? throw new InvalidDataException("Model routing authority returned an empty result.");
@@ -95,6 +132,14 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
             return Wait(request, "Model routing authority unavailable; claim waits for a successful routing read.");
         }
     }
+
+    private HttpRequestMessage CreateRequest(HttpMethod method, string path)
+        => new(method, options.Value.QuotaAdmissionBaseUrl!.Trim().TrimEnd('/') + path)
+        {
+            Headers = { Authorization = new AuthenticationHeaderValue("Bearer", options.Value.ModelSelectionBearerToken) },
+        };
+
+    private sealed record RunnerIdentity(string[]? Scopes);
 
     private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason)
     {

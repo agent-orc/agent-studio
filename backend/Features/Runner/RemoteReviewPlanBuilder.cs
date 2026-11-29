@@ -424,10 +424,14 @@ public sealed partial class RemoteReviewPlanBuilder
             {
                 if (!usesSharedSelection && TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
                 {
-                    var fullCommands = verify.Commands.Where(command => command.Kind == VerifyCommandKind.Test)
-                        .Select(command => (command.Command, command.WorkingSubdir)).ToHashSet();
+                    // A folder mapping can select a declared .NET command verbatim,
+                    // even when that command targets a specific class or trait.
+                    var fullCommands = verify.Commands.Where(command => command.Kind == VerifyCommandKind.Test
+                            && (!GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
+                                || ReviewBaseChecks.HasWholeProjectFilter(command.Command)))
+                        .Select(command => (command.Command, command.WorkingSubdir, command.Shell)).ToHashSet();
                     var omitted = selection.Commands.Where(command => command.Kind == VerifyCommandKind.Test
-                        && fullCommands.Contains((command.Command, command.WorkingSubdir))).ToArray();
+                        && fullCommands.Contains((command.Command, command.WorkingSubdir, command.Shell))).ToArray();
                     if (omitted.Length > 0)
                         selection = DeterministicTestScope.WithDigest(selection with
                         {
@@ -492,9 +496,7 @@ public sealed partial class RemoteReviewPlanBuilder
         };
         var inputs = Inputs(task, integrationRef);
         // AGT-3420: the default aspect model belongs to the review CLI in use.
-        var hostDefault = ReviewAspectModelPolicy.ResolveDefault(
-            _configuration[ReviewAspectModelPolicy.CliSetting] ?? PipelineStepModelDefaults.DefaultCli,
-            _configuration[ReviewAspectModelPolicy.ModelSetting]);
+        var hostDefault = ReviewAspectModelPolicy.ResolveHost(_configuration);
         if (hostDefault.Fault is not null)
             _logger?.LogError(
                 "remote-review-plan-model-pair-rejected task={TaskKey} setting={Setting} cli={Cli} model={Model}: {Fault}",
@@ -563,9 +565,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 ? ConceptFitDefinition
                 : AspectRunnerService.Catalogue[aspectId];
 
-            var choice = ReviewAspectModelPolicy.ResolveStep(hostDefault, step.Id,
-                PipelineStepConfigResolver.ResolveCliType(settings, step),
-                PipelineStepConfigResolver.ResolveModelWithSource(settings, step, hostDefault.Model));
+            var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRoute(hostDefault, settings, step);
             if (choice.Fault is not null)
                 _logger?.LogWarning(
                     "remote-review-plan-model-pair-fallback task={TaskKey} step={StepId} cli={Cli} model={Model}: {Fault}",
@@ -573,12 +573,6 @@ public sealed partial class RemoteReviewPlanBuilder
                     step.Id, choice.CliType, choice.Model, choice.Fault);
             var model = choice.Model;
             var cliType = choice.CliType;
-            var thinking = PipelineStepConfigResolver.ResolveThinkingLevel(
-                settings,
-                step,
-                cliType,
-                model,
-                PipelineStepModelDefaults.SupportThinkingLevel);
             var dossier = isConcept ? ConceptDossierReviewMaterial.Render(task.FolderPath, conceptDossier) : null;
             var prompt = _aspects.BuildAspectPrompt(
                 definition,
@@ -663,7 +657,15 @@ public sealed partial class RemoteReviewPlanBuilder
             Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind));
         if (deferBuildTest && !hasModelReview)
         {
-            commands = ordinaryToolPlan.Commands.ToList();
+            if (toolPlan.Commands.Any(command => command.RequiredTests is not null))
+            {
+                commands = toolPlan.Commands.Select(command => command.Aspect == "review-verification"
+                    ? command with { Aspect = "build-tests" } : command).ToList();
+                ordinaryToolPlan = toolPlan;
+                perCardApplied = true;
+            }
+            else
+                commands = ordinaryToolPlan.Commands.ToList();
             deferralDisabledReason = "No model review is planned for this delivery.";
         }
         // A disabled concept-fit leaves a Dossier plan without commands; the
@@ -1057,6 +1059,26 @@ public sealed partial class RemoteReviewPlanBuilder
                 ledger.PreviousVerdicts.Where(verdict =>
                     !string.Equals(verdict.Aspect, "deep-review", StringComparison.OrdinalIgnoreCase)).ToArray()),
         };
+        // Freeze the code-quality recheck before deciding which aspects can carry
+        // over. Admission and checkpoint recovery then see the same contract.
+        if (ledger.AspectIds.Any(Contract.CodeQualityReviewPolicy.IsCodeQuality)
+            && ledger.PreviousVerdicts.LastOrDefault(verdict =>
+                Contract.CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)) is { } previousQuality)
+        {
+            plan = plan with
+            {
+                Commands = plan.Commands.Select(command =>
+                    Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                    && Contract.CodeQualityReviewPolicy.IsCodeQuality(command.Aspect)
+                        ? command with
+                        {
+                            Prompt = Contract.CodeQualityReviewPolicy.WithPreviousFinding(
+                                command.Prompt, ledger.ReviewAttemptId, previousQuality),
+                        }
+                        : command).ToArray(),
+            };
+        }
+
         if (string.IsNullOrWhiteSpace(repositoryPath)
             || string.IsNullOrWhiteSpace(expectedResultSha))
             return plan;
@@ -1119,8 +1141,8 @@ public sealed partial class RemoteReviewPlanBuilder
                 {
                     command = command with
                     {
-                        Prompt = (command.Prompt ?? string.Empty)
-                                 + $"\n\n## Previous finding to verify\n\nThis aspect raised the previous finding below in review {ledger.ReviewAttemptId}. Verify that it is fixed and that the fix introduced no new issue.\n\n- Previous status: {raised.Status}\n- Previous summary: {raised.Summary}\n- Previous evidence: {raised.EvidenceChecked ?? "not recorded"}\n- Previous finding: {raised.Missing ?? "not recorded"}",
+                        Prompt = Contract.CodeQualityReviewPolicy.WithPreviousFinding(
+                            command.Prompt, ledger.ReviewAttemptId, raised),
                     };
                 }
                 scopedCommands.Add(command);

@@ -82,16 +82,27 @@ typed `execution-disabled` response; reading an existing job remains read-only.
 
 | Method and route | Request | Response |
 |---|---|---|
-| `POST /one-shot-jobs` | `cli` (`claude` or `codex`), `model`, `prompt`, optional `thinkingLevel`, `timeoutSeconds`, `maxOutputBytes`, and optional `images` entries with `base64` and `mediaType`. | `jobId`, `status` (`pending` or `waiting`), `capability`, and optional `error`. Waiting has an empty `jobId` and `error: "waiting for a host with <capability>"`. |
+| `POST /one-shot-jobs` | `cli` (`claude` or `codex`), `model`, `prompt`, optional `thinkingLevel`, `timeoutSeconds`, `maxOutputBytes`, optional `images` entries with `base64` and `mediaType`, and optional `claudeMaxOutputTokens`. | `jobId`, `status` (`pending` or `waiting`), `capability`, and optional `error`. Waiting has an empty `jobId` and `error: "waiting for a host with <capability>"`. |
 | `GET /one-shot-jobs/{jobId}` | No body. | `jobId`, `status` (`pending`, `claimed`, `completed`, or `failed`), `capability`, optional `text`, `error`, and `usage`. An unknown id returns HTTP 200 with an empty body; an expired job reads as `failed` with a timeout error. |
 | `POST /one-shot-jobs/claim` | `runnerId`, `instanceId`. | `jobId`, `claimToken`, and the original `request`, or an empty HTTP 200 response when no eligible job exists. Claim requires a fresh ready `model-acceptance:<cli>:<model>` capability for the runner's current instance. |
-| `POST /one-shot-jobs/complete` | `runnerId`, `instanceId`, `jobId`, `claimToken`, `success`, optional `text`, `error`, and `usage` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`). | JSON `true` when the active fenced claim from the runner's current instance is settled, otherwise `false`. Text over the requested byte cap becomes a failed job with an output-cap error. |
+| `POST /one-shot-jobs/complete` | `runnerId`, `instanceId`, `jobId`, `claimToken`, `success`, optional `text`, `error`, and `usage` (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, optional `reasoningTokens`). | JSON `true` when the active fenced claim from the runner's current instance is settled, otherwise `false`. Text over the requested byte cap becomes a failed job with an output-cap error. |
 
 The server rejects an empty or over-220,000-byte UTF-8 prompt, a timeout outside
 1-300 seconds, an output cap outside 1-65,536 bytes, more than four images,
 unsupported image media types, or over 5.6 million combined base64 characters
-with HTTP 400. A runner identity mismatch or insufficient scope returns HTTP
-403. Pending jobs expire 30 seconds after their requested timeout. Claiming a
+with HTTP 400. A non-null `claudeMaxOutputTokens` must be an integer from 1
+through 32,768 and requires `cli: "claude"`. The Task Server rejects invalid
+values with HTTP 400, and the runner validates the field before launch. When
+set, the runner requests a single Claude turn and passes the cap as
+`CLAUDE_CODE_MAX_OUTPUT_TOKENS`. An omitted or null field uses the default
+launch settings. The output byte cap applies independently.
+
+GET and completion use the same usage shape. Usage can accompany a failed job.
+`outputTokens` is the provider's reported output total. `reasoningTokens` is
+the reasoning count when the provider reports it and may be absent or null.
+
+A runner identity mismatch or insufficient scope returns HTTP 403. Pending
+jobs expire 30 seconds after their requested timeout. Claiming a
 job starts a fresh run deadline: the job expires after its requested timeout
 plus 30 seconds, and its claim token expires after the timeout plus 20 seconds.
 Studio starts its run deadline when it first observes the claim. The runner
@@ -232,6 +243,11 @@ model.
 | `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5 / medium | Default for feature and bug cards |
 | `sol-high` | GPT-6.2 Sol / high | Opus 5 / xhigh | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
 | `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
+
+Unpinned review aspects, grades, report checks, review decisions, drift analysis,
+task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
+generation uses Sol at low. The aspect budget recognizes both exact GPT-6.2
+model IDs and weights Ultra at 2.3, above Max at 2.0.
 
 Codex deep review uses Sol/medium for discretionary large-diff or
 history-triggered review and Sol/high for correctness-critical work. The
@@ -933,20 +949,44 @@ and projections, and can use the short-step reserve. It switches only when its
 provider cannot accept work. Provider-native session ids never cross providers.
 A hard pin waits and names the pin in its receipt.
 
-The standalone Task Server calls the same installation routing authority through
-`POST /api/model-selection/plan`, using fresh accepted models and host health as
-facts. It reuses `TaskServer:QuotaAdmissionBaseUrl` and
-`TaskServer:ModelSelectionBearerToken`. A bounded background cache refreshes authority decisions outside claim transactions
-with one concurrent request, at most 32 pending reads and 256 cached entries.
-Decisions are fresh for 60 seconds and keyed by task version, step, route and
-host facts. The authority also supplies published equivalent models to the existing
-model-acceptance probe inventory, so a cold review host can prove the alternate
-model without an operator configuring a fallback profile. A pending read or three-second authority timeout returns a visible
-wait, without claiming work. An installation without that configured
-route retains the legacy standalone behavior. Review-library digests continue
-to bind the authored command: a separate claim-scoped `modelSelection` receipt
-names the execution route, original route and reason. Review evidence retains
-that receipt and actual provider/model.
+Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
+Server to require an installation routing decision for coding and agent review
+claims. The setting defaults to `false`. A quota-only installation can keep
+`TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
+and continue to claim through standalone routing. Selection receipt publishing
+still uses the optional `TaskServer:ModelSelectionBearerToken` independently of
+the routing switch.
+
+To enable routing, provision a dedicated runner identity on the Studio backend
+with only the `runner.events` scope. An owner creates an enrollment through
+`POST /api/auth/runner-enrollments` with a name and `scopes: ["runner.events"]`,
+then exchanges its `enrollmentCode` as `code` through `POST /api/auth/runner-enroll`.
+Put the returned credential in the Task Server's protected configuration as
+`TaskServer__ModelSelectionBearerToken`. Set
+`TaskServer__QuotaAdmissionBaseUrl` to the issuing Studio backend's HTTP(S)
+base URL and `TaskServer__ModelRouteAdmissionEnabled=true`, then restart the Task
+Server. Use HTTPS for a networked authority. Keep the quota bearer configured
+separately. Rotate the routing credential before expiry, update the protected
+configuration and restart the Task Server.
+
+Startup checks the URL and credential settings and verifies runner identity
+and scope through `GET /api/auth/runner`. A missing setting, rejected credential,
+or missing scope fails startup with the setting to correct. A temporary outage
+during verification logs a startup warning. Claims still require an authority
+decision, and any later credential rejection names the setting and required scope.
+
+The Task Server sends fresh accepted models and host health to
+`POST /api/model-selection/plan`. A bounded background cache refreshes decisions
+outside claim transactions with one concurrent request, at most 32 pending
+reads and 256 cached entries. Decisions are fresh for 60 seconds and keyed by
+task version, step, route and host facts. The authority supplies published
+equivalent models to the existing model-acceptance probe inventory, so a cold
+review host can prove the alternate model without an operator configuring a
+fallback profile. A pending read or three-second authority timeout returns a
+visible wait without claiming work. Review-library digests bind the authored
+command. A separate claim-scoped `modelSelection` receipt names the execution
+route, original route and reason. Review evidence retains that receipt and
+actual provider/model.
 
 Completed model calls emit idempotent `executed` receipts tied to their selection
 id. The usage view counts completed calls and switched calls per provider for

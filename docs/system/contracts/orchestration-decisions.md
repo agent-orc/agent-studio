@@ -7,7 +7,9 @@ runtime. It reads no files, configuration, clock, processes, or HTTP services.
 Every library type uses `AgentStudio.OrchestrationDecisions`. State, timeline,
 failure-domain, and outcome constants are shared from TaskServer.Contracts,
 so the hosts and library read the same persisted tokens. Verdicts classified
-`BlockWithoutCitation` do not open a finding round or count as a repeated block.
+`BlockWithoutCitation` do not open a finding round or count as a repeated block. Code-quality
+advice, uncorroborated claims, and citation downgrades also stay out of the
+automatic concern round. The recorded feedback remains available for review.
 
 The monolith still invokes these policies by default. AGT-3058 (I16) adds a
 file-backed orchestration occurrence journal and the v1 claim, lease and stage
@@ -541,6 +543,7 @@ and its stage result (`DecisionReceipt`).
 | HumanReview | CodingCompletion, ReviewReport | Human Review | Lane move; a review occurrence records its park verdict |
 | Escalate | CodingCompletion, ReviewReport, GateResult | Escalated | Lane move |
 | ReviewInfrastructureRetry | ReviewReport | none | Scheduled review infrastructure retry; lane kept |
+| IntegrationConflictRound | ReviewReport | selected by integration recovery | Bounded integration recovery round or conflict escalation |
 | DegradeWithFollowUp | ReviewReport | Human Review | Linked follow-up in Ready, settlement journal, lane move, park verdict |
 | SweepIgnore, SweepHold | operator sweep | none | Lane kept |
 | SweepRound, SweepWaitForPerson | operator sweep | stage lane | Lane move when they reach a transition profile |
@@ -1157,7 +1160,12 @@ delivery commits in its brief.
 
 `PostMergeSchedulingPolicy` owns window age promotion, the three-window owner
 deadline, gate queue priority and the last supersedable phase. Hosts collect
-clock, window and gate-phase facts. `PostMergeQueueOrder` places attempt age
+clock, window and gate-phase facts. A busy coding host can obtain
+placement-only custody when a gate is connected. A host already handling a
+suite can explicitly request that custody to observe another project while the
+gate is offline. Both paths require available custody and no active run that
+must be preserved. Recovering an active coding run requires coding capacity.
+`PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library
 also bounds daemon flights and protects the integration share of host grants.
@@ -1165,3 +1173,15 @@ The gate authority serializes conditional
 cancellation against the worker's transition to `running` immediately before
 tests. Run-host promotion keeps the worker test envelope and load receipts.
 This changes verification placement, never the project's testing strategy.
+
+
+## Author-check admission and lifecycle (AGT-4458)
+
+`AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
+reserve and terminal status from Task Server facts. The Task Server evaluates
+these facts inside its write transaction and persists the decision with the
+check. A terminal advisory receipt can coexist with an occupied grant while
+containment is unconfirmed. The execution adapter confirms containment for
+that exact attempt and fence. At the independently enforced hard deadline the
+server can return the grant without treating the worker as a verifier. Author
+checks use their own post-work kind, with no review, gate, or lane action.
