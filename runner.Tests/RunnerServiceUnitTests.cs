@@ -473,7 +473,7 @@ public sealed class RunnerServiceUnitTests
             StringComparison.Ordinal);
         var smokeCheck = helper.IndexOf("./agent-host --version", StringComparison.Ordinal);
         var reviewGuard = helper.LastIndexOf(
-            "assert_review_restart_is_safe",
+            "assert_review_restart_is_safe \"$(installed_agent_host_binary)\"",
             StringComparison.Ordinal);
         var currentFlip = helper.IndexOf(
             "ln -sfnT \"$release_root\" \"$current_link\"",
@@ -483,10 +483,6 @@ public sealed class RunnerServiceUnitTests
         Assert.True(smokeCheck > closureValidation);
         Assert.True(reviewGuard > smokeCheck);
         Assert.True(reviewGuard < currentFlip);
-        Assert.Contains(
-            "assert_review_restart_is_safe \"$staging_root/agent-host\"",
-            helper,
-            StringComparison.Ordinal);
         Assert.True(currentFlip > smokeCheck);
         Assert.Contains("runuser -u \"$service_user\"", helper);
         Assert.Contains("timeout --signal=TERM", helper);
@@ -514,7 +510,7 @@ public sealed class RunnerServiceUnitTests
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public void Review_guard_uses_the_candidate_and_the_active_process_state_directory()
+    public void Review_guard_uses_the_installed_binary_and_the_active_process_state_directory()
     {
         PlatformGate.LinuxOnly("the restart guard resolves /proc/<pid>/environ");
 
@@ -523,9 +519,8 @@ public sealed class RunnerServiceUnitTests
             Path.Combine(RepoRoot(), "deploy", "agent-host", "agent-runner-deploy"));
 
         Assert.True(result.ExitCode == 0, result.StandardError);
-        Assert.Contains("candidate-used=true", result.StandardOutput);
-        Assert.Contains("legacy-current-used=false", result.StandardOutput);
-        Assert.Contains("candidate-guard-args=--restart-guard --hold-admission", result.StandardOutput);
+        Assert.Contains("candidate-used=false", result.StandardOutput);
+        Assert.Contains("installed-guard-args=--restart-guard --hold-admission", result.StandardOutput);
         Assert.Contains("live-state-dir=", result.StandardOutput);
         Assert.Contains("inactive-loaded-state-dir=", result.StandardOutput);
     }
