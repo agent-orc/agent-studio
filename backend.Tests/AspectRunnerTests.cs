@@ -435,51 +435,79 @@ public class AspectRunnerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Criterion 2", AspectStatus.Block, 0)]
-    [InlineData("none", AspectStatus.Concerns, 1)]
-    public async Task Restart_reuses_cited_legacy_checkpoints_and_replaces_uncited_blocks(
-        string originalMissing, AspectStatus expectedStatus, int expectedCalls)
+    [InlineData("Criterion 2", AspectStatus.Block)]
+    [InlineData("none", AspectStatus.Concerns)]
+    [InlineData(null, AspectStatus.Concerns)]
+    public async Task Restart_repairs_legacy_block_checkpoints_before_returning_the_original_finding(
+        string? originalMissing, AspectStatus expectedStatus)
     {
         var pipeline = BeginAspectPipeline();
-        var details = $"[[ASPECT_VERDICT: status=block; summary=Criterion 2 is unmet; evidence_checked=src/foo.ts; missing={originalMissing}]]";
-        var documentPath = Path.Combine(_jobFolder, "aspect-requirement-fit.json");
-        File.WriteAllText(documentPath, System.Text.Json.JsonSerializer.Serialize(new
+        const string summary = "Criterion 2 is unmet";
+        var reply = originalMissing is null
+            ? $"Status: block\n\n{summary}"
+            : $"[[ASPECT_VERDICT: status=block; summary={summary}; evidence_checked=src/foo.ts; missing={originalMissing}]]";
+        var original = new AspectVerdict("requirement-fit", AspectStatus.Block, summary,
+            $"## Model reply\n\n```\n{reply}\n```", "requirement:concerns")
         {
-            schemaVersion = 1,
-            aspect = "requirement-fit",
-            status = "block",
-            summary = "Criterion 2 is unmet",
-            details,
-            tag = "requirement:concerns",
-            evidenceChecked = "src/foo.ts",
-        }));
-        var completedAt = new DateTime(2026, 11, 27, 9, 0, 0, DateTimeKind.Utc);
+            EvidenceChecked = originalMissing is null ? null : "src/foo.ts",
+        };
+        var completedAt = Assert.IsType<PipelineExecutionRecord>(pipeline.Read(_jobFolder)).StartedAt;
+        var documentPath = Path.Combine(_jobFolder, "aspect-requirement-fit.json");
+        var markdownPath = Path.Combine(_jobFolder, "aspect-requirement-fit.md");
+        File.WriteAllText(documentPath, AspectVerdictParsing.RenderJson(original, "checkpoint-model",
+            completedAt, new Dictionary<string, string> { ["files"] = "1" }));
+        File.WriteAllText(markdownPath, AspectVerdictParsing.RenderReport(original, completedAt));
         pipeline.RecordStep(_jobFolder, new PipelineStepExecution
         {
             StepId = "aspect-requirement-fit",
             Kind = StepKind.Aspect,
             Status = PipelineStepStatus.Passed,
-            StartedAt = completedAt.AddSeconds(-1),
+            StartedAt = completedAt,
             CompletedAt = completedAt,
             Verdict = "block",
         });
 
         var calls = 0;
-        var runner = BuildRunner(_ =>
-        {
-            calls++;
-            return details;
-        }, pipeline);
+        var runner = BuildReplacement();
         var report = await runner.RunAsync(BuildInputs(),
-            ["requirement-fit"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+            ["requirement-fit"], "claude", "replacement-model", TimeSpan.FromSeconds(5), CancellationToken.None);
 
-        Assert.Equal(expectedCalls, calls);
         Assert.Equal(expectedStatus, report.Overall);
         var verdict = Assert.Single(report.Verdicts);
+        var classification = expectedStatus == AspectStatus.Concerns ? "block-without-citation" : null;
+        Assert.StartsWith(summary, verdict.Summary);
+        Assert.Equal(original.Body, verdict.Body);
+        Assert.Equal(original.EvidenceChecked, verdict.EvidenceChecked);
         Assert.Equal(originalMissing, verdict.Missing);
-        var saved = Assert.IsType<AspectDocument>(AspectVerdictParsing.TryParseJson(File.ReadAllText(documentPath)));
+        Assert.Equal(classification, verdict.ReviewClassification);
+
+        var repairedJson = File.ReadAllText(documentPath);
+        var saved = Assert.IsType<AspectDocument>(AspectVerdictParsing.TryParseJson(repairedJson));
         Assert.Equal(AspectVerdictParsing.StatusToken(expectedStatus), saved.Status);
-        Assert.Equal(expectedCalls == 0 ? null : originalMissing, saved.Missing);
+        Assert.Equal(verdict.Summary, saved.Summary);
+        Assert.Equal(verdict.Missing, saved.Missing);
+        Assert.Equal(verdict.EvidenceChecked, saved.EvidenceChecked);
+        Assert.Equal(classification, saved.ReviewClassification);
+        Assert.Equal(completedAt, saved.CreatedAt);
+        Assert.Equal("checkpoint-model", saved.Model);
+        Assert.Equal("1", saved.Metrics?["files"]);
+        Assert.Equal(expectedStatus, AspectVerdictParsing.ReadStatusFromReport(File.ReadAllText(markdownPath)));
+        var step = Assert.IsType<PipelineStepExecution>(pipeline.ReadRestartCheckpoint(_jobFolder, "aspect-requirement-fit"));
+        Assert.Equal(AspectVerdictParsing.StatusToken(expectedStatus), step.Verdict);
+        Assert.Equal(completedAt, step.CompletedAt);
+        Assert.Equal(1, step.Runs);
+
+        var resumed = await BuildReplacement().RunAsync(BuildInputs(),
+            ["requirement-fit"], "claude", "replacement-model", TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Equal(verdict, Assert.Single(resumed.Verdicts));
+        Assert.Equal(repairedJson, File.ReadAllText(documentPath));
+        Assert.Equal(0, calls);
+
+        AspectRunnerService BuildReplacement() => BuildRunner(_ =>
+        {
+            calls++;
+            return "[[ASPECT_VERDICT: status=pass; summary=Fresh model pass.]]";
+        }, new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance));
     }
 
     [Fact]

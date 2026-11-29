@@ -174,9 +174,8 @@ public static class AspectVerdictParsing
         var marker = AspectVerdictMarkerParser.ParseLast(cleaned);
         if (marker != null)
         {
-            var statusRaw = marker.Status.Trim().ToLowerInvariant();
             var summary = marker.Summary.Trim();
-            var status = TokenToStatus(statusRaw);
+            var status = ParseStatusToken(marker.Status);
             if (status != null)
             {
                 structuredVerdict = marker;
@@ -192,7 +191,7 @@ public static class AspectVerdictParsing
         if (fallback.Count > 0)
         {
             var token = fallback[^1].Groups["status"].Value;
-            var status = TokenToStatus(token.ToLowerInvariant());
+            var status = ParseStatusToken(token);
             if (status != null)
             {
                 var summary = ExtractFallbackSummary(cleaned);
@@ -203,7 +202,7 @@ public static class AspectVerdictParsing
         return null;
     }
 
-    private static AspectStatus? TokenToStatus(string? token) => token switch
+    internal static AspectStatus? ParseStatusToken(string? token) => token?.Trim().ToLowerInvariant() switch
     {
         "pass" => AspectStatus.Pass,
         "concerns" or "concern" => AspectStatus.Concerns,
@@ -321,8 +320,11 @@ public static class AspectVerdictParsing
             EvidenceChecked: verdict.EvidenceChecked,
             ReviewClassification: verdict.ReviewClassification,
             Missing: verdict.Missing);
-        return JsonSerializer.Serialize(doc, AspectJsonOpts) + "\n";
+        return RenderJson(doc);
     }
+
+    internal static string RenderJson(AspectDocument document)
+        => JsonSerializer.Serialize(document, AspectJsonOpts) + "\n";
 
     /// <summary>
     /// Parse a previously written <c>aspect-{id}.json</c> back into an
