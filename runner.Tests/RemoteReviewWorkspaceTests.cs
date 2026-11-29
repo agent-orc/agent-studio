@@ -2509,6 +2509,44 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("IntegrationBranchDefect", verdict.Classification);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repaired_target_measurement_stops_on_a_conflict_and_verifies_a_clean_merge(bool conflicts)
+    {
+        var (_, subjectSha) = await SeedSubjectBranchAsync();
+        var seed = Path.Combine(_root, "seed");
+        await GitAsync(seed, "checkout", "main");
+        await File.WriteAllTextAsync(Path.Combine(seed, "repaired.txt"), "green");
+        if (conflicts) await File.WriteAllTextAsync(Path.Combine(seed, "product.txt"), "target product");
+        await GitAsync(seed, "add", ".");
+        await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "-m", "repair target");
+        await GitAsync(seed, "push", "origin", "main");
+        var target = (await GitAsync(seed, "rev-parse", "HEAD")).StdOut.Trim();
+        var (workspace, _) = Workspace("attempt-repaired-target", subjectSha,
+            [LintCommand("test -f repaired.txt")], 26104,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        if (conflicts)
+        {
+            Assert.Equal(ReviewOutcomeKinds.DeliveryMergeConflict, evidence.Outcome);
+            Assert.Equal(target, evidence.TargetMergeConflict?.IntegrationTipSha);
+            Assert.Equal(["product.txt"], evidence.TargetMergeConflict?.Files);
+            Assert.Contains("The delivery conflicts with the integration branch", evidence.Summary);
+        }
+        else
+        {
+            Assert.Equal(ReviewOutcomeKinds.IntegrationBranchDefect, evidence.Outcome);
+            Assert.Single(evidence.Commands, command => command.WorkspaceRole == "target-merge");
+            Assert.DoesNotContain(evidence.Commands, command => command.WorkspaceRole == "target-merge-repeat");
+        }
+        Assert.Empty(Directory.EnumerateDirectories(workspace.AttemptRoot, "target-merge-*"));
+    }
+
     [Fact]
     public async Task A_lint_gate_only_the_delivery_breaks_is_still_a_product_failure()
     {

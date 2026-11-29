@@ -1073,6 +1073,14 @@ public static class V1ReviewPlaneEndpoints
                     "review-subject-mismatch",
                     "Review workspace does not identify the immutable ReviewSubject."));
             }
+            if (request.Outcome.Equals(Contract.ReviewOutcomeKinds.DeliveryMergeConflict, StringComparison.OrdinalIgnoreCase)
+                && (request.Outcome != Contract.ReviewOutcomeKinds.DeliveryMergeConflict
+                    || !Contract.ReviewTargetMergeConflictDto.IsValid(request, currentReview.Subject.Plan)
+                    || !string.Equals(request.Workspace.ActualHead, currentReview.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                    || request.Workspace.DirtyBefore || request.Workspace.DirtyAfter
+                    || string.IsNullOrWhiteSpace(request.Workspace.TreeHash)))
+                return Results.BadRequest(new Contract.ApiError("invalid-target-merge-conflict",
+                    "A target merge conflict report requires a clean delivery proof, the integration tip and the conflicted files."));
             if (currentReview.Subject.Plan is { } immutablePlan
                 && immutablePlan.Commands.Any(command => command.LibraryStep is not null)
                 && !Contract.ReviewLibraryStepPolicy.ValidReport(
@@ -1117,7 +1125,7 @@ public static class V1ReviewPlaneEndpoints
             }
             if (reviewTask is not null && !acceptedReplay)
             {
-                if (TaskModes.IsConcept(reviewTask.Mode))
+                if (TaskModes.IsConcept(reviewTask.Mode) && request.Outcome != Contract.ReviewOutcomeKinds.DeliveryMergeConflict)
                 {
                     var currentBriefHash = BriefVersionStore.ReadCurrent(reviewTask.FolderPath);
                     request = frozenPlan is null
@@ -1490,7 +1498,8 @@ public static class V1ReviewPlaneEndpoints
             // publishes it, so no delivery record may tell recovery to integrate
             // or to settle it as a failed gate.
             if (!replay && continuation is null && outcome is not (
-                    ReviewTerminalOutcome.InfrastructureFailure or ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
+                    ReviewTerminalOutcome.InfrastructureFailure or ReviewTerminalOutcome.DeliveryPredatesReviewPlan
+                    or ReviewTerminalOutcome.DeliveryMergeConflict)
                 && !deferToBatch && !waitForConcernFix
                 && string.Equals(preparedTask.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
             {
@@ -1845,6 +1854,18 @@ public static class V1ReviewPlaneEndpoints
                 reportHash,
                 receivedAt,
                 EnqueuedAtUtc: DateTime.UtcNow));
+
+            if (outcome == ReviewTerminalOutcome.DeliveryMergeConflict)
+            {
+                // The settlement reconciler owns the handoff after this acknowledged report.
+                // Git attribution and the lane move can run after the executor releases its slot.
+                EnqueueEvidenceProjection();
+                return Results.Ok(new Contract.ReviewReportDto(
+                    "rrpt_" + HashId($"{attemptId}:{request.IdempotencyKey}"),
+                    attemptId, settled.ReviewAttempt.Subject.SubjectId,
+                    request.Outcome, request.FailureClassification, request.Summary,
+                    reportHash, receivedAt, RetryScheduled: false, task.State));
+            }
 
             if (continuation is not null)
             {
@@ -3792,6 +3813,7 @@ public static class V1ReviewPlaneEndpoints
             "productfailure" => ReviewTerminalOutcome.ProductFailure,
             "integrationbranchdefect" => ReviewTerminalOutcome.IntegrationBranchDefect,
             "deliverypredatesreviewplan" => ReviewTerminalOutcome.DeliveryPredatesReviewPlan,
+            "deliverymergeconflict" => ReviewTerminalOutcome.DeliveryMergeConflict,
             "reviewinfra" => ReviewTerminalOutcome.InfrastructureFailure,
             "inconclusive" => ReviewTerminalOutcome.Inconclusive,
             "cancellation" => ReviewTerminalOutcome.Cancellation,

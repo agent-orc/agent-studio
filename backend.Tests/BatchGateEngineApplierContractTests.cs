@@ -45,6 +45,7 @@ public abstract partial class BatchGatePilotServiceTests
         ("ReviewReport", nameof(TransitionAction.HumanReview), ""),
         ("ReviewReport", nameof(TransitionAction.Escalate), ""),
         ("ReviewReport", nameof(TransitionAction.ReviewInfrastructureRetry), ""),
+        ("ReviewReport", nameof(TransitionAction.IntegrationConflictRound), ""),
         ("ReviewReport", nameof(TransitionAction.DegradeWithFollowUp), ""),
         ("ReviewReport", nameof(TransitionAction.Halt), ""),
         ("GateResult", nameof(TransitionAction.Continue), ""),
@@ -1178,9 +1179,10 @@ public abstract partial class BatchGatePilotServiceTests
         TransitionAction action, string variant = "")
     {
         var infrastructure = action == TransitionAction.ReviewInfrastructureRetry;
+        var mergeConflict = action == TransitionAction.IntegrationConflictRound;
         var member = SeedMember(factory, ContractKey, "docs/applier.md", settleReview: false,
             deferredPlan: action == TransitionAction.DeferToBatch);
-        if (variant is AgentRoundVariant or BudgetSpentVariant)
+        if (variant is AgentRoundVariant or BudgetSpentVariant || mergeConflict)
         {
             var folder = CardFolder(ContractKey);
             ReviewSubjectStore.Write(folder, ReviewSubjectStore.Read(folder)! with
@@ -1188,12 +1190,34 @@ public abstract partial class BatchGatePilotServiceTests
                 ResultRef = "refs/heads/agent-studio/results/" + ContractKey,
             });
         }
-        var review = Settle(factory, member,
-            infrastructure ? ReviewTerminalOutcome.InfrastructureFailure : ReviewTerminalOutcome.Pass);
+        var review = Settle(factory, member, mergeConflict ? ReviewTerminalOutcome.DeliveryMergeConflict
+            : infrastructure ? ReviewTerminalOutcome.InfrastructureFailure : ReviewTerminalOutcome.Pass);
         var report = review.Reports.LastOrDefault(item => item.AuthorityStatus == AttemptWriteStatus.Accepted);
+        var outcome = mergeConflict ? Contract.ReviewOutcomeKinds.DeliveryMergeConflict
+            : infrastructure ? Contract.ReviewOutcomeKinds.ReviewInfra : "Pass";
+        if (mergeConflict)
+        {
+            var conflict = new Contract.ReviewTargetMergeConflictDto(Git(_repo, "rev-parse", "origin/develop"),
+                ["docs/applier.md"]);
+            var request = new Contract.ReviewReportRequest("review-runner", "instance", "lease", review.LastFence,
+                report!.IdempotencyKey, outcome, null, conflict.Summary(),
+                new(review.RepositoryId, review.Subject.ExpectedResultSha, review.Subject.ExpectedResultSha,
+                    new string('a', 40), false, false, "fixture", "fixture", IntegrationTipSha: conflict.IntegrationTipSha),
+                new("review-host", "review-runner", "instance", "test", "test", "test", new Dictionary<string, string>(),
+                    new Dictionary<string, string>()), [], [], []) { TargetMergeConflict = conflict };
+            RemoteReviewSettlementJournal.Write(CardFolder(ContractKey), new RemoteReviewSettlementEntry
+            {
+                AttemptId = review.AttemptId,
+                TaskKey = review.TaskKey,
+                IdempotencyKey = report.IdempotencyKey,
+                ReportSha256 = RemoteReviewSettlementJournal.Hash(request),
+                Report = request,
+                ReceivedAtUtc = report.ReceivedAt,
+            });
+        }
         var payload = JsonSerializer.Serialize(new
         {
-            reviewOutcome = infrastructure ? Contract.ReviewOutcomeKinds.ReviewInfra : "Pass",
+            reviewOutcome = outcome,
             reviewAttemptId = review.AttemptId,
         });
         return new ArrangedDecision(ContractKey, Contract.OrchestrationStage.ReviewDecision, payload,
@@ -1300,6 +1324,13 @@ public abstract partial class BatchGatePilotServiceTests
                 break;
             case EngineApplierEffectKind.ReviewRetryScheduled:
                 Assert.True(authority.HasScheduledReviewInfrastructureRetry(arranged.AuthorityAttemptId));
+                break;
+            case EngineApplierEffectKind.ReviewConflictHandled:
+                AssertLane(arranged.TaskId, TaskStates.Ready);
+                Assert.Contains(timeline.ReadAll(Folder()), entry =>
+                    entry.Kind == TimelineEventKinds.IntegrationRecoveryQueued
+                    && entry.Details?.GetValueOrDefault("reviewAttemptId") == arranged.AuthorityAttemptId);
+                Assert.False(authority.HasScheduledReviewInfrastructureRetry(arranged.AuthorityAttemptId));
                 break;
             case EngineApplierEffectKind.LinkedFollowUp:
                 var scanner = factory.Services.GetRequiredService<TaskScannerService>();

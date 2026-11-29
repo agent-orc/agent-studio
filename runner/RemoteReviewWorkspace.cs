@@ -324,6 +324,17 @@ public sealed class RemoteReviewWorkspace
             DiscardInfrastructureMeasurements();
             throw;
         }
+        catch (TargetMergeConflictException exception)
+        {
+            DiscardStoredVerifyResults();
+            var conflict = exception.Conflict;
+            return new(ReviewOutcomeKinds.DeliveryMergeConflict,
+                (await CurrentProofAsync(ct)) with { IntegrationTipSha = conflict.IntegrationTipSha }, [], [], [])
+            {
+                TargetMergeConflict = conflict,
+                Summary = conflict.Summary(),
+            };
+        }
     }
 
     private void DiscardInfrastructureMeasurements()
@@ -2989,15 +3000,14 @@ public sealed class RemoteReviewWorkspace
         CancellationToken ct)
     {
         var target = _integrationHeadSha!;
-        var control = await RunCleanBaselineAsync(command, target, commands, artifacts, ct, workspaceRole: "baseline-target");
-        if (!control.Execution.Process.Success || control.Execution.Signal is not null)
-            return comparison; // The fetched target is still red; retain measured branch debt.
         var merged = await RunTargetMergeAsync(command, target, commands, artifacts, ct, repeat: false);
+        if (merged is null)
+            return comparison; // The fetched target is still red; retain measured branch debt.
         if (merged.Process.Success && merged.Signal is null)
             return comparison with { Diagnosis = new(IntegrationBranchDefectClassification, 1,
                 [$"{command.StepId}: {CommandLine(command)} was red on stale baseline {comparison.BaselineSha}; "
                     + $"the repaired target {target} and the delivery merged with it passed. No agent round is required."]) };
-        var repeat = await RunTargetMergeAsync(command, target, commands, artifacts, ct, repeat: true);
+        var repeat = (await RunTargetMergeAsync(command, target, commands, artifacts, ct, repeat: true))!;
         var mergeFailures = ParsedTestFailures(merged.Process);
         var repeatFailures = ParsedTestFailures(repeat.Process);
         if (merged.Signal is not null || repeat.Signal is not null
@@ -3033,7 +3043,7 @@ public sealed class RemoteReviewWorkspace
                     + $"failed tests: {string.Join(", ", mergeFailures)}."]) };
     }
 
-    private async Task<CommandExecution> RunTargetMergeAsync(
+    private async Task<CommandExecution?> RunTargetMergeAsync(
         ReviewCommandDto command, string target,
         ICollection<ReviewCommandEvidenceDto> commands, ICollection<ReviewArtifactEvidenceDto> artifacts,
         CancellationToken ct, bool repeat)
@@ -3053,7 +3063,20 @@ public sealed class RemoteReviewWorkspace
                 ["-c", "user.name=Review measurement", "-c", "user.email=review@example.invalid",
                     "merge", "--no-commit", "--no-ff", target], path,
                 environment: environment, clearEnvironment: true, ct: ct);
-            if (!merge.Success) throw BaselineUnavailable("Target merge could not be measured: " + merge.StdOut + merge.StdErr, target, command);
+            if (!merge.Success)
+            {
+                var unmerged = await ProcessRunner.RunAsync("git", ["diff", "--name-only", "--diff-filter=U", "-z"],
+                    path, environment: environment, clearEnvironment: true, ct: ct);
+                var files = unmerged.StdOut.TrimEnd('\r', '\n').Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                if (merge.ExitCode == 1 && unmerged.Success && files.Length > 0)
+                    throw new TargetMergeConflictException(new(target, files));
+                throw BaselineUnavailable("Target merge could not be measured: " + merge.StdOut + merge.StdErr, target, command);
+            }
+            if (!repeat)
+            {
+                var control = await RunCleanBaselineAsync(command, target, commands, artifacts, ct, workspaceRole: "baseline-target");
+                if (!control.Execution.Process.Success || control.Execution.Signal is not null) return null;
+            }
             var tree = await GitValueAtAsync(path, ["write-tree"], environment, ct);
             environment = BaselineProcessEnvironment(HashText(path), await DeclarationAtAsync(tree, ct, path));
             await ExecutePreparationAsync(path, role, target, environment, commands, artifacts, ct, restoreCache: false);
@@ -4858,6 +4881,12 @@ public sealed record ReviewExecutionEvidence(
     IReadOnlyList<ReviewVerdictDto> Verdicts)
 {
     public string? Summary { get; init; }
+    public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
+}
+
+internal sealed class TargetMergeConflictException(ReviewTargetMergeConflictDto conflict) : Exception
+{
+    public ReviewTargetMergeConflictDto Conflict { get; } = conflict;
 }
 
 internal sealed record ReviewExecutionCheckpoint(

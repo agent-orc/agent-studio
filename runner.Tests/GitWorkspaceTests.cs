@@ -1165,6 +1165,33 @@ public sealed class GitWorkspaceTests : IDisposable
                                      && line.Contains("required=true", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Review_fix_round_carries_only_the_edits_after_a_published_net_change()
+    {
+        await SeedOriginAsync();
+        var (publishedRef, publishedSha) = await PublishReviewedResultAsync("reviewed.txt", "published delivery");
+        await GitAsync(_origin, "branch", "next-round", publishedRef);
+        var previousRound = await PublishRemoteCommitAsync("next-round", "reviewed.txt", "follow-up edits", "first follow-up");
+        await PublishRemoteCommitAsync("main", "reviewed.txt", "published delivery",
+            $"Integrate net change\n\nAgent-Studio-Net-Change-Of: {publishedSha}");
+        var target = await PublishRemoteCommitAsync("main", "upstream.txt", "unrelated target edit", "advance target");
+        Assert.Equal(1, (await RunGitAsync(_origin, "merge-tree", "--write-tree", target, previousRound)).ExitCode);
+
+        var fixRound = CreateWorkspace(sourceRunAttemptId: "run_fix", fencingToken: 2,
+            continuationBaseRef: "refs/heads/next-round", continuationBaseSha: previousRound,
+            continuationBaseReason: ContinuationBaseReasons.ReviewFixRound);
+        await fixRound.PrepareAsync(CancellationToken.None);
+
+        Assert.Equal(ContinuationMergePreparationOutcome.Merged, fixRound.ContinuationPreparation?.Outcome);
+        Assert.Equal(previousRound, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD^1")).StdOut);
+        Assert.Equal(target, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD^2")).StdOut);
+        Assert.Equal("follow-up edits", await File.ReadAllTextAsync(Path.Combine(fixRound.RepoPath, "reviewed.txt")));
+        Assert.Equal("unrelated target edit", await File.ReadAllTextAsync(Path.Combine(fixRound.RepoPath, "upstream.txt")));
+
+        await CommitFileAsync(fixRound.RepoPath, "reviewed.txt", "second follow-up", "second follow-up");
+        Assert.True((await RunGitAsync(fixRound.RepoPath, "merge-tree", "--write-tree", target, "HEAD")).Success);
+    }
+
     [Theory]
     [InlineData(ContinuationBaseUnavailableException.Moved)]
     [InlineData(ContinuationBaseUnavailableException.Missing)]

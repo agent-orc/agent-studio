@@ -1412,6 +1412,10 @@ public sealed partial class TaskServerStore
         if (request.Workspace.DirtyAfter) return ("ReviewInfra", "MutatedAfter");
         if (string.IsNullOrWhiteSpace(request.Workspace.TreeHash))
             return ("ReviewInfra", "TreeHashMissing");
+        if (request.Outcome == ReviewOutcomeKinds.DeliveryMergeConflict)
+            return ReviewTargetMergeConflictDto.IsValid(request, subject.Plan)
+                ? (ReviewOutcomeKinds.DeliveryMergeConflict, null)
+                : ("ReviewInfra", "InvalidTargetMergeConflictEvidence");
         if (string.Equals(request.Outcome, ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
                 StringComparison.Ordinal)
             && request.Commands.Count == 0 && request.Verdicts.Count == 0

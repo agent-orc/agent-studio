@@ -3704,6 +3704,13 @@
             the reattached runner could not read the preparation record. Regular review
             and integration verify the published delivery.</td>
         </tr>
+        <tr id="case-review-target-merge-conflict">
+          <td>2026-11-29</td>
+          <td><code>AGT-4487</code><br><span class="small">review-target-merge-conflict</span></td>
+          <td>AGT-4456, AGT-4391 and AGT-4462 reported Git merge conflicts as <code>ReviewInfra/BaselineUnavailable</code>. AGT-4456 used three review slots before escalation. No CLI crashed.</td>
+          <td>Review treated any unsuccessful target merge as infrastructure failure. AGT-4456's operator continue pinned the prior reviewed result and skipped the integration merge. Develop already had the earlier delivery as a net change.</td>
+          <td>Review settles a Git conflict as <code>DeliveryMergeConflict</code> with the target tip and paths, then hands the delivery to bounded integration recovery. Follow-ups can use the published delivery as the three-way base and keep both real parents.</td>
+        </tr>
         <tr id="case-post-merge-temp-budget">
           <td>2026-11-28</td>
           <td><code>AGT-4369</code><br><span class="small">post-merge-temp-budget</span></td>
