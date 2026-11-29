@@ -272,7 +272,8 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
     byId.set(node.id, node);
     order.push(node);
     const frame = kind === 'machine' || kind === 'vm' || kind === 'group' || kind === 'boundary';
-    const disks = performance?.disks ?? [], locations = source.facts?.dataLocations ?? [];
+    const disks = performance?.disks ?? [];
+    const locations = [...new Map((source.facts?.dataLocations ?? []).map(location => [location.id, location])).values()];
     if (!frame) { node.disks = source.facts?.device?.filesystems.map(fs => ({
       mount: fs.path, purpose: fs.purpose, usedBytes: fs.totalBytes - fs.freeBytes, freeBytes: fs.freeBytes, totalBytes: fs.totalBytes,
     })) ?? disks; node.locations = locations; }
@@ -301,12 +302,16 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
   numberSiblings(order);
   for (const node of order) nodeWarnings(node, now);
 
-  // Backup: the status the Studio reports, the coverage per data location, and the off-host target.
+  // Prefer the storage strip when the same machine-scoped location is also shown by another node.
+  const reporters = order.filter(node => node.locations.length).sort((a, b) =>
+    Number(b.kind === 'disk') - Number(a.kind === 'disk') || a.id.localeCompare(b.id));
   const overview = sources.backup;
-  const holder = order.find(node => node.kind === 'disk' && node.locations.length) ?? null;
-  const present = holder?.locations.filter(location => location.exists) ?? [];
-  const backup: LiveBackupSummary = { observed: !!overview, overview, health: backupHealth(overview), locations: present.length,
-    covered: present.filter(location => location.coverage === 'backup' || location.coverage === 'both').length, target: null };
+  // The overview and off-host route describe the Studio's backup service.
+  const holder = reporters.find(node => {
+    const source = node.source ?? node.parent?.source;
+    return source?.sourceRef === 'studio self observation' || source?.facts?.sample?.observedBy === 'studio self observation';
+  }) ?? reporters[0];
+  const backup: LiveBackupSummary = { observed: !!overview, overview, health: backupHealth(overview), locations: 0, covered: 0, target: null };
   const links: LiveLink[] = [];
   if (holder) {
     const state = overview?.offHost.state ?? null;
@@ -326,10 +331,21 @@ export function buildLiveScene(data: StructureData, sources: LiveSources): LiveS
       arrow: state === 'current', broken: state !== 'current' && state !== 'pending' && state !== 'idle', layer: 'backup', source: null });
     if (overview && overview.state !== 'ok') warn(holder, 'backup', overview.state === 'failing' ? 'danger' : 'warning', backup.health.word, backup.health.word.toLowerCase(),
       overview.warnings.map(item => item.message).join(' ') || 'The backup status reports this state without a message.');
-    const bare = present.filter(location => location.coverage === 'none');
-    if (bare.length) warn(holder, 'uncovered', 'warning', `${bare.length} data ${bare.length === 1 ? 'location has' : 'locations have'} no copy`, `${bare.length} without a copy`,
+  }
+
+  const counted = new Set<string>();
+  for (const reporter of reporters) {
+    const bare: StructureDataLocation[] = [];
+    for (const location of reporter.locations) {
+      if (!location.exists || counted.has(location.id)) continue;
+      counted.add(location.id);
+      if (location.coverage === 'backup' || location.coverage === 'both') backup.covered++;
+      if (location.coverage === 'none') bare.push(location);
+    }
+    if (bare.length) warn(reporter, 'uncovered', 'warning', `${bare.length} data ${bare.length === 1 ? 'location has' : 'locations have'} no copy`, `${bare.length} without a copy`,
       `${bare.map(location => location.label).join(', ')}: neither a backup source nor a git remote covers ${bare.length === 1 ? 'it' : 'them'}.`);
   }
+  backup.locations = counted.size;
 
   for (const source of data.links) {
     const a = byId.get(source.from), b = byId.get(source.to);
