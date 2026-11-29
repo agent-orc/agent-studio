@@ -653,7 +653,15 @@ public sealed partial class RemoteReviewPlanBuilder
             Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind));
         if (deferBuildTest && !hasModelReview)
         {
-            commands = ordinaryToolPlan.Commands.ToList();
+            if (toolPlan.Commands.Any(command => command.RequiredTests is not null))
+            {
+                commands = toolPlan.Commands.Select(command => command.Aspect == "review-verification"
+                    ? command with { Aspect = "build-tests" } : command).ToList();
+                ordinaryToolPlan = toolPlan;
+                perCardApplied = true;
+            }
+            else
+                commands = ordinaryToolPlan.Commands.ToList();
             deferralDisabledReason = "No model review is planned for this delivery.";
         }
         // A disabled concept-fit leaves a Dossier plan without commands; the

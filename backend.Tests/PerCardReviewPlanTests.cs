@@ -655,6 +655,62 @@ public sealed class PerCardReviewPlanTests : IDisposable
         Assert.Equal(TestExecutionLevels.BuildOnly, plan.TestLevel);
     }
 
+    [Theory]
+    [InlineData(false, "unmapped/Unknown.cs", true)]
+    [InlineData(true, "backend/FooService.cs", true)]
+    [InlineData(true, null, true)]
+    [InlineData(true, "docs/notes.md", false)]
+    public void Fast_review_freezes_required_classes_through_selection_and_fallback(bool mapped, string? changed, bool required)
+    {
+        ReviewBaseInventory(mapped);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "category": "ReviewBase",
+               "requiredClasses": ["Example.ContractTests", "Example.ContractTests", "Example.ScannerTests"] }]
+            """);
+        if (changed is "unmapped/Unknown.cs" or "docs/notes.md") Write(changed, "Fixture.\n");
+        Git("add", ".");
+        Git("commit", "-qm", "required review inventory");
+        var sha = changed is null ? new string('a', 40) : Commit(changed);
+
+        var plan = Build(Settings(TestingStrategies.Fast), sha, changed);
+
+        if (!required)
+        {
+            Assert.DoesNotContain(plan.Commands, command => command.RequiredTests is not null);
+            return;
+        }
+        var command = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
+        Assert.Equal("build-tests", command.Aspect);
+        Assert.Equal(["Example.ContractTests", "Example.ScannerTests"], command.RequiredTests!.Classes);
+        Assert.Equal(command.RequiredTests.Filter, Contract.ReviewRequiredTestPolicy.Filter(command.Arguments));
+        Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
+            argument.Contains("Category=ReviewBase", StringComparison.Ordinal)
+            && argument.Contains("FullyQualifiedName!~Example.ContractTests.", StringComparison.Ordinal)));
+        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Any(argument =>
+            argument.Contains("engine.Tests/", StringComparison.Ordinal)
+            && argument.Contains("Example.ContractTests", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Affected_selection_drops_a_slice_wholly_covered_by_the_required_command()
+    {
+        ReviewBaseInventory(mapped: false);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
+            """);
+        var declared = VerifyCommandPlanner.Plan(_repo, null);
+        var affected = DeterministicTestScope.DotNetProjectCommand(declared,
+            "backend.Tests/OrchestratorApi.Tests.csproj", ["ContractTests"])!;
+
+        var plan = PerCardVerifyPlanner.WithReviewBase(_repo, declared,
+            new StagedVerifyPlan([affected], new TestSelectionAudit()), ["backend.Tests/ContractTests.cs"]);
+
+        Assert.Single(plan.Commands.Where(command => command.Command.Contains("backend.Tests/", StringComparison.Ordinal)
+            && command.Command.Contains("FullyQualifiedName~", StringComparison.Ordinal)
+            && !command.Command.Contains("Category=Guard", StringComparison.Ordinal)));
+        Assert.DoesNotContain(plan.Commands, command => command.Command.Contains("FullyQualifiedName~ContractTests", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Renamed_source_uses_both_names_and_test_sources_from_the_pinned_tree()
     {

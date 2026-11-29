@@ -3270,7 +3270,8 @@ public static class V1ReviewPlaneEndpoints
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
-                    WorkingSubdir: command.WorkingSubdir);
+                    WorkingSubdir: command.WorkingSubdir,
+                    RequiredTests: command.RequiredTests);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.
