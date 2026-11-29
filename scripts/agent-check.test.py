@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -123,6 +125,73 @@ class AgentCheckTests(unittest.TestCase):
         result = self.run_fixture("No test matches the given testcase filter\n", 0, "test", "Missing", "--project", "backend")
         self.assertEqual(result.returncode, 1)
         self.assertIn("No test results matched the filter", result.stdout)
+
+    def test_remote_named_checks_preserve_typed_arguments_and_compact_receipts(self):
+        cases = [
+            ("prepare", [], "passed", 0),
+            ("build", [], "failed", 1),
+            ("test", [], "passed", 0),
+            ("test", ["--test-class", "Sample.Tests.Exact", "--timeout-seconds", "30"], "timed-out", 124),
+            ("lint", [], "passed", 0),
+        ]
+        address = self.results / "command.sock"
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as thread:
+            server.bind(str(address))
+            server.listen(1)
+            server.settimeout(10)
+            for name, options, status, exit_code in cases:
+                with self.subTest(name=name, status=status):
+                    path = "results/agent-check/ac_fixture/full.log"
+                    receipt = {
+                        "checkId": "ac_fixture", "status": status, "tree": "e" * 40,
+                        "name": name, "inputBytes": 42, "planDigest": "a" * 64, "profileDigest": "b" * 64,
+                        "timeoutSeconds": 30 if options else 600, "hostId": "fixture", "exitCode": exit_code,
+                        "elapsedMs": 30_000, "queueMs": 200, "logPath": path, "logBytes": 1000,
+                        "omittedLogBytes": 40, "logRedacted": True,
+                        "diagnostics": ["Error: first actionable diagnostic", *["x" * 500] * 30],
+                        "steps": [{"id": "prepare", "exitCode": 0},
+                                  {"id": name + "-1", "exitCode": None if status == "timed-out" else exit_code}],
+                    }
+                    if options:
+                        receipt["testClass"] = {"fullyQualifiedName": "Sample.Tests.Exact"}
+
+                    def respond():
+                        with server.accept()[0] as conn, conn.makefile("rb") as body:
+                            conn.settimeout(10)
+                            size, = struct.unpack(">I", body.read(4))
+                            request = json.loads(body.read(size))
+                            conn.sendall(json.dumps({"receipt": receipt}).encode())
+                            return request
+
+                    response = thread.submit(respond)
+                    result = subprocess.run([SCRIPT, name, "--remote", *options], capture_output=True, text=True,
+                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
+                    request = response.result()
+                    self.assertEqual(request["name"], name)
+                    self.assertEqual(request["testClass"], receipt.get("testClass"))
+                    self.assertEqual(request["timeoutSeconds"], 30 if options else None)
+                    self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect", "testClass", "timeoutSeconds"})
+                    self.assertEqual(result.returncode, exit_code, result.stderr)
+                    self.assertIn(path, result.stdout)
+                    self.assertIn("advisory", result.stdout)
+                    self.assertIn("incomplete, 40 bytes omitted", result.stdout)
+                    self.assertIn("Error: first actionable diagnostic", result.stdout)
+                    if status == "timed-out":
+                        self.assertIn("Execution budget 30s", result.stdout)
+                        self.assertIn("test-1=interrupted", result.stdout)
+                    self.assertEqual(len(result.stdout.splitlines()), 20)
+                    self.assertLessEqual(max(map(len, result.stdout.splitlines())), 300)
+
+    def test_remote_rejects_commands_expressions_and_environment_options(self):
+        for args in [
+            ["dotnet build"], ["test", "--test-class", "A.B|C.D"], ["test", "--test-class", "--no-build"],
+            ["test", "--test-class", "A.B", "--test-class", "C.D"], ["test", "--env", "ENV=value"],
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run([SCRIPT, *args, "--remote"], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("error:", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_timeout_reports_budget_and_stops_command(self):
         would_finish = self.results / "finished"

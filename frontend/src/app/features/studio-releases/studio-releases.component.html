@@ -3,18 +3,23 @@
   @if (loading()) { <app-loading-surface kind="list" label="Loading release records…" /> }
   @if (error()) { <p role="status">{{ error() }}</p> }
   @if (view(); as data) {
-    <p class="identity">Running <code>{{ data.runningRevision }}</code> · Updated {{ data.computedAtUtc | date:'medium' }}</p>
-    @if (data.detail) { <p role="status">{{ data.detail }}</p> }
-    <h2>Integrated, not yet live <span>{{ data.pending.length }}</span></h2>
-    @for (card of data.pending; track card.key) {
+    @let hasObservation = complete() || data.availability === 'partial';
+    @if (hasObservation) {
+      <p class="identity">Running <code>{{ data.runningRevision }}</code> · Updated {{ data.computedAtUtc | date:'medium' }}</p>
+    }
+    @if (data.detail || !complete()) { <p role="status">{{ data.detail ?? 'Release facts are unavailable.' }}</p> }
+    <h2>Integrated, not yet live <span>{{ complete() ? data.pending.length : 'Unknown' }}</span></h2>
+    @for (card of hasObservation ? data.pending : []; track card.key) {
       <div class="delivery" data-testid="studio-release-pending">
         <a [href]="card.href">{{ card.key }}</a><span class="title">{{ card.title }}</span>
         <span>{{ card.type ?? 'Type unavailable' }}</span><time [attr.datetime]="card.integratedAtUtc">{{ waiting(card.integratedAtUtc) }}</time>
       </div>
-    } @empty { <p>No waiting deliveries in the latest release facts.</p> }
-    <h2>Deployment history <span>{{ data.releases.length }}</span></h2>
-    <p>Delivery history starts at the first recorded deployment.</p>
-    @for (release of data.releases; track release.occurrenceId) {
+    } @empty {
+      @if (complete()) { <p>No waiting deliveries in the latest release facts.</p> }
+    }
+    <h2>Deployment history <span>{{ complete() ? data.releases.length : 'Unknown' }}</span></h2>
+    @if (hasObservation && data.releases.length > 0) { <p>Delivery history starts at the first recorded deployment.</p> }
+    @for (release of hasObservation ? data.releases : []; track release.occurrenceId; let first = $first) {
       <article data-testid="studio-release-entry" [attr.data-occurrence-id]="release.occurrenceId">
         <h3><code [title]="release.revision">{{ release.revision.slice(0, 12) }}</code>
           @if (release.running) { <app-status-indicator tone="neutral" label="Running" [compact]="true" /> }
@@ -24,8 +29,12 @@
           <div class="delivery" data-testid="studio-release-card">
             <a [href]="card.href">{{ card.key }}</a><span class="title">{{ card.title }}</span><span>{{ card.type ?? 'Type unavailable' }}</span>
           </div>
-        } @empty { <p>No deliveries attributed in this recorded interval.</p> }
+        } @empty {
+          @if (complete() && !first) { <p>No deliveries attributed in this recorded interval.</p> }
+        }
       </article>
-    } @empty { <p>No deployments recorded yet.</p> }
+    } @empty {
+      @if (complete()) { <p>No deployments recorded yet.</p> }
+    }
   }
 </section>

@@ -237,6 +237,7 @@ public static class TaskPipelineEndpoints
                 stepId = PipelineCatalogue.RequirementFitStepId,
                 ran = result.Ran,
                 status = result.Status,
+                deliveryUnreadable = result.DeliveryUnreadable,
                 summary = result.Reason,
             });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);

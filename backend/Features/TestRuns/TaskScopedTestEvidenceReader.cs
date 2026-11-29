@@ -266,7 +266,7 @@ internal static class TaskScopedTestEvidenceReader
         return sources;
     }
 
-    private static TaskTestEvidenceSource? ReadGate(string path, string kind, string label)
+    internal static TaskTestEvidenceSource? ReadGate(string path, string kind, string label)
     {
         // Read per card for task detail and the board index; an oversized
         // results/ file is treated like an unreadable one (AGT-2991).
@@ -328,6 +328,10 @@ internal static class TaskScopedTestEvidenceReader
                 ? $"{label} reported verdict {verdict}"
                 : reason),
             ReportRef = $"post-steps/{Path.GetFileName(path)}",
+            GuardFailures = ReadToken(text, "guardViolation") == "true"
+                && string.Equals(ReadToken(text, "expectedSha"), ReadToken(text, "testedSha"),
+                    StringComparison.OrdinalIgnoreCase)
+                ? AgentStudio.Pipeline.GateFlakyRerunPolicy.ParseFailedTests(text) : null,
         };
     }
 
