@@ -17,29 +17,20 @@ public sealed class StatusCommandGuardTests : IDisposable
     public async Task Hook_counts_only_same_status_command_in_same_directory_inside_interval()
     {
         if (!OperatingSystem.IsLinux()) return;
-        const int interval = 3;
-        var spec = Spec(CliSelection.ClaudeCli, interval);
+        var spec = Spec(CliSelection.ClaudeCli, 180);
         var guard = Prepare(spec);
         const string sample = "cat ./sample; test -f ./missing";
-        Assert.Equal(("", "", 0), await Hook(sample, guard));
-        Assert.Equal(("", "", 0), await Hook("pwd", guard));
+        Assert.Equal(("", "", 0), await HookAt(spec, sample, now: 100));
+        Assert.Equal(("", "", 0), await HookAt(spec, "pwd", now: 102));
         var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
-        Assert.Equal(("", "", 0), await Hook(sample, guard, cwd: other));
-        var repeated = await Hook(sample, guard);
+        Assert.Equal(("", "", 0), await HookAt(spec, sample, now: 105, cwd: other));
+        var repeated = await HookAt(spec, sample, now: 108, expectedDelay: 172);
 
-        Assert.Contains("this status command repeats", repeated.Out);
+        Assert.Contains("waited 172 s: this status command repeats", repeated.Out);
         Assert.Equal(("", 0), (repeated.Error, repeated.Exit));
         Assert.Equal(new StatusCommandSummary(4, 1, 1), Read(guard));
 
-        var database = Path.Combine(spec.StatusGuardDirectory!, "calls.sqlite3");
-        var advance = await Run("/usr/bin/python3",
-            ["-I", "-B", "-c", """
-                import sqlite3, sys, time
-                with sqlite3.connect(sys.argv[1]) as connection:
-                    connection.execute("UPDATE status SET last = ?", (time.monotonic() - int(sys.argv[2]) - 1,))
-                """, database, interval.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
-        Assert.Equal(("", "", 0), advance);
-        Assert.Equal(("", "", 0), await Hook(sample, guard));
+        Assert.Equal(("", "", 0), await HookAt(spec, sample, now: 461));
         Assert.Equal(new StatusCommandSummary(5, 1, 1), Read(guard));
     }
 
@@ -211,12 +202,13 @@ public sealed class StatusCommandGuardTests : IDisposable
     public async Task Reopening_an_attempt_preserves_the_counters_and_last_execution()
     {
         if (!OperatingSystem.IsLinux()) return;
-        var spec = Spec(CliSelection.ClaudeCli, 2);
-        var guard = Prepare(spec);
-        Assert.Equal(("", "", 0), await Hook("ls", guard));
+        var spec = Spec(CliSelection.ClaudeCli, 180);
+        Prepare(spec);
+        Assert.Equal(("", "", 0), await HookAt(spec, "ls", now: 100));
 
         var resumed = Prepare(spec);
-        Assert.Contains("this status command repeats", (await Hook("ls", resumed)).Out);
+        Assert.Contains("waited 179 s: this status command repeats",
+            (await HookAt(spec, "ls", now: 101, expectedDelay: 179)).Out);
         Assert.Equal(new StatusCommandSummary(2, 1, 1), Read(resumed));
     }
 
@@ -266,20 +258,47 @@ public sealed class StatusCommandGuardTests : IDisposable
     private static StatusCommandSummary Read(StatusCommandGuard guard)
         => Assert.IsType<StatusCommandSummary>(guard.ReadSummary((_, _) => { }));
 
+    private Task<(string Out, string Error, int Exit)> HookAt(DetachedJobSpec spec, string command,
+        int now, int? expectedDelay = null, string? cwd = null)
+    {
+        var directory = spec.StatusGuardDirectory!;
+        return Run("/usr/bin/python3",
+            ["-I", "-B", "-c", """
+                import runpy
+                import sys
+                from unittest.mock import patch
+
+                script, database, interval, now, expected_delay = sys.argv[1:]
+                sys.argv = [script, "bash-hook", database, interval]
+                with patch("time.monotonic", return_value=float(now)), patch("time.sleep") as sleep:
+                    runpy.run_path(script, run_name="__main__")
+                if expected_delay:
+                    sleep.assert_called_once_with(float(expected_delay))
+                else:
+                    sleep.assert_not_called()
+                """,
+                Path.Combine(directory, "status_guard.py"), Path.Combine(directory, "calls.sqlite3"),
+                spec.StatusCommandIntervalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                now.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                expectedDelay?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? ""],
+            stdin: HookInput(command, cwd));
+    }
+
     private Task<(string Out, string Error, int Exit)> Hook(string command, StatusCommandGuard guard,
-        string? cwd = null, Action<ProcessStartInfo>? customize = null)
+        Action<ProcessStartInfo>? customize = null)
     {
         var start = new ProcessStartInfo("claude");
         guard.Apply(start, CliSelection.ClaudeCli);
         using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[1]));
         var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
-        var input = JsonSerializer.Serialize(new
-        {
-            hook_event_name = "PreToolUse", tool_name = "Bash", cwd = cwd ?? _root,
-            tool_input = new { command, timeout = 100 },
-        });
-        return Run("/bin/bash", ["-c", hook.GetProperty("command").GetString()!], customize, input);
+        return Run("/bin/bash", ["-c", hook.GetProperty("command").GetString()!], customize, HookInput(command));
     }
+
+    private string HookInput(string command, string? cwd = null) => JsonSerializer.Serialize(new
+    {
+        hook_event_name = "PreToolUse", tool_name = "Bash", cwd = cwd ?? _root,
+        tool_input = new { command, timeout = 100 },
+    });
 
     private async Task<(string Out, string Error, int Exit)> Run(string executable, IReadOnlyList<string> args,
         Action<ProcessStartInfo>? customize = null, string? stdin = null)
