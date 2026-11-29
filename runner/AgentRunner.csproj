@@ -37,6 +37,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OrchestratorApi.Tests" />
     <InternalsVisibleTo Include="AgentRunner.Tests" />
+    <InternalsVisibleTo Include="TaskServer.Tests" />
     <InternalsVisibleTo Include="OrchestratorEngine.Tests" />
   </ItemGroup>
 
@@ -61,6 +62,8 @@
     -->
     <PackageReference Include="CodingAgentRunner" Version="[0.7.0]" />
     <PackageReference Include="Porta.Pty" Version="1.0.7" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
 
 </Project>

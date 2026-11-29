@@ -32,7 +32,8 @@ internal sealed record DetachedJobSpec(
     long? TokenBaseline = null,
     DetachedMechanicalResume? MechanicalResume = null,
     bool CodexImageEnabled = false,
-    bool CodexWebEnabled = false);
+    bool CodexWebEnabled = false,
+    CodexCaptureRegistration? ModelCallCapture = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -124,7 +125,8 @@ internal sealed class DurableAgentProcess
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
         long? tokenBaseline = null,
-        DetachedMechanicalResume? mechanicalResume = null)
+        DetachedMechanicalResume? mechanicalResume = null,
+        CodexCaptureRegistration? modelCallCapture = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -141,7 +143,7 @@ internal sealed class DurableAgentProcess
             tokenCeiling,
             timeoutSeconds,
             tokenBaseline,
-            mechanicalResume);
+            mechanicalResume) with { ModelCallCapture = modelCallCapture };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
         WorkContainers.WorkContainerShadow.Record(workerDirectory, "coding", options.StateDir, log);

@@ -43,6 +43,51 @@ script with `--help` for preparation and upload options. Set
 upload. The project must be writable. An older batch can be replayed after
 a correction without rolling the correction back.
 
+### Live Codex calls and coverage
+
+Task Server coding claims capture Codex response usage from the launch's
+confirmed session and journals with a verified parent. The detached launcher
+registers the fenced claim, host, CLI version and available cgroup reference
+before spawn. The host reader checkpoints a resumed session at launch and
+commits each batch of counters and its read position together. It scans during
+execution, at worker exit and after runner recovery. Incomplete JSON lines stay
+pending while the source is open. Capture retains only allowed counters,
+classification labels and opaque references.
+
+The coding runner sends up to 200 events per batch to
+`POST /api/v1/runners/{runnerId}/model-calls/codex` with its existing service
+credential. The Task Server verifies the principal, runner, project, lease,
+instance and fence against the recorded claim. Captures from a known closed
+claim can replay within its recorded time bounds. Acknowledging usage gives
+the caller no authority to renew or complete the run. The ledger acknowledges
+committed sequence positions only. The host retries from its pending outbox.
+Exact provider response aliases link overlapping live and historical records.
+Historical rows remain addressable by their original IDs. Uncorroborated
+export rows remain independently visible.
+
+`GET /api/v1/projects/{project}/model-calls/coverage?fromMs=&untilMs=` returns up
+to 500 recent streams intersecting a bounded UTC window. A row includes the
+host, launch, last server receipt, last observed response, accepted sequence,
+rejected frame and quarantine counts, and the bounds of any known gap.
+An open stream with an ageing server receipt indicates a missed capture
+heartbeat. An interrupted stream can contain valid billed responses. Compare
+the server receipt time with the observation time for delivery lag.
+
+The outbox lives at `RUNNER_STATE_DIR/model-call-outbox/codex.sqlite`, separate
+from disposable worker directories, and preserves unacknowledged rows at the
+2 GB host budget. Runner diagnostics report the 70% and 90% bands and record
+coverage gaps while capture is blocked. The Task Server stores the ledger in
+`model-calls.sqlite` on its data volume in WAL mode. A consistent SQLite
+backup includes the response rows, coverage and sequence checkpoints. Use
+SQLite's online backup API to take a snapshot. Copying only the active database
+file can omit rows already acknowledged in the WAL. Keep it with the related
+control-state backup so the restored server can validate outstanding captures
+against their original claims.
+
+Live pricing uses the existing dated price resolver. An unknown service tier
+or cache split leaves the call's price unresolved. The capture does not
+derive provider points from quota percentages or a list price.
+
 ## Source and precedence
 
 `ProjectTokenLedger.LoadSnapshot` merges project bus history, durable `task.json.tokenSummary` calls, and chat fallback receipts. `ProjectTokenReceiptReader` reads both legacy lane folders and bucketed task folders, including archived tasks. `TokenLedgerMerge` removes bus/receipt overlap; `TokenLedgerDuplicates` collapses duplicate calls within a source. Receipt calls are authoritative for a task's coding run. A task without a coding receipt keeps its historical `pipeline-execution.json` cost record. A failed source is represented in `ProjectTokenDataFreshness` as partial or unavailable instead of silently becoming a zero.

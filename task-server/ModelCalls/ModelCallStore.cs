@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 
 namespace AgentStudio.TaskServer;
 
-internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, ITokenPricing pricing, TimeProvider clock)
+internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options, ITokenPricing pricing, TimeProvider clock)
 {
     private const long UsdScale = 1_000_000_000;
     private const int GroupLimit = 100;
@@ -38,7 +38,11 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
                 await command.ExecuteNonQueryAsync(ct);
                 using var transaction = connection.BeginTransaction();
                 command.Transaction = transaction;
-                command.CommandText = ModelCallSchema.Create;
+                command.CommandText = "PRAGMA user_version;";
+                var version = (long)(await command.ExecuteScalarAsync(ct))!;
+                if (version > ModelCallSchema.Version)
+                    throw new InvalidDataException("The model call ledger schema requires a newer Task Server.");
+                command.CommandText = ModelCallSchema.Create + $"PRAGMA user_version = {ModelCallSchema.Version};";
                 await command.ExecuteNonQueryAsync(ct);
                 transaction.Commit();
                 ready = true;
@@ -155,6 +159,7 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
                     aliased += await write.Alias.ExecuteNonQueryAsync(ct);
                     if (await write.AliasMatches.ExecuteScalarAsync(ct) is null)
                         throw Conflict("Response alias already identifies a different historical call.");
+                    await LinkHistoricalAliasAsync(connection, transaction, project, call.ResponseAlias, id, taskId, ct);
                 }
             }
             transaction.Commit();
@@ -312,6 +317,7 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
         AND c.happened_at_ms >= $from AND c.happened_at_ms < $until
         AND ($card IS NULL OR c.card = $card)
         AND ($run IS NULL OR c.run = $run)
+        AND NOT EXISTS (SELECT 1 FROM codex_live_call live WHERE live.historical_id = c.id)
         """;
 
     // Cache and reasoning are subsets. Use them as lower bounds when the corresponding totals are absent.
@@ -454,24 +460,35 @@ internal sealed class ModelCallStore(IOptions<TaskServerOptions> options, IToken
             if (connection is null) return null;
             await using var command = Command(connection, null, $"""
                 SELECT c.id, c.card, c.task_id, c.run, c.ordinal, c.happened_at_ms,
-                       EXISTS(SELECT 1 FROM model_call_alias a WHERE a.call_id = c.id),
+                       (EXISTS(SELECT 1 FROM model_call_alias a WHERE a.call_id = c.id)
+                         OR EXISTS(SELECT 1 FROM codex_live_call l WHERE l.call_id = c.id AND l.response_alias IS NOT NULL)),
                        r.kind, r.model, r.reasoning_level, r.service_tier, r.prompt_tokens,
                        r.fresh_input, r.cached_input, r.output, r.reasoning, r.price_status,
-                       r.usd_nanos, r.price_evidence, r.revision, c.fingerprint
-                {ScopedCalls} AND c.id = $id;
+                       r.usd_nanos, r.price_evidence, r.revision, c.fingerprint,
+                       stream.run_id, live.fence, stream.host_id, stream.runner_id, stream.cli_version,
+                       stream.cgroup_ref, live.session_ref, live.classification_reason
+                FROM model_call c
+                JOIN model_call_revision r ON r.call_id = c.id AND r.revision = c.current_revision
+                LEFT JOIN codex_live_call live ON live.call_id = c.id
+                LEFT JOIN codex_call_stream stream ON stream.id = live.stream_id
+                WHERE c.workspace_id = $workspace AND c.project_id = $project AND c.id = $id;
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$id", id));
             await using var row = await command.ExecuteReaderAsync(ct);
             if (!await row.ReadAsync(ct)) return null;
             var aliased = row.GetBoolean(6);
             var kind = row.GetString(7);
+            var live = row.IsDBNull(21) ? null : new CodexCallSource(row.GetString(21), row.GetInt64(22),
+                row.GetString(23), row.GetString(24), String(row, 25), String(row, 26), row.GetString(27), row.GetString(28));
             return new ModelCallDetail(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3),
                 row.GetInt32(4), row.GetInt64(5), "response-time-observed",
-                row.GetInt32(19) > 1 ? "historical-usage-revision" : aliased ? "codex-response-record" : "codex-export-response",
-                "inferred-export-turn-join", kind, kind == "unknown" ? null : "agt-4375-v1",
+                live is not null ? "codex-response-record" :
+                    row.GetInt32(19) > 1 ? "historical-usage-revision" : aliased ? "codex-response-record" : "codex-export-response",
+                live is not null ? "fenced-launch" : "inferred-export-turn-join", kind,
+                live is not null ? "codex-tools-v1" : kind == "unknown" ? null : "agt-4375-v1",
                 String(row, 8), String(row, 9), String(row, 10), Long(row, 11), Long(row, 12), Long(row, 13),
                 Long(row, 14), Long(row, 15), row.GetString(16), Usd(row, 17),
                 String(row, 18) is { } evidence ? JsonSerializer.Deserialize<ModelCallPriceEvidence>(evidence) : null,
-                aliased, row.GetInt32(19), row.GetString(20), null);
+                aliased, row.GetInt32(19), row.GetString(20), null, live);
         }
         finally { readers.Release(); }
     }

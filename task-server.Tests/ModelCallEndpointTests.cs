@@ -12,7 +12,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class ModelCallEndpointTests
+public sealed partial class ModelCallEndpointTests
 {
     [Fact]
     public async Task Historical_import_is_scoped_replayable_revisable_and_durable()
@@ -164,12 +164,13 @@ public sealed class ModelCallEndpointTests
         return (await response.Content.ReadFromJsonAsync<HistoricalModelCallAck>())!;
     }
 
-    private sealed class Factory(string data, string credential, string engineCredential, ManualTimeProvider clock) : WebApplicationFactory<Program>
+    private sealed class Factory(string data, string credential, string engineCredential, TimeProvider? clock) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
-            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
+            if (clock is not null)
+                builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskServer:DataDirectory"] = data,
