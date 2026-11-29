@@ -977,6 +977,7 @@ builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
+builder.Services.AddSingleton<ReviewClaimStallRecovery>();
 builder.Services.AddSingleton<AdaptiveReviewParallelismAdvisor>();
 builder.Services.AddSingleton<CodingYieldAdvisor>();
 builder.Services.AddSingleton<ReviewInfrastructureRetryScheduler>();
@@ -1663,6 +1664,8 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<DecisionDeskReadModel>();
+builder.Services.AddSingleton<DecisionDeskReceiptStore>();
+builder.Services.AddSingleton<DecisionDeskActions>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());

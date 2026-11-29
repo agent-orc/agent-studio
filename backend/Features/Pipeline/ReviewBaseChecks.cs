@@ -11,12 +11,13 @@ internal static class ReviewBaseChecks
     internal const string InventoryPath = ".agent-studio/review-base.json";
     internal const string Scope = "review-base";
 
-    private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes);
+    private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes,
+        string[]? RequiredClasses);
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles)
     {
-        if (!DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
+        if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
         var path = Path.Combine(repositoryPath, InventoryPath);
         if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition) return selection;
         if (new FileInfo(path).Length > 64_000)
@@ -26,10 +27,12 @@ internal static class ReviewBaseChecks
             PropertyNameCaseInsensitive = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         }) ?? throw new InvalidDataException($"{InventoryPath} must contain an array.");
+        if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { } definition)
             throw new InvalidDataException($"{InventoryPath} requires a valid project definition.");
         var fixedFilters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var requiredClasses = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var fixedClasses = new List<string>();
         foreach (var check in checks)
         {
@@ -39,11 +42,13 @@ internal static class ReviewBaseChecks
             if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
                 || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1
                 || check.Paths is not { Length: > 0 } || check.Paths.Any(prefix => !SafePath(prefix))
-                || (check.Category is null && check.Classes is not { Length: > 0 })
+                || (check.Category is null && check.Classes is not { Length: > 0 }
+                    && check.RequiredClasses is not { Length: > 0 })
                 || (check.Category is not null && !SafeName(check.Category))
-                || check.Classes?.Any(name => !SafeName(name)) == true)
+                || check.Classes?.Any(name => !SafeName(name)) == true
+                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
                 throw new InvalidDataException($"{InventoryPath}: invalid routine suite, paths or selectors for {check.Suite}.");
-            if (!changedFiles!.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
+            if (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
                     && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix))))
                 continue;
             if (!fixedFilters.TryGetValue(suite.Command, out var filters))
@@ -51,46 +56,72 @@ internal static class ReviewBaseChecks
             if (check.Category is not null) filters.Add($"Category={check.Category}");
             filters.AddRange((check.Classes ?? []).Select(name => $"FullyQualifiedName~{name}"));
             fixedClasses.AddRange(check.Classes ?? []);
+            if (check.RequiredClasses is { Length: > 0 } names)
+            {
+                if (!requiredClasses.TryGetValue(suite.Command, out var required))
+                    requiredClasses[suite.Command] = required = [];
+                required.AddRange(names);
+                fixedClasses.AddRange(names);
+            }
         }
         if (fixedFilters.Count == 0) return selection;
 
-        // Use the same guard inventory on mapped and legacy reviews. A project's
-        // fixed selectors share one invocation with its guards, so RDG runs once.
+        // Keep the required cases in a bounded invocation. Guards and affected
+        // tests in the same invocation configuration exclude its cases.
         var guards = GuardFirstGatePlan.Apply(declared.Commands).Where(GuardFirstGatePlan.IsGuardStep).ToArray();
-        var coverage = new List<(VerifyCommand Invocation, string Filter, string Exclusions)>();
+        var coverage = new List<(VerifyCommand Invocation, string Filter, string Exclusions, string[] RequiredClasses)>();
+        var requiredCommands = new List<VerifyCommand>();
         var bounded = guards.Select(guard =>
         {
             var original = declared.Commands.First(command => command.Kind == VerifyCommandKind.Test
                 && command.WorkingSubdir == guard.WorkingSubdir && command.Shell == guard.Shell
                 && GuardFirstGatePlan.GuardCommand(command.Command) == guard.Command);
-            var filters = fixedFilters.GetValueOrDefault(original.Command) ?? [];
+            var filters = (fixedFilters.GetValueOrDefault(original.Command) ?? []).Distinct(StringComparer.Ordinal);
+            var names = (requiredClasses.GetValueOrDefault(original.Command) ?? [])
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var requiredExclusions = names.Select(name => $"FullyQualifiedName!~{name}.").ToArray();
+            if (names.Length > 0)
+            {
+                var included = string.Join('|', names.Select(name => $"FullyQualifiedName~{name}."));
+                requiredCommands.Add(guard with
+                {
+                    Command = Narrow(original.Command, included),
+                    TestScope = Scope,
+                    SelectionReason = "fast review: required repository test classes",
+                    RequiredTests = new($"({FilterExpression(original.Command)})&({included})", names),
+                });
+            }
             var exclusions = string.Join('&',
                 new[] { "Category!=Guard", "FullyQualifiedName!~.Architecture." }
-                    .Concat(filters.Distinct().Select(filter => filter.Replace("=", "!=", StringComparison.Ordinal)
-                        .Replace("~", "!~", StringComparison.Ordinal))));
-            coverage.Add((original, FilterExpression(original.Command), exclusions));
+                    .Concat(filters.Select(filter => filter.Replace("=", "!=", StringComparison.Ordinal)
+                        .Replace("~", "!~", StringComparison.Ordinal))).Concat(requiredExclusions));
+            coverage.Add((original, FilterExpression(original.Command), exclusions, names));
             return guard with
             {
-                Command = Narrow(original.Command, string.Join('|', new[] { GuardFirstGatePlan.GuardFilter }.Concat(filters))),
+                Command = Narrow(original.Command, string.Join('|', new[] { GuardFirstGatePlan.GuardFilter }.Concat(filters)),
+                    requiredExclusions),
                 TestScope = Scope,
                 SelectionReason = "fast review: applicable guards and repository fixed checks",
             };
         }).ToArray();
         var commands = selection.Commands.Where(command => command.Kind != VerifyCommandKind.Test).ToList();
+        commands.AddRange(requiredCommands);
         commands.AddRange(bounded);
         foreach (var command in selection.Commands.Where(command => command.Kind == VerifyCommandKind.Test))
         {
-            var exclusions = string.Join('&', coverage.Where(replacement =>
+            var replacements = coverage.Where(replacement =>
                     InvocationKey(replacement.Invocation) == InvocationKey(command)
-                    && FilterIsCovered(command.Command, replacement.Filter))
-                .Select(replacement => replacement.Exclusions).Distinct());
+                    && FilterIsCovered(command.Command, replacement.Filter)).ToArray();
+            var exclusions = string.Join('&', replacements.Select(replacement => replacement.Exclusions).Distinct());
             // Only known whole-project filters qualify for deferral. A declared
             // command can itself select a class or trait slice.
             if ((GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
                     && HasWholeProjectFilter(command.Command)
                     && declared.Commands.Any(full => full.Kind == VerifyCommandKind.Test && full.Command == command.Command
                         && InvocationKey(full) == InvocationKey(command)))
-                || (exclusions.Length > 0 && (GuardFirstGatePlan.IsGuardStep(command) || command.TestScope == Scope))) continue;
+                || (exclusions.Length > 0 && (GuardFirstGatePlan.IsGuardStep(command) || command.TestScope == Scope
+                    || replacements.Any(replacement => OnlyRequiredClasses(command.Command, replacement.Filter,
+                        replacement.RequiredClasses))))) continue;
             // Remove cases only where the matching invocation runs their replacement.
             // Other projects, directories, build options and filters can select different cases.
             commands.Add(exclusions.Length > 0 && GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
@@ -120,7 +151,8 @@ internal static class ReviewBaseChecks
                 OmittedTestCommands = declared.Commands.Where(command => command.Kind == VerifyCommandKind.Test
                     && !tests.Any(test => test.Command == command.Command && test.WorkingSubdir == command.WorkingSubdir))
                     .Select(TestSelectionPlanner.Describe).ToArray(),
-                Reasons = [.. selection.Audit.Reasons, .. bounded.Select(command => command.SelectionReason + ": " + command.Command),
+                Reasons = [.. selection.Audit.Reasons, .. requiredCommands.Concat(bounded)
+                    .Select(command => command.SelectionReason + ": " + command.Command),
                     "Fixed checks are selected, not attempted; execution receipts supply attempted and missing evidence. Full routine suites remain post-merge obligations."],
             },
         });
@@ -135,8 +167,9 @@ internal static class ReviewBaseChecks
         && !path.StartsWith('/') && !path.Contains('\\') && !path.Split('/').Contains("..")
         && Regex.IsMatch(path, @"^[A-Za-z0-9_./-]+$", RegexOptions.CultureInvariant));
 
-    private static string Narrow(string command, string filter)
-        => $"{ExistingFilter.Replace(command, string.Empty).Trim()} --filter \"({FilterExpression(command)})&({filter})\"";
+    private static string Narrow(string command, string filter, string[]? exclusions = null)
+        => $"{ExistingFilter.Replace(command, string.Empty).Trim()} --filter \"({FilterExpression(command)})&({filter})"
+            + (exclusions is { Length: > 0 } ? "&" + string.Join('&', exclusions) : "") + "\"";
 
     internal static bool HasWholeProjectFilter(string command)
     {
@@ -158,6 +191,17 @@ internal static class ReviewBaseChecks
         // expression. Unknown shapes keep their cases rather than assume coverage.
         return selected == replacementFilter || Regex.IsMatch(selected,
             @"\A\(" + Regex.Escape(replacementFilter) + @"\)&\([^()]+\)\z", RegexOptions.CultureInvariant);
+    }
+
+    private static bool OnlyRequiredClasses(string command, string baseline, string[] classes)
+    {
+        var filter = FilterExpression(command);
+        var prefix = $"({baseline})&(";
+        // A broader substring can select other classes in the same assembly.
+        // Drop the slice only when every term matches a required predicate.
+        return classes.Length > 0 && filter.StartsWith(prefix, StringComparison.Ordinal) && filter.EndsWith(')')
+            && filter[prefix.Length..^1].Split('|').All(selector => classes.Any(name =>
+                selector == $"FullyQualifiedName~{name}."));
     }
 
     private static readonly Regex ExistingFilter = new(

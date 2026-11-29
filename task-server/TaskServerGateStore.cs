@@ -328,6 +328,12 @@ public sealed partial class TaskServerStore
             var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
             var physical = capacity?.PhysicalReservation is not null;
             var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct))
+            {
+                response = new GateClaimResponse("empty", Message: "The physical host has no free gate slot.");
+                return;
+            }
+            // DP-S4's slot grant remains available for unprofiled hosts.
             var usesGrant = GateGrantAdmissionPolicy.UsesGrant(_options.GateAdmissionMode,
                 _options.GateGrantCanaryHostIds, hostId);
             var allocation = usesGrant && !physical

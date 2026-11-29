@@ -278,12 +278,16 @@ public sealed partial class TaskServerStore
             var authorityDeadline = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
             var containmentStepExecutionId = $"pst_01_{Guid.NewGuid():N}";
             var resultStepExecutionId = $"pst_02_{Guid.NewGuid():N}";
+            var statusCommandInterval = await ReadStatusCommandIntervalAsync(connection, transaction, projectId, ct)
+                ?? StatusCommandInterval.DefaultSeconds;
             await ExecuteAsync(connection, """
                 INSERT INTO fence_counters(task_id, last_fence) VALUES ($task, $fence)
                 ON CONFLICT(task_id) DO UPDATE SET last_fence = excluded.last_fence;
                 INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at,
-                                 coding_host_id, claim_principal_id, reservation_half_cores, reservation_version)
-                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $host, $principal, $grant, $allocation);
+                                 coding_host_id, claim_principal_id, reservation_half_cores, reservation_version,
+                                 status_command_interval_seconds)
+                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $host, $principal, $grant, $allocation,
+                        $status_command_interval);
                 INSERT INTO leases(task_id, lease_id, run_id, runner_id, instance_id, fence, acquired_at, expires_at, status)
                 VALUES ($task, $lease, $run, $runner, $instance, $fence, $now, $deadline, 'active');
                 UPDATE tasks SET state = '3-progress', version = version + 1, updated_at = $now
@@ -313,6 +317,7 @@ public sealed partial class TaskServerStore
                 ("$lease", leaseId),
                 ("$now", Iso(now)),
                 ("$deadline", Iso(authorityDeadline)),
+                ("$status_command_interval", statusCommandInterval),
                 ("$key", request.IdempotencyKey),
                 ("$permit", permitId),
                 ("$containment_step", containmentStepExecutionId),
@@ -672,11 +677,13 @@ public sealed partial class TaskServerStore
         TaskDto task;
         RunDto run;
         PhysicalHostGrant? grant = null;
+        int? statusCommandInterval;
         await using (var command = Command(connection, """
             SELECT t.id, t.project_id, t.task_key, t.title, t.state, t.version, t.created_at, t.updated_at, t.body,
                    t.archive_state, t.archived_at,
                    r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at,
-                   COALESCE(s.physical_host_id, r.coding_host_id), r.reservation_version, r.reservation_half_cores
+                   COALESCE(s.physical_host_id, r.coding_host_id), r.reservation_version, r.reservation_half_cores,
+                   r.status_command_interval_seconds
               FROM runs r JOIN tasks t ON t.id = r.task_id
               LEFT JOIN physical_host_siblings s ON s.host_id = r.coding_host_id
              WHERE r.id = $run;
@@ -696,6 +703,7 @@ public sealed partial class TaskServerStore
                 reader.IsDBNull(16) ? null : Parse(reader.GetString(16)));
             if (!reader.IsDBNull(19))
                 grant = new PhysicalHostGrant(reader.GetString(17), reader.GetInt64(18), reader.GetInt32(19));
+            statusCommandInterval = reader.IsDBNull(20) ? null : reader.GetInt32(20);
         }
 
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
@@ -731,7 +739,9 @@ public sealed partial class TaskServerStore
             ContinuationBaseSha: baseSha ?? mechanicalBase.Sha,
             ContinuationBaseReason: baseRef is null ? null : baseReason,
             FollowUp: followUp,
-            PhysicalGrant: grant);
+            PhysicalGrant: grant,
+            StatusCommandIntervalSeconds: statusCommandInterval
+                ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
     }
 
     private static async Task<PostStepPlanDto> ReadPostStepAsync(

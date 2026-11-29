@@ -45,7 +45,12 @@ public sealed partial class TaskServerStore
                 SELECT CASE WHEN a.state = 'live' THEN 'post' ELSE 'post-unknown' END,
                        COALESCE(NULLIF(a.grant_half_cores, 0), $post), 0, 0
                   FROM post_work_attempts a
-                 WHERE a.host_id IN hosts AND (a.state IN ('live', 'lost', 'revoked')
+                 WHERE a.host_id IN hosts AND (a.state IN ('live', 'revoked')
+                    -- For author checks, a lost attempt with a receipt has passed the containment release policy.
+                    OR (a.state = 'lost' AND NOT EXISTS (
+                        SELECT 1 FROM author_checks c
+                         WHERE c.id = a.subject_id AND c.attempt_id = a.id AND c.receipt_json IS NOT NULL
+                    ))
                     OR ($physical AND a.state = 'reported' AND json_extract(a.report_json, '$.cleanupStatus') = 'dirty'))
                 UNION ALL
                 SELECT CASE WHEN a.state IN ('claimed','materializing','running','reporting','cleaning')

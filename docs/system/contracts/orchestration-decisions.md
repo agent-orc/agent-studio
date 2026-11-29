@@ -543,6 +543,7 @@ and its stage result (`DecisionReceipt`).
 | HumanReview | CodingCompletion, ReviewReport | Human Review | Lane move; a review occurrence records its park verdict |
 | Escalate | CodingCompletion, ReviewReport, GateResult | Escalated | Lane move |
 | ReviewInfrastructureRetry | ReviewReport | none | Scheduled review infrastructure retry; lane kept |
+| IntegrationConflictRound | ReviewReport | selected by integration recovery | Bounded integration recovery round or conflict escalation |
 | DegradeWithFollowUp | ReviewReport | Human Review | Linked follow-up in Ready, settlement journal, lane move, park verdict |
 | SweepIgnore, SweepHold | operator sweep | none | Lane kept |
 | SweepRound, SweepWaitForPerson | operator sweep | stage lane | Lane move when they reach a transition profile |
@@ -1208,3 +1209,16 @@ on the machine. Hosts without a profile retain legacy slot admission.
 
 This contract covers authority-side CPU accounting. Host launch enforcement,
 memory limits and use of the new acknowledgement by role daemons belong to H8.
+
+## Author-check admission and lifecycle (AGT-4458)
+
+`AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
+reserve and terminal status from Task Server facts. The Task Server evaluates
+these facts inside its write transaction and persists the decision with the
+check. A terminal advisory receipt can coexist with an occupied grant while
+containment is unconfirmed. The execution adapter confirms containment for
+that exact attempt and fence. At the independently enforced hard deadline the
+server can return the grant without treating the worker as a verifier. Author
+checks use their own post-work kind, with no review, gate, or lane action.
+On a profiled host, a check charges its pinned half-cores to the parent
+allocation. The fixed bridge-gate reserve covers bridge work on that host.

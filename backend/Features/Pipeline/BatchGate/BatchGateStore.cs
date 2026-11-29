@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Diagnostics;
+using AgentStudio.Shared;
 using Serilog;
 using AgentStudio.TaskServer.Contracts.BatchGate;
 using AgentStudio.TaskServer.Contracts;
@@ -306,10 +307,12 @@ public sealed partial class BatchGateStore
     public string BatchDirectory(string batchId)
         => Path.Combine(_root, SafeName(batchId));
 
+    private readonly FileVersionedReadCache<BatchGateBaseVerdict> _baseVerdicts = new();
+
     public BatchGateBaseVerdict? ReadBaseVerdict(string project, string sha, string digest)
     {
         var path = BaseVerdictPath(project, sha, digest);
-        return File.Exists(path) ? Read<BatchGateBaseVerdict>(path) : null;
+        return _baseVerdicts.Read(path, Read<BatchGateBaseVerdict>);
     }
 
     public IReadOnlyList<BatchGateBaseVerdict> ListBaseVerdicts(string project)
@@ -317,7 +320,7 @@ public sealed partial class BatchGateStore
         var folder = Path.Combine(_root, "base-verdicts", SafeName(project));
         if (!Directory.Exists(folder)) return [];
         return Directory.EnumerateFiles(folder, "*.json")
-            .Select(path => Read<BatchGateBaseVerdict>(path))
+            .Select(path => _baseVerdicts.Read(path, Read<BatchGateBaseVerdict>))
             .Where(verdict => verdict is not null
                 && string.Equals(verdict.Project, project, StringComparison.Ordinal))
             .Select(verdict => verdict!)
@@ -337,6 +340,7 @@ public sealed partial class BatchGateStore
             file.Flush(flushToDisk: true);
         }
         File.Move(temporary, path, overwrite: true);
+        _baseVerdicts.Invalidate(path);
     }
 
     public void MarkBaseVerdictProvisional(BatchGateBaseVerdict verdict)
@@ -351,6 +355,7 @@ public sealed partial class BatchGateStore
             file.Flush(flushToDisk: true);
         }
         File.Move(temporary, path, overwrite: true);
+        _baseVerdicts.Invalidate(path);
     }
 
     private string BaseVerdictPath(string project, string sha, string digest)
@@ -619,10 +624,18 @@ public sealed partial class BatchGateStore
         return sequenced;
     }
 
+    private readonly FileVersionedReadCache<BatchGatePendingRecord> _pendingRecords = new();
+
+    private static BatchGatePendingRecord ReadPendingFile(string path)
+    {
+        AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
+        return Read<BatchGatePendingRecord>(path);
+    }
+
     public BatchGatePendingRecord? ReadPending(string reviewAttemptId)
     {
         var path = Path.Combine(_root, "pending", SafeName(reviewAttemptId) + ".json");
-        return File.Exists(path) ? Read<BatchGatePendingRecord>(path) : null;
+        return _pendingRecords.Read(path, ReadPendingFile);
     }
 
     public IReadOnlyList<BatchGatePendingRecord> ListPending()
@@ -631,7 +644,8 @@ public sealed partial class BatchGateStore
         if (!Directory.Exists(folder)) return [];
         return Directory.EnumerateFiles(folder, "*.json")
             .Where(path => !File.Exists(path + ".resolved"))
-            .Select(Read<BatchGatePendingRecord>)
+            .Select(path => _pendingRecords.Read(path, ReadPendingFile))
+            .OfType<BatchGatePendingRecord>()
             .OrderBy(item => item.Subject.EnqueueSequence)
             .ToArray();
     }
@@ -641,7 +655,8 @@ public sealed partial class BatchGateStore
         var folder = Path.Combine(_root, "pending");
         return Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*.json")
-                .Select(Read<BatchGatePendingRecord>).ToArray()
+                .Select(path => _pendingRecords.Read(path, ReadPendingFile))
+                .OfType<BatchGatePendingRecord>().ToArray()
             : [];
     }
 
