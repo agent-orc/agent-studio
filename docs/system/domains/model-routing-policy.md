@@ -244,6 +244,11 @@ model.
 | `sol-high` | GPT-6.2 Sol / high | Opus 5 / xhigh | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
 | `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
 
+Unpinned review aspects, grades, report checks, review decisions, drift analysis,
+task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
+generation uses Sol at low. The aspect budget recognizes both exact GPT-6.2
+model IDs and weights Ultra at 2.3, above Max at 2.0.
+
 Codex deep review uses Sol/medium for discretionary large-diff or
 history-triggered review and Sol/high for correctness-critical work. The
 frozen decision is attached to the remote ReviewSubject. Active mode runs
@@ -944,28 +949,52 @@ and projections, and can use the short-step reserve. It switches only when its
 provider cannot accept work. Provider-native session ids never cross providers.
 A hard pin waits and names the pin in its receipt.
 
-The standalone Task Server calls the same installation routing authority through
-`POST /api/model-selection/plan`, using fresh accepted models and host health as
-facts. It reuses `TaskServer:QuotaAdmissionBaseUrl` and
-`TaskServer:ModelSelectionBearerToken`. A bounded background cache refreshes authority decisions outside claim transactions
-with one concurrent request, at most 32 pending reads and 256 cached entries.
-Decisions are fresh for 60 seconds and keyed by task version, step, route and
-host facts, including account binding revisions. Account-scoped launch receipts
-also expire at the original quota reading's deadline. A Task Server claim
-requires the canonical account's fresh quota reading for each eligible native
-provider route. An unscoped request with multiple fresh accounts waits when
-no permitted equivalent has usable quota evidence. The same planner applies
-class reserves, hard pins and equivalence floors to these readings. An
-account-scoped same-session continuation waits for its session route.
+Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
+Server to require an installation routing decision for coding claims, work
+permits and agent review claims. The setting defaults to `false`. A quota-only installation can keep
+`TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
+and continue to claim through standalone routing. Selection receipt publishing
+still uses the optional `TaskServer:ModelSelectionBearerToken` independently of
+the routing switch.
 
-The authority also supplies published equivalent models to the existing
-model-acceptance probe inventory, so a cold review host can prove the alternate
-model without an operator configuring a fallback profile. A pending read or three-second authority timeout returns a visible
-wait, without claiming work. An installation without that configured
-route retains the legacy standalone behavior. Review-library digests continue
-to bind the authored command: a separate claim-scoped `modelSelection` receipt
-names the execution route, original route and reason. Review evidence retains
-that receipt and actual provider/model.
+To enable routing, provision a dedicated runner identity on the Studio backend
+with only the `runner.events` scope. An owner creates an enrollment through
+`POST /api/auth/runner-enrollments` with a name and `scopes: ["runner.events"]`,
+then exchanges its `enrollmentCode` as `code` through `POST /api/auth/runner-enroll`.
+Put the returned credential in the Task Server's protected configuration as
+`TaskServer__ModelSelectionBearerToken`. Set
+`TaskServer__QuotaAdmissionBaseUrl` to the issuing Studio backend's HTTP(S)
+base URL and `TaskServer__ModelRouteAdmissionEnabled=true`, then restart the Task
+Server. Use HTTPS for a networked authority. Keep the quota bearer configured
+separately. Rotate the routing credential before expiry, update the protected
+configuration and restart the Task Server.
+
+Startup checks the URL and credential settings and verifies runner identity
+and scope through `GET /api/auth/runner`. A missing setting, rejected credential,
+or missing scope fails startup with the setting to correct. A temporary outage
+during verification logs a startup warning. Claims still require an authority
+decision, and any later credential rejection names the setting and required scope.
+
+The Task Server sends fresh accepted models, host health and account bindings to
+`POST /api/model-selection/plan`. A bounded background cache refreshes decisions
+outside claim transactions with one concurrent request, at most 32 pending
+reads and 256 cached entries. Decisions are fresh for 60 seconds and keyed by
+task version, step, route and host facts, including account binding revisions.
+Admission for a native provider route requires a fresh quota observation for
+the canonical account. The launch receipt expires at the original reading's
+deadline. An unscoped request with multiple fresh accounts waits when no
+permitted equivalent has usable quota evidence. The same planner applies class
+reserves, hard pins and equivalence floors. An account-scoped same-session
+continuation waits for its session route.
+
+The authority supplies published
+equivalent models to the existing model-acceptance probe inventory, so a cold
+review host can prove the alternate model without an operator configuring a
+fallback profile. A pending read or three-second authority timeout returns a
+visible wait without claiming work. Review-library digests bind the authored
+command. A separate claim-scoped `modelSelection` receipt names the execution
+route, original route and reason. Review evidence retains that receipt and
+actual provider/model.
 
 Completed model calls emit idempotent `executed` receipts tied to their selection
 id. The usage view counts completed calls and switched calls per provider for

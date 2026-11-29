@@ -125,6 +125,10 @@ public sealed class EngineReportReviewTests : IDisposable
         Assert.Contains(timeline, entry => entry.Kind == TimelineEventKinds.PostStepFinished
             && entry.Summary.Contains($"Requirement fit of the report: {verdict}", StringComparison.Ordinal));
         Assert.Contains(timeline, IsReportReviewLaneChange);
+        var delivery = Assert.Single(timeline, entry => entry.Kind == TimelineEventKinds.LaneChanged
+            && entry.Details?.GetValueOrDefault("to") == TaskStates.AutoReview);
+        Assert.Contains("Research delivery has no readable results/status.md summary",
+            delivery.Details?.GetValueOrDefault("reason"));
     }
 
     [Fact]

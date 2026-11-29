@@ -8,6 +8,9 @@ public sealed record HostStructureReading(DateTime ObservedAt, string ObservedBy
     CgroupReading? Service, IReadOnlyList<HostWorkerReading> Workers, IReadOnlyList<StudioContainerReading>? StudioContainers,
     IReadOnlyList<HostUnitReading> PostMergeUnits, int? SlotLimit = null, int? EffectiveSlotLimit = null);
 
+/// <summary>Non-secret settings that explain the Task Server's current work placement.</summary>
+public sealed record WorkPlacementModesDto(string DynamicPlacementMode, string GateAdmissionMode, bool AttemptCredentialCanaryEnabled);
+
 public sealed record HostBlockDevice(string Device, long? SizeBytes, string? RaidLevel, IReadOnlyList<string> Members,
     IReadOnlyList<HostFilesystemUsageDto> Filesystems);
 public sealed record CgroupReading(long? CpuUsageMicroseconds, long? MemoryBytes, double? CpuCoresUsed = null);

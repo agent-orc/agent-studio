@@ -1,7 +1,16 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -9,6 +18,12 @@ namespace TaskServer.Tests;
 
 public sealed class TaskServerModelRouteAdmissionTests
 {
+    private const string AuthorityUrl = "https://routing.invalid";
+    private const string EventsScope = "runner.events";
+    private const string CodingModel = "fixture-coding";
+    private const string ReviewModel = "fixture-review";
+    private static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch.AddDays(20000);
+
     [Theory]
     [InlineData(SelectionPinMode.Preference)]
     [InlineData(SelectionPinMode.Hard)]
@@ -24,8 +39,8 @@ public sealed class TaskServerModelRouteAdmissionTests
             Rule = SelectionRules.Pin, Reason = "fixture quota clear",
             AccountQuota = new(account, now.AddMinutes(-9), now.AddSeconds(5))
         };
-        var client = new HttpModelRouteAdmission(new Clients(new Handler(false, selected)),
-            Options.Create(new TaskServerOptions { QuotaAdmissionBaseUrl = "https://routing.invalid" }), clock);
+        using var authority = new Authority { PlanResult = selected };
+        var client = CreateAdmission(authority, clock);
         var request = new ModelRouteAdmissionRequest(new SelectionRequest
         {
             Pins = pinMode == SelectionPinMode.Hard
@@ -68,8 +83,8 @@ public sealed class TaskServerModelRouteAdmissionTests
             Rule = SelectionRules.Pin, Reason = "Fixture quota clear.",
             AccountQuota = new(account, ObservedAt: null, ValidUntil: clock.GetUtcNow().UtcDateTime.AddMinutes(1)),
         };
-        var client = new HttpModelRouteAdmission(new Clients(new Handler(false, selected)),
-            Options.Create(new TaskServerOptions { QuotaAdmissionBaseUrl = "https://routing.invalid" }), clock);
+        using var authority = new Authority { PlanResult = selected };
+        var client = CreateAdmission(authority, clock);
         var request = new ModelRouteAdmissionRequest(new SelectionRequest
         {
             Pins = new(route.CliType, route.Model, route.ThinkingLevel), AccountBindings = [account],
@@ -83,53 +98,289 @@ public sealed class TaskServerModelRouteAdmissionTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Authority_routes_are_used_and_an_unreachable_authority_waits(bool unavailable)
+    [InlineData(null, HttpStatusCode.OK)]
+    [InlineData("false", HttpStatusCode.OK)]
+    [InlineData("true", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("true", HttpStatusCode.Forbidden)]
+    public async Task Coding_and_agent_review_follow_the_explicit_routing_setting(string? enabled, HttpStatusCode planFailure)
     {
-        var selected = new SelectionResult { Outcome = SelectionOutcome.Fallback,
-            Primary = new("claude", "fixture-claude", "high"), Route = new("codex", "fixture-codex", "medium"),
-            Rule = SelectionRules.QuotaCap, Reason = "fixture quota exhausted",
-            EquivalentRoutes = [new("codex", "fixture-codex", "medium")] };
-        var handler = new Handler(unavailable, selected);
-        var client = new HttpModelRouteAdmission(new Clients(handler), Options.Create(new TaskServerOptions
+        using var temp = new TempDirectory();
+        using var authority = new Authority();
+        var clock = new ManualTimeProvider(Start);
+        var routesRemotely = enabled == "true";
+        await using var factory = new TaskServerFactory(temp.Path, authority, clock, enabled, AuthorityUrl,
+            routesRemotely ? authority.RoutingToken : null);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var routing = factory.Services.GetService<IModelRouteAdmission>() as HttpModelRouteAdmission;
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(
+            new CreateProjectRequest(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Task", "Do the work", "2-ready"), "test", default);
+        await RegisterRunnerAsync("coding", CodingModel,
+            [ReviewCapabilities.CodingExecutor], CapabilityProtocol.CodingExecutor);
+        await store.StartWorkspaceQuotaRefreshesAsync("test");
+        await store.WorkspaceQuotaRefreshesIdle();
+        Assert.Equal(WorkspaceQuotaAdmissionStates.On, store.QuotaAdmissionState);
+        Assert.True(authority.QuotaReads > 0);
+
+        if (routesRemotely)
         {
-            QuotaAdmissionBaseUrl = "https://routing.invalid",
-            ModelSelectionBearerToken = "routing-" + Guid.NewGuid().ToString("N"),
-        }));
-        var request = new ModelRouteAdmissionRequest(new SelectionRequest { Pins = new("claude", "fixture-claude", "high") }, [], []);
-        var pending = await client.SelectAsync(request, default);
-        Assert.Equal(SelectionOutcome.Wait, pending.Outcome);
-        await client.RefreshesIdle();
-        var result = await client.SelectAsync(request, default);
-        Assert.Equal("https://routing.invalid/api/model-selection/plan", handler.Path);
-        if (unavailable)
+            Assert.NotNull(routing);
+            Assert.Equal(1, authority.IdentityReads);
+            authority.PlanStatus = planFailure;
+            Assert.Equal("empty", (await ClaimCodingAsync()).Status);
+            await routing.RefreshesIdle();
+            var wait = await ClaimCodingAsync();
+            AssertWait(wait.Status, wait.Message);
+            authority.PlanStatus = HttpStatusCode.OK;
+            clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.Equal("empty", (await ClaimCodingAsync()).Status);
+            await routing.RefreshesIdle();
+        }
+        var coding = await ClaimCodingAsync();
+        Assert.True(coding.Status == "claimed", coding.Message);
+        Assert.Equal(routesRemotely ? CodingModel : null, coding.ModelSelection?.Route.Model);
+        Assert.Equal(routesRemotely ? ProviderAccountDigest.Create("claude", "coding") : null,
+            coding.ModelSelection?.AccountQuota?.Binding.SubscriptionKey);
+
+        await QueueReviewAsync(store, coding);
+        await RegisterRunnerAsync("review", ReviewModel,
+            [ReviewCapabilities.ReviewExecutor, ReviewCapabilities.GitMaterialization, ReviewCapabilities.SemanticReview,
+             CapabilityProtocol.ProviderAuthentication("claude"), CapabilityProtocol.CliExecution("claude")],
+            CapabilityProtocol.ReviewExecutor);
+        if (routesRemotely)
         {
-            Assert.Equal(SelectionOutcome.Wait, result.Outcome);
-            Assert.False(result.ShouldLaunch);
-            Assert.Contains("authority unavailable", result.Reason);
+            authority.PlanStatus = planFailure;
+            Assert.Equal("empty", (await ClaimReviewAsync()).Status);
+            await routing!.RefreshesIdle();
+            var wait = await ClaimReviewAsync();
+            AssertWait(wait.Status, wait.Message);
+            authority.PlanStatus = HttpStatusCode.OK;
+            clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.Equal("empty", (await ClaimReviewAsync()).Status);
+            await routing.RefreshesIdle();
+        }
+        var review = await ClaimReviewAsync();
+        Assert.True(review.Status == "claimed",
+            $"{review.Message} Missing capabilities: {string.Join(", ", review.MissingCapabilities ?? [])}");
+        var command = Assert.Single(review.Subject!.Plan.Commands);
+        Assert.Equal(routesRemotely ? ReviewModel : "authored-review", command.Model);
+        Assert.Equal(routesRemotely ? ReviewModel : null, command.ModelSelection?.Route.Model);
+        Assert.Equal(routesRemotely ? ProviderAccountDigest.Create("claude", "review") : null,
+            command.ModelSelection?.AccountQuota?.Binding.SubscriptionKey);
+        await store.WorkspaceQuotaRefreshesIdle();
+        if (routesRemotely)
+        {
+            Assert.Contains(new ConfiguredModelRouteDto("claude", ReviewModel), routing!.ConfiguredRoutes);
+            Assert.Contains(SelectionConsumers.Coding, authority.Consumers);
+            Assert.Contains(SelectionConsumers.ReviewAspect, authority.Consumers);
         }
         else
         {
-            Assert.Equal(selected.Route, result.Route);
-            Assert.Contains(new ConfiguredModelRouteDto("codex", "fixture-codex"), client.ConfiguredRoutes);
+            Assert.Null(routing);
+            Assert.Equal(0, authority.IdentityReads);
+            Assert.Empty(authority.Consumers);
+        }
+
+        Task<ClaimResponse> ClaimCodingAsync() => store.ClaimAsync(new ClaimRequest("coding", "coding"), "coding", default);
+        Task<ReviewClaimResponse> ClaimReviewAsync() => store.ClaimReviewAsync(new ReviewClaimRequest("review", "review"), "review", default);
+
+        void AssertWait(string status, string? message)
+        {
+            Assert.Equal("empty", status);
+            if (planFailure == HttpStatusCode.Forbidden)
+            {
+                Assert.Contains("TaskServer:ModelSelectionBearerToken", message);
+                Assert.Contains(EventsScope, message);
+            }
+            else
+            {
+                Assert.Contains("authority unavailable", message);
+            }
+        }
+
+        async Task RegisterRunnerAsync(string id, string model, string[] registrationCapabilities, string executor)
+        {
+            await store.RegisterRunnerAsync(id,
+                new RegisterRunnerRequest(id, id, id, "1.0.0", TaskServerProtocol.Current, registrationCapabilities),
+                "test", default);
+            await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+                id, id, CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 1,
+                [new AdvertisedCapabilityDto(executor, "executor"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.CliExecution("claude"), "cli-execution"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", model), "model-acceptance"),
+                 new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", "authored-review"), "model-acceptance")]),
+                id, default);
+            var digest = ProviderAccountDigest.Create("claude", id);
+            await store.ObserveProviderAccountAsync(id,
+                new(id, "claude", digest, new(digest, "native-cli-store:100")), default);
         }
     }
+
+    [Theory]
+    [InlineData(null, AuthorityUrl, EventsScope, "TaskServer:ModelSelectionBearerToken", 0)]
+    [InlineData("malformed", AuthorityUrl, EventsScope, "TaskServer:ModelSelectionBearerToken", 0)]
+    [InlineData("valid", null, EventsScope, "TaskServer:QuotaAdmissionBaseUrl", 0)]
+    [InlineData("valid", "not-a-url", EventsScope, "TaskServer:QuotaAdmissionBaseUrl", 0)]
+    [InlineData("quota", AuthorityUrl, EventsScope, "TaskServer:ModelSelectionBearerToken", 1)]
+    [InlineData("valid", AuthorityUrl, "runner.claim", "runner.events", 1)]
+    public async Task Explicit_routing_refuses_incomplete_or_rejected_credentials_at_startup(
+        string? credential, string? url, string scope, string expected, int identityReads)
+    {
+        using var temp = new TempDirectory();
+        using var authority = new Authority { Scope = scope };
+        var token = credential switch
+        {
+            null => null,
+            "malformed" => "two words",
+            "quota" => authority.QuotaToken,
+            _ => authority.RoutingToken,
+        };
+        await using var factory = new TaskServerFactory(temp.Path, authority, new ManualTimeProvider(Start), "true", url, token);
+
+        var error = Assert.Throws<InvalidOperationException>(() => { _ = factory.Services; });
+        Assert.Contains(expected, error.Message);
+        Assert.DoesNotContain(authority.RoutingToken, error.Message);
+        Assert.DoesNotContain(authority.QuotaToken, error.Message);
+        Assert.Equal(identityReads, authority.IdentityReads);
+    }
+
+    [Fact]
+    public async Task Temporary_identity_endpoint_outage_allows_startup_with_routing_still_required()
+    {
+        using var temp = new TempDirectory();
+        using var authority = new Authority { IdentityStatus = HttpStatusCode.ServiceUnavailable };
+        await using var factory = new TaskServerFactory(temp.Path, authority, new ManualTimeProvider(Start), "true",
+            AuthorityUrl, authority.RoutingToken);
+        Assert.IsType<HttpModelRouteAdmission>(factory.Services.GetRequiredService<IModelRouteAdmission>());
+        Assert.Equal(1, authority.IdentityReads);
+    }
+
+    private static async Task QueueReviewAsync(TaskServerStore store, ClaimResponse coding)
+    {
+        const string repositoryId = "repo_0123456789abcdef";
+        const string repositoryUrl = "https://example.invalid/product.git";
+        var resultSha = new string('2', 40);
+        var runId = coding.Run!.RunId;
+        var lease = coding.Lease!;
+        var resultRef = FencedGitRefs.ImmutableResult(runId, lease.Fence, resultSha);
+        var envelope = new ImmutableResultEnvelope(repositoryId, runId, new string('1', 40), resultSha,
+            resultRef, null, new string('3', 64), RepositoryUrl: repositoryUrl);
+        var digest = ResultEnvelopeDigest.Compute(envelope);
+        await store.AcknowledgeResultHandoffAsync(runId,
+            new ResultHandoffRequest("coding", "coding", lease.LeaseId, lease.Fence, 1, "handoff", digest, envelope),
+            "coding", default);
+        await store.CompleteRunAsync(runId,
+            new CompleteRunRequest("coding", "coding", lease.LeaseId, lease.Fence, "success", "done", digest, "completion", 2),
+            "coding", default);
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("requirements", "requirements", "claude", [], ExecutionKind: ReviewCommandKinds.AgentAspect,
+                Prompt: "Review the delivery.", CliType: "claude", Model: "authored-review")],
+            ["requirements"], IntegrationRef: "refs/heads/develop");
+        await store.CreateReviewSubjectAsync(new CreateReviewSubjectRequest(
+            coding.Task!.TaskId, runId, repositoryId, repositoryUrl, resultSha, resultRef, null, null,
+            "coding", "policy-v1", plan, "review-subject"), "orchestrator", default);
+    }
+
+    private sealed class TaskServerFactory(string dataDirectory, Authority authority, TimeProvider clock,
+        string? enabled, string? url, string? token) : WebApplicationFactory<Program>
+    {
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskServer:DataDirectory"] = dataDirectory,
+                ["TaskServer:QuotaAdmissionBaseUrl"] = url,
+                ["TaskServer:QuotaAdmissionBearerToken"] = authority.QuotaToken,
+                ["TaskServer:ModelSelectionBearerToken"] = token,
+                ["TaskServer:ModelRouteAdmissionEnabled"] = enabled,
+            }.Where(setting => setting.Value is not null)));
+            return base.CreateHost(builder);
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IHostedService>();
+                services.AddSingleton(clock);
+                services.AddSingleton<IHttpClientFactory>(new Clients(authority));
+            });
+        }
+    }
+
+    private static HttpModelRouteAdmission CreateAdmission(Authority authority, TimeProvider clock)
+        => new(new Clients(authority), Options.Create(new TaskServerOptions
+        {
+            QuotaAdmissionBaseUrl = AuthorityUrl,
+            ModelSelectionBearerToken = authority.RoutingToken,
+        }), clock);
 
     private sealed class Clients(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 
-    private sealed class Handler(bool unavailable, SelectionResult result) : HttpMessageHandler
+    private sealed class Authority : HttpMessageHandler
     {
-        public string? Path { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
         {
-            Path = request.RequestUri!.AbsoluteUri;
-            return Task.FromResult(new HttpResponseMessage(unavailable ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
-            { Content = JsonContent.Create(result, options: new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
-                { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }) });
+            Converters = { new JsonStringEnumConverter() },
+        };
+        public string RoutingToken { get; } = "routing-" + Guid.NewGuid().ToString("N");
+        public string QuotaToken { get; } = "quota-" + Guid.NewGuid().ToString("N");
+        public HttpStatusCode IdentityStatus { get; init; } = HttpStatusCode.OK;
+        public HttpStatusCode PlanStatus { get; set; } = HttpStatusCode.OK;
+        public SelectionResult? PlanResult { get; init; }
+        public string Scope { get; init; } = EventsScope;
+        public int IdentityReads { get; private set; }
+        public int QuotaReads { get; private set; }
+        public List<string> Consumers { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal(AuthorityUrl, request.RequestUri!.GetLeftPart(UriPartial.Authority));
+            var path = request.RequestUri.AbsolutePath;
+            var token = request.Headers.Authorization?.Parameter;
+            if (path.StartsWith("/api/quota/admission/", StringComparison.Ordinal))
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal(QuotaToken, token);
+                QuotaReads++;
+                return Reply(HttpStatusCode.OK, new WorkspaceQuotaVerdict(true, null));
+            }
+            if (path == "/api/auth/runner")
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                IdentityReads++;
+                return token == RoutingToken
+                    ? Reply(IdentityStatus, new { scopes = new[] { Scope } })
+                    : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (token != RoutingToken || Scope != EventsScope)
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (path == "/api/model-selection/events")
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            Assert.Equal("/api/model-selection/plan", path);
+            var input = await request.Content!.ReadFromJsonAsync<ModelRouteAdmissionRequest>(Json, ct);
+            var consumer = input!.Request.Consumer;
+            Consumers.Add(consumer);
+            if (PlanResult is not null)
+                return Reply(PlanStatus, PlanResult);
+            var route = new SelectionRoute("claude", consumer == SelectionConsumers.Coding ? CodingModel : ReviewModel, "high");
+            var binding = Assert.Single(input.Request.AccountBindings!);
+            return Reply(PlanStatus, new SelectionResult
+            {
+                Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+                Rule = SelectionRules.ConsumerDefault, Reason = "Fixture decision", EquivalentRoutes = [route],
+                AccountQuota = new(binding, Start.UtcDateTime, Start.UtcDateTime.AddMinutes(10)),
+            });
         }
+
+        private static HttpResponseMessage Reply(HttpStatusCode status, object body)
+            => new(status) { Content = JsonContent.Create(body, options: Json) };
     }
 }

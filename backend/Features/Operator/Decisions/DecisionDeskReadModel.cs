@@ -1,0 +1,297 @@
+using System.Text.Json;
+using AgentStudio.Docs;
+using AgentStudio.Pipeline;
+using AgentStudio.Registry;
+using AgentStudio.Review;
+using AgentStudio.Runner;
+using AgentStudio.Security;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Operator;
+
+internal sealed partial class DecisionDeskReadModel(
+    OperatorAttentionReadModel attention,
+    ProjectRegistry projects,
+    TaskScannerService scanner,
+    ProjectDocsService docs,
+    AttemptAuthorityService attempts,
+    TaskTransitionService transitions,
+    AcceptanceReadinessService readiness,
+    TaskIntegrationStatusService integration,
+    DeliveryClaimSweep claims,
+    ReviewProjectionService reviews,
+    TimelineLog timeline,
+    BatchIsolationGuard isolation,
+    TimeProvider clock)
+{
+    public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
+    {
+        var project = ResolveProject(query.Project);
+        if (query.Project is not null && (project is null || !Allows(context, project.Id, IamPermissions.ProjectRead)))
+            return null;
+
+        if (query.SubjectKind == "dossier")
+            return project is null ? null : ReadDossier(context, query, project);
+
+        var open = await attention.Read(context, ct);
+        var item = open.Items.FirstOrDefault(item => item.Id == query.OccurrenceId
+            && (project is null ? item.Project is null : ResolveProject(item.Project)?.Id == project.Id));
+        if (!Allows(context, project?.Id, IamPermissions.ProjectRead)) return null;
+        if (item is null)
+            return project is not null && query.SubjectKind == "card"
+                ? ReadSettledNative(context, query, project) : null;
+
+        if (query.SubjectKind == "attention")
+            return query.SubjectKey == item.Id ? ReadAttention(item, project, context) : null;
+        if (project is null || item.CardKey is null
+            || !string.Equals(query.SubjectKey, item.CardKey, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var card = scanner.FindJob(item.CardKey, project.StorageLocation);
+        if (card is null || card.Fixture || card.State == TaskStates.Archive) return null;
+        var revision = DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath));
+        if (revision is null) return null;
+        if (item.Type is OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+            or OperatorDecisionTypes.DecisionCardOpened)
+        {
+            // The publisher can still hold the previous occurrence within its
+            // sweep interval. A same-lane re-entry is a different decision.
+            if (!OperatorDecisionFacts.FromTasks([card], _ => null, includeLegacyQuotaWait: false)
+                    .Any(fact => fact.Key == item.Id)) return null;
+        }
+
+        if (item.Type == OperatorDecisionTypes.DecisionCardOpened && card.Decision is { } decision)
+            return ReadNative(context, item, project, card, decision, revision);
+
+        if (item.Type is not (OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+            or OperatorDecisionTypes.PushBlocked))
+            return ReadAttention(item, project, context) with { SubjectKind = "card", SubjectKey = item.CardKey };
+        var detail = ReadDelivery(context, item, project, card, revision, ct);
+        return DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath)) == revision
+            ? detail : null;
+    }
+
+    private DecisionDeskDetail ReadDelivery(HttpContext context, OperatorAttentionItem item, ProjectRecord project,
+        TaskInfo card, string cardRevision, CancellationToken ct)
+    {
+        string Url(string path) => TaskUrl(project, card, path);
+        var owner = new OperatorEvidenceLink("Task", Url(""));
+        var subject = TaskIntegrationStatusService.CurrentReviewSubject(card);
+        var integrationRequired = AcceptanceIntegrationPolicy.IsIntegrationRequired(card);
+        CompletionAdmissionPreview? admission = null;
+        var ready = card.State == TaskStates.HumanReview ? readiness.Evaluate(card, out admission, ct) : null;
+        var content = admission?.Content ?? DecisionDeskBrief.ReadOptional(() => CompletionContentEvidence.Read(card, attempts));
+        var publication = integrationRequired
+            ? DecisionDeskBrief.ReadOptional(() => integration.ReadForAcceptance(card)) : null;
+        var proof = publication?.Verification;
+        var projected = reviews.Read(card);
+        var authority = attempts.GetTaskProjection(TaskIdentity.AuthorityKey(card));
+        var run = authority.CurrentRunAttempt;
+        var attemptId = content?.ReviewAttemptId ?? content?.Settlement?.ReviewAttemptId;
+        if (attemptId is null && authority.CurrentReviewAttempt is { } candidate
+            && run is not null && run.AttemptId == candidate.SourceRunAttemptId)
+            attemptId = candidate.AttemptId;
+        var currentReview = content?.Settlement is { Kind: CompletionSettlementProblem.ReviewForOtherRun } otherRun
+            ? DeskEvidence<ReviewAttempt>.Unavailable(otherRun.Describe())
+            : DecisionDeskDelivery.CurrentReview(card, projected, content,
+                subject?.ResultSha ?? publication?.Sha ?? card.Commit?.Sha, attemptId);
+        var currentReport = DecisionDeskDelivery.ReportLink(content?.ReportRef ?? currentReview.Value?.ReportRef, Url);
+        var events = DecisionDeskBrief.ReadOptional(() => timeline.ReadAll(card.FolderPath));
+        var stop = Stop(item, card, admission, content, proof, subject?.RunAttemptId,
+            currentReview.Value?.AttemptId ?? attemptId, currentReview.Value?.ReceivedAt, currentReport);
+        var brief = DecisionDeskBrief.Read(card, content, Url);
+        var resultFiles = DecisionDeskDelivery.Results(card, Url, context);
+        var commitFiles = DecisionDeskDelivery.Commits(card, integrationRequired, Url);
+        var followUps = ReadFollowUps(context, project, card);
+        var actions = new List<DeskAction>();
+        var recommendation = DeskEvidence<DeskRecommendation>.Unavailable();
+        var safe = DeskEvidence<string>.Unavailable();
+        var verificationLink = new OperatorEvidenceLink("Delivery claim", Url("delivery-claim"));
+        var canReview = Allows(context, project.Id, IamPermissions.ProjectCardsReview);
+        var isolated = card.State == TaskStates.HumanReview && isolation.Find(card) is not null;
+
+        if (ready is not null && !isolated)
+        {
+            if (canReview)
+            {
+                actions.Add(new("send-back", new("Human Review", Url("human-review/send-back")), RequiresReason: true));
+                if (ready.Readiness == AcceptanceReadinessClasses.Ready)
+                {
+                    actions.Add(new("accept", new("Human Review", Url("human-review/accept"))));
+                    if (!DecisionDeskDelivery.HasConcern(currentReview.Value))
+                    {
+                        recommendation = DeskEvidence<DeskRecommendation>.Known(new("accept",
+                            DeskEvidence<string>.Known(ready.Reason), verificationLink));
+                        safe = DeskEvidence<string>.Known("accept");
+                    }
+                }
+                else if (ready.Readiness is AcceptanceReadinessClasses.ReviewConcerns or AcceptanceReadinessClasses.VerdictStale
+                         || stop?.MissingReport is not null)
+                {
+                    recommendation = DeskEvidence<DeskRecommendation>.Known(new("send-back",
+                        DeskEvidence<string>.Known(stop?.Reason ?? ready.Reason),
+                        currentReport ?? new OperatorEvidenceLink("Reviews", Url("review-projection"))));
+                }
+            }
+            if (stop is { Code: "run-attempt-missing" or "completion-content-gap", MissingReport: null, UncoveredPublication: null }
+                && ready.Readiness is not (AcceptanceReadinessClasses.OwnerDecision or AcceptanceReadinessClasses.WaitingDeploy)
+                && Allows(context, project.Id, IamPermissions.ProjectCardsWrite)
+                && ProjectAccessAuthorization.HoldsCardOverride(context, project.Id)
+                && DecisionDeskBrief.ReadOptional(() => transitions.PreviewCompletion(card,
+                    "A written operator reason is required.", ct)) is { Accepted: true })
+                actions.Add(new("accept-with-reason", new("Task move", Url("move")), RequiresReason: true));
+        }
+
+        var park = card.ParkedBlocker;
+        var options = park?.Decision?.Options.Select(option => new DeskOption(option.Id, option.Label, option.Consequences))
+            .ToArray() ?? [];
+        if (recommendation.Value is null && park?.Decision?.Options.FirstOrDefault(option => option.Recommended) is { } advised)
+        {
+            recommendation = DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(advised.Consequences), owner));
+        }
+
+        var linkedDecision = park?.Decision?.DecisionCardKey;
+        var waits = VisibleWaits(context, project, projectCardKeys: [OperatorDecisionFacts.CardKey(card)]);
+        if (ResolveTaskLink(context, project, linkedDecision) is { } decisionLink)
+            actions.Add(new("open-decision", decisionLink));
+        var outcome = card.State switch
+        {
+            TaskStates.HumanReview => "The delivery remains in Human Review.",
+            TaskStates.Escalated => "The card remains parked until its hold is cleared.",
+            _ => null,
+        };
+        var evidence = new List<OperatorEvidenceLink>
+        {
+            owner, verificationLink, new("Timeline", Url("timeline")), new("Reviews", Url("review-projection")),
+        };
+        if (currentReport is not null) evidence.Add(currentReport);
+        if (brief.Difference is { } difference) evidence.Add(difference);
+        if (resultFiles.Value is { } files) evidence.AddRange(files.Select(file => file.Link));
+
+        var delivery = new DeskDelivery(card.State, card.Mode, cardRevision, brief,
+            subject is not null ? DeskEvidence<ReviewSubjectRecord>.Known(subject)
+                : integrationRequired ? DeskEvidence<ReviewSubjectRecord>.Unavailable()
+                : DeskEvidence<ReviewSubjectRecord>.Inapplicable(),
+            resultFiles, commitFiles, integrationRequired
+                ? Available(DecisionDeskBrief.ReadOptional(() => claims.Describe(card)))
+                : DeskEvidence<TaskDeliveryClaimAnswer>.Inapplicable(),
+            integrationRequired ? Available(publication) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
+            integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
+            currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps);
+        var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
+            currentReview, projected.Attempts, content, proof, stop,
+            resultFiles, followUps, events, park?.Reason, park?.RecallStatus, park?.Decision,
+            publication?.Status, ready?.Readiness, ready?.Stage);
+        return new(item.Id, "card", item.CardKey!, project.Id, revision, card.Title, owner, park?.Decision?.Question,
+            Text(card.CreatedBy), stop?.Reason ?? ready?.Reason ?? item.Reason, item.ObservedAt,
+            DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits), Text(outcome),
+            DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions, safe,
+            evidence, ReadRecordedDeliveryChoice(card, events))
+        {
+            Delivery = delivery,
+        };
+    }
+
+    private static DeskStop? Stop(OperatorAttentionItem item, TaskInfo card, CompletionAdmissionPreview? admission,
+        CompletionContentFacts? content, TaskIntegrationVerification? proof, string? runAttempt, string? attempt,
+        DateTime? reviewedAt, OperatorEvidenceLink? report)
+    {
+        var code = admission?.Stage switch
+        {
+            CompletionAdmissionStages.Lineage when admission.Message.StartsWith(
+                AcceptanceAttemptLineagePolicy.MissingRunAttemptRefusal, StringComparison.Ordinal) => "run-attempt-missing",
+            CompletionAdmissionStages.Content => "completion-content-gap",
+            CompletionAdmissionStages.BatchGate => "batch-gate-evidence-missing",
+            CompletionAdmissionStages.IntegrationMissing or CompletionAdmissionStages.IntegrationUnverified
+                or CompletionAdmissionStages.Lineage or CompletionAdmissionStages.Binding or CompletionAdmissionStages.Contract
+                => "integration-dead-end",
+            CompletionAdmissionStages.Admitted or null => null,
+            _ => admission.Stage,
+        };
+        if (content?.MissingReport is not null && code is null) code = "completion-content-gap";
+        var park = card.ParkedBlocker;
+        var reason = code is null ? null : admission is { Accepted: false } ? admission.Message : null;
+        if (code is null && park is not null) code = park.CauseDetail ?? park.Cause ?? park.BlockerType;
+        if (code is null && card.State == TaskStates.AutoReview) code = item.Type;
+        return code is null ? null : new(code, reason ?? FirstText(park?.Reason, proof?.Reason, item.Reason)!,
+            code == "completion-content-gap" || content?.ContentStatus is not (null or "pass")
+                ? content?.RequiredAspect : null, content?.RunAttemptId ?? runAttempt, attempt,
+            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication);
+    }
+
+    private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project, TaskInfo card)
+    {
+        var findings = ReviewEvidenceLog.ReadLatestPerId(card.FolderPath);
+        var links = new List<DeskFollowUp>();
+        foreach (var finding in findings)
+        {
+            if (finding.FollowupJobId is not { } id) continue;
+            if (ResolveTaskLink(context, project, id) is { } link)
+                links.Add(new(finding.Id, finding.Title, link.Label, link));
+        }
+        return DeskEvidence<IReadOnlyList<DeskFollowUp>>.Known(links);
+    }
+
+    private static DeskEvidence<DeskChoice> ReadRecordedDeliveryChoice(TaskInfo card, List<TimelineEvent>? events)
+    {
+        if (card.CompletionClaim is { } claim)
+            return DeskEvidence<DeskChoice>.Known(new(["accept"], Text(claim.Reason), claim.Actor, null));
+        var decision = events?.LastOrDefault(row => row.Kind == TimelineEventKinds.HumanReviewDecided);
+        return decision?.Details?.GetValueOrDefault("decision") is { } answer
+            ? DeskEvidence<DeskChoice>.Known(new([answer], Text(decision.Details.GetValueOrDefault("note")),
+                decision.Actor, decision.Ts)) : DeskEvidence<DeskChoice>.Unavailable();
+    }
+
+    private DecisionDeskDetail ReadAttention(OperatorAttentionItem item, ProjectRecord? project, HttpContext context)
+    {
+        var owner = item.Evidence.FirstOrDefault() ?? new OperatorEvidenceLink("Operator attention", "/api/operator/attention");
+        var options = item.OwnerOptions?.Select(option => new DeskOption(option.Id, option.Label)).ToArray() ?? [];
+        var advised = item.OwnerOptions?.FirstOrDefault(option => option.Recommended);
+        var recommendation = advised is null ? DeskEvidence<DeskRecommendation>.Unavailable()
+            : DeskEvidence<DeskRecommendation>.Known(new(advised.Id, DeskEvidence<string>.Unavailable(), owner));
+        var waits = project is null ? [] : VisibleWaits(context, project, item.Cards);
+        var actions = new List<DeskAction> { new("inspect", owner) };
+        if (item.CanDismiss && Allows(context, project?.Id, IamPermissions.ProjectRunsOperate))
+            actions.Add(new("dismiss", new("Operator attention", "/api/operator/attention/dismiss"), true));
+        return new(item.Id, "attention", item.Id, project?.Id, Revision(item.Id, item.Reason, options, item.Evidence),
+            item.Title ?? item.Type, owner, null, DeskEvidence<string>.Unavailable(), item.Reason, item.ObservedAt,
+            DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits), DeskEvidence<string>.Unavailable(),
+            DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions,
+            DeskEvidence<string>.Unavailable(), item.Evidence, DeskEvidence<DeskChoice>.Unavailable());
+    }
+
+    private ProjectRecord? ResolveProject(string? handle) => string.IsNullOrWhiteSpace(handle) ? null
+        : (projects.FindByIdOrDisplayName(handle) ?? projects.FindByShortCode(handle)) is { Archived: false } project
+            ? project : null;
+
+    private bool Allows(HttpContext context, string? project, string permission)
+        => project is not null ? ProjectAccessAuthorization.AllowsTasks(context, [project], permission, projects)
+            : context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                ? access.Allows(permission, PermissionTarget.WorkspaceWide)
+                : OperatorEndpoints.ReaderFor(context, projects).Unrestricted;
+
+    private IReadOnlyList<DeskWait> VisibleWaits(HttpContext context, ProjectRecord project, IEnumerable<string> projectCardKeys)
+        => projectCardKeys.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(key => ResolveTaskLink(context, project, key))
+            .OfType<OperatorEvidenceLink>().Select(link => new DeskWait(link.Label, link)).ToArray();
+
+    private OperatorEvidenceLink? ResolveTaskLink(HttpContext context, ProjectRecord project, string? key)
+        => !string.IsNullOrWhiteSpace(key) && Allows(context, project.Id, IamPermissions.ProjectRead)
+            && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
+            ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
+
+    private static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
+        => "/api/tasks/" + Uri.EscapeDataString(card.Id) + (path.Length == 0 ? "" : "/" + path)
+            + "?project=" + Uri.EscapeDataString(project.Id);
+
+    private static string Revision(params object?[] parts)
+        => RunDispositionPolicy.BriefVersion(JsonSerializer.Serialize(parts));
+
+    private static DeskEvidence<T> Available<T>(T? value) where T : class
+        => value is null ? DeskEvidence<T>.Unavailable() : DeskEvidence<T>.Known(value);
+
+    private static DeskEvidence<string> Text(string? value)
+        => FirstText(value) is { } text ? DeskEvidence<string>.Known(text) : DeskEvidence<string>.Unavailable();
+
+    private static string? FirstText(params string?[] values)
+        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+}

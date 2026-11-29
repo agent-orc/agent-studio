@@ -44,7 +44,7 @@ class DeployHelperUpgradeTests(unittest.TestCase):
             else:
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn('update-clis', installed.read_text())
-                self.assertIn('update-clis 0.166.0 2.1.305', policy.read_text())
+                self.assertIn('update-clis 0.172.0 2.1.332', policy.read_text())
                 self.assertEqual(0o440, policy.stat().st_mode & 0o777)
                 rollback = next((host / 'var/backups/agent-runner-deploy').glob('*/rollback.sh'))
                 self.assertEqual(0o600, rollback.stat().st_mode & 0o777)

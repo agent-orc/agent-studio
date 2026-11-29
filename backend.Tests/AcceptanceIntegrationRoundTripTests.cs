@@ -1,3 +1,5 @@
+extern alias EngineAssembly;
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -19,6 +21,7 @@ using Microsoft.Extensions.Time.Testing;
 using AgentStudio.TestSupport;
 using AgentStudio.Watcher;
 using Contract = AgentStudio.TaskServer.Contracts;
+using EngineOperatorLoop = EngineAssembly::AgentStudio.OrchestratorEngine.AiOperatorDecisionLoop;
 
 using Xunit;
 
@@ -264,7 +267,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             IntegrationAgentRoundService.AttributionAmbiguousReason,
             queued.PendingIntent?.SavedReason);
         Assert.Contains("direct merge", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("shared.txt", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var recoveryRound = Assert.Single(
@@ -303,7 +307,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var queued = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Equal(TaskStates.Ready, queued.State);
         Assert.Equal(ContinueModes.Steer, queued.PendingIntent?.Mode);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("do not squash, split, drop, or combine", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var queuedLedger = deps.Timeline.ReadAll(queued.FolderPath);
@@ -1031,8 +1036,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             && entry.Summary.Contains("ReviewInfra/ToolUnavailable"));
     }
 
-    [Fact]
-    public async Task Stranding_park_receipt_can_be_undone_and_review_retried_for_unchanged_delivery()
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("monolith")]
+    [InlineData("engine")]
+    [InlineData("engine-with-new-hold")]
+    public async Task Stranding_park_receipt_can_recover_the_unchanged_delivery(string route)
     {
         var clock = VerificationFixtureAtUtc;
         var deliverySha = PublishDelivery("stranded-review-retry.txt", "delivered work\n");
@@ -1089,6 +1098,79 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.True(first.Undoable);
         Assert.Contains("Last run completed at", parked.ParkedBlocker?.Reason);
         Assert.Contains("Last review ended as ReviewFailed", parked.ParkedBlocker?.Reason);
+
+        if (route != "manual")
+        {
+            var engine = route.StartsWith("engine", StringComparison.Ordinal);
+            if (engine) deps.Configuration["Orchestration:Transitions:OperatorDecision"] = "Engine";
+            var services = new ServiceCollection();
+            ParkedCardRecallSweep sweep = null!;
+            services.AddSingleton<IAiOperatorEffect>(_ => sweep);
+            using var provider = services.BuildServiceProvider();
+            var applier = new MonolithOrchestrationApplier(deps.Scanner, deps.Transitions, deps.Mutations,
+                deps.Timeline, deps.Authority, lifecycle, escalation, null!, null!, null!, deps.Settings,
+                null!, null!, null!, watchdogTime, deps.Configuration, provider, log);
+            var decisionsPath = Path.Combine(_tempDir, "recall-occurrences");
+            var store = new MonolithOrchestrationStore(decisionsPath, watchdogTime, applier);
+            sweep = new ParkedCardRecallSweep(deps.Scanner, new ParkedBlockerProbe(attempts: deps.Authority),
+                NullLogger<ParkedCardRecallSweep>.Instance, deps.Timeline, clock: watchdogTime,
+                reviewRetry: watchdog, attempts: deps.Authority, interventions: records,
+                decisions: new AiOperatorDecisionGateway(deps.Configuration, store));
+            Assert.True(Assert.Single(sweep.Sweep()).IsRecallable);
+            Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+
+            await sweep.RunOnceAsync();
+            if (engine)
+            {
+                await sweep.RunOnceAsync();
+                Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+                Assert.Equal(claimed.AttemptId, deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+                Assert.True(Assert.Single(records.All()).Undoable);
+
+                // A restarted authority can apply the persisted decision.
+                var restarted = new MonolithOrchestrationStore(decisionsPath, watchdogTime, applier);
+                var pending = Assert.Single(restarted.List(Project, null));
+                Assert.Equal("pending", pending.Status);
+                var claim = restarted.Claim(new Contract.OrchestrationClaimRequest("engine_test", "instance",
+                    [Contract.OrchestrationStage.OperatorDecision]));
+                Assert.Equal(pending.RunId, claim.Run?.RunId);
+                var decision = await new EngineOperatorLoop().ExecuteAsync(claim.Run!, default);
+                Assert.Equal("Act:return-to-auto-review", AiOperatorDecisionGateway.ReadDecision(decision.OutputJson).ReceiptAction);
+
+                if (route == "engine-with-new-hold")
+                {
+                    var marker = ParkedBlockerMarker.TryRead(parked.FolderPath)!;
+                    ParkedBlockerMarker.Write(parked.FolderPath, marker with { NeedsInputFile = "needs-input.md" });
+                }
+
+                var completion = new Contract.CompleteOrchestrationStageRequest("engine_test", "instance",
+                    claim.Lease!.LeaseId, claim.Lease.Fence, Contract.OrchestrationStage.OperatorDecision,
+                    decision.Action, decision.OutputJson, "complete-recall");
+                var completed = await restarted.CompleteAsync(pending.RunId, completion, default);
+                if (route == "engine-with-new-hold")
+                {
+                    Assert.Equal("cancelled", completed.Status);
+                    Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+                    Assert.Equal(claimed.AttemptId, deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+                    Assert.True(Assert.Single(records.All()).Undoable);
+                    return;
+                }
+                Assert.Equal("completed", completed.Status);
+                Assert.Equal(completed, await restarted.CompleteAsync(pending.RunId, completion, default));
+            }
+
+            var resumed = deps.Authority.GetTaskProjection(TaskKey);
+            Assert.Equal(TaskStates.AutoReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+            Assert.Equal(run.AttemptId, resumed.CurrentRunAttempt?.AttemptId);
+            Assert.NotEqual(claimed.AttemptId, resumed.CurrentReviewAttempt?.AttemptId);
+            Assert.Equal(AttemptLifecycleState.Pending, resumed.CurrentReviewAttempt?.State);
+
+            await sweep.RunOnceAsync();
+            Assert.Equal(resumed.CurrentReviewAttempt?.AttemptId,
+                deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+            Assert.False(Assert.Single(records.All()).Undoable);
+            return;
+        }
 
         var undone = await watchdog.UndoParkAsync(first.Id, "operator");
         Assert.True(undone.Undone, undone.Message);

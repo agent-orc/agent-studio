@@ -892,9 +892,22 @@ public static class TaskCrudEndpoints
                     return Results.Conflict(new { error = "No pending older-brief delivery is available." });
                 if (card.State != TaskStates.Escalated)
                     return Results.Conflict(new { error = "The card is no longer parked for an older-brief decision." });
-                var current = authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt;
+                // Remote claims and the attempts API use the public key when the card has one.
+                var current = authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt;
                 if (current?.AttemptId != offer.AttemptId || current.State != AttemptLifecycleState.Completed)
-                    return Results.Conflict(new { error = "The offered attempt is no longer current." });
+                {
+                    var offeredState = authority.GetRun(offer.AttemptId)?.State;
+                    return Results.Conflict(new
+                    {
+                        error = $"Offered attempt {offer.AttemptId} ({AttemptStateName(offeredState) ?? "missing"}). "
+                            + $"Current attempt {current?.AttemptId ?? "missing"} ({AttemptStateName(current?.State) ?? "missing"}). "
+                            + "The offered attempt must be current and completed.",
+                        offeredAttemptId = offer.AttemptId,
+                        offeredAttemptState = AttemptStateName(offeredState),
+                        currentAttemptId = current?.AttemptId,
+                        currentAttemptState = AttemptStateName(current?.State),
+                    });
+                }
                 if (req.Decision == "accept" && !TaskModes.IsReportOnly(card.Mode)
                     && current.ResultEnvelope is null)
                     return Results.Conflict(new { error = "This result has no immutable envelope to accept." });
@@ -905,18 +918,41 @@ public static class TaskCrudEndpoints
                     return Results.Conflict(new { error = "No published result or salvage ref is available as a starting point." });
 
                 var target = req.Decision == "accept" ? TaskStates.AutoReview : TaskStates.Ready;
-                var moved = await transitions.MoveAsync(card.Id, target, card.WatchPath, ct,
-                    cause: OperatorActor(context),
-                    reason: $"Operator chose {req.Decision} for older-brief delivery {offer.AttemptId}.",
-                    acceptOlderBriefDelivery: req.Decision == "accept"
-                        && !TaskModes.IsReportOnly(card.Mode));
+                var previousBase = req.Decision == "starting-point" ? ContinuationBaseStore.Read(card.FolderPath) : null;
+                var startingBase = req.Decision == "starting-point"
+                    ? new ContinuationBaseRecord(startingRef!, startingSha!, "older-brief-starting-point",
+                        offer.AttemptId, DateTime.UtcNow)
+                    : null;
+                if (startingBase is not null && !ContinuationBaseStore.TrySaveWhen(
+                        card.FolderPath, previousBase, startingBase, () => Directory.Exists(card.FolderPath)))
+                    return Results.Problem("Could not save the older-brief delivery as a continuation base.",
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+
+                MoveJobOutcome moved;
+                try
+                {
+                    moved = await transitions.MoveAsync(card.Id, target, card.WatchPath, ct,
+                        cause: OperatorActor(context),
+                        reason: $"Operator chose {req.Decision} for older-brief delivery {offer.AttemptId}.",
+                        expectedSourceState: TaskStates.Escalated,
+                        acceptOlderBriefDelivery: req.Decision == "accept"
+                            && !TaskModes.IsReportOnly(card.Mode));
+                }
+                finally
+                {
+                    // The base travels with a successful move. If the card stayed
+                    // parked, undo only this decision's write.
+                    if (startingBase is not null && Directory.Exists(card.FolderPath))
+                    {
+                        if (previousBase is null)
+                            ContinuationBaseStore.TryClearWhen(card.FolderPath, startingBase);
+                        else
+                            ContinuationBaseStore.TrySaveWhen(card.FolderPath, startingBase,
+                                previousBase, () => Directory.Exists(card.FolderPath));
+                    }
+                }
                 if (moved.Status != MoveJobStatus.Success) return MoveResult(moved);
                 var folder = moved.NewFolderPath ?? scanner.FindJob(card.Id, card.WatchPath)?.FolderPath ?? card.FolderPath;
-                if (req.Decision == "starting-point")
-                    AgentStudio.Runner.ContinuationBaseStore.Save(folder,
-                        new AgentStudio.Runner.ContinuationBaseRecord(
-                            startingRef!, startingSha!, "older-brief-starting-point",
-                            offer.AttemptId, DateTime.UtcNow));
                 OlderBriefDeliveryStore.Write(folder, offer with
                 {
                     Status = req.Decision,
@@ -1717,6 +1753,9 @@ public static class TaskCrudEndpoints
     internal static readonly string ArchiveOverrideAuthorityRequired =
         "archiveOverride needs project.cards.override in this project: the Admin or Owner role, "
         + "or for an operator session the Owner's approval of this request.";
+
+    private static string? AttemptStateName(AttemptLifecycleState? state) =>
+        state?.ToString().ToLowerInvariant();
 
     /// <summary>
     /// The typed refusal of an override without <c>project.cards.override</c>.

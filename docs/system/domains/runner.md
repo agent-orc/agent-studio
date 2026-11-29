@@ -16,7 +16,10 @@ restoring npm, NuGet and Playwright from the project's published entries. The co
 survives daemon handoff and same-attempt resume. Terminal cleanup releases it on
 success, failure, cancellation and lease loss. On Linux, terminal cleanup and eviction check surviving
 processes for cache bindings, path arguments, working directories, open files,
-executables and file mappings inside the copy. When a child still uses a copy
+executables and file mappings inside the copy. Bindings and arguments can refer
+to a copy through symlinked paths, including paths that pass through the copy
+before a symlink leads elsewhere and cache subdirectories the child has yet to
+create. When a child still uses a copy
 selected for release, the runner marks it for the five-minute sweep. This also
 covers copies first discovered at startup or under pressure. The sweep retries
 below the size limit once the last reference clears. A new round receives a fresh copy.
@@ -26,9 +29,14 @@ The coding daemon sweeps unreferenced copies at startup. Every five minutes it
 measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
-absolute ceiling. Live copies can exceed the target. Host filesystem telemetry
-reports the measured total as `ownedBytes["preparation copies"]`. A disk hold
-names free space and the preparation footprint in the card and Operations.
+absolute ceiling. The sweep resolves a symlinked work directory and visits each
+shared `.runs` target once. For a relocated store, the runner records ownership
+before populating a copy and scopes the marker to its resolved work directory.
+The sweep also recognizes copies named by a current slot and deferred-release
+markers from older runners. A GUID directory name alone gives no ownership
+evidence in a relocated store. Live copies can exceed the target. Host filesystem
+telemetry reports the measured total as `ownedBytes["preparation copies"]`. A disk
+hold names free space and the preparation footprint in the card and Operations.
 
 ## Clean context storage
 
@@ -273,6 +281,21 @@ The remaining work belongs to the following cards or slices.
   reservation through the qualified GPT-6.2 Sol `medium` invocation path.
 - A **later GP-1 source follow-up** owns official provider price feeds.
   The current receipt labels the gap and uses the historical catalogue.
+
+### Installation Quality lead controls
+
+The installation Owner reads Quality lead receipts with
+`GET /api/personas/installation/duties/integration-tests`. Use the
+signed-in console helper above with a fresh step-up to send
+`POST /api/personas/installation/duties/integration-tests/activate`.
+
+To stop the duty, run
+`await modelWatchRequest('/api/personas/installation/duties/integration-tests/stop')`.
+This `POST` requires the installation Owner session and CSRF token. A
+fresh step-up is unnecessary. The status read then shows
+`state: "inactive"` and a null `nextRunUtc`. Prior receipts and existing
+research drafts remain available. The integration gate continues to own
+integration decisions.
 
 ## Dynamic placement host agent, DP-S2
 
@@ -1226,9 +1249,12 @@ unreported claim expires with its lease and is queued again.
   the covering test classes plus new or changed tests, run the guard tests with
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
-  `commands.test` entries and coverage runs stay with the gates. Concept,
-  planning and research framing omit it. Failure continuation
-  briefs (`TaskFailureContinuationService`) carry the reason of the current
+  `commands.test` entries and coverage runs stay with the gates. Managed coding
+  runs use `scripts/agent-check.sh` for supported worktree checks. The command
+  returns a bounded summary with the full log path for targeted diagnostics.
+  Project commands cover unsupported checks and hosts or worktrees without
+  a usable wrapper. Concept, planning and research framing omit it. Failure
+  continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
   attempt's failed `post-build-test-gate` step, bounded to 2 KB, even when a
   later escalation step is the selected failure, and
   `IntegrationContinuationPrompt` asks the agent to fix that failure first:
@@ -1553,6 +1579,11 @@ unreported claim expires with its lease and is queued again.
   fenced session entry, and returns the task to Ready. The next claim reads
   that reason, qualifies its fresh route before execution, and carries the
   recorded result ref and SHA as its continuation base when available.
+  Prepared mechanical conflicts skip project preparation and run a Git
+  check of the edited paths. The runner publishes through its existing
+  fenced teardown on normal exit or timeout. A fresh mechanical attempt
+  that picks up the exact saved resolution and has no remaining conflict
+  reports that resolution and hands the checkout back for delivery.
 - Review fix rounds (AGT-3056, AGT-W65 D17 A) continue on the delivery the
   review graded. The review-plane finding round, the `fix-rounds` sweep and
   an operator continue after a `ProductFailure` record the reviewed fenced

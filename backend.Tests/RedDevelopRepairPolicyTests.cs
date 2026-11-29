@@ -11,9 +11,9 @@ public sealed class RedDevelopRepairPolicyTests
     [InlineData(2, true, false, 119, RedDevelopRepairAction.FixForward)]
     [InlineData(1, false, false, 119, RedDevelopRepairAction.FixForward)]
     [InlineData(1, true, true, 119, RedDevelopRepairAction.FixForward)]
-    [InlineData(1, true, false, 120, RedDevelopRepairAction.AskOwner)]
-    [InlineData(0, false, true, 121, RedDevelopRepairAction.AskOwner)]
-    [InlineData(0, false, false, 60 * 72, RedDevelopRepairAction.AskOwner)]
+    [InlineData(1, true, false, 120, RedDevelopRepairAction.Revert)]
+    [InlineData(0, false, true, 121, RedDevelopRepairAction.FixForward)]
+    [InlineData(0, false, false, 60 * 72, RedDevelopRepairAction.FixForward)]
     public void D2DecisionTable(int suspects, bool clean, bool dependent, int incidentMinutes,
         RedDevelopRepairAction expected)
     {
@@ -28,32 +28,15 @@ public sealed class RedDevelopRepairPolicyTests
         => Assert.Equal(["Revert", "FixForward", "Hold", "AskOwner"], Enum.GetNames<RedDevelopRepairAction>());
 
     [Theory]
-    [InlineData(1, true, false, RedDevelopOwnerOption.RevertAttributedMerge)]
-    [InlineData(0, true, false, RedDevelopOwnerOption.KeepFixingForward)]
-    [InlineData(2, true, false, RedDevelopOwnerOption.KeepFixingForward)]
-    [InlineData(1, false, false, RedDevelopOwnerOption.KeepFixingForward)]
-    [InlineData(1, true, true, RedDevelopOwnerOption.KeepFixingForward)]
-    public void The_owner_question_recommends_revert_only_for_one_clean_independent_suspect(
-        int suspects, bool clean, bool dependent, RedDevelopOwnerOption expected)
+    [InlineData(TaskStates.AutoReview)]
+    [InlineData(TaskStates.HumanReview)]
+    [InlineData(TaskStates.Completed)]
+    public void An_elapsed_timer_preserves_a_delivery_owned_repair(string lane)
     {
-        var decision = RedDevelopRepairPolicy.Decide(new(suspects, clean, dependent, TimeSpan.FromHours(2)));
+        var decision = RedDevelopRepairPolicy.Decide(new(1, true, false, TimeSpan.FromDays(3), lane));
 
-        Assert.Equal(RedDevelopRepairAction.AskOwner, decision.Action);
-        var question = Assert.IsType<RedDevelopOwnerQuestion>(decision.Question);
-        Assert.Equal([RedDevelopOwnerOption.RevertAttributedMerge, RedDevelopOwnerOption.KeepFixingForward,
-            RedDevelopOwnerOption.SwitchProjectToStrict], question.Options);
-        Assert.Equal(expected, question.Recommended);
-        Assert.NotEmpty(question.RecommendationReason);
-        Assert.Equal(expected == RedDevelopOwnerOption.RevertAttributedMerge
-            ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, decision.Repair);
-    }
-
-    [Fact]
-    public void Only_the_owner_decision_carries_a_question()
-    {
-        Assert.Null(RedDevelopRepairPolicy.Decide(new(1, true, false, TimeSpan.FromMinutes(119))).Question);
-        Assert.Null(RedDevelopRepairPolicy.Decide(new(1, true, false, TimeSpan.FromMinutes(5),
-            TaskStates.AutoReview)).Question);
+        Assert.Equal(RedDevelopRepairAction.Hold, decision.Action);
+        Assert.Null(decision.Question);
     }
 
     [Theory]

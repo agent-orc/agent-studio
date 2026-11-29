@@ -42,7 +42,7 @@ public sealed record IntegrationResolutionFacts(
 
 public sealed record VerificationResolutionFacts(
     bool AuthoritativeRequirement, bool Mandatory, bool CapableHostAvailable,
-    bool OwnerHold, DateTimeOffset Now, DateTimeOffset Deadline);
+    bool OwnerHold, DateTimeOffset Now, DateTimeOffset Deadline, bool InventoryAvailable = true);
 
 public sealed record MachineBlockerDisposition(MachineBlockerAction Action, string Reason);
 
@@ -77,6 +77,8 @@ public static partial class IntegrationBlockerPolicy
             return new(MachineBlockerAction.RepairAndQuarantine, "The source finding and mandatory evidence requirement could not be reconstructed. No acceptance evidence is inferred.");
         if (facts.CapableHostAvailable)
             return new(MachineBlockerAction.PlaceVerification, "A capable review host can claim the unchanged immutable verification subject.");
+        if (!facts.InventoryAvailable)
+            return new(MachineBlockerAction.Wait, "Waiting for authoritative host inventory to confirm verification capability.");
         if (facts.Now < facts.Deadline) return new(MachineBlockerAction.Wait, "Waiting for a host admitted for the sealed verification requirements.");
         return facts.Mandatory
             ? new(MachineBlockerAction.RepairAndQuarantine, "Mandatory verification capability is unavailable at the deadline. Acceptance remains unsatisfied.")

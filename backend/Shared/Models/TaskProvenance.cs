@@ -324,6 +324,9 @@ public record TaskIntegrationStatus
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyList<string> PublishedResultShas { get; init; } = [];
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ContainingPublishedTip { get; init; }
+
     /// <summary>Release branch the <see cref="Released"/> rollup was computed against.</summary>
     public string ReleaseBranch { get; init; } = "main";
 

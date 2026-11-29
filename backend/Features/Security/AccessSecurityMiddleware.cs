@@ -459,6 +459,20 @@ public sealed class AccessSecurityMiddleware
                 await Reject(context, 403, "runner-card-not-leased", "A runner may read a card only while it holds that card's lease.");
                 return;
             }
+            var projectParameter = IsTestQuarantineRoute(path) ? "name"
+                : path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase)
+                    && (HttpMethods.IsGet(context.Request.Method) || requiredRunnerScope == RunnerScopes.Completion)
+                    ? "project" : null;
+            if (projectParameter is not null && context.Request.RouteValues[projectParameter] is string handle)
+            {
+                var project = _projects?.FindByIdOrDisplayName(handle) ?? _projects?.FindByShortCode(handle);
+                if (!RunnerProjectBinding.Allows(runner, project?.Id ?? handle, _projects))
+                {
+                    await Reject(context, 403, "runner-project-denied", "The Runner credential is not bound to this project.");
+                    return;
+                }
+                if (project is not null) context.Request.RouteValues[projectParameter] = project.Id;
+            }
             if (IsIntegrationLeaseWrite(context.Request.Method, path))
             {
                 var runnerId = await BodyStringFieldAsync(context.Request, "runnerId");
@@ -1406,14 +1420,17 @@ public sealed class AccessSecurityMiddleware
             return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
         if (path.Equals("/api/runner/post-merge/projects", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/runner/post-merge/projects/", StringComparison.OrdinalIgnoreCase))
-            return HttpMethods.IsGet(method) ? RunnerScopes.Claim : RunnerScopes.Completion;
+            return HttpMethods.IsGet(method) || path.EndsWith("/claim", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Claim
+                : path.EndsWith("/grant", StringComparison.OrdinalIgnoreCase) ? RunnerScopes.Lease : RunnerScopes.Completion;
         return GateRunnerScope(method, path);
     }
 
     private static bool IsTestQuarantineRoute(string path)
     {
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length >= 4 && parts[0] == "api" && parts[1] == "projects" && parts[3] == "test-quarantines";
+        return parts.Length >= 4 && parts[0].Equals("api", StringComparison.OrdinalIgnoreCase)
+            && parts[1].Equals("projects", StringComparison.OrdinalIgnoreCase)
+            && parts[3].Equals("test-quarantines", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsHumanSessionRead(string method, string path)
@@ -1501,6 +1518,7 @@ public sealed class AccessSecurityMiddleware
            && (path.Equals("/api/tasks/reference-status", StringComparison.OrdinalIgnoreCase)
                // AGT-3753: a dry run of the completion checks; it changes nothing.
                || path.Equals("/api/tasks/acceptance-readiness", StringComparison.OrdinalIgnoreCase)
+               || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
                || IsProjectionPost(method, path));
 
