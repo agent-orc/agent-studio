@@ -8,7 +8,7 @@ const STORAGE = '/srv/tasks/studio';
 const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..', 'test-results', 'post-merge-window');
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-async function openOperations(page: Page): Promise<void> {
+async function openOperations(page: Page, wireReview?: () => Promise<void>): Promise<void> {
   await page.clock.setFixedTime(new Date('2026-11-22T04:00:00Z'));
   await page.addInitScript(({ project }) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1,
@@ -46,6 +46,12 @@ async function openOperations(page: Page): Promise<void> {
   };
   await page.route('**/api/v1/workspaces**', route => route.fulfill(json([{ id: 'ws', displayName: 'Workspace', projects: [project] }])));
   await page.route('**/api/v1/projects', route => route.fulfill(json([project])));
+  await page.route('**/api/workspaces/ws/quota/admission', route => route.fulfill(json({
+    workspaceId: 'ws',
+    workspace: { projectId: null, project: null, status: 'ok', message: null, overrideActive: false,
+      codingAllowed: true, hostingAllowed: true, limited: false },
+    projects: [],
+  })));
   // The other panels of the Operations area expect their object shapes, not the catch-all empty list.
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
   await page.route('**/api/v1/operations/structure/library', route => route.fulfill(json({ registries: [], consumers: [] })));
@@ -61,9 +67,8 @@ async function openOperations(page: Page): Promise<void> {
   await page.route('**/api/develop-states', route => route.fulfill(json([{ project: PROJECT, developState: 'green',
     pendingWindow: { starved: true, openedAtUtc: '2026-11-22T02:00:00Z', admissionReason: '2 occupied slots, load 0.10' },
   }])));
+  await wireReview?.();
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"], vite-error-overlay')
-    .forEach(element => ((element as HTMLElement).style.display = 'none')));
   await expect(page.getByTestId('project-operations-area')).toBeVisible({ timeout: 60_000 });
 }
 
@@ -86,4 +91,42 @@ test('Operations exposes overdue post-merge admission and clears it after refres
   await page.route('**/api/develop-states', route => route.fulfill(json([{ project: PROJECT, pendingWindow: null }])));
   await page.getByTestId('project-operations').getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(alert).toHaveCount(0);
+});
+
+test('Operations shows the missing review capability and replans the queued attempt', async ({ page }) => {
+  const modelKey = 'model-acceptance:claude:claude-sonnet-5-5';
+  const blocker = {
+    attemptId: 'rat_unclaimable',
+    taskKey: 'AGT-4430',
+    blockedSince: '2026-11-22T03:20:00Z',
+    missingCapabilities: [modelKey],
+    reason: `Every eligible review host lacks a required capability. Missing across the fleet: ${modelKey}.`,
+  };
+  let replanned = 0;
+  await openOperations(page, async () => {
+    const base = `**/api/projects/${PROJECT}/review-capability-blockers`;
+    await page.route(base, route => route.fulfill(json(replanned ? [] : [blocker])));
+    await page.route(`${base}/${blocker.attemptId}/replan`, route => {
+      expect(route.request().method()).toBe('POST');
+      replanned++;
+      return route.fulfill(json({ attemptId: 'rat_replacement' }));
+    });
+  });
+
+  const row = page.getByTestId('review-capability-blockers');
+  await expect(row).toContainText('AGT-4430');
+  await expect(row).toContainText(modelKey);
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+  fs.mkdirSync(results, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(row.getByTestId('review-replan')).toBeVisible();
+      await row.screenshot({ path: path.join(results, `review-blocker-operations-${width}-${theme}.png`) });
+    }
+  }
+  await row.getByRole('button', { name: 'Replan with current routes' }).click();
+  await expect(row).toHaveCount(0);
+  expect(replanned).toBe(1);
 });

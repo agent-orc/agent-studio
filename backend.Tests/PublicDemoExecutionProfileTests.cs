@@ -241,7 +241,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // H5 of the playthrough adds the deploy host's container supervision: the
         // container target read on Claim and the observed Docker state on PostStep.
         // Like the run-target routes they serve host work, so public demo denies both.
-        Assert.Equal(171, routes.Count);
+        // AGT-4499 adds replanning of a queued review attempt on Review.
+        Assert.Equal(172, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -256,6 +257,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         foreach (var (routePath, path) in new[]
         {
             ("/api/tasks/{jobId}/content-review", ExecutionAdmissionPath.Review),
+            ("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
             ("/api/tasks/{jobId}/human-review/accept", ExecutionAdmissionPath.Start),
             ("/api/tasks/{jobId}/human-review/send-back", ExecutionAdmissionPath.Continue),
         })
@@ -373,7 +375,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 40,
                 [ExecutionAdmissionPath.Continue] = 39,
-                [ExecutionAdmissionPath.Review] = 10,
+                [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
                 [ExecutionAdmissionPath.PostStep] = 25,

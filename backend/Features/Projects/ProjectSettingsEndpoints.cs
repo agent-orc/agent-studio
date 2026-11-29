@@ -640,7 +640,7 @@ public static class ProjectSettingsEndpoints
 
         // Per-project pipeline-step override. Sets enabled / mode / model for
         // one step; an all-null body clears the override (revert to default).
-        app.MapPut("/api/projects/{projectName}/pipeline-step", (
+        app.MapPut("/api/projects/{projectName}/pipeline-step", async (
             string projectName,
             SetPipelineStepRequest req,
             ProjectSettingsService settings,
@@ -649,7 +649,9 @@ public static class ProjectSettingsEndpoints
             ProjectRegistry projects,
             GitService git,
             RemoteReviewPlanBuilder remoteReviewPlans,
-            ReviewAttemptTaskLifecycleService reviewLifecycle) =>
+            ReviewAttemptTaskLifecycleService reviewLifecycle,
+            ReviewCapabilityBlockerService blockers,
+            IConfiguration configuration, CancellationToken ct) =>
         {
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -710,6 +712,33 @@ public static class ProjectSettingsEndpoints
 
             var existing = PipelineTypeSettings.ForType(settings.Get(projectName), pipelineType)?.PipelineSteps?
                 .GetValueOrDefault(stepId);
+            string? modelAcceptanceWarning = null;
+            var step = KnownPipelineSteps(pipelineType).First(candidate => candidate.Id == stepId);
+            if (req.Enabled != false && (step.Kind == StepKind.Aspect || stepId == PipelineCatalogue.UiVisualVerdictStepId)
+                && (!string.IsNullOrWhiteSpace(req.Model) || !string.IsNullOrWhiteSpace(req.CliType)))
+            {
+                var (fallback, _) = PipelineStepModelDefaults.ResolveRoute(null, step, configuration);
+                var provider = req.CliType?.Trim() ?? (string.IsNullOrWhiteSpace(req.Model)
+                    ? fallback.CliType : req.Model.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) ? "codex" : "claude");
+                var model = req.Model?.Trim() ?? (provider == fallback.CliType
+                    ? fallback.Model : ReviewAspectModelPolicy.DefaultModelFor(provider));
+                var visual = stepId is "aspect-visual-review" or PipelineCatalogue.UiVisualVerdictStepId;
+                try
+                {
+                    var hosts = await blockers.ModelAcceptanceAsync(provider, model, projectName,
+                        AgentStudio.TaskServer.Contracts.CapabilityProtocol.ReviewExecutor, visual, ct);
+                    var check = AgentStudio.TaskServer.Contracts.HostModelAcceptance.Check(hosts, provider, model);
+                    if (check.Error is not null) return Results.BadRequest(new { error = check.Error });
+                    modelAcceptanceWarning = check.Warning;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested
+                    && ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+                {
+                    return Results.Json(new { error = "The execution host model probes could not be read. Try saving again." },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            }
+
             var normalizedPrompt = string.IsNullOrWhiteSpace(req.Prompt)
                 ? null
                 : req.Prompt.Trim();
@@ -753,22 +782,13 @@ public static class ProjectSettingsEndpoints
                 PromptBaseDefaultSha = promptBaseDefaultSha,
                 PromptBaseDefaultContent = promptBaseDefaultContent,
                 Condition = req.Condition,
-            });
-            settings.SetModelSelectionStepOverride(projectName, pipelineType, stepId,
-                string.IsNullOrWhiteSpace(req.Model) && string.IsNullOrWhiteSpace(req.CliType)
-                    ? null
-                    : new ModelSelectionOverride
-                    {
-                        Primary = new AgentStudio.TaskServer.Contracts.SelectionRoute(
-                            req.CliType ?? (req.Model?.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) == true ? "codex" : "claude"),
-                            req.Model, req.ThinkingLevel),
-                        PinMode = req.PinMode,
-                    });
+            }, synchronizeModelRoute: true);
             ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             return Results.Ok(new
             {
                 stepId,
                 pipelineType,
+                modelAcceptanceWarning,
                 pipelineSteps = PipelineTypeSettings.ForType(settings.Get(projectName), pipelineType)?.PipelineSteps
                     ?? new Dictionary<string, PipelineStepSetting>(),
                 pipelineStepsByType = settings.Get(projectName).PipelineStepsByType
@@ -2013,24 +2033,24 @@ public static class ProjectSettingsEndpoints
         ReviewAttemptTaskLifecycleService reviewLifecycle)
     {
         reviewLifecycle.ReplanQueuedReviewAttempts(projectName, (task, review) =>
-        {
-            var repositoryPath = git.ResolveRepoRootForWatchPath(task.WatchPath);
-            var project = projects.FindByStorageLocation(task.WatchPath)
-                          ?? projects.FindByIdOrDisplayName(task.ProjectName);
-            var taskSettings = settings.Get(task.ProjectName);
-            var integrationRef = ReviewBaselineBranchPolicy.Decide(
-                task.IntegrationBranch,
-                taskSettings.IntegrationBranch,
-                RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project)).IntegrationRef;
-            var resultSha = review.Subject.ExpectedResultSha;
-            var resultRef = review.Subject.ResultRef;
-            // The bare result ref exists only under refs/remotes/origin in the
-            // Studio checkout, so diff the immutable result SHA like the completion path.
-            var changedFiles = ReplanChangedFiles(git, repositoryPath, integrationRef, review.Subject);
-            return remoteReviewPlans.Build(task, repositoryPath, taskSettings,
-                integrationRef, resultSha, changedFiles, resultRef);
-        });
+            BuildQueuedReviewPlan(task, review.Subject.ExpectedResultSha, review.Subject.ResultRef,
+                settings, projects, git, remoteReviewPlans));
+    }
 
+    internal static AgentStudio.TaskServer.Contracts.ReviewPlanDto BuildQueuedReviewPlan(
+        TaskInfo task, string resultSha, string? resultRef, ProjectSettingsService settings,
+        ProjectRegistry projects, GitService git, RemoteReviewPlanBuilder remoteReviewPlans)
+    {
+        var repositoryPath = git.ResolveRepoRootForWatchPath(task.WatchPath);
+        var project = projects.FindByStorageLocation(task.WatchPath)
+                      ?? projects.FindByIdOrDisplayName(task.ProjectName);
+        var taskSettings = settings.Get(task.ProjectName);
+        var integrationRef = ReviewBaselineBranchPolicy.Decide(
+            task.IntegrationBranch,
+            taskSettings.IntegrationBranch,
+            RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project)).IntegrationRef;
+        var changedFiles = ReplanChangedFiles(git, repositoryPath, integrationRef, resultSha, resultRef);
+        return remoteReviewPlans.Build(task, repositoryPath, taskSettings, integrationRef, resultSha, changedFiles, resultRef);
     }
 
     /// <summary>
@@ -2050,11 +2070,15 @@ public static class ProjectSettingsEndpoints
         string? repositoryPath,
         string? integrationRef,
         ReviewSubjectDto subject)
+        => ReplanChangedFiles(git, repositoryPath, integrationRef, subject.ExpectedResultSha, subject.ResultRef);
+
+    private static IReadOnlyList<string>? ReplanChangedFiles(
+        GitService git, string? repositoryPath, string? integrationRef, string resultSha, string? resultRef)
         => !string.IsNullOrWhiteSpace(repositoryPath)
-           && !string.IsNullOrWhiteSpace(subject.ResultRef)
-           && ReviewSubjectStore.IsValidResultSha(subject.ExpectedResultSha)
+           && !string.IsNullOrWhiteSpace(resultRef)
+           && ReviewSubjectStore.IsValidResultSha(resultSha)
             ? RemoteReviewPlanBuilder.DeliveryChangedFiles(
-                git, repositoryPath, integrationRef, subject.ExpectedResultSha)
+                git, repositoryPath, integrationRef, resultSha)
             : null;
 
     internal static object BatchGateSettingsResponse(BatchGateFormationOptions value,

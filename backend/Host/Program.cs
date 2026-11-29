@@ -194,6 +194,8 @@ builder.Services.AddHostedService<EngineApplierCanaryService>();
 var connectorProfile = ConnectorProfile.IsEnabled(builder.Configuration);
 builder.Services.AddSingleton<NetworkedLoginAddressHealth>();
 builder.Services.AddTaskServerPlaneProxy(builder.Configuration);
+builder.Services.AddSingleton<AgentStudio.Runner.ReviewCapabilityBlockerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Runner.ReviewCapabilityBlockerService>());
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {

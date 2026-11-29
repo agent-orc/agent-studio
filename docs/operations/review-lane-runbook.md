@@ -153,3 +153,27 @@ drain alarm (no card left the lane for an hour) is still raised separately.
    review unit.
 3. No reason recorded: no executor has polled. Check that the review unit is
    running, registered, and not paused (`executor-paused`).
+
+## Review capability blockers
+
+Pipeline settings check model routes for remote review steps against the eligible
+hosts' advertised model acceptance. A fresh ready probe on any eligible host
+allows the save. If every eligible host has a refusal or has reported other
+model results without advertising the requested model, the save names the hosts
+and the models they accept. An explicit unknown or stale probe, or a host with
+no completed probes for the provider, can allow a save with a warning.
+
+Operators can read the probe results through
+`GET /api/host-model-acceptance?provider=claude&model=claude-sonnet-5-5`.
+The standalone Task Server also exposes
+`GET /api/v1/host-model-acceptance` to Studio operators with tasks-read scope.
+The response contains the runner, host and ready, unavailable or unknown model
+statuses. Task Server administration scope is unnecessary.
+
+The project Operations view and task detail show a blocker once the authority
+has observed every eligible review host missing a required capability for
+30 minutes. Set `TaskServer:ReviewCapabilityBlockerMinutes` to change the bound
+on the review authority. Observation runs once a minute. A capable host clears
+the wait. The blocker names the missing keys and offers **Replan with current
+routes**. After fixing the route, use that action to supersede the queued attempt
+and send the same coding result to review under a new attempt.

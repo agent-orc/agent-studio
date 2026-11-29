@@ -104,7 +104,11 @@ public sealed partial class TaskServerStore
                 ON review_attempts(status, created_at);
             CREATE INDEX IF NOT EXISTS ix_review_attempts_subject
                 ON review_attempts(subject_id, attempt_number);
+            CREATE INDEX IF NOT EXISTS ix_review_attempts_task
+                ON review_attempts(task_id);
             """, ct);
+        await AddColumnIfMissingAsync(connection, "review_attempts", "capability_blocked_since", "TEXT", ct);
+        await AddColumnIfMissingAsync(connection, "review_attempts", "missing_capabilities_json", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "review_attempts", "port_base", "INTEGER", ct);
         await AddColumnIfMissingAsync(connection, "review_attempts", "resource_namespace", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "review_deliveries", "response_json", "TEXT", ct);

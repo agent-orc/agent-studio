@@ -133,6 +133,7 @@ builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
     () => sp.GetRequiredService<TaskServerStore>().WritableOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
+builder.Services.AddHostedService<ReviewCapabilityBlockerMonitor>();
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();
 builder.Services.AddHostedService<WorkspaceExportHostedService>();
@@ -373,6 +374,7 @@ app.MapStudioTaskLifecycleExtrasEndpoints();
 app.MapStudioTaskArtifactsEndpoints();
 app.MapStudioTaskHistoryEndpoints();
 app.MapStudioTaskReviewEndpoints();
+app.MapReviewCapabilityBlockerEndpoints();
 app.MapStudioWorkspaceEndpoints();
 // Studio route-ownership P2 "operations and insight" bundle
 // (docs/studio-route-ownership/index.html).

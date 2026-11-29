@@ -7,7 +7,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tests;
 
@@ -57,6 +59,83 @@ public sealed class ProjectBasicsEndpointsTests
             var requirementFit = catalogueBody.RootElement.GetProperty("steps").EnumerateArray()
                 .Single(step => step.GetProperty("id").GetString() == "aspect-requirement-fit");
             Assert.True(requirementFit.GetProperty("overridesWorkspace").GetBoolean());
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Theory]
+    [InlineData("aspect-visual-review")]
+    [InlineData("post-ui-visual-verdict")]
+    public async Task PutPipelineStep_UsesEligibleHostsModelProbes(string stepId)
+    {
+        var root = TempPath("pipeline-step-host-model");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 12, 0, 0, TimeSpan.Zero));
+            await using var fixture = BuildFactory(root);
+            await using var factory = fixture.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock)));
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Model Probe Project", "MPP");
+            var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+            var path = $"/api/projects/{Uri.EscapeDataString(project.DisplayName)}/pipeline-step";
+            var request = new SetPipelineStepRequest
+            {
+                StepId = stepId, PipelineType = PipelineTypes.Bug,
+                CliType = "claude", Model = "claude-sonnet-5-5", ThinkingLevel = "medium",
+            };
+            Advertise("coding", Contract.CapabilityProtocol.CodingExecutor, "ready", 1);
+            Advertise("review-a", Contract.CapabilityProtocol.ReviewExecutor, "unavailable", 1);
+
+            using var refused = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            var message = await refused.Content.ReadAsStringAsync();
+            Assert.Contains("host-review-a", message);
+            Assert.Contains("claude-haiku-5-5", message);
+            Assert.DoesNotContain("host-coding", message);
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            Assert.Null(PipelineTypeSettings.ForType(settings.Get(project.DisplayName), PipelineTypes.Bug)?.PipelineSteps?
+                .GetValueOrDefault(stepId));
+
+            Advertise("review-b", Contract.CapabilityProtocol.ReviewExecutor, "unknown", 1);
+            using var warning = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.OK, warning.StatusCode);
+            Assert.Contains("is unknown on", await warning.Content.ReadAsStringAsync());
+
+            Advertise("review-b", Contract.CapabilityProtocol.ReviewExecutor, "ready", 2);
+            using var accepted = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            using var acceptedBody = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            Assert.Equal(JsonValueKind.Null, acceptedBody.RootElement.GetProperty("modelAcceptanceWarning").ValueKind);
+            Assert.Equal("medium", PipelineTypeSettings.ForType(settings.Get(project.DisplayName), PipelineTypes.Bug)!
+                .PipelineSteps![stepId].ThinkingLevel);
+
+            var inventory = await client.GetFromJsonAsync<Contract.HostModelAcceptanceDto[]>(
+                "/api/host-model-acceptance?provider=claude&model=claude-sonnet-5-5");
+            Assert.Contains(inventory!, host => host.RunnerId == "review-a"
+                && host.Models.Any(probe => probe is { Model: "claude-sonnet-5-5", Status: "unavailable" }));
+            Assert.Contains(inventory!, host => host.RunnerId == "review-b"
+                && host.Models.Any(probe => probe is { Model: "claude-sonnet-5-5", Status: "ready" }));
+
+            void Advertise(string runner, string role, string status, long generation)
+            {
+                var registrationRole = role == Contract.CapabilityProtocol.CodingExecutor
+                    ? Contract.ReviewCapabilities.CodingExecutor : Contract.ReviewCapabilities.ReviewExecutor;
+                var keys = new[] { registrationRole, Contract.ReviewCapabilities.VisionReview };
+                if (generation == 1)
+                    registry.Register(runner, new(runner, $"host-{runner}", $"instance-{runner}", "1.0.0",
+                        Contract.TaskServerProtocol.Current, keys));
+                registry.AdvertiseCapabilities(runner, new(runner, $"instance-{runner}",
+                    Contract.CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, generation,
+                    [
+                        new(role, "executor", "ready"),
+                        new(Contract.ReviewCapabilities.VisionReview, "review", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance("claude", "claude-haiku-5-5"), "model-acceptance", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance("claude", "claude-sonnet-5-5"), "model-acceptance", status),
+                    ]));
+            }
         }
         finally { DeleteBestEffort(root); }
     }
