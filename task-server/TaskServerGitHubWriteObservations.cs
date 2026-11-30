@@ -9,7 +9,24 @@ public sealed partial class TaskServerStore
 {
     private string PendingWorkspacePushPath => Path.Combine(DataDirectory, "workspace-push.pending.json");
     private string WorkspacePushJournalPath => PendingWorkspacePushPath + ".tmp";
+    private string WorkspacePushIntentPath => Path.Combine(DataDirectory, "workspace-push.intent.json");
     private IReadOnlyList<GitHubWriteObservation>? _unstagedWorkspacePush;
+
+    // Written atomically before git push. If the process stops before the exact evidence is staged,
+    // replay records the intent: the remote may have acknowledged the update, and an inventory
+    // that over-reports a possible write is safe where an omitted write is not.
+    internal async Task WriteWorkspacePushIntentAsync(IReadOnlyList<GitHubWriteObservation> observations)
+    {
+        var staging = WorkspacePushIntentPath + ".tmp";
+        await using (var file = new FileStream(staging, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(file, observations);
+            file.Flush(flushToDisk: true);
+        }
+        File.Move(staging, WorkspacePushIntentPath, overwrite: true);
+    }
+
+    internal void ClearWorkspacePushIntent() => File.Delete(WorkspacePushIntentPath);
 
     // Reserve the journal before Git can advance the remote. Replay reads the flushed file
     // directly, so publishing the evidence does not require another filesystem operation.
@@ -29,6 +46,7 @@ public sealed partial class TaskServerStore
             _unstagedWorkspacePush = observations;
             await PersistWorkspacePushAsync(observations, CancellationToken.None);
             _unstagedWorkspacePush = null;
+            ClearWorkspacePushIntent();
         }
     }
 
@@ -38,11 +56,15 @@ public sealed partial class TaskServerStore
         {
             await PersistWorkspacePushAsync(unstaged, ct);
             _unstagedWorkspacePush = null;
+            ClearWorkspacePushIntent();
         }
 
         await ReplayWorkspacePushFileAsync(PendingWorkspacePushPath, allowIncomplete: false, ct);
         if (File.Exists(WorkspacePushJournalPath))
             await ReplayWorkspacePushFileAsync(WorkspacePushJournalPath, allowIncomplete: true, ct);
+        // Only an intent without complete exact evidence is left here.
+        if (File.Exists(WorkspacePushIntentPath))
+            await ReplayWorkspacePushFileAsync(WorkspacePushIntentPath, allowIncomplete: false, ct);
     }
 
     private async Task ReplayWorkspacePushFileAsync(string pending, bool allowIncomplete, CancellationToken ct)
@@ -74,6 +96,7 @@ public sealed partial class TaskServerStore
             return;
         }
         await PersistWorkspacePushAsync(observations, ct);
+        if (pending != WorkspacePushIntentPath) ClearWorkspacePushIntent();
         File.Delete(pending);
     }
 

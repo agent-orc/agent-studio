@@ -171,6 +171,38 @@ public sealed class WorkspaceExportTests
         Assert.Equal("github.com/example/source", write.Fetch?.Repository);
     }
 
+    [Fact]
+    [Trait("Category", "Git")]
+    public async Task Workspace_push_acknowledged_before_a_crash_stays_in_the_write_inventory()
+    {
+        using var temp = new TempDirectory();
+        var (store, remote, clone, _, _) = await SeedRepositoryAsync(temp.Path);
+        var git = new WorkspaceExportGit("git", (_, args, _, _) =>
+        {
+            if (args[0] == "remote")
+                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/backup.git\n", ""));
+            var result = RunGit(clone, args);
+            // The remote acknowledged the update; the process stops before any evidence is staged.
+            if (args[0] == "push") throw new OperationCanceledException("simulated process loss");
+            return Task.FromResult(result);
+        });
+        var job = Job(store, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.RunOnceAsync(default));
+        Assert.Equal(Git(remote, "rev-parse", "refs/heads/main").Trim(), Git(clone, "rev-parse", "HEAD").Trim());
+
+        var reopened = TaskArtifactsContentTests.Store(Path.Combine(temp.Path, "store"));
+        await reopened.InitializeAsync();
+        var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
+        var cycle = await restarted.RunOnceAsync(default);
+
+        Assert.Equal(0, cycle.AheadCommits);
+        var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        var observation = Assert.Single(inventory.GitHubOperations!.Writes);
+        Assert.Equal(("workspace-export", "github.com/example/backup", "ssh", 1),
+            (observation.Caller, observation.Target.Repository, observation.Target.Transport, observation.CommitsToPublish));
+        Assert.False(File.Exists(Path.Combine(reopened.DataDirectory, "workspace-push.intent.json")));
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]

@@ -110,8 +110,13 @@ public sealed class WorkspaceExportHostedService(
         if (configured.WorkspaceExportPush && commit is { Error: null })
         {
             using var journal = evidence?.ReserveWorkspacePushJournal();
+            // The intent is durable before Git can advance the remote: a crash between the remote's
+            // acknowledgement and the journal still leaves a (conservative) write observation to replay.
             push = await _git.PushAsync(root, branch,
-                TimeSpan.FromSeconds(Math.Clamp(configured.WorkspaceExportPushTimeoutSeconds, 10, 3600)), ct);
+                TimeSpan.FromSeconds(Math.Clamp(configured.WorkspaceExportPushTimeoutSeconds, 10, 3600)), ct,
+                evidence is null ? null : (target, fetch, ahead) => target is null ? Task.CompletedTask
+                    : evidence.WriteWorkspacePushIntentAsync(
+                        [new GitHubWriteObservation("workspace-export", target, clock.GetUtcNow(), fetch, ahead)]));
             if (push is { Updated: true, CommitsToPublish: > 0 })
             {
                 updatedAt = clock.GetUtcNow().UtcDateTime;
@@ -119,6 +124,9 @@ public sealed class WorkspaceExportHostedService(
                     await evidence!.StageWorkspacePushAsync(journal, destinations.Select(target =>
                         new GitHubWriteObservation("workspace-export", target, updatedAt.Value, push.Fetch, push.CommitsToPublish)).ToArray());
             }
+            // The exact evidence is staged or Git reported no update. A killed (timed out) push may
+            // still have been acknowledged, so its intent stays for replay.
+            if (push is not { TimedOut: true }) evidence?.ClearWorkspacePushIntent();
         }
         logger.LogInformation(
             "workspace-export root={Root} tasks={Tasks} written={Written} removed={Removed} commit={Commit} push={Push} ahead={Ahead}",
