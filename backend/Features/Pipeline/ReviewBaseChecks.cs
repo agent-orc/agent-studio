@@ -112,6 +112,9 @@ internal static class ReviewBaseChecks
         {
             // A declared required check that this reader cannot resolve is a hold,
             // never a warning that drops the check from a green plan.
+            if (inventory is not null && heldInventory is not null)
+                throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
+                    "review-base:requiredclasses");
             selection = PruneClassSelections(repositoryPath, selection);
             warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
         }

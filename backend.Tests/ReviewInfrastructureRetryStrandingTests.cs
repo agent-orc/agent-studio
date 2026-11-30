@@ -145,7 +145,8 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             Assert.DoesNotContain(changedTask, Assert.Single(PlanReaderSignals(restarted)).AffectedCards);
         }
 
-        using var upgraded = BuildFactory();
+        var upgradedReader = new PlanReadLog();
+        using var upgraded = BuildFactory(ReviewBaseChecks.ReaderVersion, upgradedReader);
         var upgradedAuthority = upgraded.Services.GetRequiredService<AttemptAuthorityService>();
         var upgradedScheduler = upgraded.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>();
         if (structuredSelectors) WriteReviewInventory();
@@ -167,6 +168,43 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.True(upgradedAuthority.HasScheduledReviewInfrastructureRetry(failed));
         Assert.Equal(2, Assert.Single(PlanReaderSignals(upgraded)).BlockedCount);
         File.WriteAllText(definitionPath, definition);
+
+        var settings = upgraded.Services.GetRequiredService<ProjectSettingsService>();
+        settings.SetTestingStrategy(ProjectName, TestingStrategies.Balanced);
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => PollReviewAsync(upgradedHttp))), poll =>
+        {
+            Assert.Equal(Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible, poll.Reason);
+            Assert.Null(poll.Lease);
+        });
+        Assert.Equal(heldFence, upgradedAuthority.GetReview(pending)!.LastFence);
+        Assert.Equal(0, upgradedScheduler.RunOnce());
+        Assert.True(upgradedAuthority.HasScheduledReviewInfrastructureRetry(failed));
+
+        settings.SetTestingStrategy(ProjectName, TestingStrategies.Fast);
+        var inventoryPath = Path.Combine(_watchPath, ReviewBaseChecks.InventoryPath);
+        var validInventory = File.ReadAllText(inventoryPath);
+        File.WriteAllText(inventoryPath, validInventory.Replace("Example.ContractTests", "UnqualifiedTests",
+            StringComparison.Ordinal));
+
+        var invalidSelectorClaim = await PollReviewAsync(upgradedHttp);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible, invalidSelectorClaim.Reason);
+        Assert.Equal([capability], invalidSelectorClaim.MissingCapabilities);
+        Assert.Equal(0, upgradedScheduler.RunOnce());
+        Assert.False(upgradedScheduler.TickFailed);
+        var rejectedClaim = upgradedAuthority.GetReview(pending)!;
+        Assert.Equal(AttemptLifecycleState.Pending, rejectedClaim.State);
+        Assert.Null(rejectedClaim.Lease);
+        Assert.Null(rejectedClaim.Subject.Plan);
+        Assert.Equal(ReviewBaseChecks.TryReadInventory(_watchPath)!.Revision, rejectedClaim.PlanReaderHold!.InputRevision);
+        Assert.Equal(rejectedClaim.PlanReaderHold.InputRevision, upgradedAuthority.GetReview(failed)!.PlanReaderHold!.InputRevision);
+        Assert.Equal(ReviewBaseChecks.ReaderVersion, rejectedClaim.PlanReaderHold.ReaderVersion);
+        Assert.True(upgradedAuthority.HasScheduledReviewInfrastructureRetry(failed));
+        Assert.Equal(2, upgradedReader.IncompatibleReads);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible, (await PollReviewAsync(upgradedHttp)).Reason);
+        Assert.Equal(rejectedClaim.LastFence, upgradedAuthority.GetReview(pending)!.LastFence);
+        Assert.Equal(0, upgradedScheduler.RunOnce());
+        Assert.Equal(2, upgradedReader.IncompatibleReads);
+        File.WriteAllText(inventoryPath, validInventory);
 
         Assert.Equal(1, (await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(upgradedScheduler.RunOnce)))).Sum());
         Assert.False(upgradedAuthority.HasScheduledReviewInfrastructureRetry(failed));
