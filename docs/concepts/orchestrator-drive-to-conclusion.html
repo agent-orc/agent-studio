@@ -3815,6 +3815,13 @@
           <td>The heading search counted the captured text as a second diagnostic and the mixed review reached <code>ReviewInfra</code>.</td>
           <td>The heading search and stack scan share the sibling output framing. A matching repeat and passing base control reach <code>ProductFailure</code>.</td>
         </tr>
+        <tr id="case-review-sibling-framing-after-summary">
+          <td>2026-11-30</td>
+          <td><code>AGT-4491</code><br><span class="small">review-sibling-framing-after-summary</span></td>
+          <td>No CLI crashed. In regression tests, an ambiguous diagnostic retained its fingerprint when a result-like line and output label followed the run summary.</td>
+          <td>The result-like line reopened sibling output framing and hid the detached stack.</td>
+          <td>The run summary closes sibling output framing for the stream. A detached stack makes the fingerprint unavailable, so the exact-test attribution path records incomplete evidence and reaches <code>ReviewInfra</code>.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

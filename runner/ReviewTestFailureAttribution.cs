@@ -183,6 +183,7 @@ internal static partial class ReviewTestFailureAttribution
 
     private static IEnumerable<(int Index, string Line, string Heading)> UncapturedConsoleLines(string[] lines, int start)
     {
+        var afterSummary = false;
         var nonFailingResult = false;
         var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
@@ -194,11 +195,12 @@ internal static partial class ReviewTestFailureAttribution
             inSiblingOutput = false;
             line = XunitPrefix().Replace(line, "");
             var heading = line.Trim();
-            if (TestResultHeading().IsMatch(heading))
+            // A run summary closes sibling framing for the rest of the stream.
+            if (TestRunSummary().IsMatch(heading))
+                afterSummary = true;
+            else if (!afterSummary && TestResultHeading().IsMatch(heading))
                 nonFailingResult = IsNonFailingResult(heading);
-            else if (TestRunSummary().IsMatch(heading))
-                nonFailingResult = false;
-            else if (nonFailingResult && (heading is "Standard Output Messages:" or "Standard Error Messages:"
+            else if (!afterSummary && nonFailingResult && (heading is "Standard Output Messages:" or "Standard Error Messages:"
                 or "Debug Traces Messages:" or "Additional Information Messages:"))
                 inSiblingOutput = true;
             yield return (index, line, heading);
