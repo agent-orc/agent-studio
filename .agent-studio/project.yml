@@ -86,6 +86,10 @@ testSuites:
     category: machine-bound
     expectedDurationSeconds: 300
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)"
+  - id: backend-process-proofs
+    category: machine-bound
+    expectedDurationSeconds: 300
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests|FullyQualifiedName~GitStaleLockGuardTests)"
   - id: task-switch-workstation-budget
     category: machine-bound
     expectedDurationSeconds: 5400
