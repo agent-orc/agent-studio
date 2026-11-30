@@ -1617,7 +1617,6 @@ public sealed partial class GitWorkspace
     {
         var refspec = $"{expectedHead}:{remoteRef}";
         IReadOnlyList<string> args = ["push", "origin", refspec];
-        var retry = 0;
         for (var attempt = 1; ; attempt++)
         {
             var result = await ProjectGitAsync(args, RepoPath, ct);
@@ -1632,21 +1631,19 @@ public sealed partial class GitWorkspace
 
             var output = GitOutput(result);
             var safeOutput = RedactGitOutput(output);
-            var delay = RepositoryPushRecoveryPolicy.NextDelay(output, retry);
+            var delay = RepositoryPushRecoveryPolicy.NextDelay(output, attempt - 1);
             var eventLine = $"worktree-push-refused task={_safeTaskKey} refspec={refspec} attempt={attempt} " +
                 $"exitCode={result.ExitCode} delaySeconds={delay?.TotalSeconds ?? 0} error={OneLine(safeOutput)}";
             _log(eventLine);
             PushRefusalRecorded?.Invoke("[runner] " + eventLine);
 
+            if (delay is { } wait)
+                await PushRecovery.DelayAsync(wait, ct);
+
             string? remoteHead = null;
             string? proofFailure;
-            do
+            for (var proofRetry = 0; ; proofRetry++)
             {
-                if (delay is { } wait)
-                {
-                    retry++;
-                    await PushRecovery.DelayAsync(wait, ct);
-                }
                 try
                 {
                     remoteHead = await RemoteRefHeadAsync(remoteRef, ct);
@@ -1657,10 +1654,13 @@ public sealed partial class GitWorkspace
                 {
                     proofFailure = OneLine(ex.Message);
                     _log($"worktree-push-proof-unavailable ref={remoteRef} error={proofFailure}");
-                    delay = RepositoryPushRecoveryPolicy.NextDelay(output, retry);
+                    // Ref lookups have their own budget. Keep the push count
+                    // tied to actual writes, even during a read outage.
+                    if (RepositoryPushRecoveryPolicy.NextDelay(output, proofRetry) is not { } proofWait)
+                        break;
+                    await PushRecovery.DelayAsync(proofWait, ct);
                 }
             }
-            while (delay is not null);
             if (string.Equals(remoteHead, expectedHead, StringComparison.OrdinalIgnoreCase))
             {
                 _log($"worktree-push-ref-confirmed ref={remoteRef} sha={expectedHead} attempt={attempt}");
@@ -1668,14 +1668,15 @@ public sealed partial class GitWorkspace
             }
 
             var conflict = immutable && remoteHead is not null;
-            if (delay is null || conflict)
+            if (delay is null || conflict || proofFailure is not null)
             {
                 var detail = conflict ? $" Immutable ref resolves to {remoteHead}, expected {expectedHead}." : "";
                 if (proofFailure is not null) detail += $" Remote ref check failed: {proofFailure}";
                 throw new RepositoryPushFailedException(
                     $"git {string.Join(' ', args)} failed after {attempt} push attempt{(attempt == 1 ? "" : "s")} " +
                     $"(exit {result.ExitCode}).{detail}{Environment.NewLine}{safeOutput}",
-                    RepositoryPushRecoveryPolicy.IsRetryable(output));
+                    RepositoryPushRecoveryPolicy.IsRetryable(output),
+                    remoteOutcomeKnown: proofFailure is null);
             }
         }
     }
@@ -1980,5 +1981,6 @@ public sealed class WorktreeSalvageException : Exception
     public string? LocalCommitSha { get; }
     public string? RemoteCommitSha { get; }
     public PushProtectionCause? PushProtection { get; }
-    internal bool PushRetryExhausted => InnerException is RepositoryPushFailedException { Retryable: true };
+    internal bool PushRetryExhausted => InnerException is RepositoryPushFailedException
+        { Retryable: true, RemoteOutcomeKnown: true };
 }

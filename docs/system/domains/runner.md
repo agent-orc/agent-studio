@@ -2640,6 +2640,9 @@ unreported claim expires with its lease and is queued again.
   5 minutes, and 15 minutes while the worktree and lease remain active. Before
   each retry, it checks the exact ref and SHA in the registered repository.
   If Git reports a failure but the expected ref is present, publication succeeds.
+  Failed ref lookups have a separate retry budget. If the remote outcome
+  remains unknown, the outbox stays in `transfer-recovery` so recovery can
+  check the ref again.
   Every failed push emits one `worktree-push-refused` runner log entry for the
   AGT-4593 alarm, with the attempt number and credential-redacted Git output.
   The final failure reaches the existing worktree-blocked path with the failed

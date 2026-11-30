@@ -48,13 +48,15 @@ internal static class RepositoryPushRecoveryPolicy
     }
 }
 
-/// <summary>The wait between pushes, replaceable by tests.</summary>
+/// <summary>The wait between publication attempts or remote ref checks, replaceable by tests.</summary>
 internal sealed record RepositoryPushRecovery(Func<TimeSpan, CancellationToken, Task> DelayAsync)
 {
     public static RepositoryPushRecovery Host { get; } = new((delay, ct) => Task.Delay(delay, ct));
 }
 
-internal sealed class RepositoryPushFailedException(string message, bool retryable) : InvalidOperationException(message)
+internal sealed class RepositoryPushFailedException(string message, bool retryable, bool remoteOutcomeKnown)
+    : InvalidOperationException(message)
 {
     public bool Retryable { get; } = retryable;
+    public bool RemoteOutcomeKnown { get; } = remoteOutcomeKnown;
 }

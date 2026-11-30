@@ -3953,6 +3953,13 @@
           <td>The publication retry policy recognized explicit server faults but missed Git's generic remote rejection status.</td>
           <td>The runner keeps the lease and checkout during bounded backoff, then reads the exact remote ref before reissuing the push. It logs every refusal with credentials masked. Exhaustion parks the card with the attempt count and remote message.</td>
         </tr>
+        <tr id="case-remote-push-proof-unavailable">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">remote-push-proof-unavailable</span></td>
+          <td>No CLI crashed. Review found that failed ref lookups could use the entire push retry budget after one refused push. Recovery could then journal and replay a blocked completion while the remote outcome was unknown.</td>
+          <td>Push retries and ref lookups shared one counter.</td>
+          <td>Ref lookups have their own bounded backoff. If the remote outcome remains unknown, the durable outbox stays in <code>transfer-recovery</code> so recovery can check the exact ref again. A confirmed exhausted push budget can still park the card.</td>
+        </tr>
       </tbody>
     </table>
 

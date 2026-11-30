@@ -349,9 +349,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
 
     [SkippableTheory]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Refused_publication_recovery_parks_once_only_if_the_budget_is_exhausted(bool alwaysRefuse)
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(true, 2)]
+    [InlineData(false, null)]
+    public async Task Refused_publication_recovery_parks_once_only_if_the_budget_is_exhausted(
+        bool alwaysRefuse, int? unavailableRefChecks)
     {
         PlatformGate.LinuxOnly("the fake remote uses an executable POSIX pre-receive hook");
         var origin = await SeedOriginAsync();
@@ -375,6 +378,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);
         var delays = new List<TimeSpan>();
         var log = new List<string>();
+        var offlineOrigin = origin + ".offline";
         var recovery = new DurableHandoffRecovery(options, client, log.Add)
         {
             PushRecovery = new RepositoryPushRecovery((delay, _) =>
@@ -382,13 +386,31 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 Assert.True(Directory.Exists(workspace.RepoPath));
                 Assert.Equal(0, handler.CompletionCalls);
                 delays.Add(delay);
-                if (!alwaysRefuse) File.Delete(hook);
+                if (unavailableRefChecks != 0 && delays.Count == 1)
+                    Directory.Move(origin, offlineOrigin);
+                if (delays.Count > 1 && delays.Count - 1 == unavailableRefChecks)
+                    Directory.Move(offlineOrigin, origin);
+                if (!alwaysRefuse && Directory.Exists(origin))
+                    File.Delete(hook);
                 return Task.CompletedTask;
             }),
         };
 
         await recovery.RecoverAllAsync(default);
         var first = DurableRunOutbox.Open(outboxDir, authority);
+        if (unavailableRefChecks is null)
+        {
+            Assert.Equal("transfer-recovery", first.Snapshot.FinalHandoffState);
+            Assert.DoesNotContain(first.Items, item => item.Kind is "final-result" or "completion");
+            Assert.Equal(0, handler.HandoffCalls);
+            Assert.Equal(0, handler.CompletionCalls);
+            Assert.True(Directory.Exists(workspace.RepoPath));
+
+            Directory.Move(offlineOrigin, origin);
+            File.Delete(hook);
+            await recovery.RecoverAllAsync(default);
+            first = DurableRunOutbox.Open(outboxDir, authority);
+        }
         var completion = Assert.Single(first.Items, item => item.Kind == "completion");
         await recovery.RecoverAllAsync(default);
         await recovery.RecoverAllAsync(default);
@@ -402,7 +424,13 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(alwaysRefuse ? "Blocked" : "Done", request.Outcome);
         Assert.Equal(alwaysRefuse ? 0 : 1, handler.HandoffCalls);
         Assert.Equal(alwaysRefuse, Directory.Exists(workspace.RepoPath));
-        Assert.Equal(alwaysRefuse ? RepositoryPushRecoveryPolicy.Delays : RepositoryPushRecoveryPolicy.Delays.Take(1), delays);
+        var schedule = RepositoryPushRecoveryPolicy.Delays;
+        var pushDelays = alwaysRefuse ? schedule : schedule.Take(1);
+        var proofRetries = unavailableRefChecks ?? schedule.Count;
+        Assert.Equal(pushDelays.Take(1).Concat(schedule.Take(proofRetries)).Concat(pushDelays.Skip(1)), delays);
+        var failedChecks = unavailableRefChecks ?? schedule.Count + 1;
+        Assert.Equal(failedChecks,
+            log.Count(line => line.StartsWith("worktree-push-proof-unavailable ", StringComparison.Ordinal)));
         Assert.Equal(alwaysRefuse ? 5 : 1,
             log.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
         if (alwaysRefuse)
