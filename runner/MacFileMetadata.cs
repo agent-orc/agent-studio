@@ -22,6 +22,13 @@ internal struct MacFileMetadata
         return GetAttributes(path, ref attributes, out metadata, BufferSize, 0);
     }
 
+    internal static bool HasCaseSensitiveNames(string path)
+    {
+        const int caseSensitive = 11; // Darwin _PC_CASE_SENSITIVE
+        // An indeterminate result cannot establish that two case variants are distinct.
+        return GetPathConfiguration(path, caseSensitive) == 1;
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 24)]
     private struct AttributeList
     {
@@ -32,4 +39,7 @@ internal struct MacFileMetadata
     [DllImport("libc", EntryPoint = "getattrlist", SetLastError = true)]
     private static extern int GetAttributes(string path, ref AttributeList attributes,
         out MacFileMetadata metadata, nuint size, nuint options);
+
+    [DllImport("libc", EntryPoint = "pathconf")]
+    private static extern nint GetPathConfiguration(string path, int name);
 }

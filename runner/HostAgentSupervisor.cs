@@ -128,9 +128,15 @@ public static class HostAgentSupervisor
         var gateIdentity = useUnixIdentity ? ReadUnixStateDirectoryIdentity(gate.StateDir) : default;
         bool SharesGateState(string path)
         {
-            return useUnixIdentity
-                ? gateIdentity == ReadUnixStateDirectoryIdentity(path)
-                : pathComparer.Equals(gateState, ResolveStateDirectory(path));
+            if (!useUnixIdentity) return pathComparer.Equals(gateState, ResolveStateDirectory(path));
+
+            var otherIdentity = ReadUnixStateDirectoryIdentity(path);
+            if (gateIdentity.Directory != otherIdentity.Directory) return false;
+
+            return string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.Ordinal)
+                || (OperatingSystem.IsMacOS()
+                    && string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.OrdinalIgnoreCase)
+                    && !MacFileMetadata.HasCaseSensitiveNames(gateIdentity.ExistingPath!));
         }
 
         if (SharesGateState(config.StateDirectory)
@@ -141,7 +147,7 @@ public static class HostAgentSupervisor
             throw new InvalidOperationException("The gate adapter needs its own runner identity and state directory on the same host and Task Server.");
     }
 
-    private static ((uint Device, uint DeviceMinor, ulong Inode) Directory, string Suffix)
+    private static ((uint Device, uint DeviceMinor, ulong Inode) Directory, string ExistingPath, string Suffix)
         ReadUnixStateDirectoryIdentity(string path)
     {
         const int noEntry = 2; // ENOENT
@@ -154,7 +160,7 @@ public static class HostAgentSupervisor
         while (true)
         {
             var error = ReadUnixDirectoryMetadata(candidate, out var identity);
-            if (error == 0) return (identity, string.Join('/', missing));
+            if (error == 0) return (identity, candidate, string.Join('/', missing));
             if (error != noEntry)
                 throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
 

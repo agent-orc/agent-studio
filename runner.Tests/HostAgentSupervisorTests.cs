@@ -164,6 +164,44 @@ public sealed class HostAgentSupervisorTests : IDisposable
         Assert.Equal(stateExists, Directory.Exists(codingState));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gate_compares_future_state_paths_using_the_ancestors_case_sensitivity(bool throughLink)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        var config = CreateConfiguration(withGate: true);
+        var links = Directory.CreateDirectory(Path.Combine(_root, "links")).FullName;
+        var caseInsensitive = Directory.Exists(Path.Combine(_root, "LINKS"));
+        if (OperatingSystem.IsLinux() && caseInsensitive) return;
+
+        var codingState = Path.Combine(_root, "future", "coding-state");
+        await File.AppendAllLinesAsync(Path.Combine(_root, "coding.env"), [$"RUNNER_STATE_DIR={codingState}"]);
+        var gateAncestor = _root;
+        if (throughLink)
+        {
+            Directory.CreateDirectory(Path.Combine(_root, "nested"));
+            Directory.CreateSymbolicLink(Path.Combine(links, "jump"), "../nested");
+            gateAncestor = Path.Combine(_root, "alias");
+            Directory.CreateSymbolicLink(gateAncestor, "links/jump/..");
+        }
+        var gateState = Path.Combine(gateAncestor, "FUTURE", "CODING-STATE");
+
+        if (caseInsensitive)
+        {
+            await AssertGateStateAliasRejectedAsync(config, gateState);
+            Assert.False(Directory.Exists(gateState));
+        }
+        else
+        {
+            await File.AppendAllLinesAsync(Path.Combine(_root, "gate.env"), [$"RUNNER_STATE_DIR={gateState}"]);
+            Assert.Equal(0, await HostAgentSupervisor.ExecuteAsync(
+                ["enable-role", config, "gate"], _ => { }, CancellationToken.None));
+            Assert.True(Directory.Exists(gateState));
+        }
+        Assert.False(Directory.Exists(codingState));
+    }
+
     [SkippableFact]
     [Trait("Category", "MachineBound")]
     public async Task Gate_rejects_state_shared_through_a_linux_bind_mount()
