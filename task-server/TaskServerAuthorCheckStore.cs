@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
@@ -77,7 +78,7 @@ public sealed partial class TaskServerStore
     private sealed record CheckRow(
         string Id, AuthorCheckSubmission Submission, AuthorCheckProfile Profile, string ReuseKey,
         DateTime Enqueued, string? AttemptId, DateTime? Deadline, string? Grant,
-        AuthorCheckReceipt? Receipt, DateTime? SettledAt, DateTime? ExecutionDeadline);
+        AuthorCheckReceipt? Receipt, DateTime? SettledAt, DateTime? ExecutionDeadline, AuthorCheckPlan? ClaimedPlan);
 
     private static async Task ApplyAuthorCheckMigrationAsync(SqliteConnection connection, CancellationToken ct)
     {
@@ -118,6 +119,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "author_checks", "execution_deadline", "TEXT", ct);
         await EnsureColumnAsync(connection, "author_checks", "bridge_slots", "INTEGER", ct);
         await EnsureColumnAsync(connection, "author_checks", "log_artifact_id", "TEXT", ct);
+        await EnsureColumnAsync(connection, "author_checks", "claimed_plan_json", "TEXT", ct);
         await EnsureColumnAsync(connection, "author_check_protected_work", "bridge_slots", "INTEGER", ct);
         await EnsureColumnAsync(connection, "author_check_input_traffic", "request_key", "TEXT", ct);
         await ExecuteAsync(connection, """
@@ -208,7 +210,7 @@ public sealed partial class TaskServerStore
                 var current = RequirePilot(pilot, submission.Parent, submission.Name);
                 if (ReuseKey(submission, current) != reuseKey)
                     throw new TaskServerConflictException("author-check-profile-changed", "The approved check plan changed.");
-                ResolvePlan(submission, current, pilot);
+                var approvedPlan = ResolvePlan(submission, current, pilot);
                 var now = UtcNow;
                 var cardChecks = await ReadAuthorChecksAsync(connection, tx, """
                     SELECT a.id FROM author_checks a JOIN post_work_subjects p ON p.id = a.id
@@ -223,7 +225,10 @@ public sealed partial class TaskServerStore
                 bool SameKey(CheckRow item) => item.Submission.Parent == submission.Parent
                     && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey;
                 var matching = cardChecks.LastOrDefault(item => SameKey(item)
-                    && (item.Receipt is null || AuthorCheckPolicy.Reusable(item.Receipt.Status, item.SettledAt, now)));
+                    && (item.Receipt is not { } previous
+                        || AuthorCheckPolicy.Reusable(previous.Status, item.SettledAt, now)
+                        && (approvedPlan is null
+                            || AuthorCheckPlanEvidence.IsConsistent(approvedPlan, previous.Status, previous.ExitCode, previous.Steps))));
                 var checkId = matching?.Id ?? $"ac_{Guid.NewGuid():N}";
                 if (matching is null)
                 {
@@ -366,6 +371,7 @@ public sealed partial class TaskServerStore
             candidates[i] = await ReapCheckAsync(connection, tx, candidates[i], ct);
 
         var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
+        if (bridge is null) return null;
         var protectedQueued = await ScalarAsync(connection, """
             SELECT EXISTS (
                 SELECT 1 FROM review_attempts a JOIN tasks t ON t.id = a.task_id
@@ -383,14 +389,20 @@ public sealed partial class TaskServerStore
             SELECT 1 FROM post_work_attempts w JOIN author_checks a ON a.attempt_id = w.id
              WHERE w.state = 'live' LIMIT 1;
             """, ct, tx);
-        var budget = await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge?.ReservedSlots ?? 0, ct);
-        var room = AuthorCheckPolicy.CanClaim(bridge is { } observed && observed.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
-            bridge?.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null, budget.Occupied, budget.Limit);
+        var physical = capacity.PhysicalReservation;
+        var legacyBudget = physical is null
+            ? await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge.ReservedSlots, ct)
+            : default;
+        var room = AuthorCheckPolicy.CanClaim(bridge.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
+            bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
+            physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
         var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
             ["os:linux", "executor:container", "toolchain:" + profile.Image], now, now,
             TimeSpan.Zero, false, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
         if (!placement.Eligible) return null;
 
+        var reservations = physical is null
+            ? null : await ReadHostReservationsAsync(connection, tx, capacity.HostId, true, ct);
         foreach (var check in candidates)
         {
             if (check.Receipt is not null || check.AttemptId is not null) continue;
@@ -410,23 +422,37 @@ public sealed partial class TaskServerStore
                     ReceiptFor(check) with { Status = "unavailable", Reason = "The staged source is unavailable." }, ct);
                 continue;
             }
+            PhysicalHostGrant? physicalGrant = null;
+            if (reservations is not null)
+            {
+                var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
+                    ReservationRole.AuthorCheck, request.RuntimeCapacityAppliedVersion, capacity, reservations,
+                    ct, check.Profile.HalfCores);
+                if (!reservation.Admission.Admitted) continue;
+                physicalGrant = reservation.Grant;
+            }
             var subject = (await ReadPostWorkSubjectAsync(connection, tx, "id", check.Id, ct))!;
             var lease = await AcquirePostWorkAttemptAsync(connection, tx, subject, PostWorkExecutorKinds.Host,
                 request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
-                capacity.AllocationVersion, check.Profile.HalfCores, now, ct);
+                physicalGrant?.AllocationVersion ?? capacity.AllocationVersion,
+                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct);
             var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var executionDeadline = now.AddSeconds(plan?.TimeoutSeconds ?? check.Profile.TimeoutSeconds);
             var deadline = executionDeadline.AddSeconds(AuthorCheckProtocol.SettlementSeconds);
             await ExecuteAsync(connection, """
                 UPDATE author_checks SET attempt_id = $attempt, deadline = $deadline, source_grant = $grant,
-                    execution_deadline = $execution, bridge_slots = $bridge WHERE id = $id;
+                    execution_deadline = $execution, bridge_slots = $bridge, claimed_plan_json = $plan WHERE id = $id;
                 """, ct, tx, ("$attempt", lease.AttemptId), ("$deadline", Iso(deadline)), ("$grant", grant),
-                ("$execution", Iso(executionDeadline)), ("$bridge", bridge!.ReservedSlots), ("$id", check.Id));
+                ("$execution", Iso(executionDeadline)), ("$bridge", bridge.ReservedSlots), ("$id", check.Id),
+                ("$plan", plan is null ? null : JsonSerializer.Serialize(plan, PostWorkJson)));
             await AuditAsync(connection, tx, request.ExecutorId, "author-check.claimed", AuthorCheckProtocol.Kind,
                 check.Id, JsonSerializer.Serialize(new
                 {
                     lease.AttemptId, lease.Fence, lease.AuthorityEpoch, lease.AllocationVersion, lease.GrantHalfCores,
-                    hostId, check.Profile.MemoryMiB, deadline, executionDeadline, budget.Occupied, budget.Limit,
+                    hostId, check.Profile.MemoryMiB, deadline, executionDeadline,
+                    Occupied = reservations is null ? legacyBudget.Occupied : reservations.HalfCores + physical!.BridgeGateHalfCores,
+                    Limit = physical?.CpuHalfCores ?? legacyBudget.Limit,
+                    BudgetUnit = physical is null ? "slots" : "half-cores",
                     BridgeSlots = bridge.ReservedSlots,
                 }, PostWorkJson), ct);
             return new("claimed", subject, lease,
@@ -468,8 +494,8 @@ public sealed partial class TaskServerStore
         return (occupied + bridgeSlots, limit);
     }
 
-    // A running check's bridge reservation remains charged even if the producer
-    // later goes offline or the pilot moves to a different host.
+    // A running check keeps the legacy bridge slots even if the producer goes
+    // offline. Profiled hosts charge the fixed bridge reserve in the CPU policy.
     private async Task<bool> AuthorCheckHostHasRoomAsync(
         SqliteConnection connection, SqliteTransaction tx, string hostId, CancellationToken ct, int reserved = 0)
     {
@@ -479,7 +505,8 @@ public sealed partial class TaskServerStore
              WHERE w.host_id = $host AND w.state = 'live';
             """, tx, ("$host", hostId));
         var held = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
-        if (held < 0) return true;
+        if (held < 0 || (await ReadPhysicalCapacityAsync(connection, tx, hostId, ct))?.PhysicalReservation is not null)
+            return true;
         var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
         var budget = await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, Math.Max(held, bridge?.ReservedSlots ?? 0), ct);
         return AuthorCheckPolicy.HasGrantRoom(budget.Occupied, budget.Limit, reserved);
@@ -535,6 +562,7 @@ public sealed partial class TaskServerStore
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
         AuthorCheckReceipt? result = null;
+        // Replay identity covers the submitted report, including reports from older runners.
         var reportDigest = Hash(JsonSerializer.SerializeToUtf8Bytes(report, PostWorkJson));
         var legacyReportDigest = report.Steps is null ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -554,11 +582,17 @@ public sealed partial class TaskServerStore
                 return;
             }
             if (await CurrentAuthorCheckExpiryAsync(connection, tx, check, attempt, ct) is null) return;
+            // Claims made before the plan snapshot was stored can use the same
+            // approved bytes, verified against the revision in the stored profile.
+            var plan = check.ClaimedPlan ?? ResolvePlan(check.Submission, check.Profile, pilot);
+            if (plan is not null && !AuthorCheckPlanEvidence.IsConsistent(plan, report.Status, report.ExitCode, report.Steps))
+                throw new ArgumentException("Author-check step evidence does not match the approved plan and result.");
             var parent = check.Submission.Parent;
             var status = report.Status;
             var name = $"results/agent-check/{check.Id}/full.log";
             var artifactId = check.Id + "_log";
-            var digest = Hash(report.Log);
+            var (log, omitted, redacted) = AuthorCheckLog.Sanitize(report.Log, report.OmittedLogBytes);
+            var digest = Hash(log);
             var now = UtcNow;
             // This card artifact and the receipt commit in the same fenced transaction.
             await ExecuteAsync(connection, """
@@ -566,17 +600,17 @@ public sealed partial class TaskServerStore
                     fence, created_at)
                 VALUES ($artifact, $run, $name, 'text/plain', $digest, $log, $bytes, $artifact, $fence, $now);
                 """, ct, tx, ("$artifact", artifactId), ("$run", parent.RunId), ("$name", name),
-                ("$digest", digest), ("$log", report.Log), ("$bytes", report.Log.Length),
+                ("$digest", digest), ("$log", log), ("$bytes", log.Length),
                 ("$fence", parent.Fence), ("$now", Iso(now)));
-            var lines = Encoding.UTF8.GetString(report.Log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var lines = Encoding.UTF8.GetString(log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             var diagnostics = status == "passed" ? [] : lines.Select(line => line.Trim()).Where(IsAuthorCheckDiagnostic)
                 .Concat(lines.TakeLast(4).Select(line => line.Trim())).Distinct().Take(12).Select(line => Bound(line, 300)).ToArray();
             result = ReceiptFor(check) with
             {
                 Status = status, HostId = attempt.HostId, ExitCode = report.ExitCode, ElapsedMs = report.ElapsedMs,
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
-                LogBytes = report.Log.Length, OmittedLogBytes = report.OmittedLogBytes, Diagnostics = diagnostics,
-                LogRedacted = report.LogRedacted, Steps = report.Steps,
+                LogBytes = log.Length, OmittedLogBytes = omitted, Diagnostics = diagnostics,
+                LogRedacted = report.LogRedacted || redacted, Steps = report.Steps,
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """
@@ -839,7 +873,7 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT submission_json, profile_json, plan_digest, enqueued_at, attempt_id, deadline,
-                source_grant, receipt_json, settled_at, execution_deadline FROM author_checks WHERE id = $id;
+                source_grant, receipt_json, settled_at, execution_deadline, claimed_plan_json FROM author_checks WHERE id = $id;
             """, tx, ("$id", id));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
@@ -848,7 +882,8 @@ public sealed partial class TaskServerStore
             JsonSerializer.Deserialize<AuthorCheckProfile>(reader.GetString(1), PostWorkJson)!, reader.GetString(2),
             Parse(reader.GetString(3)), Read(4), Read(5) is { } deadline ? Parse(deadline) : null,
             Read(6), Read(7) is { } receipt ? JsonSerializer.Deserialize<AuthorCheckReceipt>(receipt, PostWorkJson) : null,
-            Read(8) is { } settled ? Parse(settled) : null, Read(9) is { } execution ? Parse(execution) : null);
+            Read(8) is { } settled ? Parse(settled) : null, Read(9) is { } execution ? Parse(execution) : null,
+            Read(10) is { } plan ? JsonSerializer.Deserialize<AuthorCheckPlan>(plan, PostWorkJson) : null);
     }
 
     private static AuthorCheckPlan? ResolvePlan(

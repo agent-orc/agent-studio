@@ -325,7 +325,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
                 _ => null,
             },
             ReviewCli = CliFromExecutable(command.FileName),
-            ReviewedFileCount = report.Workspace.ChangedPaths?.Count,
+            ReviewedFileCount = report.Workspace.ReviewedPaths?.Count,
             VerdictSummary = summary,
             EvidenceRef = markdownName,
             // Semantic concerns and blocks are successful aspect executions.

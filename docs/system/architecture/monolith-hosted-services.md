@@ -108,6 +108,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | BreakGlassWindowService | always | apply-recover | Authority host. Closes expired break-glass windows, retries opening alerts, and creates one Human review card per closed window after control-plane recovery (security model SM-7). Makes no transition decision. |
 | OperatorApprovalNotifier | always | report | Authority host. Sends the operator-feed notice and the optional push link for a new Owner approval request (security model SM-5). Carries no decision route; makes no transition decision. |
 | HostReleaseDriftWatchdog | !PD | report | Authority host |
+| ReviewCapabilityBlockerService | always | report | Projects aged capability blockers from queued review attempts in local authority mode. Queue replacement is an operator action. |
 | AutoReviewQueueStagnationWatchdog | !PD | report | Authority host |
 | AutoReviewStrandingWatchdog | !PD | decide, switched | Per-card ownerless Auto Review recovery reads the `ReviewReport` transition profile, runs in both Monolith and Engine modes, and applies `AutoReviewStrandingPolicy`. Starts the missing step, re-enters the batch gate, routes a passed review that ran its own build and tests to per-task integration or a re-planned review (AGT-3740), or escalates with a stall-intervention receipt that names the active mode. While the engine owns Auto Review, a report card's missing step is the report review of `EngineReportReviewService`, and report cards stranded before AGT-3797 take it once per run attempt. In Engine mode the per-task route reads and reports the engine's integration state and asks the engine once per lane visit through `EngineDeliveryIntegrationPolicy` (AGT-3883). |
 | AdaptiveReviewParallelismAdvisor | !PD | report | Authority host (advisory) |
@@ -163,6 +164,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | IntegrationPushBackstopHostedService | !PD | apply-recover | Authority |
 | AcceptanceRailHostedService | !PD | decide, operator | AI Operator decider `acceptance-rail` (`AcceptanceRailDecisionPolicy`). Effect: `AcceptanceRailHostedService` accepts, requeues, replays, escalates or records a held bounce (A0). |
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
+| FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |

@@ -105,7 +105,7 @@ public static class SentinelScanner
         return TruncateUtf8(message, MaxNeedsInputMessageBytes);
     }
 
-    private static string TruncateUtf8(string value, int maximumBytes)
+    internal static string TruncateUtf8(string value, int maximumBytes)
     {
         if (System.Text.Encoding.UTF8.GetByteCount(value) <= maximumBytes) return value;
         var end = Math.Min(value.Length, maximumBytes);

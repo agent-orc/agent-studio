@@ -59,6 +59,7 @@ import { DecisionBlockedNoticeComponent } from './components/decision-blocked-no
 import { CauseBreakerRecheckComponent } from './components/cause-breaker-recheck/cause-breaker-recheck.component';
 import { decisionBlockReason, decisionBlockers } from '../../models/decision-card-presentation';
 import { DetailHeaderComponent } from './components/detail-header/detail-header.component';
+import { ReviewCapabilityBlockersComponent } from '../../components/review-capability-blockers/review-capability-blockers';
 import { TaskLiveStatusComponent } from '../../components/task-live-status/task-live-status.component';
 import { TaskPreviewComponent } from '../../components/task-preview/task-preview.component';
 import { freshestRunInfo, isTaskRunActive } from '../../services/run-activity.util';
@@ -97,6 +98,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
     DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
     DetailHeaderComponent,
     TaskLiveStatusComponent,
+    ReviewCapabilityBlockersComponent,
     TaskPreviewComponent,
     PaneToggleBarComponent,
     ArchivedTaskNoticeComponent,

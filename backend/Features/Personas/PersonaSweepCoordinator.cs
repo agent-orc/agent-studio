@@ -31,6 +31,7 @@ public sealed class PersonaSweepCoordinator
     private readonly ILogger<PersonaSweepCoordinator> _logger;
     private readonly IModelSelectionService _selection;
     private readonly WeeklyIssueStore _issues;
+    private readonly FleetDiagnosisGrounds? _fleetGrounds;
 
     public PersonaSweepCoordinator(PersonaActivationStore activations, PersonaSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -38,7 +39,7 @@ public sealed class PersonaSweepCoordinator
         TaskScannerService scanner, IModelSelectionService selection,
         WorkspaceSettingsService workspaceSettings, StudioBackupService backups,
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
-        ILogger<PersonaSweepCoordinator> logger)
+        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -55,6 +56,7 @@ public sealed class PersonaSweepCoordinator
         _audit = audit;
         _issues = issues;
         _logger = logger;
+        _fleetGrounds = fleetGrounds;
     }
 
     /// <summary>
@@ -100,6 +102,15 @@ public sealed class PersonaSweepCoordinator
                     quota.Limits?.IncludeCacheReads ?? true), quota.Usage);
             var triggers = activations.ToDictionary(a => a.PersonaId, a =>
             {
+                if (FleetOperatorPolicy.Is(a))
+                {
+                    var fleet = (_fleetGrounds?.Read(workspace.Id, a, projects) ?? [])
+                        .Select(source => new PersonaTrigger(source.ObservedAtUtc ?? now,
+                            FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToList();
+                    if (_manualRuns.TryGetValue(workspace.Id + ":" + a.PersonaId, out var fleetManual))
+                        fleet.Add(fleetManual);
+                    return (IReadOnlyList<PersonaTrigger>)fleet;
+                }
                 var rows = events.Where(e => e.Time >= now.AddHours(-24)
                     && (e.Project is null || projectNames.Contains(e.Project)))
                     .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id)).ToList();
@@ -132,9 +143,8 @@ public sealed class PersonaSweepCoordinator
             result.AddRange(_scheduling.Sweep(workspace.Id, now, quota.Limits?.ModelTokensPerWeek,
                 activations, triggers, activation =>
                 {
-                    var scoped = projects.Where(p => activation.Scope.Projects.Contains("*")
-                        || activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)
-                        || activation.Scope.Projects.Contains(p.Id, StringComparer.OrdinalIgnoreCase)).ToArray();
+                    var fleet = FleetOperatorPolicy.Is(activation);
+                    var scoped = projects.Where(p => PersonaGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
                     var eligible = hosts.Where(h => scoped.Length == 0 || h.RunnerProjectPreflights.Count == 0
                         || scoped.Any(p => h.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready")))
                         .ToArray();
@@ -144,19 +154,22 @@ public sealed class PersonaSweepCoordinator
                         || scoped.Any(p => p.DisplayName.Equals(task.ProjectName, StringComparison.OrdinalIgnoreCase)
                             && host.RunnerProjectPreflights.Any(f => f.ProjectId == p.Id && f.Status == "ready"));
                     var idle = eligible.Where(h => !readyTasks.Any(t => Serves(h, t))).Select(h => h.Id).ToArray();
-                    var ready = idle.Length == 0 && eligible.Any(h => readyTasks.Any(t => Serves(h, t)));
+                    var ready = fleet ? tasks.Any(t => t.State == TaskStates.Ready && !t.Fixture && projects.Any(p =>
+                            WatchPathComparison.PathsEqual(p.StorageLocation, t.WatchPath)))
+                        : idle.Length == 0 && eligible.Any(h => readyTasks.Any(t => Serves(h, t)));
                     var model = activation.Descriptor.Model.CapabilityClass == "frontier"
                         ? "claude-opus-5" : "claude-sonnet-4-5";
-                    var route = _selection.Select(new ModelSelectionCall(new SelectionRequest
+                    bool RouteReady(string requested) => _selection.Select(new ModelSelectionCall(new SelectionRequest
                     {
                         Consumer = SelectionConsumers.Persona,
                         Project = scoped.FirstOrDefault()?.DisplayName,
                         IsExplicitPin = true,
-                        Pins = new SelectionPins("claude", model, activation.Descriptor.Model.Thinking),
-                    }, "persona-occurrence", Preview: true));
+                        Pins = new SelectionPins("claude", requested, activation.Descriptor.Model.Thinking),
+                    }, "persona-occurrence", Preview: true)).Result.ShouldLaunch;
                     return new PersonaAdmissionFacts(personaQuotaStatus, quota.MeterComplete, idle, ready,
-                        _security.HasLivePersonaGrant(workspace.Id, activation.PersonaId),
-                        route.Result.ShouldLaunch);
+                        (!fleet || !_security.OperatorKillRequested) && _security.HasLivePersonaGrant(workspace.Id, activation.PersonaId),
+                        RouteReady(fleet ? FleetOperatorPolicy.Model(false) : model),
+                        !fleet || now.DayOfWeek != DayOfWeek.Sunday || RouteReady(FleetOperatorPolicy.Model(true)));
                 }, zone));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + activation.PersonaId, out _);

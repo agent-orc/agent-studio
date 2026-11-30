@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { IntegrationConflictsComponent } from '../integration-conflicts/integration-conflicts';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -29,7 +30,9 @@ import {
   stepTokenTooltip,
   pipelineTokenCostByStep,
   pipelineStepPurpose,
+  modelSourceLabel,
 } from './pipeline-config.util';
+import { PipelineStepRouteFeedback } from './pipeline-step-route-feedback';
 import { PipelineStepFocusDirective } from './pipeline-step-focus.directive';
 import { PipelineHealthBlockComponent } from '../pipeline-health-block/pipeline-health-block';
 import { GateSlotBoardComponent } from '../gate-slot-board/gate-slot-board';
@@ -68,6 +71,7 @@ export class ProjectPipelinePanelComponent {
   readonly order = signal<readonly string[]>([]);
   readonly pipelineCost = signal<ProjectPipelineCostTimeline | null>(null);
   readonly loadError = signal<string | null>(null);
+  readonly routeFeedback = new PipelineStepRouteFeedback(this.projectName, this.pipelineType);
   readonly cliTypes = CLI_TYPES;
   readonly gateModes = PIPELINE_GATE_MODES;
   readonly conditions = PIPELINE_CONDITIONS;
@@ -217,7 +221,10 @@ export class ProjectPipelinePanelComponent {
     this.aspectBulkBusy.set(true);
     return from(requests).pipe(
       concatMap(request => this.jobService.setProjectPipelineStep(project, request)),
-      tap(res => { if (this.pipelineType() === pipelineType) this.overrides.set(res.pipelineSteps ?? {}); }),
+      tap(res => {
+        this.routeFeedback.set(project, pipelineType, res.stepId, res.modelAcceptanceWarning);
+        if (this.projectName() === project && this.pipelineType() === pipelineType) this.overrides.set(res.pipelineSteps ?? {});
+      }),
       finalize(() => { this.aspectBulkBusy.set(false); this.refreshOverrides(project, pipelineType);
         this.refreshEffective(project, pipelineType); }));
   };
@@ -437,19 +444,25 @@ export class ProjectPipelinePanelComponent {
    */
   writeStep(stepId: string, patch: StepPatch): void {
     const pipelineType = this.pipelineType();
+    const project = this.projectName();
     this.stepBusy[stepId] = true;
-    this.jobService.setProjectPipelineStep(this.projectName(), this.stepRequest(stepId, patch, pipelineType)).subscribe({
+    this.routeFeedback.set(project, pipelineType, stepId);
+    this.jobService.setProjectPipelineStep(project, this.stepRequest(stepId, patch, pipelineType)).subscribe({
       next: (res) => {
         this.stepBusy[stepId] = false;
-        if (this.pipelineType() !== pipelineType) return;
+        this.routeFeedback.set(project, pipelineType, stepId, res.modelAcceptanceWarning);
+        if (this.projectName() !== project || this.pipelineType() !== pipelineType) return;
         this.overrides.set(res.pipelineSteps ?? {});
         this.clearConditionDraft(stepId);
         if (patch.cliType !== undefined || patch.model !== undefined || patch.pinMode !== undefined
           || patch.economyModel !== undefined) this.refreshEffective();
       },
-      error: () => {
+      error: (failure: HttpErrorResponse) => {
         this.stepBusy[stepId] = false;
-        this.refreshOverrides(this.projectName(), pipelineType);
+        this.routeFeedback.set(project, pipelineType, stepId,
+          failure.error?.error ?? failure.error?.message ?? 'The pipeline step could not be saved.', true);
+        if (this.projectName() !== project) return;
+        this.refreshOverrides(project, pipelineType);
         if (this.pipelineType() === pipelineType) this.clearConditionDraft(stepId);
       },
     });
@@ -505,16 +518,7 @@ export class ProjectPipelinePanelComponent {
     return step.effectiveModel || 'runtime default';
   }
 
-  modelSourceLabel(source: string | null | undefined): string {
-    switch ((source ?? '').trim().toLowerCase()) {
-      case 'step': return 'step override';
-      case 'project': return 'project default';
-      case 'global': return 'global default';
-      case 'catalogue': return 'catalogue default';
-      case 'runtime': return 'runtime default';
-      default: return 'default';
-    }
-  }
+  readonly modelSourceLabel = modelSourceLabel;
 
   promptSummary(step: PipelineAdminRow): string {
     if (!step.usesPrompt) return 'no prompt';

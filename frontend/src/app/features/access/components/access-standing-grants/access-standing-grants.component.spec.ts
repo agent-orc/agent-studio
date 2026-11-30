@@ -1,3 +1,4 @@
+import { provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ describe('AccessStandingGrantsComponent', () => {
     await TestBed.configureTestingModule({
       imports: [AccessStandingGrantsComponent],
       providers: [
-        provideZonelessChangeDetection(),
+        provideZonelessChangeDetection(), provideHttpClient(),
         { provide: StandingGrantsService, useValue: grants },
         { provide: OperatorAgentsService, useValue: fakeOperatorAgentsService() },
         { provide: AccessService, useValue: fakeAccessService() },
@@ -90,7 +91,6 @@ describe('AccessStandingGrantsComponent', () => {
     type('access-grant-window-end', '06:00');
     choose('access-grant-lifetime', '14');
     type('access-grant-reason', 'Requeue stalled cards overnight');
-    type('access-grant-code', '123456');
     expect(issue.disabled).toBe(false);
     issue.click();
     await fixture.whenStable();
@@ -102,7 +102,7 @@ describe('AccessStandingGrantsComponent', () => {
       window: { startUtc: '22:00', endUtc: '06:00' },
       expiresInDays: 14,
       reason: 'Requeue stalled cards overnight',
-    }, { code: '123456' });
+    });
   });
 
   it('refuses a scope that cannot cover a selected operation before asking the server', () => {
@@ -117,10 +117,10 @@ describe('AccessStandingGrantsComponent', () => {
     expect(byTestId<HTMLButtonElement>('access-grant-issue')!.disabled).toBe(false);
   });
 
-  it('renews with a passkey when no code is entered and revokes after confirmation', async () => {
+  it('renews using the selected lifetime and revokes after confirmation', async () => {
     byTestId<HTMLButtonElement>('access-grant-renew-sgr_live')!.click();
     await fixture.whenStable();
-    expect(grants.renew).toHaveBeenCalledWith('sgr_live', 7, { passkey: true });
+    expect(grants.renew).toHaveBeenCalledWith('sgr_live', 7);
 
     byTestId<HTMLButtonElement>('access-grant-revoke-sgr_live')!.click();
     await fixture.whenStable();

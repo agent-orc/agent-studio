@@ -265,6 +265,22 @@ public sealed class StudioBackupService
         }
     }
 
+    internal (BackupAssuranceEvidence Assurance, DateTime? LastUploadUtc, DateTime? LastLocalVerificationUtc,
+        double StaleAfterHours) ReadAssurance()
+    {
+        var options = Options;
+        var records = new BackupCatalog(options.Directory).List();
+        return (BackupAssurance.Read(_configuration["Backup:AssuranceReceipts"]),
+            records.Where(row => row.Upload?.State == "uploaded")
+                .Select(row => AssuranceTimestamp(row.Upload!.UploadedAt)).Max(),
+            records.Where(row => row.Verification?.Outcome == "verified")
+                .Select(row => AssuranceTimestamp(row.Verification!.At)).Max(),
+            options.StaleAfter.TotalHours);
+    }
+
+    private static DateTime? AssuranceTimestamp(string? value)
+        => DateTimeOffset.TryParse(value, out var at) ? at.UtcDateTime : null;
+
     public BackupOverview Overview()
     {
         var options = Options;

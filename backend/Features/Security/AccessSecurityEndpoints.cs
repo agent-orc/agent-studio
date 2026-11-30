@@ -499,7 +499,8 @@ public static class AccessSecurityEndpoints
     internal static AuthUserResponse ToResponse(StudioUser user)
         => new(user.Id, user.Username, user.DisplayName, user.Role, user.Projects, user.Disabled, user.MustChangePassword,
             user.ProductionApprovalProjects, user.TotpSecret is not null || user.Passkeys.Count > 0,
-            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt);
+            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt,
+            HasPasskey: user.Passkeys.Count > 0);
 
     /// <summary>
     /// The signed-in user's own record, with the projects where it reviews

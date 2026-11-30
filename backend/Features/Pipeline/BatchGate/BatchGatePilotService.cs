@@ -2762,6 +2762,7 @@ public sealed partial class BatchGatePilotService
         var gateHostLoadAtStart = GateRunLedger.HostLoad();
         var level = BatchTestLevel(manifest, repo, run.CandidateSha);
         var selectionPaths = BatchSelectionPaths(manifest, repo, run.CandidateSha);
+        RepositoryFileCompatibility.InspectCandidate(_git, repo, run.CandidateSha, selectionPaths, _logger);
         foreach (var member in gated ?? [])
             Lane(member, "gate-requested", level: level,
                 reuseToken: run.BatchRunId, reason: $"batch:{run.BatchId}");

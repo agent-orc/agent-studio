@@ -390,6 +390,28 @@ public sealed class PostWorkAuthorityTests
         Assert.Contains("host-grant-mismatch", full.RejectedReasons!);
     }
 
+    [Fact]
+    public async Task Physical_post_work_charges_the_bridge_budget_and_releases_on_report()
+    {
+        using var temp = new TempDirectory();
+        var (store, _, project) = await CanaryAsync(temp.Path, maxParallelism: 4);
+        var first = await HostOwnedAsync(store, project, "AGT-1");
+        await HostOwnedAsync(store, project, "AGT-2");
+        const string host = "host";
+        var original = (await store.GetRuntimeCapacitySettingsAsync(host, default))!;
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync(host,
+            new(4, 80, "balanced", original.Version, new PhysicalReservationProfile(9, 3, [], PostHalfCores: 4)),
+            "operator", default);
+        var request = HostClaim() with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion };
+        var claim = await store.ClaimPostWorkAsync(request, "post-runner", default);
+        Assert.Equal(first.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(4, claim.Lease!.GrantHalfCores);
+        Assert.Contains("host-grant-full", (await store.ClaimPostWorkAsync(request, "post-runner", default)).RejectedReasons!);
+        await store.ReportPostWorkAsync(claim.Lease.AttemptId, Report(claim.Lease, PostWorkOutcomes.Decided),
+            "post-runner", default);
+        Assert.Equal("claimed", (await store.ClaimPostWorkAsync(request, "post-runner", default)).Status);
+    }
+
     /// <summary>
     /// The migration drill: shadow, restart into canary, drain one cohort,
     /// host claims, a deferral, a server-applied host report, then rollback.

@@ -1186,10 +1186,10 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
-| `RUNNER_RUN_TIMEOUT_SECONDS` | | `3600` | Hard cap on a single CLI run. |
+| `RUNNER_RUN_TIMEOUT_SECONDS` | none | `86400` (24 hours) | Host fallback for a normal coding CLI launch when the claim supplies no run timeout. See [Coding time limits](#coding-time-limits). |
 | `RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS` | env only | `120` | Deadline for each coding or review model acceptance probe, in seconds. Positive integers are capped at `600`. A timeout stops the probe tree and records an inconclusive result that expires after ten minutes. |
 | `RUNNER_MAX_PARALLELISM` | `--max-parallelism` | `2` | Bootstrap slot ceiling for both roles. Neither role uses it as the live control any more. Coding is bounded by the centrally managed Execution Hosts ceiling; since AGT-2820 Review adopts the review plane's own `RoleMaxParallelism` recommendation from the minutely capability advertisement and falls back to this value only until the first advertisement is answered. Managed hosts accept only values 1 through 6 through the sanctioned role-config command below. |
-| `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | A review command that produces no output at all for this long is killed and typed `ReviewInfra` / `CommandStalled` instead of holding its slot for the rest of its budget. Engaged only when it is strictly tighter than that command's budget. Set to `0` to disable the watchdog and rely on the command budget alone. Separate from `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` above: that one watches CPU, this one watches output. A tree blocked on a host-shared handle can trip both; whichever detector reaches its own threshold first claims the kill and the report names it (`detector=silence` or `detector=no-cpu-progress`), so raising this above the no-CPU-progress window no longer mislabels a CPU-progress kill as silence (AGT-2851). `ReviewPlanResourcePolicy` adds `--logger "console;verbosity=normal"` to every review `dotnet test` command so a healthy `ParallelizeTestCollections=false` suite keeps producing progress lines for this watchdog to reset against. |
+| `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | Review output silence window in seconds. `0` selects the 600-second fallback. The window applies only when it is shorter than the effective command budget. See [Review command watchdogs](#review-command-watchdogs). |
 | `RUNNER_POLL_SECONDS` | `--poll-seconds` | `5` | Delay after an empty claim poll. |
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
@@ -1215,6 +1215,52 @@ processor count and worker quota, overriding the inherited processor hint.
 Dispatch admission remains separate from `RUNNER_ROLE=gate` claim capacity. See the
 [remote gate capacity procedure](../remote-hosts.md#remote-buildtest-gate-capacity)
 before changing either value.
+
+### Coding time limits
+
+`RunnerOptions` accepts a positive integer for `RUNNER_RUN_TIMEOUT_SECONDS`.
+An unset, invalid, zero, or negative value uses the built-in
+`CodingEmergencyLimit` default of 86,400 seconds (24 hours).
+
+Studio puts the effective limit and its source in the claim's `RunSpec`. An
+applied operator limit for the card takes precedence, followed by the project
+setting, the workspace setting, and the 24-hour platform default. For a normal
+launch, the detached coding worker enforces `RunSpec.RunTimeoutSeconds` when
+supplied and uses the host setting when the field is absent. The runner logs
+the planned seconds and source in `coding-emergency-limit` before launch.
+
+A mechanical session resume uses the lower of the supplied `RunSpec` limit and
+300 seconds, or 300 seconds when the field is absent. The worker excludes CPU
+wait recorded as full stall in its cgroup when that measurement is available.
+If the worker falls back to a fresh session, it uses the normal launch limit.
+For example, a 7,200-second card limit on a host configured for 3,600 seconds
+gives a normal launch 7,200 seconds and a mechanical resume a 300-second budget.
+
+### Review command watchdogs
+
+`RunnerOptions` parses `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` as a positive
+integer. An unset, invalid, zero, or negative value uses 600 seconds. The
+detached review worker uses the parsed value saved in its worker spec. An older
+spec without the field uses the same environment parser and fallback.
+
+The silence detector tracks output on stdout and stderr. It runs only when
+its window is strictly shorter than the effective command budget, which the
+worker clamps to 1 through 7,200 seconds. A positive setting at or above that
+budget leaves the silence detector inactive for the command. For example,
+with a zero setting and a 7,200-second review command budget, the effective
+silence window is 600 seconds. If the command stays silent and the detector
+fires first, the worker stops it and reports `ReviewInfra` / `CommandStalled`
+with `detector=silence`. `ReviewPlanResourcePolicy` adds
+`--logger "console;verbosity=normal"` to review `dotnet test` commands so their
+progress output resets the silence timer.
+
+`RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` controls a separate detector that
+samples the process tree's CPU use on Linux. It accepts `0` to disable that
+detector. With a positive value, the window is the greater of the configured
+floor (900 seconds by default) and half the effective command budget, rounded
+down to a whole second. When both detectors are active, the first to record a
+stall claims the kill. A CPU-progress stall is reported as `ReviewInfra` /
+`NoCpuProgress` with `detector=no-cpu-progress`.
 
 ### Sanctioned role configuration changes
 
