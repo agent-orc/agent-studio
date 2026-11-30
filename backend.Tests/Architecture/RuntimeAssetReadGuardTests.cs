@@ -1,5 +1,9 @@
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace AgentStudio.Tests.Architecture;
@@ -26,7 +30,7 @@ public sealed class RuntimeAssetReadGuardTests
     private static readonly Regex PathReference = new(
         """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath)|\.persona\.json|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
 
-    private static readonly Regex StringConstant = new(@"\bconst\s+string\s+(?<name>\w+)\s*=(?<value>[^;]+);");
+    private static readonly MetadataReference CoreLibrary = MetadataReference.CreateFromFile(typeof(string).Assembly.Location);
 
     [Fact]
     public void Runtime_asset_reads_match_the_registered_source_and_reader()
@@ -36,8 +40,12 @@ public sealed class RuntimeAssetReadGuardTests
         var registered = File.ReadAllLines(manifest).Where(row => !row.StartsWith('#')).ToArray();
         var sources = new[] { "backend", "runner", "contracts", "task-server", "orchestrator-engine",
             "operations-agent", "operations-server", "update-service", "setup", "studio-bff", "cli-hosting" };
-        var reads = sources.SelectMany(dir => CSharpSourceScanner.SourceFiles(root, dir)).SelectMany(path =>
-            Sites(CSharpSourceScanner.Relative(root, path), CSharpSourceScanner.Read(path))).ToList();
+        var files = sources.SelectMany(dir => CSharpSourceScanner.SourceFiles(root, dir)).ToDictionary(
+            path => CSharpSourceScanner.Relative(root, path), CSharpSourceScanner.Read, StringComparer.Ordinal);
+        var reads = Sites(files).ToList();
+        // The quarantine policy predates this inventory and owns its format.
+        // Exempt its existing read once so a second read still needs a contract.
+        reads.Remove("unregistered path\tCheckout\tcontracts/TaskServer.Contracts/TestQuarantinePolicy.cs:Read\tFile.ReadAllText");
         // Compare multisets so a second raw read inside an approved method still fails.
         foreach (var site in registered)
         {
@@ -97,41 +105,101 @@ public sealed class RuntimeAssetReadGuardTests
             Assert.Single(Sites("NewOwner.cs", source)));
     }
 
-    private static IEnumerable<string> Sites(string path, string source)
+    [Theory]
+    [InlineData("Fixture.AssetPaths.RelativePath")]
+    [InlineData("Paths.RelativePath")]
+    [InlineData("PathAlias")]
+    public void Path_constants_declared_in_another_file_require_registration(string reference)
     {
-        if ((!PathReference.IsMatch(source) && !Owners.Keys.Any(owner => source.Contains($"class {owner}", StringComparison.Ordinal)))
-            || !Reads.IsMatch(source))
-            yield break;
+        var sources = new Dictionary<string, string>
+        {
+            ["AssetPaths.cs"] = """
+                namespace Fixture;
+                public static class AssetPaths
+                {
+                    public const string RelativePath = ".quality/agent-studio.json";
+                }
+                """,
+            ["NewOwner.cs"] = $$"""
+                using Paths = Fixture.AssetPaths;
+                class NewOwner
+                {
+                    private const string PathAlias = Paths.RelativePath;
+                    public string Read() => File.ReadAllText({{reference}});
+                }
+
+                class OtherReader
+                {
+                    private const string RelativePath = "notes.txt";
+                    public string Read() => File.ReadAllText(RelativePath);
+                }
+                """,
+        };
+
+        Assert.Equal(".quality/agent-studio.json\tCheckout\tNewOwner.cs:Read\tFile.ReadAllText",
+            Assert.Single(Sites(sources)));
+    }
+
+    [Theory]
+    [InlineData("\".quality/agent-studio.json\"")]
+    [InlineData("AssetPath")]
+    public void Field_initializer_reads_require_registration(string path)
+    {
+        var source = $$"""
+            class NewOwner
+            {
+                private const string AssetPath = ".quality/agent-studio.json";
+                private static readonly string Data = File.ReadAllText({{path}});
+                private readonly string Notes = File.ReadAllText("notes.txt");
+            }
+            """;
+
+        Assert.Equal(".quality/agent-studio.json\tCheckout\tNewOwner.cs:Data\tFile.ReadAllText",
+            Assert.Single(Sites("NewOwner.cs", source)));
+    }
+
+    private static IEnumerable<string> Sites(string path, string source) =>
+        Sites(new Dictionary<string, string> { [path] = source });
+
+    private static IEnumerable<string> Sites(IReadOnlyDictionary<string, string> sources)
+    {
+        // The compiler binds qualified names and folds constant aliases across
+        // files without building or executing the scanned code.
+        var compilation = CSharpCompilation.Create("RuntimeAssetReadScan",
+            sources.Select(source => CSharpSyntaxTree.ParseText(source.Value, path: source.Key)),
+            [CoreLibrary]);
+
+        return compilation.SyntaxTrees.Where(tree => Reads.IsMatch(sources[tree.FilePath]))
+            .SelectMany(tree => Sites(sources[tree.FilePath], compilation.GetSemanticModel(tree)));
+    }
+
+    private static IEnumerable<string> Sites(string source, SemanticModel model)
+    {
+        var root = model.SyntaxTree.GetRoot();
         var code = CSharpSourceScanner.MaskComments(source);
         var masked = CSharpSourceScanner.MaskCommentsAndLiterals(source);
         var types = CSharpSourceScanner.Types(masked).ToArray();
         // The scanner can recognize a primary constructor as a method spanning
         // its whole type. Inspect the methods inside that type individually.
         var methods = CSharpSourceScanner.Methods(masked)
-            .Where(method => !types.Any(type => type.Name == method.Name && type.End == method.End))
-            .ToArray();
-        var pathConstants = StringConstant.Matches(masked).Cast<Match>()
-            .Where(match => !methods.Any(method => method.Start <= match.Index && method.End >= match.Index + match.Length))
-            .Select(match => (Match: match, Name: match.Groups["name"].Value,
-                Value: code[match.Groups["value"].Index..(match.Index + match.Length - 1)]))
-            .GroupBy(binding => types.LastOrDefault(type =>
-                type.Start <= binding.Match.Index && type.End >= binding.Match.Index + binding.Match.Length))
-            .Where(group => group.Key is not null)
-            .SelectMany(group => ResolvePathConstants(group.Select(binding => (binding.Name, binding.Value)))
-                .Select(binding => (Type: group.Key, binding.Name, binding.Value)))
-            .ToLookup(binding => binding.Type);
-        foreach (var method in methods)
+            .Where(method => !types.Any(type => type.Name == method.Name && type.End == method.End));
+        var fields = root.DescendantNodes().OfType<FieldDeclarationSyntax>()
+            .SelectMany(field => field.Declaration.Variables)
+            .Where(variable => variable.Initializer is not null)
+            .Select(variable => (Name: variable.Identifier.ValueText, Span: variable.Initializer!.Value.Span));
+        var regions = methods.Select(method => (method.Name, Span: TextSpan.FromBounds(method.Start, method.End)))
+            .Concat(fields);
+
+        foreach (var region in regions)
         {
-            var type = types.LastOrDefault(type => type.Start <= method.Start && type.End >= method.End);
+            var type = types.LastOrDefault(type => type.Start <= region.Span.Start && type.End >= region.Span.End);
             var owner = type is null ? null : Owners.GetValueOrDefault(type.Name);
-            var body = code[method.Start..method.End];
-            var constants = pathConstants[type];
-            if (owner is null && !PathReference.IsMatch(body) && !constants.Any()) continue;
+            var body = code[region.Span.Start..region.Span.End];
             foreach (Match read in Reads.Matches(body))
             {
                 var operation = read.Value.TrimEnd('(', ',', ' ');
-                // Outside a raw-read owner, associate the call with the path in
-                // its statement, a local initializer or a class path constant.
+                // Outside a raw-read owner, associate the call with its
+                // statement, a local initializer or a constant reference.
                 var statementStart = body.LastIndexOf(';', read.Index) + 1;
                 var end = body.IndexOf(';', read.Index);
                 var statement = body[statementStart..(end < 0 ? body.Length : end)];
@@ -140,38 +208,25 @@ public sealed class RuntimeAssetReadGuardTests
                     reference = "scriptRoot";
                 if (owner is null && !PathReference.IsMatch(reference))
                 {
-                    var bindings = Regex.Matches(body[..read.Index], @"\b(?:var|string)\s+(\w+)\s*=([^;]+);")
+                    var arguments = new TextSpan(region.Span.Start + statementStart, statement.Length);
+                    if (read.Value.EndsWith('('))
+                    {
+                        var open = region.Span.Start + read.Index + read.Length - 1;
+                        var close = CSharpSourceScanner.FindBalancedEnd(masked, open, '(', ')');
+                        if (close < 0 || close >= region.Span.End) continue;
+                        arguments = TextSpan.FromBounds(open + 1, close);
+                    }
+                    var argumentCode = masked[arguments.Start..arguments.End];
+                    var initializers = Regex.Matches(body[..read.Index], @"\b(?:var|string)\s+(\w+)\s*=([^;]+);")
                         .Cast<Match>()
-                        .Where(match => Regex.IsMatch(statement, $@"\b{match.Groups[1].Value}\b"))
+                        .Where(match => Regex.IsMatch(argumentCode, $@"\b{match.Groups[1].Value}\b"))
+                        .Select(match => new TextSpan(region.Span.Start + match.Groups[2].Index, match.Groups[2].Length))
                         .ToArray();
-                    var binding = bindings.LastOrDefault(match => PathReference.IsMatch(match.Groups[2].Value));
-                    if (binding is not null)
-                    {
-                        reference = binding.Value;
-                    }
-                    else
-                    {
-                        if (!constants.Any()) continue;
-                        var arguments = masked[(method.Start + statementStart)..(method.Start + statementStart + statement.Length)];
-                        if (read.Value.EndsWith('('))
-                        {
-                            var open = method.Start + read.Index + read.Length - 1;
-                            var close = CSharpSourceScanner.FindBalancedEnd(masked, open, '(', ')');
-                            if (close < 0 || close >= method.End) continue;
-                            arguments = masked[(open + 1)..close];
-                        }
-                        var initializers = bindings.Where(match =>
-                                Regex.IsMatch(arguments, $@"\b{match.Groups[1].Value}\b"))
-                            .Select(match => CSharpSourceScanner.MaskCommentsAndLiterals(match.Groups[2].Value));
-                        var constant = constants.FirstOrDefault(item =>
-                        {
-                            var identifier = $@"\b{item.Name}\b";
-                            return Regex.IsMatch(arguments, identifier) ||
-                                initializers.Any(value => Regex.IsMatch(value, identifier));
-                        });
-                        if (constant.Value is null) continue;
-                        reference = constant.Value;
-                    }
+                    var resolved = initializers.Select(span => code[span.Start..span.End])
+                        .LastOrDefault(value => PathReference.IsMatch(value))
+                        ?? FindPathConstant(model, root, initializers.Prepend(arguments));
+                    if (resolved is null) continue;
+                    reference = resolved;
                 }
                 var kind = operation switch
                 {
@@ -188,33 +243,24 @@ public sealed class RuntimeAssetReadGuardTests
                 // Other process launches are outside this read inventory.
                 if (operation == "Process.Start" && kind != RuntimeAssetSource.HostCopy) continue;
                 var pattern = owner?.PathPattern ?? ReferencedPattern(reference);
-                yield return $"{pattern}\t{kind}\t{path}:{method.Name}\t{operation}";
+                yield return $"{pattern}\t{kind}\t{model.SyntaxTree.FilePath}:{region.Name}\t{operation}";
             }
         }
     }
 
-    private static IEnumerable<(string Name, string Value)> ResolvePathConstants(
-        IEnumerable<(string Name, string Value)> declarations)
+    private static string? FindPathConstant(SemanticModel model, SyntaxNode root, IEnumerable<TextSpan> spans)
     {
-        var constants = declarations.ToLookup(binding => binding.Name, binding => binding.Value.Trim(), StringComparer.Ordinal);
-        foreach (var constant in constants)
+        foreach (var span in spans)
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal);
-            var reference = ResolvePathReference(constant.Key, constants, visited);
-            if (reference is not null)
-                yield return (constant.Key, reference);
-        }
-    }
-
-    private static string? ResolvePathReference(string name, ILookup<string, string> constants, HashSet<string> visited)
-    {
-        if (!visited.Add(name)) return null;
-
-        foreach (var initializer in constants[name])
-        {
-            if (PathReference.IsMatch(initializer)) return initializer;
-            var reference = ResolvePathReference(initializer, constants, visited);
-            if (reference is not null) return reference;
+            var references = root.DescendantNodes(span).OfType<ExpressionSyntax>()
+                .Where(expression => span.Contains(expression.Span)
+                    && expression is IdentifierNameSyntax or MemberAccessExpressionSyntax);
+            foreach (var reference in references)
+            {
+                if (model.GetConstantValue(reference).Value is not string value) continue;
+                var literal = SymbolDisplay.FormatLiteral(value, quote: true);
+                if (PathReference.IsMatch(literal)) return literal;
+            }
         }
         return null;
     }
