@@ -41,8 +41,8 @@ public static class ParkedBlockerMarker
         try
         {
             var path = Path.Combine(jobFolder, FileName);
-            if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<ParkedBlockerRecord>(File.ReadAllText(path), Options);
+            if (!TaskIndexWork.Exists(path)) return null;
+            return JsonSerializer.Deserialize<ParkedBlockerRecord>(TaskIndexWork.ReadText(path), Options);
         }
         catch (Exception ex)
         {

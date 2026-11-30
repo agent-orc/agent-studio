@@ -1669,6 +1669,7 @@ public class TaskMutationService
 
     public bool SetJobTitle(string jobId, string title, string? watchPath = null)
     {
+        using var work = _scanner.BeginIndexWork("one-card-edit");
         if (string.IsNullOrWhiteSpace(title)) return false;
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;

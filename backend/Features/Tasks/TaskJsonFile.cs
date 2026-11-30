@@ -33,7 +33,7 @@ internal static class TaskJsonFile
             var path = Path.Combine(jobDir, "task.json");
             var before = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(snapshot, ReadOpts)
                 ?? throw new JsonException("Decision migration snapshot is invalid.");
-            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
+            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(TaskIndexWork.ReadText(path), ReadOpts)
                 ?? throw new JsonException("Decision migration card is invalid.");
             var fields = fieldNames.ToHashSet(StringComparer.Ordinal);
             var restored = new Dictionary<string, object>();

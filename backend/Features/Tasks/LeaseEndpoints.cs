@@ -544,6 +544,7 @@ public static class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             CancellationToken ct) =>
         {
+            using var work = scanner.BeginIndexWork("coding-claim");
             var logger = loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerClaim");
             var remoteClaimFailures = new RemoteClaimFailureBudget(
                 loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
@@ -951,6 +952,7 @@ public static class LeaseEndpoints
                 // Server-owned occupancy: leases this host currently holds. The
                 // daemon's own count is only a floor, so a second daemon process
                 // on the same host cannot spend the ceiling twice.
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var hostActiveRuns = Math.Max(
                     CountHostLeases(liveSnapshot, leases, clientId, req.RunnerId),
                     activeSlots ?? 0);
@@ -993,8 +995,10 @@ public static class LeaseEndpoints
                         admission.ReasonCode));
                 }
 
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
