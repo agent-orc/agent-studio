@@ -271,6 +271,10 @@ public sealed class CredentialRegistryTests
                 registry.Generation, clock.GetUtcNow().UtcDateTime), "test", default);
             Assert.Equal(original, await store.ReadBoundProviderQuotaKeyAsync("credential-source", "instance-a",
                 "claude", default));
+            Assert.Empty((await store.GetCredentialViewAsync("owner", default)).AccountNotices!);
+            Assert.Equal(original, await store.ObserveProviderAccountAsync("credential-source",
+                claim with { Account = new(null, matching.Generation) }, default));
+            Assert.Empty((await store.GetCredentialViewAsync("owner", default)).AccountNotices!);
             var uncheckedRefresh = matching with
             {
                 AccountRef = null, Generation = "native-cli-store:175", Supersedes = matching.Generation,
@@ -333,6 +337,49 @@ public sealed class CredentialRegistryTests
         Assert.Equal(replacement, await reopened.ObserveProviderAccountAsync("credential-source",
             claim with { Account = new(alias, changed.Generation, true) }, default));
         Assert.Empty((await reopened.GetCredentialViewAsync("owner", default)).AccountNotices!);
+    }
+
+    [Theory]
+    [InlineData("native-cli-store:200", true)]
+    [InlineData("native-cli-store:50", false)]
+    public async Task First_registry_record_reconciles_a_registry_less_confirmed_login_in_generation_order(
+        string registryGeneration, bool newer)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
+        var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
+        var store = new TaskServerStore(options, clock);
+        await store.InitializeAsync();
+        await RegisterSourceAsync(store, "instance-a");
+        var fallback = ProviderAccountDigest.Create("claude", null);
+        var original = ProviderAccountDigest.Create("claude", "fixture-original");
+        var alias = ProviderAccountDigest.Create("claude", "fixture-alias");
+        var claim = new HostQuotaClaimRequest("instance-a", "claude", fallback, new(alias, "native-cli-store:100", true));
+        await store.ObserveProviderAccountAsync("credential-source", claim, default);
+        var pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
+        var (session, _) = await StepUpOwnerAsync(store, clock);
+        var confirmed = await store.ConfirmProviderAccountAsync("credential-source", "claude",
+            new(pending.Revision, original), session, default);
+        var record = Fixture("claude_native_login") with
+        {
+            Provider = "claude", Generation = registryGeneration,
+            AccountRef = ProviderAccountDigest.Create("claude", "fixture-replacement"),
+        };
+        await store.UpsertCredentialRegistryAsync(new(record, "instance-a", null, clock.GetUtcNow().UtcDateTime),
+            "test", default);
+
+        var reopened = new TaskServerStore(options, clock);
+        await reopened.InitializeAsync();
+        Assert.Equal(newer ? fallback : original,
+            await reopened.ReadBoundProviderQuotaKeyAsync("credential-source", "instance-a", "claude", default));
+        var binding = Assert.Single(await reopened.ListProviderAccountBindingsAsync(default));
+        Assert.Equal(newer, binding.RequiresReconfirmation);
+        Assert.Equal(newer ? registryGeneration : confirmed.Generation, binding.Generation);
+        var notices = (await reopened.GetCredentialViewAsync("owner", default)).AccountNotices!;
+        if (newer)
+            Assert.Equal("confirmation-required", Assert.Single(notices).Status);
+        else
+            Assert.Empty(notices);
     }
 
     [Fact]
@@ -423,6 +470,11 @@ public sealed class CredentialRegistryTests
                 Assert.Single(await store.ListProviderAccountBindingsAsync(default)).Generation);
             claim = claim with { Account = new(null, successor.Generation) };
         }
+        else
+        {
+            Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source",
+                claim with { Account = new(null, "native-cli-store:50") }, default));
+        }
         var (session, _) = await StepUpOwnerAsync(store, clock);
         var pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
         if (refreshed)
@@ -434,6 +486,7 @@ public sealed class CredentialRegistryTests
         var rejected = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.ConfirmProviderAccountAsync(
             "credential-source", "claude", new(pending.Revision, differentDigest), session, default));
         Assert.Equal("account-confirmation-conflict", rejected.Code);
+        Assert.True(pending.RegistryMatched);
         Assert.Equal(fallback, await store.ReadBoundProviderQuotaKeyAsync("credential-source", "instance-a",
             "claude", default));
         var confirmed = await store.ConfirmProviderAccountAsync("credential-source", "claude",

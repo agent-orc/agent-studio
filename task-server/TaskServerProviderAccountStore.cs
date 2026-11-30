@@ -44,8 +44,7 @@ public sealed partial class TaskServerStore
             var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
                 request.InstanceId, provider, observation.Generation, ct);
             if (sameRoleLogin && prior!.InstanceId == request.InstanceId
-                && (requiresReconfirmation
-                    || previous is { Confidence: "unknown" or "owner-confirmed", RegistryMatched: true })
+                && previous is { Confidence: "unknown" or "owner-confirmed" }
                 && previous!.Generation is { } currentGeneration
                 && observation.Generation is { } claimedGeneration && currentGeneration != claimedGeneration)
             {
@@ -54,7 +53,7 @@ public sealed partial class TaskServerStore
                 // A claim cannot replace the registry generation awaiting confirmation.
                 if (requiresReconfirmation ? currentEvidence.Count > 0 || registry.Count == 0
                     : currentEvidence.Any(record => record.Supersedes == claimedGeneration)
-                        || (currentEvidence.Count > 0 && registry.Count == 0
+                        || (currentEvidence.Count > 0
                             && IsOlderNativeAccountGeneration(claimedGeneration, currentGeneration)))
                     return;
             }
@@ -103,22 +102,23 @@ public sealed partial class TaskServerStore
     public async Task<IReadOnlyList<ProviderAccountBindingDto>> ListProviderAccountBindingsAsync(CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
-        return await ReadActiveProviderAccountBindingsAsync(connection, ct);
+        var accounts = await ReadActiveProviderAccountsAsync(connection, null, ct);
+        return accounts.Select(account => account.Binding).ToList();
     }
 
-    private static async Task<List<ProviderAccountBindingDto>> ReadActiveProviderAccountBindingsAsync(
-        SqliteConnection connection, CancellationToken ct)
+    private static async Task<List<StoredProviderAccount>> ReadActiveProviderAccountsAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, CancellationToken ct)
     {
-        var bindings = new List<ProviderAccountBindingDto>();
+        var accounts = new List<StoredProviderAccount>();
         await using var command = Command(connection, """
             SELECT b.payload_json FROM provider_account_bindings b
              JOIN runners r ON r.id = b.runner_id AND r.instance_id = b.instance_id
              WHERE r.status = 'active' ORDER BY r.host_id, b.runner_id, b.provider;
-            """);
+            """, transaction);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            bindings.Add(JsonSerializer.Deserialize<StoredProviderAccount>(reader.GetString(0), CredentialRegistryJson)!.Binding);
-        return bindings;
+            accounts.Add(JsonSerializer.Deserialize<StoredProviderAccount>(reader.GetString(0), CredentialRegistryJson)!);
+        return accounts;
     }
 
     internal async Task<string?> ReadBoundProviderQuotaKeyAsync(string runnerId, string instanceId, string provider,
@@ -226,13 +226,16 @@ public sealed partial class TaskServerStore
         {
             var binding = account.Binding;
             var generationChanged = binding.Generation != record.Generation;
-            if (binding.Generation is null || (generationChanged && binding.Generation != previousGeneration)
-                || binding.Confidence == "observed")
+            if (binding.Generation is null || binding.Confidence == "observed")
+                continue;
+            // A role can observe and confirm a native login before its first registry entry arrives.
+            if (generationChanged && binding.Generation != previousGeneration
+                && !IsOlderNativeAccountGeneration(binding.Generation, record.Generation))
                 continue;
             var requiresReconfirmation = binding.RequiresReconfirmation
                 || (binding.Confidence == "owner-confirmed"
                     && ContradictsConfirmation(account, record, binding.SubscriptionKey));
-            if (!generationChanged && requiresReconfirmation == binding.RequiresReconfirmation)
+            if (!generationChanged && binding.RegistryMatched && requiresReconfirmation == binding.RequiresReconfirmation)
                 continue;
 
             await SaveProviderAccountAsync(connection, transaction, account with
@@ -266,13 +269,13 @@ public sealed partial class TaskServerStore
             && record.AccountRef != ProviderAccountDigest.Create(record.Provider, null);
 
     // Native generations contain the store's write time in Unix milliseconds.
-    private static bool IsOlderNativeAccountGeneration(string claimed, string current)
+    private static bool IsOlderNativeAccountGeneration(string candidate, string current)
     {
         const string prefix = "native-cli-store:";
-        return current.StartsWith(prefix, StringComparison.Ordinal)
+        return candidate.StartsWith(prefix, StringComparison.Ordinal) && current.StartsWith(prefix, StringComparison.Ordinal)
             && long.TryParse(current.AsSpan(prefix.Length), out var currentTime)
-            && long.TryParse(claimed.AsSpan(prefix.Length), out var claimedTime)
-            && claimedTime < currentTime;
+            && long.TryParse(candidate.AsSpan(prefix.Length), out var candidateTime)
+            && candidateTime < currentTime;
     }
 
     private static bool IsActiveNativeAccount(CredentialRegistryRecordDto record, string provider)

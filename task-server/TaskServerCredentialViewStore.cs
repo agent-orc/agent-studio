@@ -49,7 +49,10 @@ public sealed partial class TaskServerStore
         role = CredentialActionPolicy.NormalizeRole(role);
         await using var connection = await OpenReadyAsync(ct);
         var now = UtcNow;
-        var registry = await ReadRegistryWithObservationAsync(connection, null, ct);
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var registry = await ReadRegistryWithObservationAsync(connection, transaction, ct);
+        var accounts = await ReadActiveProviderAccountsAsync(connection, transaction, ct);
+        transaction.Commit();
         var reminders = (await ReadCredentialRemindersAsync(connection, null, ct))
             .Where(item => item.ClosedAt is null)
             .ToDictionary(item => (item.InstallationId, item.HostId, item.CredentialId, item.Generation));
@@ -86,7 +89,7 @@ public sealed partial class TaskServerStore
 
         var mayReadLocators = CredentialActionPolicy.MayReadLocators(role);
         var rows = new List<CredentialViewRowDto>();
-        foreach (var (record, observedAt) in registry)
+        foreach (var (record, observedAt, _) in registry)
         {
             var bindingKeys = new[] { $"binding:{record.HostId}:{record.CredentialId}", $"binding:{record.HostId}:{record.Provider}" };
             var binding = bindingKeys.Select(key => circuits.GetValueOrDefault(key)).FirstOrDefault(circuit => circuit is not null);
@@ -111,12 +114,20 @@ public sealed partial class TaskServerStore
                 CredentialActionPolicy.For(role, record, status.Status, reminder is not null, runbookHref)));
         }
         var notices = new List<CredentialAccountNoticeDto>();
-        foreach (var account in await ReadActiveProviderAccountBindingsAsync(connection, ct))
+        var registryAccounts = registry.Where(entry => IsActiveNativeAccount(entry.Record, entry.Record.Provider)
+                && HasProviderAccountDigest(entry.Record))
+            .Select(entry => (entry.Record.HostId, entry.InstanceId, entry.Record.Provider, entry.Record.Generation,
+                entry.Record.AccountRef))
+            .ToHashSet();
+        foreach (var stored in accounts)
         {
+            var account = stored.Binding;
             var status = account switch
             {
                 { RequiresReconfirmation: true } => "confirmation-required",
-                { Confidence: "owner-confirmed", ObservedAccountDigest: null } => "recheck-unavailable",
+                { Confidence: "owner-confirmed", ObservedAccountDigest: null }
+                    when !registryAccounts.Contains((account.HostId, stored.InstanceId, account.Provider,
+                        account.Generation!, account.SubscriptionKey)) => "recheck-unavailable",
                 _ => null,
             };
             if (status is not null)
@@ -141,7 +152,7 @@ public sealed partial class TaskServerStore
                 // A successful renewal or rotation advanced the generation.
                 await CloseReminderAsync(connection, transaction, item, "renewed", ct);
         }
-        foreach (var (record, _) in registry)
+        foreach (var (record, _, _) in registry)
         {
             var existing = items.FirstOrDefault(item => item.InstallationId == record.InstallationId
                 && item.HostId == record.HostId && item.CredentialId == record.CredentialId
@@ -200,18 +211,18 @@ public sealed partial class TaskServerStore
             item.CredentialId, JsonSerializer.Serialize(new { item.InstallationId, item.HostId, item.Generation, reason }), ct);
     }
 
-    private async Task<List<(CredentialRegistryRecordDto Record, DateTime ObservedAt)>> ReadRegistryWithObservationAsync(
+    private async Task<List<(CredentialRegistryRecordDto Record, DateTime ObservedAt, string InstanceId)>> ReadRegistryWithObservationAsync(
         SqliteConnection connection, SqliteTransaction? transaction, CancellationToken ct)
     {
-        var result = new List<(CredentialRegistryRecordDto, DateTime)>();
+        var result = new List<(CredentialRegistryRecordDto, DateTime, string)>();
         await using var command = Command(connection, """
-            SELECT payload_json, observed_at FROM credential_registry
+            SELECT payload_json, observed_at, source_instance_id FROM credential_registry
              ORDER BY host_id, installation_id, credential_id;
             """, transaction);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             result.Add((JsonSerializer.Deserialize<CredentialRegistryRecordDto>(reader.GetString(0), CredentialRegistryJson)!,
-                Parse(reader.GetString(1))));
+                Parse(reader.GetString(1)), reader.GetString(2)));
         return result;
     }
 
