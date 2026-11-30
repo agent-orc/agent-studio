@@ -11,6 +11,42 @@ import { TaskReferenceNavigationService } from '../../../services/task-reference
 import { CreateTaskFormService } from '../../board';
 
 describe('BatchPanelComponent', () => {
+  it('shows both run artifact links when a refresh makes them available', async () => {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(BatchPanelComponent);
+    fixture.componentRef.setInput('project', 'Demo');
+    fixture.componentRef.setInput('closed', vi.fn());
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    const stateUrl = '/api/projects/Demo/batch-gate/state?history=10';
+    const batch = redHalvingState.batches[0];
+    const runState = (evidenceAvailable: boolean) => ({ ...redHalvingState, batches: [{ ...batch,
+      runs: [{ ...batch.runs[0], evidenceAvailable }],
+    }] });
+    http.expectOne(stateUrl).flush(runState(false));
+    http.expectOne('/api/projects/Demo/batch-gate/failed-tests?windowDays=7').flush({ project: 'Demo', windowDays: 7, tests: [] });
+    await Promise.resolve();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    const row = () => [...host.querySelectorAll('#batch-batch-7 li')]
+      .find(item => item.textContent?.includes('agent-runner-01'))!;
+    expect(row().textContent).toContain('Artifacts pending');
+    expect(row().querySelectorAll('a')).toHaveLength(0);
+
+    const refresh = TestBed.inject(BatchGateService).refresh('Demo');
+    http.expectOne(stateUrl).flush(runState(true));
+    await refresh;
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(row().textContent).not.toContain('Artifacts pending');
+    expect([...row().querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Evidence', '/api/projects/Demo/batch-gate/run-evidence?batchId=batch-7&runId=run-7'],
+      ['Run log', '/api/projects/Demo/batch-gate/run-log?batchId=batch-7&runId=run-7'],
+    ]);
+    http.verify();
+  });
+
   it('shows a held member Eject action that unlocks when isolation ends', async () => {
     TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(BatchPanelComponent);
