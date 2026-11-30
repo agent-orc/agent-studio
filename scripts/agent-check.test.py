@@ -1,12 +1,14 @@
 """Focused tests for the agent check wrapper. Run with python3 -B."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -158,8 +160,9 @@ class AgentCheckTests(unittest.TestCase):
                     def respond():
                         with server.accept()[0] as conn, conn.makefile("rb") as body:
                             conn.settimeout(10)
-                            size, = struct.unpack(">I", body.read(4))
-                            request = json.loads(body.read(size))
+                            self.assertEqual(self.read_remote_request(body), {"capabilities": True})
+                            conn.sendall(b'{"capability":"named-author-check-v1"}\n')
+                            request = self.read_remote_request(body)
                             conn.sendall(json.dumps({"receipt": receipt}).encode())
                             return request
 
@@ -168,9 +171,10 @@ class AgentCheckTests(unittest.TestCase):
                                             env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
                     request = response.result()
                     self.assertEqual(request["name"], name)
-                    self.assertEqual(request["testClass"], receipt.get("testClass"))
-                    self.assertEqual(request["timeoutSeconds"], 30 if options else None)
-                    self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect", "testClass", "timeoutSeconds"})
+                    self.assertEqual(request.get("testClass"), receipt.get("testClass"))
+                    self.assertEqual(request.get("timeoutSeconds"), 30 if options else None)
+                    self.assertEqual(request["helperSha256"],
+                                     hashlib.sha256(SCRIPT.with_name("agent-check-remote").read_bytes()).hexdigest())
                     self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertIn(path, result.stdout)
                     self.assertIn("advisory", result.stdout)
@@ -181,6 +185,51 @@ class AgentCheckTests(unittest.TestCase):
                         self.assertIn("test-1=interrupted", result.stdout)
                     self.assertEqual(len(result.stdout.splitlines()), 20)
                     self.assertLessEqual(max(map(len, result.stdout.splitlines())), 300)
+
+    @staticmethod
+    def read_remote_request(body):
+        size, = struct.unpack(">I", body.read(4))
+        return json.loads(body.read(size))
+
+    def test_new_remote_client_sends_only_plain_build_to_a_legacy_host(self):
+        address = str(self.results / "legacy.sock")
+        receipt = {"checkId": "legacy", "status": "passed", "tree": "a" * 40,
+                   "inputBytes": 10, "planDigest": "b" * 64}
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as thread:
+            server.bind(address)
+            server.listen(1)
+            server.settimeout(5)
+
+            def legacy_host():
+                for reply in ({"error": "only build is supported"},) * 3 + ({"receipt": receipt},):
+                    with server.accept()[0] as connection, connection.makefile("rb") as body:
+                        connection.settimeout(5)
+                        request = self.read_remote_request(body)
+                        if "receipt" in reply:
+                            self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect"})
+                            self.assertEqual(request["name"], "build")
+                        else:
+                            self.assertEqual(request, {"capabilities": True})
+                        connection.sendall(json.dumps(reply).encode())
+
+            response = thread.submit(legacy_host)
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": address}
+            for arguments in (["frontend-lint"], ["build", "--timeout-seconds", "15"]):
+                result = subprocess.run([SCRIPT, "--remote", *arguments], env=env,
+                                        capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("lacks named-author-check-v1", result.stdout)
+            build = subprocess.run([SCRIPT, "build", "--remote"], env=env,
+                                   capture_output=True, text=True, timeout=8)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            response.result()
+
+    def test_missing_remote_helper_exits_unavailable(self):
+        wrapper = self.results / "agent-check.sh"
+        shutil.copy2(SCRIPT, wrapper)
+        result = subprocess.run([wrapper, "build", "--remote"], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("helper is missing or unreadable", result.stdout)
 
     def test_remote_rejects_commands_expressions_and_environment_options(self):
         for args in [

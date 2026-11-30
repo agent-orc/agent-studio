@@ -5,7 +5,9 @@ API, web, engine, agent-host, and gate-worker artifacts from one full Git commit
 in parallel. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
 performs the artifact build, SSH transfer, host switch, health checks, and
 rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
-over SSH for each host action; no adapter is installed on the hosts. This
+over SSH for each host action. The deploy snapshots the adapter and its remote
+helper once, records both SHA-256 digests in the journal, and uses those bytes
+for the entire operation. Rollback records its own binding. This
 implements the OP-6 Dossier's server-first, no-blocker-override option.
 
 ## Private manifest
@@ -37,8 +39,12 @@ contains `OrchestratorApi.dll`; the coding archive is staged into the existing
 `agent-runner-deploy` incoming directory, then the installed helper performs
 its guarded promotion and service restart. Buildx, Docker registry access,
 `dotnet`, `git`, `ssh`, `scp`, and `studio-op` must be available where the
-command runs. Remote hosts need Python 3, plus their existing Docker, Compose,
-service, and release tools.
+command runs. Remote hosts need a Python 3 with the tarfile data extraction
+filter (standard in 3.12 and available in earlier patched versions), plus
+their existing Docker, Compose, service, and release tools. The SSH bootstrap
+checks the filter and helper digest before executing the helper. The journal
+records the interpreter and effective helper digest returned by each
+successful SSH helper invocation.
 The coding SSH account must own the helper's incoming directory and have its
 documented sudo grant for `agent-runner-deploy`; other SSH accounts need write
 access to the configured environment and release paths and permission to run

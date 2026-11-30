@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+ADAPTER_ROOT = Path(__file__).resolve().parent
+
 ARTIFACTS = ("api", "web", "engine", "agent_host", "gate_worker")
 ROLES = ("server", "gate", "engine", "coding", "review")
 ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
@@ -132,7 +134,21 @@ def command(manifest, name, role=None):
         value = value.get(role) if isinstance(value, dict) else None
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
         raise DeployError(f"missing command: {name}{'.' + role if role else ''}")
-    return value
+    adapter = manifest.get("_boundAdapter")
+    return [part.replace("{adapter}", adapter) for part in value] if adapter else value
+
+
+def bind_adapter(manifest, directory):
+    if "{adapter}" not in json.dumps(manifest["commands"]):
+        return
+    bindings = {}
+    for name in ("host_adapter.py", "remote_host.py"):
+        source = (ADAPTER_ROOT / name).read_bytes()
+        (directory / name).write_bytes(source)
+        bindings[name] = hashlib.sha256(source).hexdigest()
+    (directory / "remote_host.sha256").write_text(bindings["remote_host.py"], encoding="ascii")
+    manifest["_boundAdapter"] = str(directory / "host_adapter.py")
+    manifest["_scriptBindings"] = bindings
 
 
 def validate(manifest):
@@ -292,8 +308,7 @@ def values(state, host=None, **extra):
         raise DeployError("manifest changed during the release window")
     data = {"commit": state["commit"], "target_version": state["commit"],
             "built_at": state.get("builtAtUtc", ""),
-            "manifest": state["manifest"],
-            "adapter": str(Path(__file__).resolve().parent / "host_adapter.py")}
+            "manifest": state["manifest"]}
     for name, item in state.get("artifacts", {}).items():
         data[f"{name}_ref"] = item["ref"]
         data[f"{name}_sha256"] = item["sha256"]
@@ -305,8 +320,16 @@ def values(state, host=None, **extra):
     return data
 
 
+def invoke_host(argv, parameters, state, name, host):
+    result = invoke(argv, parameters)
+    if host and isinstance(result, dict) and (proof := result.get("remoteHelper")):
+        state.setdefault("remoteHelperAttempts", []).append(
+            {"action": name, "hostId": host["id"], **proof})
+    return result
+
+
 def execute(manifest, name, state, host=None, **extra):
-    return invoke(command(manifest, name), values(state, host, **extra))
+    return invoke_host(command(manifest, name), values(state, host, **extra), state, name, host)
 
 
 def deploy(args, manifest):
@@ -314,6 +337,8 @@ def deploy(args, manifest):
              "manifestSha256": hashlib.sha256(Path(args.manifest).read_bytes()).hexdigest(),
              "status": "running", "startedAtUtc": timestamp(),
              "steps": [], "artifacts": {}, "previous": {}, "reviewPlanDigests": {}, "reviewImages": {}}
+    if bindings := manifest.get("_scriptBindings"):
+        state["scriptBindings"] = bindings
     journal = Path(args.journal)
     if journal.exists():
         raise DeployError(f"journal already exists: {journal}")
@@ -362,10 +387,9 @@ def deploy(args, manifest):
                     "review": {"agentHostRelease", "image"}}
         for host in manifest["hosts"]:
             values(state)
-            result = invoke(command(manifest, "snapshot", host["role"]),
-                            {"commit": args.commit, "host": host["target"], "host_id": host["id"],
-                             "manifest": state["manifest"],
-                             "adapter": str(Path(__file__).resolve().parent / "host_adapter.py")})
+            result = invoke_host(command(manifest, "snapshot", host["role"]),
+                                 {"commit": args.commit, "host": host["target"], "host_id": host["id"],
+                                  "manifest": state["manifest"]}, state, "snapshot", host)
             value = result.get("value") if isinstance(result, dict) else None
             optional = {"gateSshHost", "workerPath"} if host["role"] == "server" else set()
             if not isinstance(value, dict) or not required[host["role"]].issubset(value) \
@@ -593,6 +617,8 @@ def rollback(args, manifest):
                 if host["id"] in touched:
                     print(f"rollback {host['role']} {host['id']}")
         return
+    if bindings := manifest.get("_scriptBindings"):
+        state.setdefault("rollbackScriptBindings", []).append(bindings)
     # Recheck the authority immediately before changing any installed release.
     def rollback_preflight():
         result = execute(manifest, "preflight", state)
@@ -619,7 +645,8 @@ def rollback(args, manifest):
                          lambda h=host: require(execute(manifest, "review_idle", state, h), "idle", True))
             run_step(state, journal, f"rollback:{host['id']}",
                      lambda h=host: require(
-                         invoke(command(manifest, "rollback", h["role"]), values(state, h)), "restored", True))
+                         invoke_host(command(manifest, "rollback", h["role"]), values(state, h),
+                                     state, "rollback", h), "restored", True))
     run_step(state, journal, "rollback_resume", lambda: require(
         execute(manifest, "resume", state, server), "admitting", True))
     for host in manifest["hosts"]:
@@ -670,12 +697,15 @@ def main():
             raise DeployError("commit must be a full lowercase Git SHA")
         manifest = read_json(args.manifest)
         validate(manifest)
-        if args.operation == "rollback":
-            rollback(args, manifest)
-        elif args.dry_run:
-            print_dry_run(args.commit, manifest)
-        else:
-            deploy(args, manifest)
+        with tempfile.TemporaryDirectory(prefix="networked-adapter-") as scratch:
+            if not args.dry_run:
+                bind_adapter(manifest, Path(scratch))
+            if args.operation == "rollback":
+                rollback(args, manifest)
+            elif args.dry_run:
+                print_dry_run(args.commit, manifest)
+            else:
+                deploy(args, manifest)
     except (DeployError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1

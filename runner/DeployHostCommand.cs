@@ -15,11 +15,11 @@ namespace AgentRunner;
 public static class DeployHostCommand
 {
     private sealed class RetryableRegistryException : Exception;
-    private sealed record Claim(string HostId);
+    private sealed record Claim(string HostId, string RunbookCapability, HostBinaryIdentity HostBinary);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
-        string? RunbookName = null, string[]? RunbookSteps = null,
+        string? RunbookName = null, RunbookScriptPlan? RunbookScriptPlan = null,
         Dictionary<string, string>? RunbookVariables = null,
         Dictionary<string, string>? RunbookSecretVariables = null,
         bool IsStop = false, string? RetryStep = null,
@@ -68,7 +68,7 @@ public static class DeployHostCommand
         using var client = transport ?? new HttpClient();
         client.BaseAddress ??= new Uri(args[0].TrimEnd('/') + "/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim", new Claim(args[1]), cancellationToken);
+        using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim", new Claim(args[1], PortableScriptCapabilities.BoundRunbook, RunnerReleaseIdentity.CurrentBinary), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.
@@ -132,7 +132,7 @@ public static class DeployHostCommand
             if (job.RunbookName is not null)
             {
                 var result = await RunbookHostExecutor.ExecuteAsync(job.Project, job.EnvironmentId,
-                    job.Destination, job.RunbookSteps ?? [], job.RunbookVariables ?? [],
+                    job.Destination, job.RunbookScriptPlan, job.RunbookVariables ?? [],
                     job.RunbookSecretVariables ?? [], job.SecretRefs,
                     runbookRoot ?? "/etc/agent-host/runbooks", secretRoot, lease.Token);
                 runbookResults = result.Steps;

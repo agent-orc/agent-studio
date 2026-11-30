@@ -23,6 +23,8 @@
 .agent-studio/project.yml	HostCopy	task-server/AuthorCheckPlanResolver.cs:ReadApprovedDefinition	File.OpenRead
 .agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:Apply	File.ReadAllText
 .quality/agent-studio.json	Checkout	backend/Features/Pipeline/QualityAnalysis/QualityAnalysisStepRunner.cs:ApplyRepositoryOverrides	File.ReadAllText
-<scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	Process.Start
+<scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	File.OpenRead
+<scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteVerifiedAsync	Process.Start
+deploy/runbooks/<step>.sh	GitBlob	backend/Features/Deploy/Runbooks/RunbookService.cs:Request	ReadFileDigestsAtRevision
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	new StreamReader

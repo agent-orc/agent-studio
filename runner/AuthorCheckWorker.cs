@@ -130,7 +130,8 @@ internal sealed class AuthorCheckWorker(
                 output.Add("Execution deadline reached. The retained log may be partial.\n"u8);
             var (log, omitted, redacted) = output.Complete();
             var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted,
-                work.Plan is null ? null : steps);
+                work.Plan is null ? null : steps,
+                work.RecordExecutionBinary ? RunnerReleaseIdentity.CurrentBinary : null);
             var saved = await TrySaveSettlementAsync(directory, report, recovery);
             while (!await CleanupAsync(lease, directory, CancellationToken.None))
                 await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);

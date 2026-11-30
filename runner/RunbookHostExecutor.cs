@@ -1,13 +1,15 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
 /// <param name="Output">The masked, bounded tail of the step's stdout and stderr, one line per entry.</param>
-public sealed record RunbookHostStepResult(int Index, bool Success, string? Output = null);
+public sealed record RunbookHostStepResult(int Index, bool Success, string? Output = null,
+    string? ScriptSha256 = null, string? ScriptError = null);
 public sealed record RunbookHostResult(bool Success, IReadOnlyList<RunbookHostStepResult> Steps);
 
 /// <summary>
@@ -26,15 +28,68 @@ public static class RunbookHostExecutor
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
 
     public static async Task<RunbookHostResult> ExecuteAsync(string project, string environment,
-        string destination, IReadOnlyList<string> steps, IReadOnlyDictionary<string, string> variables,
+        string destination, RunbookScriptPlan? plan, IReadOnlyDictionary<string, string> variables,
         IReadOnlyDictionary<string, string> secretVariables, IReadOnlyList<string> environmentSecretRefs,
         string scriptRoot, string secretRoot,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(project) || project is "." or ".."
-            || project.IndexOfAny(['/', '\\', '\0']) >= 0 || !Identifier(environment) || steps.Count == 0
-            || steps.Any(step => !Identifier(step)))
+            || project.IndexOfAny(['/', '\\', '\0']) >= 0 || !Identifier(environment))
             throw new InvalidOperationException("Invalid runbook identifiers.");
+        if (plan is null || plan.RequiredCapability != PortableScriptCapabilities.BoundRunbook
+            || !plan.IsValid() || plan.Scripts.Any(script => !Identifier(script.Name)))
+            throw new InvalidOperationException("The runbook has no supported script binding.");
+
+        // Execute only the private copies whose bytes matched the approved plan.
+        var snapshot = Directory.CreateTempSubdirectory("studio-runbook-");
+        try
+        {
+            var remaining = RunbookScriptPlan.MaxScriptBytes;
+            for (var index = 0; index < plan.Scripts.Count; index++)
+            {
+                var script = plan.Scripts[index];
+                var source = Path.Combine(scriptRoot, project, script.Name + ".sh");
+                try
+                {
+                    await using var file = File.OpenRead(source);
+                    if (file.Length > remaining)
+                        return PreflightFailure(index, script.Name, "runbook-script-unreadable");
+                    var bytes = new byte[file.Length];
+                    await file.ReadExactlyAsync(bytes, cancellationToken);
+                    if (file.ReadByte() != -1)
+                        return PreflightFailure(index, script.Name, "runbook-script-unreadable");
+                    var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+                    if (digest != script.Sha256)
+                        return PreflightFailure(index, script.Name, "runbook-script-mismatch", digest);
+                    await File.WriteAllBytesAsync(SnapshotPath(snapshot, index, script), bytes, cancellationToken);
+                    remaining -= bytes.Length;
+                }
+                catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return PreflightFailure(index, script.Name, "runbook-script-missing");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return PreflightFailure(index, script.Name, "runbook-script-unreadable");
+                }
+            }
+            return await ExecuteVerifiedAsync(project, environment, destination, plan.Scripts, variables, secretVariables,
+                environmentSecretRefs, snapshot, secretRoot, cancellationToken);
+        }
+        finally { snapshot.Delete(recursive: true); }
+    }
+
+    private static RunbookHostResult PreflightFailure(int index, string name, string error, string? digest = null)
+        => new(false, [new(index, false, $"{error}: {name}.sh", digest, error)]);
+
+    private static string SnapshotPath(DirectoryInfo snapshot, int index, RunbookScript script)
+        => Path.Combine(snapshot.FullName, FormattableString.Invariant($"{index}-{script.Name}.sh"));
+
+    private static async Task<RunbookHostResult> ExecuteVerifiedAsync(string project, string environment, string destination,
+        IReadOnlyList<RunbookScript> steps, IReadOnlyDictionary<string, string> variables,
+        IReadOnlyDictionary<string, string> secretVariables, IReadOnlyList<string> environmentSecretRefs,
+        DirectoryInfo snapshot, string secretRoot, CancellationToken cancellationToken)
+    {
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["AGENT_STUDIO_PROJECT"] = project,
@@ -75,17 +130,13 @@ public static class RunbookHostExecutor
         deadline.CancelAfter(RunTimeout);
         for (var index = 0; index < steps.Count; index++)
         {
+            var digest = steps[index].Sha256;
             if (deadline.IsCancellationRequested)
             {
-                results.Add(new(index, false, "The runbook time limit ended before this step started."));
+                results.Add(new(index, false, "The runbook time limit ended before this step started.", digest));
                 break;
             }
-            var script = Path.Combine(scriptRoot, project, steps[index] + ".sh");
-            if (!File.Exists(script))
-            {
-                results.Add(new(index, false, $"Script {script} is not installed on this host."));
-                break;
-            }
+            var script = SnapshotPath(snapshot, index, steps[index]);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             timeout.CancelAfter(StepTimeout);
             // A separate session lets cancellation signal descendants even if the shell exits first.
@@ -110,7 +161,7 @@ public static class RunbookHostExecutor
                 // A child can inherit a redirected pipe after the script exits.
                 await Task.WhenAll(output, error).WaitAsync(timeout.Token);
                 if (process.ExitCode != 0) tail.Note($"Exit code {process.ExitCode}.");
-                results.Add(new(index, process.ExitCode == 0, tail.Text()));
+                results.Add(new(index, process.ExitCode == 0, tail.Text(), digest));
             }
             catch (OperationCanceledException)
             {
@@ -120,7 +171,7 @@ public static class RunbookHostExecutor
                 await SettleAsync(Task.WhenAll(output, error));
                 cancellationToken.ThrowIfCancellationRequested();
                 tail.Note("The step was stopped at its time limit.");
-                results.Add(new(index, false, tail.Text()));
+                results.Add(new(index, false, tail.Text(), digest));
             }
             if (!results[^1].Success) break;
         }

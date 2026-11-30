@@ -25,6 +25,16 @@ responses. The public demo denies these execution routes.
 | `GET /api/deploy/hosts/{hostId}/containers` | No body. The caller's enrolled Runner ID must equal `hostId`. | Last successful container template targets on this host, including deployments made before host observation was added. |
 | `POST /api/deploy/hosts/{hostId}/observed-state` | Bounded per-environment Docker state, restart count, crash events and masked crash output. | `200` with the number of accepted observations. The caller's enrolled Runner ID must equal `hostId`. |
 
+A bound runbook claim requires `runbookCapability: "bound-runbook-v1"` and a
+`hostBinary` with `releaseId` and `moduleVersionId`. The job carries
+`runbookScriptPlan` with `requiredCapability` and ordered `scripts` entries
+containing `name` and lowercase SHA-256. Bound jobs leave the legacy
+`runbookSteps` list empty. The server records the binary on each lease and
+validates the script digests in the current lease's `runbookResults` before
+accepting a report. Preflight refusal can report a single failed step with
+`scriptError` of `runbook-script-missing`, `runbook-script-unreadable` or
+`runbook-script-mismatch`. A mismatch includes the observed `scriptSha256`.
+
 When a poll has no deploy job, the host inspects its listed containers and reads
 the last 20 Docker log lines from stdout and stderr. It masks values found in
 the container environment and common credential assignments before reporting;

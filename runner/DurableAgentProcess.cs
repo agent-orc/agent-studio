@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -67,7 +68,8 @@ internal sealed record DetachedJobProcessObservation(
 internal sealed record DetachedWorkerIdentity(
     int ProcessId,
     DateTime ProcessStartedAtUtc,
-    string WorktreePath);
+    string WorktreePath,
+    HostBinaryIdentity? Binary = null);
 
 internal sealed class DetachedWorkerLostException(string message) : Exception(message);
 
@@ -156,8 +158,9 @@ internal sealed class DurableAgentProcess
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
         WorkContainers.WorkContainerShadow.Record(workerDirectory, "coding", options.StateDir, log);
 
-        var executable = Environment.ProcessPath
-            ?? throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
+        var executable = RunnerReleaseIdentity.CurrentBinaryPath;
+        if (executable == "unknown")
+            throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
         var managedHost = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
         var launch = WorkerCgroup.Launch(
@@ -492,7 +495,8 @@ internal sealed class DurableAgentProcess
             var identity = new DetachedWorkerIdentity(
                 current.Id,
                 current.StartTime.ToUniversalTime(),
-                Path.GetFullPath(spec.WorkingDirectory));
+                Path.GetFullPath(spec.WorkingDirectory),
+                RunnerReleaseIdentity.CurrentBinary);
             await WriteAtomicAsync(
                 Path.Combine(directory, "worker.json"),
                 JsonSerializer.Serialize(identity, Json));

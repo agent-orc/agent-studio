@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shlex
 import tarfile
 import tempfile
 import unittest
@@ -133,8 +134,11 @@ class HostAdapterTests(unittest.TestCase):
     def test_ssh_sends_repository_remote_code_and_private_config(self):
         config = {"hosts": [], "images": {"api": "repo/api"}}
         host = {"id": "fake", "role": "server", "target": "fake-host"}
-        with patch.object(adapter.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"drained":true}', '')) as called:
-            self.assertEqual(adapter.remote(config, host, "drain", []), {"drained": True})
+        evidence = {"sha256": adapter.sha(ROOT / "remote_host.py"), "capability": adapter.REMOTE_CAPABILITY,
+                    "executable": "/usr/bin/python3", "version": "3.12"}
+        reply = json.dumps({"drained": True, "remoteHelper": evidence})
+        with patch.object(adapter.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, reply, "")) as called:
+            self.assertEqual(adapter.remote(config, host, "drain", [])["remoteHelper"], evidence)
         argv = called.call_args.args[0]
         self.assertEqual(argv[0], "ssh")
         self.assertEqual(argv[-2], "fake-host")
@@ -151,7 +155,49 @@ class HostAdapterTests(unittest.TestCase):
             host = {"id": "fake", "role": "server", "target": "fake-host",
                     "admissionDrainCommand": ["/bin/true"]}
             with patch.dict(os.environ, {"PATH": folder + os.pathsep + os.environ["PATH"]}):
-                self.assertEqual(adapter.remote({"hosts": [host]}, host, "drain", []), {"drained": True})
+                result = adapter.remote({"hosts": [host]}, host, "drain", [])
+                self.assertTrue(result["drained"])
+                self.assertEqual(result["remoteHelper"]["sha256"], adapter.sha(ROOT / "remote_host.py"))
+
+    def test_bound_adapter_survives_source_replacement_and_checks_its_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            bound = root / "bound"
+            bound.mkdir()
+            for name in ("host_adapter.py", "remote_host.py"):
+                (source / name).write_bytes((ROOT / name).read_bytes())
+            manifest = {"commands": {"drain": ["python3", "{adapter}", "drain"]}}
+            with patch.object(deploy, "ADAPTER_ROOT", source):
+                deploy.bind_adapter(manifest, bound)
+            original = manifest["_scriptBindings"]["remote_host.py"]
+            (source / "remote_host.py").write_text("unexpected replacement")
+            executable = deploy.command(manifest, "drain")[1]
+            self.assertEqual(adapter.sha(Path(executable).with_name("remote_host.py")), original)
+
+            (bound / "remote_host.py").write_text("unexpected replacement")
+            with patch.object(adapter, "__file__", executable), patch.object(adapter.subprocess, "run") as ssh:
+                with self.assertRaisesRegex(adapter.AdapterError, "deployment binding"):
+                    adapter.remote({}, {"target": "fixture"}, "drain", [])
+                ssh.assert_not_called()
+
+    def test_remote_bootstrap_refuses_a_missing_capability_or_mismatched_digest(self):
+        host = {"id": "fake", "target": "fake-host"}
+        run = subprocess.run
+        for change, expected in (("capability", "lacks python-tar-data-filter-v1"),
+                                 ("digest", "remote helper digest mismatch")):
+            def ssh(argv, **kwargs):
+                invocation = shlex.split(argv[-1])
+                if change == "capability":
+                    invocation[2] = "import tarfile; del tarfile.data_filter\n" + invocation[2]
+                else:
+                    invocation[-1] = "0" * 64
+                return run(invocation, **kwargs)
+
+            with self.subTest(change=change), patch.object(adapter.subprocess, "run", side_effect=ssh):
+                with self.assertRaisesRegex(adapter.AdapterError, expected):
+                    adapter.remote({}, host, "drain", [])
 
     def test_immutable_release_can_be_reused_after_blocked_preflight(self):
         commit = "a" * 40

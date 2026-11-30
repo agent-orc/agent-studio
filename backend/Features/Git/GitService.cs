@@ -4388,6 +4388,18 @@ public partial class GitService
         string revision,
         IReadOnlyList<string> paths)
     {
+        return ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
+    }
+
+    internal RevisionFiles ReadFileDigestsAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
+        => ReadFilesAtRevision(repoRoot, revision, paths,
+            bytes => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+
+    private delegate string RevisionBlobProjection(ReadOnlySpan<byte> bytes);
+
+    private RevisionFiles ReadFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
+        RevisionBlobProjection project)
+    {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
             return RevisionFiles.Failed("repository path is missing");
         if (!ReviewSubjectStore.IsValidResultSha(revision))
@@ -4423,7 +4435,7 @@ public partial class GitService
                 : result.StandardError.Trim());
         if (result.OutputTruncated)
             return RevisionFiles.Failed($"output exceeds the cap of {MaxRevisionFileReadBytes} bytes");
-        return ParseCatFileBatch(result.StandardOutput, paths);
+        return ParseCatFileBatch(result.StandardOutput, paths, project);
     }
 
     /// <summary>
@@ -4431,7 +4443,8 @@ public partial class GitService
     /// header (<c>&lt;oid&gt; &lt;type&gt; &lt;size&gt;</c>, then exactly that many content
     /// bytes and a newline) rather than from a decoded string.
     /// </summary>
-    internal static RevisionFiles ParseCatFileBatch(byte[] output, IReadOnlyList<string> paths)
+    private static RevisionFiles ParseCatFileBatch(byte[] output, IReadOnlyList<string> paths,
+        RevisionBlobProjection project)
     {
         var files = new Dictionary<string, string?>(StringComparer.Ordinal);
         var offset = 0;
@@ -4454,13 +4467,14 @@ public partial class GitService
                 return RevisionFiles.Failed($"{path} is a {parts[1]}, not a file");
             if (size > output.Length - offset - 1 || output[offset + (int)size] != (byte)'\n')
                 return RevisionFiles.Failed($"cat-file output for {path} is shorter than its header");
-            var content = output.AsSpan(offset, (int)size);
-            if (content.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) content = content[3..];
-            files[path] = Encoding.UTF8.GetString(content);
+            files[path] = project(output.AsSpan(offset, (int)size));
             offset += (int)size + 1;
         }
         return new RevisionFiles(files);
     }
+
+    private static string DecodeRevisionText(ReadOnlySpan<byte> bytes)
+        => Encoding.UTF8.GetString(bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes);
 
     /// <summary>
     /// Find the merge that first brought a contained delivery onto the target's

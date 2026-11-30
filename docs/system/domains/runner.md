@@ -3465,9 +3465,15 @@ run `succeeded`; otherwise it is `failed`. The run's `verifies` names the
 target, and `verification` holds the target, the result and one sentence of
 what was observed, which the `verification` step log repeats.
 
-The target host keeps operator-owned scripts at
-`/etc/agent-host/runbooks/<project>/<step>.sh`. The host runs each script with
-`/bin/sh` and no shell text from the repository. It supplies
+At request time Studio hashes the raw bytes of each `deploy/runbooks/<step>.sh`
+at the same commit as the runbook definition. Approval preserves that plan.
+The target host keeps operator-installed copies at
+`/etc/agent-host/runbooks/<project>/<step>.sh`. Before reading secrets or
+starting any step, a host with `bound-runbook-v1` verifies all installed copies
+and stages the verified bytes privately. It runs those copies with `/bin/sh`.
+Scripts should use explicit paths for any external dependencies because the
+private copies run from a temporary path. Request a fresh run for approvals
+created before script binding. The host supplies
 `AGENT_STUDIO_PROJECT`, `AGENT_STUDIO_ENVIRONMENT`,
 `AGENT_STUDIO_DESTINATION`, a per-run `AGENT_STUDIO_RUNBOOK_RUN` marker,
 scoped plain variables and named secrets as environment variables. Names that
@@ -3479,7 +3485,7 @@ remaining steps. The host keeps the last 200 lines of each step's stdout and
 stderr, masks every secret value it passed to the script (and each line of a
 multi-line one) before cutting a line to 400 characters, and reports that tail
 with the step result. A non-zero exit, a timeout and a missing script add a
-line that says so; a missing script names the path the host looked for. The
+line that says so. A preflight failure identifies the affected step. The
 control plane applies the credential patterns of `CredentialRedactor` and the
 same bounds again and writes the lines to the step's log before its
 `Operation succeeded.` or `Operation failed.` line. A step times out after nine

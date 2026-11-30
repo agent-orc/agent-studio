@@ -116,14 +116,18 @@ public sealed class AuthorCheckAuthorityTests
     {
         using var directory = new TempDirectory();
         var (store, settings, parent, request, task, _) = await StartAsync(directory.Path);
-        await SendAsync(store, Submit(parent, settings.Base));
+        var command = new AuthorCheckCommandEvidence(new("command-release", Guid.NewGuid()), new string('b', 64));
+        var submission = Submit(parent, settings.Base) with { CommandEvidence = command };
+        var queued = await SendAsync(store, submission);
+        Assert.Equal(command, queued.CommandEvidence);
         await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
         var claim = await ClaimAsync(store, request);
         var token = $"api.{Guid.NewGuid():N}.{Guid.NewGuid():N}";
         var label = "RSA " + "PRIVATE" + " KEY";
         var keyBody = Guid.NewGuid().ToString("N");
         var log = Encoding.UTF8.GetBytes($"error CS1002 {token}\n-----BEGIN {label}-----\n{keyBody}\n-----END {label}-----\nbuild finished ✓\n");
-        var report = new AuthorCheckSettlement(Authority(claim), "failed", 1, 20, log, 37, false);
+        var binary = new HostBinaryIdentity("executor-release", Guid.NewGuid());
+        var report = new AuthorCheckSettlement(Authority(claim), "failed", 1, 20, log, 37, false, ExecutionBinary: binary);
         var receipt = await store.SettleAuthorCheckAsync(claim.Lease!.AttemptId, report, default);
 
         var safe = "error CS1002 [REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\nbuild finished ✓\n"u8.ToArray();
@@ -137,6 +141,10 @@ public sealed class AuthorCheckAuthorityTests
         Assert.True(receipt.LogRedacted);
 
         var replay = await store.SettleAuthorCheckAsync(claim.Lease.AttemptId, report, default);
+        Assert.Equal(command, replay.CommandEvidence);
+        Assert.Equal(binary, replay.ExecutionBinary);
+        await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.SettleAuthorCheckAsync(claim.Lease.AttemptId, report with { ExecutionBinary = null }, default));
         var audit = Assert.Single(await store.ListAuditAsync(0, default), row => row.Action == "author-check.settled");
         foreach (var detail in new[] { JsonSerializer.Serialize(receipt), JsonSerializer.Serialize(replay), audit.DetailJson })
         {
