@@ -294,6 +294,46 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         Assert.Empty(await Findings(restartedClient));
     }
 
+    [Theory]
+    [InlineData(null, "original host")]
+    [InlineData(1, "restarted host after crash 1")]
+    public async Task An_unexpected_tick_failure_reports_evidence_from_the_failing_host(
+        int? crashAt, string host)
+    {
+        var failure = new IOException("Injected tick failure.");
+        var configured = 0;
+        const string failedBatch = "failure-evidence";
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CrashAndRecoverAsync(crashAt,
+            configure: factory =>
+            {
+                EnableBatchGate(factory, closeSize: 2);
+                if (++configured != (crashAt is null ? 1 : 2)) return;
+                var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+                var store = factory.Services.GetRequiredService<BatchGateStore>();
+                pilot.DuringTickForTesting = () =>
+                {
+                    store.RequestSuccessorTick(ProjectName, failedBatch, failure.Message, _clock);
+                    throw failure;
+                };
+            },
+            arrange: factory =>
+            [
+                SeedMember(factory, "DOC-EVIDENCE-A", "docs/evidence-a.md"),
+                SeedMember(factory, "DOC-EVIDENCE-B", "docs/evidence-b.md"),
+            ],
+            completed: () => false,
+            assertOutcome: () => throw new InvalidOperationException("The tick should fail first.")));
+
+        Assert.Same(failure, error.InnerException);
+        Assert.Contains($"{host} (tick)", error.Message);
+        Assert.Contains("Claim:", error.Message);
+        Assert.Contains("Journal:", error.Message);
+        Assert.Contains("Write 1:", error.Message);
+        Assert.Contains($"{Path.DirectorySeparatorChar}successor-ticks{Path.DirectorySeparatorChar}", error.Message);
+        Assert.Contains("Pending flight exits:", error.Message);
+        Assert.Contains("Pending before drain:", error.Message);
+    }
+
     /// <summary>
     /// Runs the scenario under the crash model. Uninterrupted, it returns the
     /// durable writes it made. Interrupted, the dead host is disposed, its
@@ -338,16 +378,16 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         _ = restarted.CreateClient();
         configure(restarted);
         var recovered = ConfigureControlledFlightProgress(restarted);
+        var recovery = await DriveToDurableOutcomeAsync(restarted, recovered, new CrashAfterWrite(crashAt: null),
+            completed, $"restarted host after crash {crashAt}");
         try
         {
-            await DriveToDurableOutcomeAsync(restarted, recovered, new CrashAfterWrite(crashAt: null),
-                completed, "restarted host");
             assertOutcome();
             await AssertConsistentAuthorityAsync(restarted);
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Recovery failed after crash {crashAt}.\n{interrupted}", ex);
+            throw new InvalidOperationException($"Recovery failed after crash {crashAt}.\n{recovery}", ex);
         }
         return new CrashEvidence(crash.Writes, interrupted);
     }
@@ -369,6 +409,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         var previousObserver = BatchGateDurableWrites.ObserverForTesting;
         using var deadline = new CancellationTokenSource(FlightProgressDeadline);
+        var stage = "check completion";
         var pendingBeforeDrain = Array.Empty<string>();
         BatchGateDurableWrites.ObserverForTesting = writes.Observe;
         try
@@ -376,10 +417,13 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
             while (!completed() && !writes.Crashed)
             {
                 var before = writes.Writes.Count;
+                stage = "tick";
+                pendingBeforeDrain = [];
                 try
                 {
                     await pilot.TickAsync(deadline.Token);
                     pendingBeforeDrain = pilot.PendingFlightsForTesting();
+                    stage = "drain flights";
                     await pilot.WaitForFlightsAsync(includeFallbacks: true, deadline.Token);
                 }
                 catch (Exception ex) when (writes.Crashed && IsSimulatedDeath(ex))
@@ -391,6 +435,8 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 // Join it before reading authority or rebuilding the host.
                 if (writes.Crashed)
                 {
+                    if (stage == "tick") pendingBeforeDrain = pilot.PendingFlightsForTesting();
+                    stage = "drain crashed host flights";
                     var exits = pilot.WaitForFlightsAsync(includeFallbacks: true, deadline.Token);
                     try { await exits; }
                     catch (Exception ex) when (IsSimulatedDeath(ex))
@@ -400,8 +446,9 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                     break;
                 }
 
+                stage = "verify durable progress";
                 Assert.True(completed() || writes.Writes.Count > before,
-                    "Tick and flight drain completed without durable progress.\n" + Evidence());
+                    "Tick and flight drain completed without durable progress.");
             }
             return Evidence();
         }
@@ -409,11 +456,19 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         {
             throw new TimeoutException(Evidence(), ex);
         }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(Evidence(), ex);
+        }
         finally { BatchGateDurableWrites.ObserverForTesting = previousObserver; }
 
-        string Evidence() => DescribeFlightProgress(host, pilot, store)
-            + $"\nWrite {writes.Writes.Count}: {writes.Writes.LastOrDefault()}"
-            + $"\nPending before drain: {string.Join(" | ", pendingBeforeDrain)}";
+        string Evidence()
+        {
+            var observedWrites = writes.Writes;
+            return DescribeFlightProgress($"{host} ({stage})", pilot, store)
+                + $"\nWrite {observedWrites.Count}: {observedWrites.LastOrDefault()}"
+                + $"\nPending before drain: {string.Join(" | ", pendingBeforeDrain)}";
+        }
     }
 
     private static bool IsSimulatedDeath(Exception ex) => ex.GetBaseException() is SimulatedProcessDeath;

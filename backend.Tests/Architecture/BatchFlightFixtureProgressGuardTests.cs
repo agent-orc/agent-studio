@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace AgentStudio.Tests.Architecture;
@@ -27,10 +29,13 @@ public sealed class BatchFlightFixtureProgressGuardTests
     [Theory]
     [InlineData("for (var tick = 0; tick < Ticks && !Done(); tick++) await pilot.TickAsync(ct);", true)]
     [InlineData("while (attempt++ < 200 && !Done()) await pilot.TickAsync(ct);", true)]
+    [InlineData("foreach (var tick in Enumerable.Range(0, 4)) await pilot.TickAsync(ct);", true)]
+    [InlineData("foreach (var tick in System.Linq.Enumerable.Range(0, Ticks))\n{ if (!Done()) { await pilot.TickAsync(ct); } }", true)]
     [InlineData("await Task.Delay(50);", true)]
     [InlineData("Thread.Sleep(50);", true)]
     [InlineData("while (!Done()) { await pilot.TickAsync(ct); await exit.WaitAsync(deadline); }", false)]
     [InlineData("foreach (var point in CrashPoints(writes)) AssertRecovered(point);", false)]
+    [InlineData("foreach (var point in Enumerable.Range(1, writes)) AssertRecovered(point);\nawait pilot.TickAsync(ct);", false)]
     [InlineData("// Do not await Task.Delay(50).\nawait acknowledged.WaitAsync(deadline);", false)]
     public void Guard_distinguishes_tick_and_sleep_budgets_from_acknowledgements(string source, bool rejects)
         => Assert.Equal(rejects, FindFixedWaits(source).Any());
@@ -38,6 +43,16 @@ public sealed class BatchFlightFixtureProgressGuardTests
     private static IEnumerable<int> FindFixedWaits(string source)
     {
         var code = CSharpSourceScanner.MaskCommentsAndLiterals(source);
-        return FixedWait.Matches(code).Select(match => CSharpSourceScanner.LineAt(code, match.Index));
+        var fixedWaitLines = FixedWait.Matches(code).Select(match => CSharpSourceScanner.LineAt(code, match.Index));
+        var rangeTickLines = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes()
+            .OfType<CommonForEachStatementSyntax>()
+            .Where(loop => loop.Expression is InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Range" } range
+                } && range.Expression.GetLastToken().ValueText == nameof(Enumerable)
+                && loop.Statement.DescendantNodes().OfType<InvocationExpressionSyntax>()
+                    .Any(call => call.Expression.GetLastToken().ValueText == "TickAsync"))
+            .Select(loop => loop.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+        return fixedWaitLines.Concat(rangeTickLines);
     }
 }
