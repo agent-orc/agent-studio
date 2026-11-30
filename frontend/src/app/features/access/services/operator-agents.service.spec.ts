@@ -43,11 +43,8 @@ describe('OperatorAgentsService', () => {
     request.flush(operatorActivity()); await loading;
   });
 
-  it('verifies the second factor before re-arming and reloads session facts', async () => {
-    const rearming = service.rearm('opa_ops', 'ses_live', 'project.testing', '123456');
-    http.expectNone(`${OPERATORS}/opa_ops/sessions/ses_live/rearm`);
-    http.expectOne('/api/v1/studio/auth/step-up').flush({});
-    await settle();
+  it('sends the chosen class to the protected re-arm endpoint and reloads session facts', async () => {
+    const rearming = service.rearm('opa_ops', 'ses_live', 'project.testing');
     const request = http.expectOne(`${OPERATORS}/opa_ops/sessions/ses_live/rearm`);
     expect(request.request.body).toEqual({ classId: 'project.testing' });
     request.flush(null);

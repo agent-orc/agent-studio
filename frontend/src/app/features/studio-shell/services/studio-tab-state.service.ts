@@ -450,6 +450,8 @@ export class StudioTabStateService {
         return { kind: 'board', projectName: tab.projectName };
       case 'feed':
         return { kind: 'feed' };
+      case 'decision-desk':
+        return { kind: 'decision-desk' };
       case 'magazine':
         return {
           kind: 'magazine',
