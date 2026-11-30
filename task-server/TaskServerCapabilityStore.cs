@@ -625,8 +625,9 @@ public sealed partial class TaskServerStore
                        failure_since, http_status, request
                   FROM runner_capabilities
                  WHERE runner_id = $runner
+                   AND (capability_key NOT LIKE 'model-acceptance:%' OR advertised_instance_id = $instance)
                  ORDER BY category, capability_key;
-                """, ("$runner", runner.Id)))
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))

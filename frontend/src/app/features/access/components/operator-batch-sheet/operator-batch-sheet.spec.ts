@@ -8,7 +8,7 @@ import { OperatorBatchesService } from '../../services/operator-batches.service'
 import type { OperatorBatch } from '../../models/operator-batch.model';
 
 describe('Operator batch sheet', () => {
-  it('selects qualifying items by default and sends only the Owner selection with one factor', async () => {
+  it('selects qualifying items by default and sends only the Owner selection', async () => {
     const batch: OperatorBatch = { id: 'opb_test', actor: 'operator-agent:ops/session:s1', class: 'cards.accept-override',
       instructionSource: 'owner-chat', expiresAt: '2026-11-28T12:00:00Z', state: 'pending',
       items: [0, 1, 2].map(index => ({ index, title: `Card ${index}`, request: { card: `TEST-${index}`, project: 'demo',
@@ -28,10 +28,8 @@ describe('Operator batch sheet', () => {
     expect(link.getAttribute('href')).toContain('#/tasks/TEST-0');
     expect(link.target).toBe('_blank');
     inputs[1].click();
-    fixture.componentInstance.code.set('123456');
     await fixture.componentInstance.decide(true);
-    expect(service.decide).toHaveBeenCalledExactlyOnceWith('opb_test', [0], true, '123456');
-    expect(fixture.componentInstance.code()).toBe('');
+    expect(service.decide).toHaveBeenCalledExactlyOnceWith('opb_test', [0], true);
     window.history.replaceState(null, '', '#/workspace/settings/access?batch=opb_test');
     fixture.componentInstance.close();
     expect(window.location.hash).toBe('#/workspace/settings/access');

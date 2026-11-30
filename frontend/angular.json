@@ -138,6 +138,7 @@
             "setupFiles": [
               "src/test-locale.ts",
               "src/test-lazy-imports.ts",
+              "src/test-browser-storage-guard.ts",
               "src/test-dom-prototype-guard.ts"
             ],
             "include": [

@@ -1,6 +1,9 @@
 using AgentStudio.Operator;
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.Primitives;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace AgentStudio.Security;
 
@@ -15,6 +18,7 @@ public sealed class AccessSecurityMiddleware
 {
     public const string HumanPrincipalItem = "AccessSecurity.HumanPrincipal";
     public const string RunnerPrincipalItem = "AccessSecurity.RunnerPrincipal";
+    internal const string TaskServerModelRoutingItem = "AccessSecurity.TaskServerModelRouting";
     public const string RunnerCredentialExpiresHeader = "X-Principal-Credential-Expires-At";
     public const string ServiceAccountPrincipalItem = "AccessSecurity.ServiceAccountPrincipal";
     /// <summary>The <see cref="RequestAccess"/> captured with the request's permission decision.</summary>
@@ -114,13 +118,21 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        var path = NormalizePath(context.Request.Path.Value);
         if (!SecurityProfiles.IsNetworked(_configuration))
         {
+            if (await HandleTaskServerModelRoutingAsync(context, path)) return;
+            if (HttpMethods.IsPost(context.Request.Method)
+                && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
+            {
+                var localBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
+                if (_store.AuthenticateRunner(localBearer) is { } localRunner)
+                    context.Items[RunnerPrincipalItem] = localRunner;
+            }
             await _next(context);
             return;
         }
 
-        var path = NormalizePath(context.Request.Path.Value);
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
@@ -235,6 +247,7 @@ public sealed class AccessSecurityMiddleware
                                : context.Request.Cookies[AccessSecurityStore.InsecureSessionCookieName]);
         var human = _store.AuthenticateSession(sessionToken);
         var bearer = presentedBearer;
+        if (await HandleTaskServerModelRoutingAsync(context, path)) return;
         var runner = _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path));
         var serviceAccount = human is null && runner is null ? _store.AuthenticateServiceAccount(bearer, recordOperatorUse: false) : null;
         if (HttpMethods.IsGet(context.Request.Method)
@@ -242,10 +255,7 @@ public sealed class AccessSecurityMiddleware
         {
             var serviceToken = _configuration["TaskServer:QuotaAdmissionBearerToken"];
             var serviceAuthenticated = !string.IsNullOrWhiteSpace(serviceToken)
-                && bearer is not null
-                && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(serviceToken)),
-                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(bearer)));
+                && bearer is not null && FixedTimeBearerEquals(serviceToken, bearer);
             if (!serviceAuthenticated && (runner is null || !runner.Scopes.Contains(RunnerScopes.Claim)))
             {
                 await Reject(context, 403, "quota-admission-scope-denied",
@@ -336,6 +346,60 @@ public sealed class AccessSecurityMiddleware
         }
         catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Diagnostics.SilentCatch.Note(error, "Operator stream completed"); }
     }
+
+    private async Task<bool> HandleTaskServerModelRoutingAsync(HttpContext context, string path)
+    {
+        var method = context.Request.Method;
+        var isPlan = (HttpMethods.IsGet(method) || HttpMethods.IsPost(method))
+            && path.Equals(RoutePermissionCatalog.ModelSelectionPlanPath, StringComparison.OrdinalIgnoreCase);
+        var isExecution = HttpMethods.IsPost(method)
+            && path.Equals(RoutePermissionCatalog.ModelSelectionExecutionsPath, StringComparison.OrdinalIgnoreCase);
+        var isEvent = HttpMethods.IsPost(method)
+            && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase);
+        if (!isPlan && !isExecution && !isEvent) return false;
+
+        var bearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
+        if (IsWellFormedBearer(context.Request.Headers.Authorization) && bearer is not null)
+        {
+            var authenticated = ModelRouteAuthorityCredential.IsManaged(bearer)
+                ? await TaskServerPlaneProxy.VerifyModelRoutingServiceAsync(context, bearer)
+                : bearer.Length == 64 && bearer.All(Uri.IsHexDigit) && IsTaskServerModelRoutingCredential(context, bearer);
+            if (authenticated is true)
+            {
+                context.Items[TaskServerModelRoutingItem] = true;
+                await _next(context);
+                return true;
+            }
+            if (authenticated is null)
+            {
+                await Reject(context, 503, "model-routing-authority-unavailable", "The Task Server service identity could not be verified.");
+                return true;
+            }
+        }
+
+        if (!isPlan && !isExecution) return false;
+        await Reject(context, 403, "model-routing-authority-required",
+            "The Task Server service identity is required for model routing.");
+        return true;
+    }
+
+    private bool IsTaskServerModelRoutingCredential(HttpContext context, string bearer)
+    {
+        if (Matches(_configuration["TaskServer:QuotaAdmissionBearerToken"])
+            || Matches(AgentStudio.Host.TaskServerPlaneProxy.ReadServiceToken(_configuration)))
+            return true;
+
+        return Uri.TryCreate(context.Request.Scheme + "://" + context.Request.Host, UriKind.Absolute, out var origin)
+            && ModelRouteAuthorityCredential.Local(origin, provision: false) is { } local
+            && FixedTimeBearerEquals(local, bearer);
+
+        bool Matches(string? source) => source is not null && !AccessSecurityStore.IsServiceAccountBearer(source)
+            && ModelRouteAuthorityCredential.Derive(source) is { } expected && FixedTimeBearerEquals(expected, bearer);
+    }
+
+    private static bool FixedTimeBearerEquals(string expected, string presented)
+        => CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(expected)), SHA256.HashData(Encoding.UTF8.GetBytes(presented)));
 
     private async Task AuthorizeAsync(
         HttpContext context, string path, HumanPrincipal? human, RunnerPrincipal? runner, ServiceAccountPrincipal? serviceAccount)
@@ -1430,8 +1494,8 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
-        if (HttpMethods.IsPost(method) && (path.Equals("/api/model-selection/events", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/model-selection/plan", StringComparison.OrdinalIgnoreCase))) return RunnerScopes.Events;
+        if (HttpMethods.IsPost(method) && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
+            return RunnerScopes.Events;
         if ((HttpMethods.IsPost(method) || HttpMethods.IsGet(method))
             && path.StartsWith("/api/runner/artifacts", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Artifacts;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/completion", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
