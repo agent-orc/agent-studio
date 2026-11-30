@@ -211,6 +211,7 @@ public sealed record SecurityState
     public List<StudioSession> Sessions { get; init; } = [];
     public List<RunnerServiceIdentity> Runners { get; init; } = [];
     public List<RunnerEnrollment> Enrollments { get; init; } = [];
+    public List<PendingRunnerEnrollment> RunnerEnrollmentRequests { get; init; } = [];
     public List<StudioGroup> Groups { get; init; } = [];
     public List<RoleBinding> RoleBindings { get; init; } = [];
     public List<ServiceAccount> ServiceAccounts { get; init; } = [];

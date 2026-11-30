@@ -326,6 +326,8 @@ public static class AccessSecurityEndpoints
                 return Results.NoContent();
             }));
 
+        MapRunnerEnrollmentRequests(app, auth);
+
         auth.MapPost("/runner-enroll", (RunnerEnrollRequest request, AccessSecurityStore store,
             AgentStudio.Clients.ClientIdentityStore clients) =>
             Execute(() =>
@@ -425,6 +427,64 @@ public static class AccessSecurityEndpoints
         try { return operation(); }
         catch (SecurityOperationException ex) { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
     }
+
+    private static void MapRunnerEnrollmentRequests(WebApplication app, RouteGroupBuilder auth)
+    {
+        app.MapPost(RunnerEnrollmentRequestProtocol.StartPath,
+            (StartRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(store.RequestRunnerEnrollment(request));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16 * 1024));
+
+        app.MapPost(RunnerEnrollmentRequestProtocol.StatusPath,
+            (ReadRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(store.ReadRunnerEnrollmentStatus(request.Id));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+
+        app.MapPost(RunnerEnrollmentRequestProtocol.RedeemPath,
+            (RedeemRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store,
+                AgentStudio.Clients.ClientIdentityStore clients) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                var enrolled = store.RedeemRunnerEnrollment(request, clients);
+                return Results.Ok(new OneTimeSecretResponse(enrolled.Runner.Id, enrolled.Runner.Name, enrolled.Credential.Id,
+                    enrolled.Secret, enrolled.Credential.Scopes, enrolled.Credential.ExpiresAt));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+
+        auth.MapGet("/runner-enrollment-requests", (HttpContext context, AccessSecurityStore store) => Execute(() =>
+        {
+            RequireOwner(context, store);
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(store.PendingRunnerEnrollmentRequests());
+        }));
+
+        auth.MapPost("/runner-enrollment-requests/{id}/approve",
+            (string id, RunnerEnrollmentApproval request, HttpContext context, AccessSecurityStore store,
+                AgentStudio.Registry.ProjectRegistry projects) => Execute(() =>
+            {
+                var owner = RequireOwner(context, store);
+                if (request.Projects is null)
+                    throw new SecurityOperationException(400, "projects-required", "Specify the project IDs to approve. An empty list grants no projects.");
+                if (request.Projects.Any(project => string.IsNullOrWhiteSpace(project)
+                    || projects.FindByIdOrDisplayName(project.Trim()) is not { Archived: false } known
+                    || !string.Equals(known.Id, project.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    throw new SecurityOperationException(400, "unknown-project", "Approve only active project IDs.");
+                store.DecideRunnerEnrollment(id, true, request.Projects, owner);
+                return Results.NoContent();
+            }));
+
+        auth.MapPost("/runner-enrollment-requests/{id}/reject",
+            (string id, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                store.DecideRunnerEnrollment(id, false, null, RequireOwner(context, store));
+                return Results.NoContent();
+            }));
+    }
+
+    public sealed record RunnerEnrollmentApproval(IReadOnlyList<string>? Projects);
 
     private static ApiTokenResponse ToApiTokenResponse(StudioApiToken token)
         => new(token.Id, token.Name, token.Role, token.Projects, token.CreatedBy,

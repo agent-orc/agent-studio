@@ -1,11 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, output, signal } from '@angular/core';
-import { AccessService, runHostCommand } from '../../../access';
+import { AccessService, runHostRequestCommand } from '../../../access';
 
-/**
- * F4: the Hosts wizard's run host path. It issues the same runner.deploy code
- * as Settings > Access, bound to the chosen projects, and prints the host
- * commands that enroll the host and start its deploy service.
- */
+/** Prepares a deploy role command the operator runs on the host. */
 @Component({
   selector: 'app-run-host-enrollment',
   standalone: true,
@@ -18,7 +14,6 @@ export class RunHostEnrollmentComponent implements OnInit {
   readonly done = output<void>();
   readonly name = signal('run-host-1');
   readonly selected = signal<readonly string[]>([]);
-  readonly code = signal<string | null>(null);
   readonly command = signal<string | null>(null);
 
   ngOnInit(): void {
@@ -30,12 +25,9 @@ export class RunHostEnrollmentComponent implements OnInit {
     this.selected.set(current.includes(project) ? current.filter(item => item !== project) : [...current, project]);
   }
 
-  async create(): Promise<void> {
+  prepare(): void {
     const name = this.name().trim();
-    if (!name || !this.selected().length || this.access.busy()) return;
-    const created = await this.access.createEnrollment(name, 'deploy', this.selected());
-    if (!created) return;
-    this.code.set(created.enrollmentCode);
-    this.command.set(runHostCommand(location.origin, created.enrollmentCode));
+    if (!name || !this.selected().length) return;
+    this.command.set(runHostRequestCommand(location.origin, name, this.selected()));
   }
 }
