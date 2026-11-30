@@ -1330,9 +1330,11 @@ public sealed class RemoteReviewWorkspace
                 ct,
                 command,
                 execution.AgentUsage, envelope: execution.Envelope));
-            var verdict = comparison is null
-                ? ParseVerdict(command, execution.Process)
-                : BaselineVerdict(command, comparison);
+            var verdict = comparison is not null ? BaselineVerdict(command, comparison)
+                : execution.Signal is null && ReviewTestReportPolicy.EmptySelectionFilter(command, execution.Process) is { } filter
+                    ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
+                        $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
+                    : ParseVerdict(command, execution.Process);
             if (ConceptRemoteReviewPolicy.IsMaterialUnavailable(verdict))
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),

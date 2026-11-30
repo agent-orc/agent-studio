@@ -134,6 +134,50 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Operator_replans_an_exhausted_test_report_park_for_the_same_delivery(bool edited)
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var originalPlan = Plan(CliTypes.Codex, requiresCheckoutReads: null);
+        var failed = await ReportExecutorRestartedAsync(factory, "TestReportUnavailable", originalPlan);
+        var escalation = factory.Services.GetRequiredService<HumanReviewEscalation>();
+        var moved = await escalation.EscalateAsync(TaskKey, _watchPath, ProjectName,
+            ParkedBlockerCatalog.ReviewInfrastructureExhausted,
+            "Remote Review exhausted its infrastructure retries (TestReportUnavailable).",
+            expectedSourceState: TaskStates.AutoReview);
+        Assert.Equal(MoveJobStatus.Success, moved.Status);
+        if (edited)
+        {
+            Assert.True(TaskJsonFile.UpdateField(moved.NewFolderPath!, "title", "Edited after the park",
+                Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance));
+            factory.Services.GetRequiredService<TaskScannerService>().PublishCoreFromKnownFolder(moved.NewFolderPath!);
+        }
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        using var response = await http.PostAsync($"/api/tasks/{TaskKey}/review/retry", null);
+        if (edited)
+        {
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Contains("card-changed-since-park", await response.Content.ReadAsStringAsync());
+            return;
+        }
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var projection = authority.GetTaskProjection(TaskKey);
+        var retried = projection.CurrentReviewAttempt!;
+        Assert.NotEqual(failed, retried.AttemptId);
+        Assert.Equal(AttemptLifecycleState.Pending, retried.State);
+        Assert.Equal(ResultSha, retried.Subject.ExpectedResultSha);
+        Assert.Equal(projection.CurrentRunAttempt!.AttemptId, retried.SourceRunAttemptId);
+        Assert.NotNull(retried.Subject.Plan);
+        Assert.NotEqual(authority.GetReview(failed)!.Subject.Plan!.Commands, retried.Subject.Plan.Commands);
+    }
+
+    [Theory]
     [InlineData(CliTypes.Codex, false)]
     [InlineData(CliTypes.Codex, true)]
     [InlineData(CliTypes.Claude, false)]
@@ -146,16 +190,6 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
-
-        static Contract.ReviewPlanDto Plan(string provider, bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
-            new Contract.ReviewPlanDto(
-                [new("aspect-code-quality", "code-quality", provider, [],
-                    ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
-                    CliType: provider,
-                    Model: provider == CliTypes.Codex ? ModelIds.Gpt6Sol : ModelIds.ClaudeSonnet5,
-                    ThinkingLevel: provider == CliTypes.Codex ? "medium" : "high",
-                    RequiresCheckoutReads: requiresCheckoutReads)],
-                ["code-quality"], LibraryVersion: 1), ResultSha);
 
         var checkoutReading = SeedReviewAttempt(factory.Services, plan: Plan(checkoutProvider, requiresCheckoutReads: true));
         _time.Advance(TimeSpan.FromSeconds(1));
@@ -426,9 +460,9 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
 
     /// <summary>Claims the seeded review and reports the review host's restart loss.</summary>
     private async Task<string> ReportExecutorRestartedAsync(WebApplicationFactory<Program> factory,
-        string classification = "ExecutorRestarted")
+        string classification = "ExecutorRestarted", Contract.ReviewPlanDto? plan = null)
     {
-        SeedReviewAttempt(factory.Services);
+        SeedReviewAttempt(factory.Services, plan: plan);
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
@@ -507,6 +541,16 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             [],
             [],
             claim.Lease.AuthorityEpoch);
+
+    private static Contract.ReviewPlanDto Plan(string provider, bool? requiresCheckoutReads) => Contract.ReviewLibraryStepPolicy.Seal(
+        new Contract.ReviewPlanDto(
+            [new("aspect-code-quality", "code-quality", provider, [],
+                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                CliType: provider,
+                Model: provider == CliTypes.Codex ? ModelIds.Gpt6Sol : ModelIds.ClaudeSonnet5,
+                ThinkingLevel: provider == CliTypes.Codex ? "medium" : "high",
+                RequiresCheckoutReads: requiresCheckoutReads)],
+            ["code-quality"], LibraryVersion: 1), ResultSha);
 
     private string SeedReviewAttempt(IServiceProvider services, string taskKey = TaskKey,
         Contract.ReviewPlanDto? plan = null)

@@ -3933,6 +3933,13 @@
           <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
           <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-remote-review-empty-vstest-selection">
+          <td>2026-11-29</td>
+          <td><code>AGT-4497</code><br><span class="small">remote-review-empty-vstest-selection</span></td>
+          <td>No CLI crashed. Reviews of AGT-4433 and AGT-4192 reached <code>ReviewInfra / TestReportUnavailable</code> and escalated after VSTest reported no matching tests.</td>
+          <td>The affected test slice selected classes its own filter excluded. Retrying the same filter repeated the empty run.</td>
+          <td>The planner removes excluded class selectors and omits empty slices. A matching VSTest no-match line produces a not-applicable <code>EmptyTestSelection</code> verdict with its filter, so the review can settle the remaining evidence.</td>
+        </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
           <td><code>AGT-4373</code><br><span class="small">codex-usage-window-model-wait</span></td>

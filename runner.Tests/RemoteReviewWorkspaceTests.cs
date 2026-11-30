@@ -3085,6 +3085,30 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task Candidate_explicit_empty_filter_records_the_selection_without_retrying()
+    {
+        var (_, subjectSha) = await SeedSubjectBranchAsync();
+        var filter = "FullyQualifiedName~" + new string('X', 260);
+        var command = BaselineCommand(
+            "dotnet() { printf 'No test matches the given testcase filter `%.256s...` in Fixture.Tests.dll\\n' \"$6\"; }; "
+            + $"dotnet test Fixture.Tests.csproj -f net10.0 --filter '{filter}'", reportPassingTest: false);
+        var (workspace, subject) = Workspace("attempt-empty-test-filter", subjectSha, [command], 26228,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        var verdict = Assert.Single(evidence.Verdicts);
+        Assert.Equal("not-applicable", verdict.Status);
+        Assert.Equal("EmptyTestSelection", verdict.Classification);
+        Assert.Equal($"command:{command.StepId}", verdict.EvidenceChecked);
+        Assert.Contains(filter, verdict.Summary, StringComparison.Ordinal);
+        Assert.False(Assert.Single(evidence.Commands, item => item.StepId == command.StepId).RetryPerformed);
+        Assert.Equal("Pass", ReviewReportDiagnosisPolicy.Normalize(Report(evidence, workspace), subject.Plan).Outcome);
+    }
+
+    [Fact]
     public async Task Candidate_report_retry_with_missing_declared_dependencies_is_harness_defect()
     {
         if (OperatingSystem.IsWindows()) return;
