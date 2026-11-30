@@ -251,6 +251,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
     private sealed class CacheFixture : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("runner-source-repair-");
+        private readonly FakeTimeProvider _clock = new();
         public string Root => _root.FullName;
         private string Origin => Path.Combine(Root, "origin");
         private string CacheRoot => Path.Combine(Root, "cache");
@@ -272,7 +273,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
 
         public Task<(long Bytes, TimeSpan Ready)> MaterializeAsync(string sha, string destination)
             => HostSourceObjectCache.MaterializeAsync(Origin, sha, sha, destination, Run,
-                () => DateTime.UtcNow, CancellationToken.None, cacheRoot: CacheRoot);
+                () => _clock.GetUtcNow().UtcDateTime, CancellationToken.None, cacheRoot: CacheRoot);
 
         private Task<ProcessResult> Run(string cwd, IReadOnlyList<string> args, bool credentialed, CancellationToken ct)
         {
