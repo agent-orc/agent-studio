@@ -282,6 +282,12 @@ Local and remote coding prompts share the
 with the stock code-quality aspect. Authors check the intended merge-base diff
 and record brief citations for applicable checks in existing delivery evidence.
 The review applies the same severity criteria to its supplied material.
+When a public contract changes, coding authors also compare each changed
+operation's caller and handler with the exact reference paragraph and cite
+that coverage in the same delivery evidence. The check covers only changed
+clauses and skips internal-only refactors. The author checklist and the
+documentation-impact aspect use the same
+[severity rules](../../../prompts/runtime/documentation-impact-severity.md).
 
 ### Where the shared prefix reaches Claude (AGT-3971)
 
