@@ -1817,7 +1817,7 @@ then read the gate log and queued a redelivery or a fix round. The product now
 makes that call itself before the card may park.
 
 `DeliveryChainReconciler` hands every `build-gate-failed`,
-`gate-environment-failure`, and `gate-interrupted` card to `GateFailureRouter`
+`gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
 (`backend/Features/Pipeline/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
 the pure `GateFailureTriagePolicy` assigns one class:
@@ -1827,7 +1827,8 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
-| `undecidable` | No gate log, a green newest log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+| `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per reviewed delivery SHA. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration. The reason names the failed merge record and the gate log |
+| `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
 
 A merge whose gate ran no check because the repository defines no verify
 commands never reaches this table: it carries `verify-definition-missing`
@@ -1882,8 +1883,9 @@ applies to failures inferred to be flaky during this run.
 parks with a typed category rather than `operator-decision`:
 `gate-environment-exhausted` (ladder spent, or automatic continuations
 disabled) and `gate-product` (fix round spent, disabled, or unable to start).
-Only `gate-undecidable` asks a person to judge the failure. The gate itself is
-unchanged, and a failed delivery is never accepted. The last routing per gate
+An inconclusive evidence replay retains the passed review and uses its own
+budget. Other `gate-undecidable` failures ask a person to judge the evidence.
+A delivery still needs a verified gate result to integrate. The last routing per gate
 log is kept in `post-steps/gate-triage.json`, so a reconciler tick repeats a
 side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place

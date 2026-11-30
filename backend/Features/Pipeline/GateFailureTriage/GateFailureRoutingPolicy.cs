@@ -35,6 +35,9 @@ public enum GateFailureRouteAction
 
     /// <summary>A bounded automatic route is spent; park with the typed category that names it.</summary>
     ParkExhausted,
+
+    /// <summary>An active replay owns this card until the merge record settles.</summary>
+    WaitForGate,
 }
 
 /// <param name="Category">Park category when the route parks or waits; null for <see cref="GateFailureRouteAction.ReplayGate"/> and <see cref="GateFailureRouteAction.FixRound"/>.</param>
@@ -121,6 +124,12 @@ public static class GateFailureRoutingPolicy
                     : new(GateFailureRouteAction.ParkExhausted,
                         GateFailureParkCategories.Product, "fix-round-budget-spent");
 
+            case GateFailureClasses.Undecidable when triage.CanReplayEvidence:
+                return facts.ReplayBudgetLeft
+                    ? new(GateFailureRouteAction.ReplayGate, null, "gate-evidence-replay")
+                    : new(GateFailureRouteAction.ParkUndecidable,
+                        GateFailureParkCategories.Undecidable, "gate-evidence-retry");
+
             default:
                 return new(GateFailureRouteAction.ParkUndecidable,
                     GateFailureParkCategories.Undecidable, "undecidable");
@@ -139,6 +148,8 @@ public static class GateFailureRoutingPolicy
             GateFailureRouteAction.AttachToCause => causeKey is null
                 ? "Waiting on the shared cause of this fingerprint."
                 : $"Waiting on {causeKey}, the shared cause of this fingerprint.",
+            GateFailureRouteAction.ParkUndecidable when triage.CanReplayEvidence =>
+                "Use Retry integration to run the gate again for the same reviewed delivery.",
             GateFailureRouteAction.ParkUndecidable =>
                 $"Missing evidence: {triage.MissingEvidence ?? "unknown"}. Decide whether the delivery or the environment caused the red gate.",
             _ when route.Reason == "environment-replay-budget-spent"

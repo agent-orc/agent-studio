@@ -1689,6 +1689,23 @@ public sealed class TaskIntegrationStatusService
                 step.Reason,
                 step.VerdictSummary,
                 step.FailureCode);
+            if (mergeFailure?.Code == AcceptedIntegrationFailureCodes.BuildGateFailed
+                && job.State == TaskStates.Escalated
+                && job.ParkedBlocker is { BlockerType: GateFailureParkCategories.Undecidable,
+                    Cause: LaneChangeCauses.AcceptanceIntegrationFailed })
+            {
+                // Older parks predate the replayable failure code.
+                var triage = GateFailureRouter.Classify(mergeFailure.Code,
+                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
+                var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
+                    Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
+                    && string.Equals(previous.DeliverySha, ReviewSubjectStore.Read(job.FolderPath)?.ResultSha,
+                        StringComparison.OrdinalIgnoreCase);
+                if (triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
+                    mergeFailure = AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
+                        step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable);
+            }
             if (mergeFailure is not null)
                 return mergeFailure with { ConflictReport = step.ConflictReport };
         }

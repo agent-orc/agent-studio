@@ -69,7 +69,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     public async Task RemoteDelivery_WithoutServerCheckout_KeepsTheFailureCodeOnTheCard()
     {
         var stack = Build(withCheckout: false);
-        var delivery = SeedEscalatedDelivery(stack);
+        var delivery = SeedDelivery(stack);
         var job = stack.Scanner.FindJob(Id, _watchPath)!;
 
         var result = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
@@ -95,7 +95,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     public async Task RetryIntegration_AfterTheCheckoutExists_MergesTheSameDeliveryWithoutANewRun()
     {
         var missing = Build(withCheckout: false);
-        var delivery = SeedEscalatedDelivery(missing);
+        var delivery = SeedDelivery(missing);
         var failed = missing.Scanner.FindJob(Id, _watchPath)!;
         await missing.Runner.RunAsync(Project, failed.Id, failed.FolderPath, failed.WatchPath,
             "develop", CancellationToken.None, reviewedResultSha: delivery);
@@ -133,7 +133,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     public async Task Retry_endpoint_moves_only_an_integrated_escalated_card_to_human_review()
     {
         var missing = Build(withCheckout: false);
-        var delivery = SeedEscalatedDelivery(missing);
+        var delivery = SeedDelivery(missing);
         var job = missing.Scanner.FindJob(Id, _watchPath)!;
         await missing.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
             "develop", CancellationToken.None, reviewedResultSha: delivery);
@@ -171,6 +171,78 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             readyFactory.Services.GetRequiredService<TaskScannerService>().FindJob(Id, _watchPath)!.State);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Inconclusive_gate_evidence_replays_once_then_offers_retry_integration(
+        bool greenLog, bool replayLogMissing)
+    {
+        var gate = new InconclusiveGate();
+        var stack = Build(withCheckout: true, gate: gate);
+        var delivery = SeedDelivery(stack, TaskStates.AutoReview);
+        var job = stack.Scanner.FindJob(Id, _watchPath)!;
+        var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
+            "develop", CancellationToken.None, reviewedResultSha: delivery);
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
+
+        var log = Path.Combine(job.FolderPath, "post-steps", "pre-develop-build-gate-newest.log");
+        if (greenLog)
+        {
+            var previous = GateFailureRouter.NewestGateLog(job.FolderPath)!;
+            File.WriteAllText(log, "verdict=Ok failureKind=None\nreason=Gate passed.\n");
+            File.SetLastWriteTimeUtc(log, File.GetLastWriteTimeUtc(previous).AddSeconds(1));
+        }
+
+        stack.Scanner.InvalidateCache();
+        var current = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Equal(LifecyclePhases.Integrating, current.Phase);
+        await stack.Reconciler.RunOnceAsync();
+        Assert.Equal(TaskStates.AutoReview, stack.Scanner.FindJob(Id, _watchPath)!.State);
+        var classified = stack.Integration.BuildLookup([current])[current.TaskKey].Failure;
+        Assert.Contains($"pipeline-execution.json records {PipelineCatalogue.MergeIntoDevelopStepId} as failed", classified?.Reason);
+        if (greenLog)
+            Assert.Contains("post-steps/pre-develop-build-gate-newest.log) records verdict Ok", classified?.Reason);
+        File.Delete(log);
+
+        var replay = await stack.Retries.RunOnceAsync();
+        Assert.Equal(1, replay.Retried);
+        Assert.Equal(2, gate.Calls);
+        if (replayLogMissing)
+        {
+            while (GateFailureRouter.NewestGateLog(job.FolderPath) is { } gateLog)
+                File.Delete(gateLog);
+        }
+        await stack.Reconciler.RunOnceAsync();
+        var parked = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, parked.State);
+        Assert.Contains("Use Retry integration", parked.ParkedBlocker?.Reason);
+        Assert.True(stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure?.ReplayAvailable);
+        Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(2, gate.Calls);
+        Assert.False(IsAncestor(delivery, "develop"));
+
+        using var factory = EndpointFactory(stack, withCheckout: true);
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessSecurityStore>()
+            .Bootstrap(new BootstrapRequest("retry.owner", "correct horse battery staple!", null)).SessionToken;
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
+        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        using var response = await client.PostAsync(RetryUrl(), null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("integrated", body.GetProperty("status").GetString());
+        Assert.Equal(TaskStates.HumanReview, body.GetProperty("movedTo").GetString());
+        Assert.Equal(delivery, body.GetProperty("deliverySha").GetString());
+        Assert.True(body.GetProperty("reviewReused").GetBoolean());
+        Assert.Equal(3, gate.Calls);
+        Assert.True(IsAncestor(delivery, "develop"));
+        var attempts = stack.Authority.GetTaskProjection(Id);
+        Assert.Single(attempts.RunAttempts);
+        Assert.Single(attempts.ReviewAttempts);
+    }
+
     private string RetryUrl() => $"/api/tasks/{Id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}";
 
     private WebApplicationFactory<Program> EndpointFactory(Stack stack, bool withCheckout)
@@ -199,7 +271,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     public async Task MissingIntegrationBase_StaysUnreplayableUntilOriginCarriesTheBranch()
     {
         var stack = Build(withCheckout: true);
-        var delivery = SeedEscalatedDelivery(stack);
+        var delivery = SeedDelivery(stack);
         // Keep the checkout and its local develop branch, but remove the
         // published integration base from both origin and its tracking refs.
         Git(_root, "--git-dir", Path.Combine(_root, "origin.git"), "update-ref", "-d", "refs/heads/develop");
@@ -221,7 +293,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.True(ready.Failure!.ReplayAvailable);
     }
 
-    private string SeedEscalatedDelivery(Stack stack)
+    private string SeedDelivery(Stack stack, string state = TaskStates.Escalated)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + Id, "develop");
         File.WriteAllText(Path.Combine(_repo, "mean.txt"), "mean\n");
@@ -231,14 +303,15 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Git(_repo, "push", "-q", "origin", "task/" + Id);
         Git(_repo, "checkout", "-q", "develop");
 
-        var folder = Path.Combine(_watchPath, TaskStates.Escalated, Id);
+        var folder = Path.Combine(_watchPath, state, Id);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id = Id,
             key = Id,
             title = "Add mean() helper",
-            state = TaskStates.Escalated,
+            state,
+            phase = state == TaskStates.AutoReview ? LifecyclePhases.Integrating : null,
             order = 1,
             agent = "claude",
             cliType = "claude",
@@ -300,7 +373,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         return job.Key ?? job.TaskKey;
     }
 
-    private Stack Build(bool withCheckout, bool gateFails = false)
+    private Stack Build(bool withCheckout, bool gateFails = false, IBuildTestGateRunner? gate = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -334,7 +407,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             NullLogger<MergeIntoDevelopRunner>.Instance,
             pushQueue: new IntegrationPushQueue(),
             projectSettings: settings,
-            preDevelopBuildGate: new PreDevelopBuildGate(gateFails ? new FailingGate() : new PassingGate()),
+            preDevelopBuildGate: new PreDevelopBuildGate(gate ?? (gateFails ? new FailingGate() : new PassingGate())),
             batchReservations: new BatchIntegrationReservationService(Path.Combine(_root, "reservations")),
             refMutationLeases: new RefMutationLeaseService(Path.Combine(_root, "ref-leases")));
         var mutations = new TaskMutationService(
@@ -355,7 +428,15 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             new TaskProvenanceService(git, settings, mutations, NullLogger<TaskProvenanceService>.Instance),
             configuration,
             NullLogger<GateEnvironmentRetryService>.Instance);
-        return new Stack(scanner, pipeline, integration, authority, runner, retries, _watchPath);
+        var states = new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance,
+            integrationStatus: integration, configuration: configuration);
+        var transitions = new TaskTransitionService(scanner, states, mutations, git, settings,
+            NullLogger<TaskTransitionService>.Instance, integrationStatus: integration, configuration: configuration);
+        var router = new GateFailureRouter(integration, pipeline, settings, timeline, configuration,
+            NullLogger<GateFailureRouter>.Instance, retries: retries);
+        var reconciler = new DeliveryChainReconciler(scanner, integration, transitions, configuration,
+            NullLogger<DeliveryChainReconciler>.Instance, router);
+        return new Stack(scanner, pipeline, integration, authority, runner, retries, reconciler, _watchPath);
     }
 
     private bool IsAncestor(string sha, string branch)
@@ -413,6 +494,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         AttemptAuthorityService Authority,
         MergeIntoDevelopRunner Runner,
         GateEnvironmentRetryService Retries,
+        DeliveryChainReconciler Reconciler,
         string WatchPath);
 
     private sealed class PassingGate : IBuildTestGateRunner
@@ -429,6 +511,27 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             {
                 ExpectedSha = request.ExpectedSha,
             });
+    }
+
+    private sealed class InconclusiveGate : IBuildTestGateRunner
+    {
+        public int Calls { get; private set; }
+
+        public Task<BuildTestGateResult> RunAsync(
+            BuildTestGateRequest request,
+            IReadOnlyList<string>? changedFiles,
+            BuildProfile? profile, PostStepMode mode, TimeSpan timeout, CancellationToken ct)
+        {
+            Calls++;
+            if (Calls == 3)
+                return new PassingGate().RunAsync(request, changedFiles, profile, mode, timeout, ct);
+            return Task.FromResult(new BuildTestGateResult(
+                BuildTestGateVerdict.Fail, 1, 5, string.Empty, "Gate failed without command output.", true, false)
+            {
+                ExpectedSha = request.ExpectedSha,
+                FailureKind = BuildTestGateFailureKind.Code,
+            });
+        }
     }
 
     private sealed class FailingGate : IBuildTestGateRunner

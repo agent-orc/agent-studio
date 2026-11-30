@@ -140,7 +140,9 @@ public static class GateEnvironmentRetryFactsReader
             lastAttemptAt,
             failedAt,
             now,
-            IsTransportFailure(integration));
+            IsTransportFailure(integration),
+            GateEvidenceFailure: IsGateEvidenceFailure(integration),
+            GateEvidenceParked: task.State == TaskStates.Escalated);
     }
 
     /// <summary>
@@ -154,6 +156,9 @@ public static class GateEnvironmentRetryFactsReader
 
     private static readonly string ShutdownCancellationReason =
         $"Gate cancelled: {GateCancellationReasons.Shutdown}.";
+
+    public static bool IsGateEvidenceFailure(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable;
 
     /// <summary>
     /// The failures "Retry integration" may replay against the same reviewed

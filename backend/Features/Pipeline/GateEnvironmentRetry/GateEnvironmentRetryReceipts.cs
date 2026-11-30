@@ -6,6 +6,10 @@ public static class GateEnvironmentRetrySources
     /// <summary>The periodic bounded ladder.</summary>
     public const string Sweep = "sweep";
 
+    /// <summary>The single automatic replay for inconclusive gate evidence.</summary>
+    public const string GateEvidence = "gate-evidence";
+    public const string GateEvidenceOperator = "gate-evidence-operator";
+
     /// <summary>The explicit "Retry integration" operator action.</summary>
     public const string Operator = "operator";
 
@@ -35,7 +39,8 @@ public static class GateEnvironmentRetrySources
 public sealed record GateEnvironmentRetryLedger(
     int AttemptsSpent,
     DateTimeOffset? LastAttemptAt,
-    bool Parked)
+    bool Parked,
+    bool EvidenceReplaySpent = false)
 {
     public static GateEnvironmentRetryLedger Empty { get; } = new(0, null, false);
 }
@@ -83,12 +88,16 @@ public static class GateEnvironmentRetryReceipts
             .Where(entry => entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried)
             .ToList();
 
+        var ladderRetries = retries.Where(entry => entry.Details?.GetValueOrDefault(SourceKey)
+            is not (GateEnvironmentRetrySources.GateEvidence or GateEnvironmentRetrySources.GateEvidenceOperator))
+            .ToArray();
+
         // An explicit operator retry means "I fixed the host, try again": it
         // restarts the bounded ladder instead of arriving into an already spent
         // budget that would park the card on its very next failure.
-        var lastOperatorRetry = retries.LastOrDefault(entry =>
+        var lastOperatorRetry = ladderRetries.LastOrDefault(entry =>
             GateEnvironmentRetrySources.RestartsLadder(entry.Details?.GetValueOrDefault(SourceKey)));
-        var spent = retries.Count(entry =>
+        var spent = ladderRetries.Count(entry =>
             entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
@@ -98,11 +107,12 @@ public static class GateEnvironmentRetryReceipts
 
         return new GateEnvironmentRetryLedger(
             spent,
-            retries.Count == 0 ? null : retries.Max(entry => Utc(entry.Ts)),
-            parked);
+            ladderRetries.Length == 0 ? null : ladderRetries.Max(entry => Utc(entry.Ts)),
+            parked,
+            retries.Any(entry => entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence));
     }
 
-    public static void RecordRetry(
+    public static bool RecordRetry(
         TimelineLog timeline,
         string folderPath,
         string deliverySha,

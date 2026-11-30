@@ -22,6 +22,8 @@ public static class GateEnvironmentRetryReasons
     public const string HostRelocation = "gate-host-relocation";
     public const string HostRecovered = "gate-host-repair-recovered";
     public const string HumanHold = "gate-environment-human-hold";
+    public const string GateEvidenceReplay = "gate-evidence-replay";
+    public const string GateEvidenceReplaySpent = "gate-evidence-replay-spent";
 
     /// <summary>
     /// AGT-3792: a transport failure is replayable, but not by the timed
@@ -129,7 +131,10 @@ public sealed record GateEnvironmentRetryFacts(
     bool HumanHold = false,
     bool OperatorRequest = false,
     bool HostRelocationAvailable = false,
-    bool HostRelocationSpent = false);
+    bool HostRelocationSpent = false,
+    bool GateEvidenceFailure = false,
+    bool EvidenceReplaySpent = false,
+    bool GateEvidenceParked = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -159,6 +164,13 @@ public static class GateEnvironmentRetryPolicy
         var spent = Math.Clamp(Math.Max(facts.AttemptsSpent, facts.HostAttemptsSpent), 0, maximum);
         if (OperatorReplayRefusal(facts) is { } refused)
             return Ignore(refused, spent, maximum);
+        if (facts.GateEvidenceFailure)
+            return facts.EvidenceReplaySpent
+                ? Ignore(GateEnvironmentRetryReasons.GateEvidenceReplaySpent, 1, 1)
+                : facts.GateEvidenceParked
+                    ? Ignore(GateEnvironmentRetryReasons.AlreadyParked, 0, 1)
+                    : new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.GateEvidenceReplay,
+                        0, 1, TimeSpan.Zero, facts.Now);
         // The gate runner already retried the transport against the same
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
@@ -215,7 +227,8 @@ public static class GateEnvironmentRetryPolicy
         if (!facts.InRetryLane) return GateEnvironmentRetryReasons.OutsideLanes;
         if (!facts.RequiresIntegration) return GateEnvironmentRetryReasons.NoCodeDelivery;
         if (facts.AcceptanceIntegrationInFlight) return GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight;
-        if (!facts.IsGateEnvironmentFailure) return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
+        if (!facts.IsGateEnvironmentFailure && !facts.GateEvidenceFailure)
+            return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
         if (!facts.ReviewPassed && !facts.IntegrationBeforeFreshReview)
             return GateEnvironmentRetryReasons.NoPassedReview;
         return null;
