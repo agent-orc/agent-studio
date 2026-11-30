@@ -3973,6 +3973,13 @@
           <td>Settlement kept the prior claim open but erased the distinction between an empty structured block and a legacy aspect verdict.</td>
           <td>The report retains the empty claim list, the prior finding remains open, and a sole unchecked recurrence goes to Human Review without a fix round.</td>
         </tr>
+        <tr id="case-reviewed-attribution-before-merge">
+          <td>2026-11-27</td>
+          <td><code>AGT-4108</code><br><span class="small">reviewed-attribution-before-merge</span></td>
+          <td>No CLI crashed. Three integration attempts rolled back at <code>merge-into-develop</code> because the mechanical replay could not persist a mapping over an empty commit chain.</td>
+          <td>Repair card AGT-4172 published the same four file changes. The original later published an empty attribution commit.</td>
+          <td>AGT-4540 checks the fenced attribution before merge and reuses an exact-tree gate receipt for an explicitly linked, equivalent publication. Missing evidence leaves the original pending.</td>
+        </tr>
       </tbody>
     </table>
 

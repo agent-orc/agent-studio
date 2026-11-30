@@ -467,7 +467,8 @@ public class TaskMutationService
         string runnerId,
         string resultSha,
         IReadOnlyList<TaskCommitInfo> attributed,
-        bool replaceUnscopedLegacyAttribution = false)
+        bool replaceUnscopedLegacyAttribution = false,
+        ReviewSubjectRecord? restoreEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath, attributed);
         lock (TaskJsonFile.SyncRoot(folderPath))
@@ -482,6 +483,10 @@ public class TaskMutationService
 
             var persisted = ReadPersistedCommitChain(folderPath);
             if (persisted is null) return false;
+            if (restoreEmptyChainFor is not null
+                && (persisted.Count != 0 || attributed.Count == 0
+                    || ReviewSubjectStore.Read(folderPath) != restoreEmptyChainFor))
+                return false;
             var generationNumber = persisted.FirstOrDefault(commit =>
                 string.Equals(commit.DeliveryAttemptId, runAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
                 ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
@@ -500,6 +505,7 @@ public class TaskMutationService
                         DeliveryGeneration = generationNumber,
                         DeliveryAttemptId = runAttemptId,
                         DeliveryRef = commit.Branch,
+                        RecoveredAttribution = restoreEmptyChainFor is not null || replay && previous!.RecoveredAttribution,
                         Attribution = commit.Attribution ?? previous?.Attribution,
                         Confidence = commit.Confidence ?? previous?.Confidence,
                         IntegrationRule = replay ? previous?.IntegrationRule : null,
@@ -1129,7 +1135,9 @@ public class TaskMutationService
                 }
             }
 
-            if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal))
+            var fencedEvidence = record.IsSupersedingRepair
+                || record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal);
+            if (fencedEvidence)
             {
                 var subject = ReviewSubjectStore.Read(folderPath);
                 if (!string.Equals(subject?.ResultSha, record.SourceSha, StringComparison.OrdinalIgnoreCase)
@@ -1141,8 +1149,7 @@ public class TaskMutationService
                 item.Id, record.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
-                if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
-                    && !OperatorCandidateEvidenceMatches(existing, record))
+                if (fencedEvidence && !IntegrationEvidenceMatches(existing, record))
                     return new IntegrationRecordWriteResult(false, false, true);
                 return new IntegrationRecordWriteResult(true, false, PersistedRecord: existing);
             }
@@ -1159,7 +1166,7 @@ public class TaskMutationService
         }
     }
 
-    private static bool OperatorCandidateEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
+    private static bool IntegrationEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
         => existing.Classification == proposed.Classification
            && existing.Version == proposed.Version
            && existing.IntegrationBranch == proposed.IntegrationBranch
@@ -1172,6 +1179,8 @@ public class TaskMutationService
            && existing.VerificationStartedAtUtc == proposed.VerificationStartedAtUtc
            && existing.VerificationEndedAtUtc == proposed.VerificationEndedAtUtc
            && existing.Evidence == proposed.Evidence
+           && (!proposed.IsSupersedingRepair || existing.CommitShas.SequenceEqual(proposed.CommitShas)
+               && existing.FenceRefs.SequenceEqual(proposed.FenceRefs))
            && existing.VerificationSuites.SequenceEqual(proposed.VerificationSuites);
 
     /// <summary>Removes evidence staged for an operator move that was refused.</summary>
@@ -1797,7 +1806,7 @@ public class TaskMutationService
         }
     }
 
-    private static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
+    internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
     {
         try
         {
