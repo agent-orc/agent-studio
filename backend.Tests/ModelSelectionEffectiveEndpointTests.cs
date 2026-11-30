@@ -29,7 +29,9 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         const string path = "/api/model-selection/policy/pace";
         var clock = new MutableClock(new DateTime(2030, 11, 4, 12, 0, 0, DateTimeKind.Utc));
         var now = clock.GetUtcNow().UtcDateTime;
+        var serviceCredential = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var settings = new Dictionary<string, string?> { ["TaskRepository"] = _root,
+            ["TaskServer:QuotaAdmissionBearerToken"] = serviceCredential,
             ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test", ["PublicDemo:Enabled"] = "false" };
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         Directory.CreateDirectory(_root);
@@ -43,6 +45,8 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false };
         using var client = factory.CreateClient(options);
         using var runner = factory.CreateClient(options);
+        using var authority = factory.CreateClient(options);
+        authority.DefaultRequestHeaders.Authorization = new("Bearer", ModelRouteAuthorityCredential.Derive(serviceCredential));
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         security.Bootstrap(new BootstrapRequest("owner", "correct horse battery staple!", null));
         var login = security.Login("owner", "correct horse battery staple!", "pace|test");
@@ -58,7 +62,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             Pins = new("codex", "gpt-6.2-sol", "high"), IsExplicitPin = true }, [new("codex", "gpt-6.2-sol", "high")], []);
         async Task<SelectionResult> Plan()
         {
-            using var response = await runner.PostAsJsonAsync("/api/model-selection/plan", claim);
+            using var response = await authority.PostAsJsonAsync(ModelRouteAuthorityPaths.Plan, claim);
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<SelectionResult>(json))!;
         }
