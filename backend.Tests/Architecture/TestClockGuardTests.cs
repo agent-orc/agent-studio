@@ -10,7 +10,7 @@ namespace AgentStudio.Tests.Architecture;
 /// data (a lease from 2026-09-27) while the code under test reads the real
 /// clock turns red on a calendar day, on every host, without any product
 /// change: <c>DurableLeaseAuthorityTests</c> did exactly that and held the
-/// Windows merge gate red. Two rules keep new test code off the wall clock:
+/// Windows merge gate red. Three rules keep test timestamps deterministic:
 /// <list type="number">
 ///   <item><b>Wall clock.</b> <c>DateTime.UtcNow</c>, <c>DateTime.Now</c>,
 ///   <c>DateTimeOffset.UtcNow</c>/<c>Now</c>, <c>DateTime.Today</c> and
@@ -22,6 +22,9 @@ namespace AgentStudio.Tests.Architecture;
 ///   control the clock, or say in a <c>// clock-independent: reason</c>
 ///   comment why its dates never meet "now" (parsers, formatters, pure policy
 ///   inputs).</item>
+///   <item><b>Time-only CLI log with a wall clock.</b> A fixture in a file
+///   that reads the wall clock must use fully dated UTC log timestamps.
+///   Legacy parser tests can use time-only rows with a fixed fallback date.</item>
 /// </list>
 /// Files that predate the guard are listed with their exact use count in
 /// <c>Fixtures/test-clock-baseline.txt</c>. That list only shrinks: a file
@@ -59,6 +62,14 @@ public sealed partial class TestClockGuardTests
                     $"{finding.File}: literal date at line {finding.FirstFixedDateLine} and no controlled clock. "
                     + "Inject a clock, or add '// clock-independent: <reason>' when the dates never meet \"now\".");
             }
+            var allowedTimeOnlyCliLog = baseline.WallClockCliLog.GetValueOrDefault(finding.File);
+            if (finding.WallClockCliLogLines.Count > allowedTimeOnlyCliLog)
+            {
+                violations.Add(
+                    $"{finding.File}: mixes wall-clock reads with time-only CLI log fixtures "
+                    + $"at line(s) {string.Join(", ", finding.WallClockCliLogLines)} "
+                    + $"(baseline {allowedTimeOnlyCliLog}). Use a fixed UTC instant and fully dated CLI log rows.");
+            }
         }
 
         Assert.True(
@@ -86,6 +97,14 @@ public sealed partial class TestClockGuardTests
         {
             if (!findings.TryGetValue(file, out var finding) || !finding.FixedDateWithoutClock)
                 stale.Add($"remove 'fixed-date {file}'");
+        }
+        foreach (var (file, count) in baseline.WallClockCliLog)
+        {
+            var actual = findings.TryGetValue(file, out var finding) ? finding.WallClockCliLogLines.Count : 0;
+            if (actual < count)
+                stale.Add(actual == 0
+                    ? $"remove 'wall-clock-cli-log {file}'"
+                    : $"lower 'wall-clock-cli-log {file} {count}' to {actual}");
         }
 
         Assert.True(
@@ -144,13 +163,33 @@ public sealed partial class TestClockGuardTests
             });
     }
 
+    [Theory]
+    [InlineData("var row = \"[23:59:31.000] [system] Started\";", true)]
+    [InlineData("var row = \"[23:59:31] [stdout] Started\";", true)]
+    [InlineData("var row = start.ToString(\"HH:mm:ss.fff\");", true)]
+    [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", true)]
+    [InlineData("var row = $\"[{start:yyyy-MM-ddTHH:mm:ss.fffZ}] [system] Started\";", false)]
+    [InlineData("var row = \"[2026-11-29T23:59:31.000Z] [system] Started\";", false)]
+    [InlineData("// [23:59:31.000] [system] Started", false)]
+    public void Guard_flags_time_only_cli_log_fixtures_mixed_with_wall_clock_reads(string fixture, bool mixed)
+    {
+        const string file = "backend.Tests/Sample.cs";
+        var withWallClock = ScanSource(file, "var start = DateTime.UtcNow;\n" + fixture);
+        Assert.Equal(mixed ? new[] { 2 } : Array.Empty<int>(), withWallClock.WallClockCliLogLines);
+        Assert.Empty(ScanSource(file, fixture).WallClockCliLogLines);
+    }
+
     private sealed record ClockFinding(
         string File,
         IReadOnlyList<int> WallClockLines,
+        IReadOnlyList<int> WallClockCliLogLines,
         bool FixedDateWithoutClock,
         int FirstFixedDateLine);
 
-    private sealed record Baseline(IReadOnlyDictionary<string, int> WallClock, IReadOnlySet<string> FixedDate);
+    private sealed record Baseline(
+        IReadOnlyDictionary<string, int> WallClock,
+        IReadOnlySet<string> FixedDate,
+        IReadOnlyDictionary<string, int> WallClockCliLog);
 
     private static IReadOnlyList<ClockFinding> ScanTestProjects(string root)
     {
@@ -174,12 +213,18 @@ public sealed partial class TestClockGuardTests
         var wallClock = WallClock().Matches(code)
             .Select(match => CSharpSourceScanner.LineAt(code, match.Index))
             .ToList();
+        var wallClockCliLog = wallClock.Count == 0
+            ? []
+            : TimeOnlyCliLog().Matches(codeAndLiterals)
+                .Select(match => CSharpSourceScanner.LineAt(codeAndLiterals, match.Index))
+                .ToList();
         var fixedDate = FixedDate().Match(codeAndLiterals);
         var controlsClock = ClockControl().IsMatch(code) || ClockIndependent().IsMatch(source);
 
         return new ClockFinding(
             relativePath,
             wallClock,
+            wallClockCliLog,
             fixedDate.Success && !controlsClock,
             fixedDate.Success ? CSharpSourceScanner.LineAt(codeAndLiterals, fixedDate.Index) : 0);
     }
@@ -188,6 +233,7 @@ public sealed partial class TestClockGuardTests
     {
         var wallClock = new Dictionary<string, int>(StringComparer.Ordinal);
         var fixedDate = new HashSet<string>(StringComparer.Ordinal);
+        var wallClockCliLog = new Dictionary<string, int>(StringComparer.Ordinal);
         var path = Path.Combine(root, BaselinePath.Replace('/', Path.DirectorySeparatorChar));
         foreach (var raw in File.ReadLines(path))
         {
@@ -202,15 +248,22 @@ public sealed partial class TestClockGuardTests
                 case ["fixed-date", var file]:
                     fixedDate.Add(file);
                     break;
+                case ["wall-clock-cli-log", var file, var count]:
+                    wallClockCliLog[file] = int.Parse(count, System.Globalization.CultureInfo.InvariantCulture);
+                    break;
                 default:
                     throw new InvalidDataException($"{BaselinePath}: unreadable line '{raw}'.");
             }
         }
-        return new Baseline(wallClock, fixedDate);
+        return new Baseline(wallClock, fixedDate, wallClockCliLog);
     }
 
     [GeneratedRegex(@"\bDateTime(?:Offset)?\s*\.\s*(?:UtcNow|Now|Today)\b|\bTimeProvider\s*\.\s*System\b")]
     private static partial Regex WallClock();
+
+    [GeneratedRegex("""\[\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z?\][ \t]+\[(?:stdout|stderr|user|system|orchestrator)\]|[":]HH:mm:ss(?:\.fff)?["}]""",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex TimeOnlyCliLog();
 
     [GeneratedRegex(@"\b20\d\d-[01]\d-[0-3]\d|\bnew\s+(?:System\.)?Date(?:Time(?:Offset)?|Only)\s*\(\s*20\d\d\s*,")]
     private static partial Regex FixedDate();
