@@ -193,6 +193,26 @@ If all three stages fail, the merge step persists one structured conflict report
 - If the push succeeded but the checkout release failed, the push step remains passed with a warning and a `git -C <checkout> merge --ff-only origin/develop` recovery command; publication is not rolled back.
 - Shutdown drain: once the accepted worker enters merge + build gate + possible rollback, it ignores host cancellation until that consistency boundary reaches a terminal result. `/healthz/drain` returns `gate-busy` during that window. The external stable restart watcher waits up to `ATP_GATE_DRAIN_TIMEOUT_SECONDS` before it invokes the hard update/restart path.
 
+### Git command timeouts (AGT-4624)
+
+During per-delivery integration, the direct merge and net-change replay retry
+timed-out Git commands in place. The card stays in its current lane until the
+integration settles. After a timed-out merge, Studio checks the exact resulting
+HEAD and restores the integration worktree before retrying an incomplete merge.
+
+Set `GitNetwork:IntegrationCommandTimeoutSeconds` for the installation
+(`GitNetwork__IntegrationCommandTimeoutSeconds` in the environment). The initial
+limit defaults to 30 seconds and is bounded to 1–900 seconds. The merge,
+net-change replay and their history checks get up to three attempts at one,
+two and four times that limit, with backoffs of one and two seconds. A fetch
+gets one retry after one second at `GitNetwork:IntegrationFetchCatchUpTimeoutSeconds`
+(default 300 seconds) or twice the initial limit, whichever is longer.
+
+When those retries run out, the integration failure records the command,
+elapsed time, attempt count and one-minute host load average. **Retry
+integration** on the parked delivery posts to `POST /api/tasks/{id}/integration/retry`
+and reuses the same delivery SHA and passed review.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to

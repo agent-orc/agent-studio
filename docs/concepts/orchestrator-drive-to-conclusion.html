@@ -600,6 +600,13 @@
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
         </tr>
+        <tr id="case-integration-git-command-timeout">
+          <td>2026-11-29 to 2026-11-30</td>
+          <td><code>AGT-4416</code>, <code>AGT-4599</code>, <code>AGT-4537</code><br><span class="small">integration-git-command-timeout (fix <code>AGT-4624</code>)</span></td>
+          <td>Git timed out during a net-change fast-forward and two direct merges. Host load was 100 to 250 on 12 cores. The reviewed deliveries reached Escalated, and each needed another operator round, coding run and review.</td>
+          <td>A single 30-second timeout reached the terminal merge path as a generic integration error.</td>
+          <td>The integration retries the timed-out command with longer bounds and backoff. An exhausted retry budget parks with the command, duration and host load. Retry integration replays the same passed delivery.</td>
+        </tr>
         <tr id="case-agt-4593-result-push-rejections">
           <td>2026-11-29</td>
           <td><code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4376</code><br><span class="small">result-push-rejections (fix <code>AGT-4593</code>)</span></td>

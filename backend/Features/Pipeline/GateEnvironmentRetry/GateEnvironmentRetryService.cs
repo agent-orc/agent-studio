@@ -647,11 +647,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 LastAttemptAt = host.LastAttemptAt ?? withoutReview.LastAttemptAt,
             };
         }
-        var blocker = ParkedBlockerMarker.TryRead(job.FolderPath);
         withoutReview = withoutReview with
         {
-            HumanHold = blocker is not null
-                && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted,
+            HumanHold = BlocksReplay(ParkedBlockerMarker.TryRead(job.FolderPath), status?.Failure?.Code),
         };
         return new GateEnvironmentRetryEvaluation(
             withoutReview with { ReviewPassed = reviewLookup.Passed },
@@ -666,6 +664,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             subject,
             relocationSection);
     }
+
+    private static bool BlocksReplay(ParkedBlockerRecord? blocker, string? failureCode)
+        => blocker is not null
+           && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
+           && !(failureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.BlockerType == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.Cause is LaneChangeCauses.AcceptanceIntegrationFailed or LaneChangeCauses.ReviewVerdict);
 
     /// <summary>
     /// True when the <em>latest</em> review for exactly the delivery SHA
@@ -735,8 +740,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         if (current is null || current.State != job.State || subject is null
             || subject.RunAttemptId != evaluation.Subject?.RunAttemptId
             || !string.Equals(subject.ResultSha, deliverySha, StringComparison.OrdinalIgnoreCase)
-            || ParkedBlockerMarker.TryRead(current.FolderPath) is { } blocker
-                && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted)
+            || BlocksReplay(ParkedBlockerMarker.TryRead(current.FolderPath), evaluation.MergeStep?.FailureCode))
             return new(GateEnvironmentRetryStatus.NotApplicable, "The delivery or its hold changed before replay.");
         var relocationSection = evaluation.Host is { Quarantined: true }
             && (!evaluation.Facts.HostRepairSucceeded || evaluation.Facts.HostRecoverySpent)
@@ -767,7 +771,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             deliverySha,
             source,
             rung,
-            isOperator
+            isOperator && evaluation.MergeStep?.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                ? $"Operator retried integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} after a Git command timeout, reusing the passed review."
+                : isOperator
                 ? $"Operator replayed the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after a gate environment failure, reusing the passed review and restarting the bounded ladder."
                 : restartsLadder

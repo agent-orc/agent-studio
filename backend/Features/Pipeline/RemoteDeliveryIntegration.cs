@@ -22,8 +22,13 @@ public static class RemoteDeliveryParkReason
             return result.PostStepParkReason;
         if (!string.IsNullOrWhiteSpace(result.AutomaticRecoveryDetail))
             return $"Delivery integration stopped after automatic recovery: {result.AutomaticRecoveryDetail.Trim().TrimEnd('.')}. Review the integration evidence and retry or send the task for correction.";
+        if (result.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout && result.Error is { } timeout)
+            return ForGitCommandTimeout(timeout);
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
+
+    internal static string ForGitCommandTimeout(string reason)
+        => $"[{AcceptedIntegrationFailureCodes.GitCommandTimeout}] {reason.Trim().TrimEnd('.')}. Use Retry integration to replay the reviewed delivery.";
 
     public static string ForCode(string failureCode)
     {

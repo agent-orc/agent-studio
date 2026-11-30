@@ -42,7 +42,8 @@ public sealed class AcceptedIntegrationFailurePolicyTests
         AcceptedIntegrationFailureCodes.BranchSyncFailed)]
     [InlineData(null, AcceptedIntegrationFailureCodes.BranchSyncFailed)]
     public void A_branch_sync_refused_for_its_credential_gets_its_own_transient_code(string? error, string expected)
-        => Assert.Equal(expected, AcceptedIntegrationFailureCodes.ForBranchSync(error));
+        => Assert.Equal(expected, AcceptedIntegrationFailureCodes.ForBranchSync(
+            new IntegrationBranchSyncResult(IntegrationBranchSyncOutcome.Error, error)));
 
     [Fact]
     public void A_refused_git_credential_is_an_infrastructure_failure_and_never_a_rebase()

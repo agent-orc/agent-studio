@@ -5091,7 +5091,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string contentSummary = "The fixture delivery answers its brief.",
         string taskKey = TaskKey,
         string slug = Slug,
-        PostMergeRunStore? postMergeRuns = null)
+        PostMergeRunStore? postMergeRuns = null,
+        Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null)
     {
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
         var config = new ConfigurationBuilder()
@@ -5128,6 +5129,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         if (gateRunner != null)
             settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        if (integrationGit is not null) git.IntegrationGitForTesting = integrationGit;
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var authority = new AttemptAuthorityService(
             config,

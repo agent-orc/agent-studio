@@ -165,12 +165,14 @@ public static class GateEnvironmentRetryFactsReader
     /// AGT-3964: a refused Dossier placement is replayable by the operator too.
     /// The replay runs the placement check again on the same reviewed concept
     /// delivery, so a refusal the check itself caused (AGT-3951) or an
-    /// operator-placed Dossier no longer needs a new agent round.
+    /// operator-placed Dossier no longer needs a new agent round. A Git command
+    /// timeout has already spent its automatic retries inside the integration.
     /// </summary>
     public static bool IsOperatorReplayable(TaskIntegrationStatus? integration)
         => IsGateEnvironmentFailure(integration)
            || IsTransportFailure(integration)
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
+           || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
            || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
 
     /// <summary>

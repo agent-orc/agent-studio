@@ -544,7 +544,7 @@ public sealed partial class MergeIntoDevelopRunner
             if (!synchronized.Success)
             {
                 result = MergeIntoIntegrationResult.Failed(
-                    AcceptedIntegrationFailureCodes.ForBranchSync(synchronized.Error),
+                    AcceptedIntegrationFailureCodes.ForBranchSync(synchronized),
                     synchronized.Error);
             }
             else if (!isPullRequest && QuarantineHoldReason(project, jobId, watchPath, repoRoot,
@@ -1165,7 +1165,8 @@ public sealed partial class MergeIntoDevelopRunner
         // a follow-up card for it would only repeat what the ladder does.
         if (result.Outcome.IsSuccessfulIntegration()
             || result.Outcome == MergeIntoIntegrationOutcome.BlockedFailingArea
-            || result.FailureCode == AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+            || result.FailureCode is AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.GitCommandTimeout
             || _failureInterventions is null
             || _taskScanner is null
             || _projectSettings is null)
@@ -3020,7 +3021,9 @@ public sealed partial class MergeIntoDevelopRunner
                     result.Error ?? "Automatic merge and cardinality-preserving rebase paths could not retain unambiguous delivery SHA attribution.",
                     $"A bounded automatic steer round is required. Conflicted files: {ambiguousFiles}.");
             default:
-                return (PipelineStepStatus.Failed, "error", result.Error ?? "Merge failed.", null);
+                return (PipelineStepStatus.Failed,
+                    result.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout ? "environmental" : "error",
+                    result.Error ?? "Merge failed.", null);
         }
     }
 

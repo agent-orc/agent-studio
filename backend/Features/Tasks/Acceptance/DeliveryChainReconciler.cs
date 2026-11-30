@@ -305,6 +305,8 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
         // status would describe a delivery that is no longer current.
         if (category == StaleVerdictCategory)
             return "The review verdict no longer matches the current delivery, so it cannot be accepted.";
+        if (status?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, Reason: { } timeout })
+            return RemoteDeliveryParkReason.ForGitCommandTimeout(timeout);
         var fact = category == "missing-delivery"
             ? "No delivery branch was found for this card, so its work cannot be integrated"
             : "The delivery could not be integrated";

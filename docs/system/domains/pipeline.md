@@ -4583,8 +4583,9 @@ broken. An operator had to requeue every one by hand.
   (`backend/Features/Git/GitService.cs`) retries a develop/delivery branch
   fetch exactly once at a longer, separately configured timeout
   (`GitNetwork:IntegrationFetchCatchUpTimeoutSeconds`, default 300s) when the
-  first attempt hits the flat 30-second `GitNetworkProcessRunner.DefaultTimeout`
-  - mirroring `WorkspaceArtifactPushWorker`'s push catch-up.
+  first attempt hits the installation's `GitNetwork:IntegrationCommandTimeoutSeconds`
+  limit (default 30s). The integration command timeout and replay behavior are
+  described in [Git command timeouts](../../concepts/task-integration-and-merge-workflow.md#git-command-timeouts-agt-4624).
 - **Live-CLI tests.** Tests that spawn a real CLI binary (`[Collection("LiveCli")]`)
   also carry `[Trait("Category", "MachineBound")]` so `TestSelectionPlanner`'s
   auto-generated `--filter Category!=MachineBound` excludes them from gate runs
