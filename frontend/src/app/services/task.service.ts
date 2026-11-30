@@ -587,7 +587,7 @@ export class TaskService {
    * collapse all of them into one trailing read instead of allowing an
    * unbounded queue of full snapshots to build up behind the backend.
    */
-  private refreshGrouped(silent: boolean): void {
+  private refreshGrouped(silent: boolean, allowPushRetry = true): void {
     if (this.groupedRefreshInFlight) {
       this.groupedRefreshQueued = true;
       this.groupedRefreshQueuedSilent &&= silent;
@@ -598,11 +598,12 @@ export class TaskService {
 
     const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
+    let retryAfterPushRace = false;
     const rejectRacedSnapshot = () => {
       if (this.boardRevision === revisionAtStart) return false;
-      // The push already invalidated the validator. Use the single-flight
-      // queue and carry forward the refresh mode until a snapshot can settle it.
-      this.refreshGrouped(silent);
+      // The push invalidated the validator. Retry once, then let the next
+      // independently triggered refresh reconcile if pushes raced both reads.
+      retryAfterPushRace = allowPushRetry;
       return true;
     };
     const acceptOptimisticTarget = () => {
@@ -627,7 +628,7 @@ export class TaskService {
       params: new HttpParams().set('includeLegacyReviewLane', false),
       observe: 'response',
     }).pipe(
-      finalize(() => this.finishGroupedRefresh()),
+      finalize(() => this.finishGroupedRefresh(silent, retryAfterPushRace)),
     ).subscribe({
       next: (response) => {
         if (rejectRacedSnapshot()) return;
@@ -681,14 +682,14 @@ export class TaskService {
     });
   }
 
-  private finishGroupedRefresh(): void {
+  private finishGroupedRefresh(silent: boolean, retryAfterPushRace: boolean): void {
     this.groupedRefreshInFlight = false;
-    if (!this.groupedRefreshQueued) {
+    if (!this.groupedRefreshQueued && !retryAfterPushRace) {
       this.loading.set(false);
       return;
     }
 
-    const silent = this.groupedRefreshQueuedSilent;
+    const nextSilent = this.groupedRefreshQueuedSilent && (!retryAfterPushRace || silent);
     this.groupedRefreshQueued = false;
     this.groupedRefreshQueuedSilent = true;
     if (this.pushRefreshHandle) {
@@ -698,8 +699,8 @@ export class TaskService {
       this.pushRefreshHandle = null;
       if (this.shellAccess.operator()) this.refreshRunnerStatus(true);
     }
-    this.loading.set(!silent);
-    this.refreshGrouped(silent);
+    this.loading.set(!nextSilent);
+    this.refreshGrouped(nextSilent, !retryAfterPushRace);
   }
 
   /**

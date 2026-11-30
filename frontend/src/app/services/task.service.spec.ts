@@ -572,6 +572,56 @@ describe('TaskService', () => {
       http.expectNone(groupedRequest);
     });
 
+    it.each([false, true])('settles after a raced reconciliation and recovers on the next refresh (silent=%s)', (silent) => {
+      const showError = vi.spyOn(TestBed.inject(ErrorDialogService), 'show');
+      startRead(false).flush(initial, { headers: { ETag: '"board-v1"' } });
+      const stale = startRead(silent);
+      handlers.jobUpdated?.(updated);
+      stale.flush(initial, { headers: { ETag: '"board-stale"' } });
+
+      const reconciliation = http.expectOne(groupedRequest);
+      expect(reconciliation.request.headers.has('If-None-Match')).toBe(false);
+      handlers.jobDeleted?.(deleted);
+      handlers.jobCreated?.(created);
+      reconciliation.flush({ ...latest, ready: [deleted] }, { headers: { ETag: '"board-raced"' } });
+
+      expect(service.jobs()).toEqual([updated, created]);
+      expect(service.grouped()).toMatchObject({ ready: [created], progress: [updated] });
+      expect(service.loading()).toBe(false);
+      expect(service.error()).toBeNull();
+      expect(showError).not.toHaveBeenCalled();
+      http.expectNone(groupedRequest);
+
+      const next = startRead(true);
+      expect(next.request.headers.has('If-None-Match')).toBe(false);
+      next.flush(latest, { headers: { ETag: '"board-v2"' } });
+      const validation = startRead(true);
+      expect(validation.request.headers.get('If-None-Match')).toBe('"board-v2"');
+      validation.flush(null, { status: 304, statusText: 'Not Modified' });
+    });
+
+    it('honours an independent foreground refresh queued during a raced reconciliation', () => {
+      const showError = vi.spyOn(TestBed.inject(ErrorDialogService), 'show');
+      const stale = startRead(true);
+      handlers.jobCreated?.(created);
+      stale.flush(emptyGrouped);
+      const reconciliation = http.expectOne(groupedRequest);
+      service.refresh();
+      http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+      handlers.jobUpdated?.(updated);
+      reconciliation.flush({ ...emptyGrouped, ready: [created] });
+
+      expect(service.loading()).toBe(true);
+      http.expectOne(groupedRequest).flush({ error: 'Board temporarily unavailable' }, {
+        status: 503, statusText: 'Service Unavailable',
+      });
+      expect(service.jobs()).toEqual([created, updated]);
+      expect(service.error()).toBe('Board temporarily unavailable');
+      expect(service.loading()).toBe(false);
+      expect(showError).toHaveBeenCalledTimes(1);
+      http.expectNone(groupedRequest);
+    });
+
     it.each([false, true])('reports a failed reconciliation with the original refresh mode (silent=%s)', (silent) => {
       const showError = vi.spyOn(TestBed.inject(ErrorDialogService), 'show');
       const stale = startRead(silent);
