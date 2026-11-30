@@ -90,6 +90,7 @@ public static class TaskCrudEndpoints
 
         group.MapGet("/", async (string? project, bool? includeFixtures, HttpContext ctx, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            using var work = scanner.BeginIndexWork("board-list");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/list",
                 loggerFactory.CreateLogger("TaskListProjection"),

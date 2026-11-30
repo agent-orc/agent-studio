@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Tasks;
 
@@ -55,6 +56,13 @@ internal sealed class TaskIndexWork
         using var reader = new StreamReader(path, Encoding.UTF8);
         var text = reader.ReadToEnd();
         counter.AddRead(reader.BaseStream.Position);
+        return text;
+    }
+
+    public static string? ReadBoundedText(string path, int maxBytes)
+    {
+        if (!BoundedFileRead.TryReadAllText(path, maxBytes, out var text, out var bytesRead)) return null;
+        Read(bytesRead);
         return text;
     }
 
