@@ -119,14 +119,14 @@ bearer header values.
 ## Commands
 
 Every command accepts `--json`, `--url`, `--config` and `--token-file`.
-JSON commands emit one document; the continuous `watch --json` emits one JSON
+JSON commands emit one document. The continuous `watch --json` emits one JSON
 object per event line (NDJSON). Progress and refusal reasons go to stderr.
 
 ### Board working set
 
 These commands replace private board scripts. Their exit contract is **0** for
-a completed operation, **3** for a missing card, and **4** for a server refusal
-(including attention conflict, stale revision, and refused acceptance).
+a completed operation, **3** for a missing card, and **4** for a refusal,
+including attention conflicts, stale revisions and `accept-refused`.
 Local usage errors return 2, credential setup errors 3, and an unreachable
 Studio 10. Every refusal includes the complete server answer in JSON output
 and its reason on stderr. Bulk writes stop at the first failure and report
@@ -143,12 +143,12 @@ and its reason on stderr. Bulk writes stop at the first failure and report
 | `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
 | `route CLI MODEL LEVEL KEY...` | Set CLI, model and reasoning level, taking a fresh lease/revision before each field write. These field writes are not transactional. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
-| `accept KEY...` | Apply the green-evidence check below, then request completion. Full refusal text is printed; refusal returns 4. |
+| `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
 | `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
 | `why KEY [--project NAME]` | Show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. |
-| `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously compare board and batch snapshots, printing lane changes, escalations, and newly red batch/member gates. Default interval: 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
+| `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
 | `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
 
 Card commands that take `--project` use the Studio project display name to
@@ -224,18 +224,19 @@ studio-op card AGT-4100
 studio-op accept AGT-4100
 ```
 
-If acceptance is refused, stderr contains the full reason and the exit code
-is 4. Read the reason and resolve the finding before another acceptance.
+If the card exists and its review evidence is red or missing, `accept` prints
+the reason to stderr and exits 4. A missing card returns exit 3.
 
 ### Current API limits
 
 There is no queue-only option on `continue`: Studio can start a round
 immediately, queue it in Ready, or save it when promotion fails. The CLI
 reports that outcome and does not interrupt a started run to simulate queuing.
-The decision stream omits ordinary lane changes, so continuous `watch` polls
-snapshots. It observes transitions present at a poll and cannot recover
-short-lived intermediate states between polls. After a new watch starts,
-its first snapshot is the baseline; it has no durable cursor or replay.
+Continuous `watch` observes transitions present at a poll. Each invocation
+takes its first snapshot as an in-memory baseline, so short-lived states
+between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
+resume from a saved cursor and exit on the next actionable decision-stream
+event.
 `why` reads published capacity, not an atomic dispatch permit or an exhaustive
 scheduler trace. These commands add no endpoints.
 
@@ -335,9 +336,9 @@ request, reconnect and stream uses a new proof. See the
 
 ### Decision watcher
 
-`studio-op watch --decisions` keeps the existing decision-event watcher. The
-legacy `--session`, `--after`, `--from-start` and `--take-over` options also
-select this mode. It:
+`studio-op watch --decisions` reads the decision stream. The legacy
+`--session`, `--after`, `--from-start` and `--take-over` options also select
+this mode. It:
 
 1. creates the local lock `~/.config/agent-studio/studio-op-watch.lock`
    (mode 600, holding the process id and lease id); a second watch on the same
@@ -361,7 +362,8 @@ the control plane audit before the lease changes.
 ### Accept
 
 `studio-op accept` runs the OA-D5 check on the card and its fresh review
-projection and refuses with exit 4 and every reason:
+projection. For an existing card, `accept-refused` returns exit 4 and lists
+every refusal reason. A missing card returns exit 3.
 
 | Reason | When |
 |---|---|
@@ -372,10 +374,12 @@ projection and refuses with exit 4 and every reason:
 | `evidence-red` | The latest review is not `Pass`, build or tests failed, an aspect blocks, the delivery gate failed, or the verdict is reissue. |
 | `evidence-disputed` | The latest local review reports concerns. |
 
-When the evidence is green it moves the card to `6-completed` (Studio still
-requires integration proof for that move) and appends a `did` entry to the
-operator log that records the acceptance as the operator agent's verdict.
-The card timeline names the token's own actor, not the Owner.
+When the evidence is green, the CLI requests a move to `6-completed`. Studio
+enforces its completion checks, including integration proof. If Studio refuses
+with `completion-content-gap`, the CLI reports `accept-refused` with reason
+`evidence-missing` and exits 4. After a successful move, the CLI attempts to
+append a `did` entry to the operator log recording the acceptance as the
+operator agent's verdict. The card timeline names the token's own actor.
 
 ### Magazine
 
@@ -433,10 +437,11 @@ one result per project; exit 6 means some projects refused, exit 1 all.
 
 ## Exit codes
 
-The board working set above uses 0 / 3 / 4, including `continue`, `move`,
-`accept`, `create`, raw calls and the continuous watcher. Its API refusals
-always return 4; a local watcher lock conflict returns 9. The advanced
-commands and `watch --decisions` retain the following existing codes:
+The board working set above uses 0 for success, 3 for a missing card or
+an HTTP 404, and 4 for other API refusals and `accept-refused`. Continuous
+`watch` returns 0 on Ctrl-C or timeout and 9 on a local watcher lock conflict.
+The advanced commands and `watch --decisions` use the following codes. The
+watcher entries in this table apply to decision mode.
 
 | Code | Meaning |
 |---:|---|
@@ -447,7 +452,6 @@ commands and `watch --decisions` retain the following existing codes:
 | 4 | Forbidden (Studio 403). |
 | 5 | Not found (Studio 404). |
 | 6 | Conflict: Studio 409, 412 or 428 without a more specific code. |
-| 7 | Reserved legacy acceptance code; board acceptance now returns 4. |
 | 8 | `preflight-blocked`: the restart or deploy preflight names blockers. |
 | 9 | `watcher-active`: another watcher holds the lock or lease. |
 | 10 | `studio-unreachable`. |

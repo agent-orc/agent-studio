@@ -2185,14 +2185,17 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     /// A legacy product failure without a diagnosis or clean repeat retains
     /// DiagnosisContractUnsupported. For a stalled review, a candidate-only
     /// assertion gets an incomplete diagnosis and admission reports the missing
-    /// clean repeat. A shared failure still requires a worker diagnosis.
+    /// clean repeat. A shared failure or the absence of named failures still
+    /// requires a worker diagnosis.
     /// </summary>
     [Theory]
+    [InlineData("ProductFailure", null, null, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
     [InlineData("ProductFailure", null, true, ReviewReportDiagnosisPolicy.DiagnosisContractUnsupported)]
     [InlineData("ReviewInfra", "CommandStalled", true, "CleanRepeatMissing")]
+    [InlineData("ReviewInfra", "CommandStalled", null, "DiagnosisMissing")]
     [InlineData("ReviewInfra", "CommandStalled", false, "DiagnosisMissing")]
     public async Task Undiagnosed_failure_without_clean_repeat_is_classified_by_the_worker_outcome(
-        string workerOutcome, string? workerClassification, bool hasNewFailure, string expected)
+        string workerOutcome, string? workerClassification, bool? hasNewFailure, string expected)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 12, 17, 31, 0, TimeSpan.Zero));
@@ -2221,8 +2224,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 ExitCode = 1,
                 BaselineSha = new string('c', 40),
                 BaselineExitCode = 1,
-                NewFailures = hasNewFailure ? ["Product.NewFailure"] : [],
-                PreExistingFailures = hasNewFailure ? [] : ["Product.ExistingFailure"],
+                NewFailures = hasNewFailure == true ? ["Product.NewFailure"] : [],
+                PreExistingFailures = hasNewFailure == false ? ["Product.ExistingFailure"] : [],
                 RetryPerformed = true,
             }).ToArray(),
             Verdicts =
@@ -2230,8 +2233,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 new ReviewVerdictDto(
                     "build-tests",
                     "block",
-                    hasNewFailure ? "NewTestFailures" : "BaselineCompared",
-                    hasNewFailure
+                    hasNewFailure switch { true => "NewTestFailures", false => "BaselineCompared", null => "VerificationFailed" },
+                    hasNewFailure == true
                         ? "1 new failure. Step verify-3 also exits 1 on the merge base."
                         : "Step verify-3 exits 1 on both the delivery and the merge base.")
             ],
@@ -2460,7 +2463,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
             Verdicts = [new ReviewVerdictDto(
                 "code-quality", "block", classification,
                 repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
-                EvidenceChecked: repeatPriorDefect ? previousEvidence + " new workbench branch" : "docs/concept/workbench.json",
+                EvidenceChecked: repeatPriorDefect
+                    ? "docs/concept/workbench.json new workbench branch of ResolveDefaultWorkspace"
+                    : "docs/concept/workbench.json",
                 Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,

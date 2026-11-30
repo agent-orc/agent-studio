@@ -2243,7 +2243,7 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    public IReadOnlyList<ReviewAttemptDto> ListActiveReviewAttempts()
+    public IReadOnlyList<ReviewAttemptDto> ListActiveReviewAttempts(bool includeExpired = false)
     {
         lock (_gate)
         {
@@ -2253,7 +2253,7 @@ public sealed partial class AttemptAuthorityService
                 .Where(review =>
                     review.State == AttemptLifecycleState.Leased
                     && review.Lease is { } lease
-                    && lease.ExpiresAt > now)
+                    && (includeExpired || lease.ExpiresAt > now))
                 .Select(ToDto)
                 .ToList();
         }

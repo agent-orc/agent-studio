@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -15,7 +16,6 @@ namespace AgentStudio.TaskServer;
 public sealed partial class TaskServerStore
 {
     private static readonly JsonSerializerOptions PostWorkJson = new(JsonSerializerDefaults.Web);
-    private const int PostWorkGrantHalfCores = 2;
 
     private sealed record PostWorkImmutable(
         IReadOnlyList<string> RequiredCapabilities,
@@ -307,18 +307,23 @@ public sealed partial class TaskServerStore
                 hostId = reader.GetString(0);
             }
             var now = UtcNow;
-            // Lease loss returns the subject to the claim queue and frees the host grant.
+            // Lease loss returns the subject to the claim queue. Physical admission
+            // continues to account for work whose process exit is unconfirmed.
             await ExecuteAsync(connection, """
                 UPDATE post_work_attempts SET state = 'lost', completed_at = $now
                  WHERE state = 'live' AND kind = 'host' AND expires_at <= $now
                    AND subject_id NOT IN (SELECT id FROM author_checks);
                 """, ct, transaction, ("$now", Iso(now)));
             var host = await ReadHostPlacementAsync(connection, transaction, hostId, ct);
-            var capacity = await ReadRuntimeCapacitySettingsAsync(connection, transaction, hostId, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
             var acknowledged = capacity is not null
                                && request.RuntimeCapacityAppliedVersion == capacity.AllocationVersion;
-            var occupied = await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct);
-            var grantFree = capacity is not null && occupied < capacity.MaxParallelism
+            var physical = capacity?.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
+                ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+            var grantFree = (reservation.Admission.Admitted
+                || reservation.Admission.Reason == "allocation-version-mismatch")
                 && await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct, reserved: 1);
             var candidates = new List<PostWorkSubject>();
             await using (var command = Command(connection, """
@@ -351,12 +356,13 @@ public sealed partial class TaskServerStore
                 if (!placement.Eligible)
                 {
                     foreach (var reason in placement.Rejected) rejected.Add(reason);
+                    if (reservation.Admission.Reason is { } reasonCode) rejected.Add(reasonCode);
                     continue;
                 }
                 var lease = await AcquirePostWorkAttemptAsync(connection, transaction, subject,
                     PostWorkExecutorKinds.Host, request.ExecutorId, request.InstanceId, hostId,
                     NormalizeTtl(request.RequestedTtlSeconds), capacity!.AllocationVersion,
-                    PostWorkGrantHalfCores, now, ct);
+                    reservation.Grant?.HalfCores ?? PhysicalHostReservationPolicy.LegacyPostHalfCores, now, ct);
                 await SetPostWorkStateAsync(connection, transaction, subject.SubjectId, PostWorkStates.Running, ct);
                 await PostWorkEventAsync(connection, transaction, subject.SubjectId, lease.AttemptId, subject.CohortId,
                     "host-claimed", hostId, ct);
@@ -866,31 +872,20 @@ public sealed partial class TaskServerStore
         SqliteConnection connection, SqliteTransaction transaction, string projectId,
         IReadOnlyList<string> requirements, DateTime now, CancellationToken ct)
     {
-        var hosts = new List<(HostPlacementAdvertisement Host, bool Acknowledged, int Ceiling)>();
-        await using (var command = Command(connection, """
-            SELECT h.payload_json, r.runtime_capacity_applied_version, c.allocation_version, c.max_parallelism
-              FROM host_placement_advertisements h
-              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id
-              JOIN runtime_capacity_settings c ON c.host_id = h.host_id
-             WHERE r.status = 'active'
-             LIMIT 100;
-            """, transaction))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                var host = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
-                if (host is not null)
-                    hosts.Add((host, !reader.IsDBNull(1) && reader.GetInt64(1) == reader.GetInt64(2), reader.GetInt32(3)));
-            }
-        }
+        var hosts = await ReadPlacementCandidatesAsync(connection, transaction, exceptHost: null, ct);
         if (hosts.Count == 0) return ("rejected", ["no-post-host-advertised"]);
         IReadOnlyList<string> firstRejection = [];
         foreach (var host in hosts)
         {
-            var occupied = await CountOccupiedHostSlotsAsync(connection, transaction, host.Host.HostId, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, host.Host.HostId, ct);
+            if (capacity is null) continue;
+            var physical = capacity.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, host.Host.HostId, host.Host.RunnerId,
+                ReservationRole.Post, host.AppliedVersion, capacity, occupied, ct);
             var decision = HostPlacementPolicy.Decide(host.Host, "post", projectId, requirements, now, now,
-                TimeSpan.Zero, false, host.Acknowledged, occupied < host.Ceiling);
+                TimeSpan.Zero, false, host.AppliedVersion == capacity.AllocationVersion,
+                reservation.Admission.Admitted || reservation.Admission.Reason == "allocation-version-mismatch");
             if (decision.Eligible) return ("eligible", ["host:" + host.Host.HostId]);
             if (firstRejection.Count == 0) firstRejection = decision.Rejected;
         }
