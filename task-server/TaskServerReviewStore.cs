@@ -1592,10 +1592,7 @@ public sealed partial class TaskServerStore
                     : ("ReviewInfra", "DiagnosisMissing");
             if (string.IsNullOrWhiteSpace(failed.BaselineSha) || failed.BaselineExitCode is null)
                 return ("ReviewInfra", "BaselineEvidenceMissing");
-            var clean = request.Commands.FirstOrDefault(command =>
-                command.StepId == failed.StepId
-                && command.Phase == "clean-repeat"
-                && command.WorkspaceRole == "clean-repeat");
+            var clean = ReviewRepeatFilterPolicy.DecidingRepeat(failed, request.Commands);
             var precedingBuild = failed.Arguments.Any(argument =>
                     argument.Contains("--no-build", StringComparison.Ordinal))
                 ? subject.Plan.Commands.TakeWhile(step => step.StepId != failed.StepId)
@@ -1730,7 +1727,7 @@ public sealed partial class TaskServerStore
                    && string.Equals(plannedPreparation.FileName, command.FileName, StringComparison.Ordinal)
                    && plannedPreparation.Arguments.SequenceEqual(command.Arguments, StringComparer.Ordinal)
                    && (command.WorkspaceRole == "candidate"
-                       || command.WorkspaceRole == "clean-repeat"
+                       || command.WorkspaceRole is "clean-repeat" or ReviewRepeatFilterPolicy.ConfirmationRole
                        || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                        || IsTargetMergeRole(command.WorkspaceRole));
         }
@@ -1747,6 +1744,8 @@ public sealed partial class TaskServerStore
                        && string.Equals(plannedCommand.ThinkingLevel, command.ThinkingLevel, StringComparison.Ordinal)))
                && (command.WorkspaceRole == "candidate"
                    || command.WorkspaceRole == "clean-repeat"
+                   || (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole && command.Phase == "clean-repeat"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                    || targetMerge);
     }
