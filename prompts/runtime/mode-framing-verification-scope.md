@@ -24,3 +24,15 @@ While you test:
 - In your final reply, name the test filters and lint commands you ran.
 
 Before delivery, apply the code quality checklist below and fix any blockers you find. For each applicable check, record a brief outcome and its citation in your existing delivery evidence, such as `results/status.md` when used, or in your final reply. Reuse focused test results and diff citations within the verification scope above.
+
+## Public contract checklist
+
+Apply this check when the delivery diff changes a public contract. For an internal-only refactor, skip the documentation check.
+
+For each changed public operation, trace the caller and handler in the diff against the exact paragraph of the authoritative reference. Compare only what changed: parameters and defaults, response fields and values, refusal behavior, and migration for existing callers. Trace any response value used by a follow-up request back to the handler that accepts it.
+
+Use the documentation-impact severity rules:
+
+{{documentation_impact_severity}}
+
+Fill in any missing contract clause before delivery. In the existing delivery evidence, cite the caller and handler and the paragraph that covers the change. A changed documentation path alone is insufficient evidence.
