@@ -25,7 +25,7 @@ public sealed class GitPushProbeTests : IDisposable
     }
 
     [Fact]
-    public async Task Workflow_probe_pushes_and_deletes_its_throwaway_branch()
+    public async Task Workflow_probe_repairs_abandoned_clones_and_deletes_its_throwaway_branch()
     {
         var source = Path.Combine(_root, "source");
         var remote = Path.Combine(_root, "remote.git");
@@ -44,6 +44,13 @@ public sealed class GitPushProbeTests : IDisposable
         await Git(source, "remote", "add", "origin", remote);
         await Git(source, "push", "-u", "origin", "main");
 
+        var abandoned = Path.Combine(work, $".git-push-probe-{Guid.NewGuid():N}");
+        var live = Path.Combine(work, $".git-push-probe-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(abandoned, ".git"));
+        Directory.CreateDirectory(Path.Combine(live, ".git"));
+        await File.WriteAllTextAsync(abandoned + ".clone-pending", "");
+        using var liveLease = File.Open(live + ".clone-pending", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+
         var result = await GitPushProbe.RunAsync(
             new RunnerOptions
             {
@@ -61,6 +68,10 @@ public sealed class GitPushProbeTests : IDisposable
             CancellationToken.None);
 
         Assert.Equal(GitPushProbe.Ready, result.Status);
+        Assert.False(Directory.Exists(abandoned));
+        Assert.False(File.Exists(abandoned + ".clone-pending"));
+        Assert.Equal(live, Assert.Single(Directory.EnumerateDirectories(work, ".git-push-probe-*")));
+        Assert.Equal(live + ".clone-pending", Assert.Single(Directory.EnumerateFiles(work, "*.clone-pending")));
         var refs = await RunGit(
             _root,
             "--git-dir", remote,

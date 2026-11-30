@@ -182,6 +182,50 @@ public sealed class GitWorkspaceTests : IDisposable
         Network: TimeSpan.FromSeconds(2), Local: TimeSpan.FromSeconds(10),
         Cleanup: TimeSpan.FromSeconds(2), Termination: TimeSpan.FromMilliseconds(250));
 
+    [Fact]
+    public async Task Project_chat_waits_for_the_same_clone_gate_before_cloning()
+    {
+        await SeedOriginAsync();
+        var options = PreflightOptions();
+        var workspace = new GitWorkspace(options, "CODING", _ => { }, "PROJ-A", _origin);
+        var chat = new ProjectChatWorkspace(options, "PROJ-A", _origin, "main", _ => { });
+        var gate = await GitWorkspace.EnterRepositoryAsync(
+            workspace.SharedRepoPath, ShortGitDeadlines, CancellationToken.None);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => chat.PrepareAsync(deadline.Token));
+            Assert.False(Directory.Exists(workspace.SharedRepoPath));
+        }
+        finally
+        {
+            chat.Release();
+            gate.Release();
+        }
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Existing_non_project_clone_recovers_a_stale_ref_lock_before_fetch()
+    {
+        PlatformGate.LinuxOnly("the lock guard proves absence of a Git owner through procfs");
+        await SeedOriginAsync();
+        var logs = new List<string>();
+        var workspace = CreateWorkspace(logs.Add);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await workspace.PrepareAsync(deadline.Token);
+        await PublishRemoteCommitAsync("main", "updated.txt", "next commit", "advance origin");
+        var stale = Path.Combine(workspace.SharedRepoPath, ".git", "refs", "remotes", "origin", "main.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+        await File.WriteAllTextAsync(stale, "");
+        File.SetLastWriteTimeUtc(stale, DateTime.UnixEpoch);
+
+        await CreateWorkspace(logs.Add).PrepareAsync(deadline.Token);
+
+        Assert.False(File.Exists(stale));
+        Assert.Contains(logs, line => line.StartsWith("project-cache-stale-git-lock-cleared", StringComparison.Ordinal));
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Git_deadline_includes_redirected_pipes_that_outlive_the_git_process()

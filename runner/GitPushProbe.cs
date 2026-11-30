@@ -11,6 +11,8 @@ public static class GitPushProbe
     public const string ReadOnly = "read-only";
     public const string TokenRequirementsPath =
         "docs/operations/setup/linux-runner-host.md#token-requirements";
+    private const string ClonePrefix = ".git-push-probe-";
+    private const string CloneMarkerSuffix = ".clone-pending";
 
     public static GitPushProbeResult WithWorkspaceProof(
         GitPushProbeResult product, RepositoryAccessProof workspace)
@@ -27,15 +29,28 @@ public static class GitPushProbe
             return new(ReadOnly, "RUNNER_GIT_REMOTE is required for the startup push probe.");
 
         Directory.CreateDirectory(options.WorkDir);
-        var probePath = Path.Combine(options.WorkDir, $".git-push-probe-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        using (var repair = deadlines.BeginCleanup(ct))
+        {
+            var token = repair.Token;
+            await WaitForCloneCleanupAsync(
+                Task.Run(() => RepairProbeClones(options.WorkDir, token, log), token),
+                options.WorkDir, log, token);
+        }
+        ct.ThrowIfCancellationRequested();
+
+        var probePath = Path.Combine(options.WorkDir, $"{ClonePrefix}{Guid.NewGuid():N}");
+        var cloneMarker = probePath + CloneMarkerSuffix;
         var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
         var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
             $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
             deadlines, (args, token) => deadlines.RunAsync(args, probePath, token));
         string? pendingProbe = null;
         CancellationTokenSource? cleanup = null;
+        FileStream? cloneLease = null;
         try
         {
+            // Create the ownership record before clone can populate the directory.
+            cloneLease = File.Open(cloneMarker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             log($"runner-git-push-probe-started fetchRemote={options.GitRemote} pushRemote={(options.GitPushRemote ?? "same-as-fetch")}");
             var clone = await deadlines.RunAsync(
                 ["clone", "--no-checkout", "--depth", "1", options.GitRemote, probePath], options.WorkDir, ct);
@@ -126,16 +141,51 @@ public static class GitPushProbe
             if (pendingProbe is not null)
                 await probes.DeleteAfterFailureAsync(pendingProbe, log, budget.Token);
 
-            // The disposable clone can be repaired separately from its remote ref.
-            try
-            {
-                await Task.Run(() => ResilientDirectory.Delete(probePath), budget.Token)
-                    .WaitAsync(budget.Token);
-            }
-            catch (Exception ex)
-            {
-                log($"runner-git-push-probe-cleanup-failed path={probePath} error={OneLine(ex.Message)}");
-            }
+            // Schedule deletion even if remote cleanup used the entire wait budget.
+            // The worker owns the lease until deletion finishes.
+            if (cloneLease is { } lease)
+                await WaitForCloneCleanupAsync(Task.Run(() => DeleteProbeClone(cloneMarker, lease, log)),
+                    probePath, log, budget.Token);
+        }
+    }
+
+    private static async Task WaitForCloneCleanupAsync(
+        Task cleanup, string path, Action<string> log, CancellationToken ct)
+    {
+        try { await cleanup.WaitAsync(ct); }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            log($"runner-git-push-probe-cleanup-pending path={path} error={OneLine(ex.Message)}");
+        }
+    }
+
+    private static void RepairProbeClones(string directory, CancellationToken ct, Action<string> log)
+    {
+        foreach (var marker in Directory.EnumerateFiles(directory, $"{ClonePrefix}*{CloneMarkerSuffix}"))
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(marker);
+            if (!Guid.TryParseExact(name[ClonePrefix.Length..^CloneMarkerSuffix.Length], "N", out _))
+                continue;
+            FileStream lease;
+            try { lease = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { continue; } // Another probe owns it or already removed it.
+            DeleteProbeClone(marker, lease, log);
+        }
+    }
+
+    private static void DeleteProbeClone(string marker, FileStream lease, Action<string> log)
+    {
+        var path = marker[..^CloneMarkerSuffix.Length];
+        try
+        {
+            using (lease)
+                ResilientDirectory.Delete(path);
+            File.Delete(marker);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"runner-git-push-probe-cleanup-pending path={path} error={OneLine(ex.Message)}");
         }
     }
 

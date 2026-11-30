@@ -12,8 +12,6 @@ namespace AgentRunner;
 /// </summary>
 public sealed partial class GitWorkspace
 {
-    // Compatibility for project chat, attachments, and the salvage-ref sweep.
-    internal static readonly SemaphoreSlim GitMetadataGate = new(1, 1);
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RepositoryGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly RunnerOptions _options;
@@ -1715,7 +1713,7 @@ public sealed partial class GitWorkspace
 
     private async Task<ProcessResult> Git(IReadOnlyList<string> args, string workingDirectory, CancellationToken ct)
     {
-        if (args.Count > 0 && args[0] == "fetch" && _isProjectClone)
+        if (args.Count > 0 && args[0] == "fetch")
             await GitDeadlines.EnsureWritableAsync(SharedRepoPath, _log, ct);
         var result = await ProjectGitAsync(args, workingDirectory, ct);
         if (!result.Success)
@@ -1762,13 +1760,20 @@ public sealed partial class GitWorkspace
         string repository, RunnerGitDeadlines deadlines, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var gate = RepositoryGates.GetOrAdd(SharedGitDirectory(repository), _ => new SemaphoreSlim(1, 1));
+        return await EnterGitDirectoryAsync(SharedGitDirectory(repository), deadlines, ct);
+    }
+
+    internal static async Task<SemaphoreSlim> EnterGitDirectoryAsync(
+        string gitDirectory, RunnerGitDeadlines deadlines, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var gate = RepositoryGates.GetOrAdd(gitDirectory, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(deadlines.Local, ct))
             throw new RunnerGitTimeoutException(RunnerGitOperation.Local, "repository gate", deadlines.Local);
         return gate;
     }
 
-    private static string SharedGitDirectory(string repository)
+    internal static string SharedGitDirectory(string repository)
     {
         var git = Path.Combine(Path.GetFullPath(repository), ".git");
         if (File.Exists(git) && !Directory.Exists(git))
