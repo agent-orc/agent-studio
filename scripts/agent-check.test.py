@@ -151,18 +151,22 @@ class AgentCheckTests(unittest.TestCase):
         return checkout
 
     def run_author_fixture(self, checkout, *args, **overrides):
-        results = Path(tempfile.mkdtemp(dir=self.results))
+        results = overrides.pop("JOB_RESULTS_DIR", None) or tempfile.mkdtemp(dir=self.results)
+        output = Path(results) / "agent-check"
+        previous = set(output.glob("*.json"))
         completed = subprocess.run(
             [checkout / "scripts/agent-check.sh", "verify", "--base", "HEAD", *args],
             cwd=checkout, env={
                 **os.environ, "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
-                "JOB_RESULTS_DIR": str(results), **overrides,
+                "JOB_RESULTS_DIR": results, **overrides,
             }, capture_output=True, text=True, timeout=35,
         )
-        receipts = list((results / "agent-check").glob("*.json"))
-        self.assertEqual(len(receipts), 1, completed.stderr)
-        receipt = json.loads(receipts[0].read_text())
+        receipts = set(output.glob("*.json")) - previous
+        self.assertEqual(len(receipts), 1, completed.stdout + completed.stderr)
+        receipt_path, = receipts
+        receipt = json.loads(receipt_path.read_text())
         self.assertEqual(completed.returncode, receipt["exitCode"])
+        self.assertIn(f"Receipt: {receipt_path}", completed.stdout)
         return receipt
 
     def test_author_builds_reverse_dependencies_and_runs_every_required_check(self):
@@ -186,6 +190,42 @@ class AgentCheckTests(unittest.TestCase):
         receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")
         self.assertEqual(receipt["exitCode"], 7)
         self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint"])
+
+    def test_author_accepts_unignored_output_inside_the_checkout(self):
+        checkout = self.make_author_checkout()
+        results = checkout / "local-results"
+        for _ in range(2):
+            receipt = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results))
+            self.assertEqual(receipt["exitCode"], 0)
+            self.assertEqual(receipt["buildScope"], "project-graph")
+        (results / "agent-check" / "unrelated.cs").touch()
+        receipt = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results))
+        self.assertEqual(receipt["exitCode"], 0)
+        self.assertEqual(receipt["buildScope"], "solution")
+
+    def test_author_rejects_drift_after_the_worker_finishes(self):
+        checkout = self.make_author_checkout()
+        git = self.results / "git"
+        real_git = shutil.which("git")
+        git.write_text(
+            f"#!{sys.executable}\n"
+            "import os, pathlib, sys\n"
+            "if sys.argv[1:3] == ['ls-files', '--others']:\n"
+            "    counter = pathlib.Path(__file__).with_suffix('.count')\n"
+            "    count = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+            "    counter.write_text(str(count))\n"
+            "    if count == 4:\n"
+            "        pathlib.Path('sample/Source.cs').write_text('// Late edit.\\n')\n"
+            f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+        )
+        git.chmod(0o700)
+        stale = self.run_author_fixture(checkout)
+        self.assertEqual(stale["exitCode"], 1)
+        self.assertIn("Worktree inputs changed before the result was returned.", stale["diagnostics"])
+        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 6)
+        retry = self.run_author_fixture(checkout)
+        self.assertEqual(retry["exitCode"], 0)
+        self.assertIn("--no-incremental", retry["steps"][0]["command"])
 
     def test_author_requires_a_match_for_each_focused_filter(self):
         receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")

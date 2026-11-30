@@ -106,10 +106,10 @@ def dotnet_test(project, test_filter):
     return ["dotnet", "test", str(project), "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
 
 
-def author_request(args):
+def author_request(args, results):
     # Resolve the ref as a commit before passing it to any other Git command.
     base = scope.git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").decode().strip()
-    _, _, fingerprint, _, _ = scope.snapshot(base)
+    _, _, fingerprint, _, _ = scope.snapshot(base, results)
     return {"base": base, "fingerprint": fingerprint, "full": args.full, "tests": args.test}
 
 
@@ -373,7 +373,13 @@ def author_tests(request, projects, changed, solution):
     return sorted(focused) + guards, required_projects
 
 
-def run_author(request, results, label, flight, output_lock):
+def mark_outputs_dirty(output_lock):
+    output_lock.seek(0)
+    output_lock.write(b"1")
+    output_lock.flush()
+
+
+def run_author(request, results, flight, output_lock):
     started = time.monotonic()
     steps = []
     details = []
@@ -390,7 +396,7 @@ def run_author(request, results, label, flight, output_lock):
         log_path = Path(log.name)
         scratch = Path(scratch)
         try:
-            head, base, fingerprint, changed, inputs = scope.snapshot(request["base"])
+            head, base, fingerprint, changed, inputs = scope.snapshot(request["base"], results)
             if fingerprint != request["fingerprint"]:
                 raise ValueError("Worktree inputs changed before verification started.")
             solution = scope.SOLUTION.read_text(encoding="utf-8-sig")
@@ -418,8 +424,7 @@ def run_author(request, results, label, flight, output_lock):
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.
             if not recovery:
-                output_lock.write(b"1")
-                output_lock.flush()
+                mark_outputs_dirty(output_lock)
             code = 0
             for name, command, reports in checks:
                 if build_failed and reports is not None:
@@ -445,7 +450,7 @@ def run_author(request, results, label, flight, output_lock):
                     details.extend(failure_details(log_lines(start, log.tell(), log_path)))
                 if timed_out:
                     break
-            if scope.snapshot(request["base"])[2] != fingerprint:
+            if scope.snapshot(request["base"], results)[2] != fingerprint:
                 raise ValueError("Worktree inputs changed during verification. Run verification again.")
             if not timed_out and (not recovery or not build_failed):
                 output_lock.truncate(0)
@@ -453,18 +458,39 @@ def run_author(request, results, label, flight, output_lock):
             details.append(str(error))
             code = code or 1
 
-    receipt.update(exitCode=code, timedOut=timed_out, wallSeconds=round(time.monotonic() - started, 3),
-                   diagnostics=details[:MAX_SUMMARY_LINES])
-    receipt_path = log_path.with_suffix(".json")
-    with tempfile.NamedTemporaryFile(mode="w", dir=results, prefix=".verify-", delete=False) as pending:
+    receipt.update(exitCode=code, timedOut=timed_out, wallSeconds=round(time.monotonic() - started, 3))
+    return {"receipt": receipt, "details": details, "log": str(log_path), "started": started, "budget": budget}
+
+
+def finish_author(author, result, results, label):
+    receipt = result["receipt"]
+    details = result["details"]
+    if not receipt["exitCode"]:
+        try:
+            if scope.snapshot(author["base"], results)[2] != author["fingerprint"]:
+                raise ValueError("Worktree inputs changed before the result was returned.")
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            details.append(str(error))
+            receipt["exitCode"] = 1
+            with lock_outputs("verify") as output_lock:
+                mark_outputs_dirty(output_lock)
+
+    # Callers share the build and log. Each caller publishes its own receipt
+    # after validating inputs, since followers can receive the result later.
+    receipt["diagnostics"] = details[:MAX_SUMMARY_LINES]
+    log_path = Path(result["log"])
+    with tempfile.NamedTemporaryFile(mode="w", dir=results, prefix=f".{log_path.stem}-", suffix=".tmp",
+                                    delete=False) as pending:
         pending_path = Path(pending.name)
+        receipt_path = results / f"{pending_path.stem[1:]}.json"
         try:
             json.dump(receipt, pending, indent=2)
             pending.close()
             pending_path.replace(receipt_path)
         finally:
             pending_path.unlink(missing_ok=True)
-    return check_summary(label, code, timed_out, budget, started, log_path,
+    return check_summary(label, receipt["exitCode"], receipt["timedOut"], result["budget"],
+                         result["started"], log_path,
                          [f"Receipt: {receipt_path}", *details])
 
 
@@ -493,10 +519,10 @@ def worker_main(fd, request):
     signal.signal(signal.SIGTERM, interrupted)
     with os.fdopen(int(fd), "wb") as flight, lock_outputs(check) as output_lock:
         if author is None:
-            code, summary = run_check(commands, seconds, Path(results), label, check, flight, output_lock)
+            result = run_check(commands, seconds, Path(results), label, check, flight, output_lock)
         else:
-            code, summary = run_author(author, Path(results), label, flight, output_lock)
-        flight.write(json.dumps([code, summary]).encode())
+            result = run_author(author, Path(results), flight, output_lock)
+        flight.write(json.dumps(result).encode())
 
 
 def command_main(request):
@@ -526,11 +552,12 @@ def shared_result(key, commands, seconds, results, label, check, author=None):
 def main():
     args = parse_check()
     result_root = Path(os.environ.get("JOB_RESULTS_DIR") or ROOT / "results").resolve()
+    results = result_root / "agent-check"
     os.chdir(ROOT)
     author = None
     if args.check == "verify":
         try:
-            author = author_request(args)
+            author = author_request(args, results)
         except (OSError, subprocess.CalledProcessError) as error:
             print(f"agent-check verify | FAIL | Cannot snapshot inputs: {error}", file=sys.stderr)
             return 1
@@ -539,21 +566,20 @@ def main():
         seconds, commands = check_commands(args)
     # The managed attempt supplies its own results directory. The fallback is
     # useful for local contributors and stays scoped to the current checkout.
-    results = result_root / "agent-check"
     results.mkdir(parents=True, exist_ok=True)
     identity = [str(ROOT), str(result_root), args.check, commands, author, os.environ.get("SKIP_BILLABLE")]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     label = shlex.join(["agent-check", *sys.argv[1:]]).replace("\n", "\\n").replace("\r", "\\r")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, interrupted)
-    code, summary = shared_result(key, commands, seconds, results, label, args.check, author)
-    if author is not None and not code:
+    result = shared_result(key, commands, seconds, results, label, args.check, author)
+    if author is not None and isinstance(result, dict):
         try:
-            if scope.snapshot(author["base"])[2] != author["fingerprint"]:
-                raise ValueError("Worktree inputs changed before the result was returned.")
-        except (ValueError, OSError, subprocess.CalledProcessError) as error:
-            print(f"{label} | FAIL | {error}")
+            result = finish_author(author, result, results, label)
+        except OSError as error:
+            print(f"{label} | FAIL | Cannot finalize verification: {error}", file=sys.stderr)
             return 1
+    code, summary = result
     print(summary)
     return code
 

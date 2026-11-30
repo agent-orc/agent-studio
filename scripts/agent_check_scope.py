@@ -21,10 +21,18 @@ def paths(output):
     return {Path(os.fsdecode(value)) for value in output.split(b"\0") if value}
 
 
-def snapshot(base):
+def snapshot(base, results):
     head = git("rev-parse", "HEAD").decode().strip()
     merge_base = git("merge-base", head, base).decode().strip()
     untracked = paths(git("ls-files", "--others", "--exclude-standard", "-z"))
+    if results.is_relative_to(Path.cwd()):
+        output = results.relative_to(Path.cwd())
+        # Keep tracked files and unrelated untracked inputs even when the
+        # caller puts wrapper output inside a source directory.
+        untracked = {path for path in untracked if not (
+            path.parent == output
+            and any(path.match(pattern) for pattern in ("verify-*.log", "verify-*.json", ".verify-*.tmp"))
+        )}
     changed = paths(git("diff", "--name-only", "--no-renames", "-z", merge_base, "--")) | untracked
     inputs = paths(git("ls-files", "--cached", "-z")) | untracked
     digest = hashlib.sha256(f"{head}\n{merge_base}\n".encode())
