@@ -1,13 +1,277 @@
+extern alias RunnerAssembly;
+
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Runner = RunnerAssembly::AgentRunner;
 using Xunit;
 
 namespace TaskServer.Tests;
 
+[CollectionDefinition(nameof(HostPlacementTests), DisableParallelization = true)]
+public sealed class HostPlacementTestCollection { }
+
+[Collection(nameof(HostPlacementTests))]
 public sealed class HostPlacementTests
 {
     private static readonly DateTime Queued = new(2026, 10, 27, 8, 0, 0, DateTimeKind.Utc);
+    private const string PlacementPath = "/api/v1/hosts/host/placement-advertisement";
+
+    [Fact]
+    public async Task Coding_daemon_publishes_verified_cache_and_recovers_lost_acknowledgement_and_restart()
+    {
+        using var temp = new TempDirectory();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        var ct = deadline.Token;
+        var seed = Path.Combine(temp.Path, "seed");
+        Directory.CreateDirectory(seed);
+        await GitAsync(seed, ct, "init", "-b", "develop");
+        await GitAsync(seed, ct, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--allow-empty", "-m", "Fixture commit");
+        await GitAsync(temp.Path, ct, "clone", "--bare", seed, "origin.git");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        using var git = Process.Start(new ProcessStartInfo("git",
+            ["daemon", "--reuseaddr", "--export-all", "--enable=receive-pack",
+                "--listen=127.0.0.1", $"--port={port}", $"--base-path={temp.Path}", temp.Path])
+        {
+            UseShellExecute = false,
+        })!;
+        var contextRoot = TaskCleanContextStore.RootOverrideEnvironmentVariable;
+        var previousContextRoot = Environment.GetEnvironmentVariable(contextRoot);
+        Environment.SetEnvironmentVariable(contextRoot, Path.Combine(temp.Path, "clean-context"));
+        try
+        {
+            await WaitForGitAsync(port, git, ct);
+            var origin = $"git://127.0.0.1:{port}/origin.git";
+            await using var authority = new PlacementAuthority(Path.Combine(temp.Path, "authority"));
+            var store = authority.Services.GetRequiredService<TaskServerStore>();
+            var project = await ReadyProjectAsync(store, count: 0);
+            await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+                project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "develop"), "operator", ct);
+            var options = DaemonOptions(temp.Path, "coding");
+            var cache = Path.Combine(Runner.GitWorkspace.CachePathForProject(options.WorkDir, project.ProjectId), "repo");
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            await GitAsync(temp.Path, ct, "clone", origin, cache);
+            var codingToken = await RunnerTokenAsync(store, options.RunnerId, ct);
+            var reviewOptions = DaemonOptions(temp.Path, "review");
+            var reviewToken = await RunnerTokenAsync(store, reviewOptions.RunnerId, ct);
+            await RegisterReviewAsync("review-first");
+            await store.UpdateHostProjectPolicyAsync("host", new(false, [project.ProjectId], 0), "test", ct);
+            Assert.Null(await store.GetHostPlacementAsync("host", ct));
+
+            var first = new PlacementDelivery(dropFirstAcknowledgement: true);
+            await RunDaemonAsync("coding-first", first);
+            var request = first.Requests.First();
+            Assert.Equal(2, first.Requests.Count);
+            Assert.Equal(request.ExpectedVersion, first.Requests.Last().ExpectedVersion);
+            var warm = (await store.GetHostPlacementAsync("host", ct))!;
+            Assert.Equal(("coding", "coding-first", 1L), (warm.RunnerId, warm.InstanceId, warm.Version));
+            Assert.Equal(["coding"], warm.Roles);
+            Assert.Contains(project.ProjectId, warm.RepositoryIds);
+            Assert.Contains(project.ProjectId, warm.WarmRepositoryIds);
+
+            await RegisterReviewAsync("review-second");
+            Assert.Equal(warm.Version, (await store.GetHostPlacementAsync("host", ct))!.Version);
+            using var writer = authority.CreateClient();
+            writer.DefaultRequestHeaders.Authorization = new("Bearer", codingToken);
+            writer.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+            var probePath = $"/api/v1/runners/coding/project-probes/{project.ProjectId}";
+            using var failed = await writer.PostAsJsonAsync(probePath,
+                new ProjectRepositoryProbeRequest(origin, origin, false, false, false, InstanceId: "coding-first"), ct);
+            failed.EnsureSuccessStatusCode();
+            Assert.Empty((await store.GetHostPlacementAsync("host", ct))!.WarmRepositoryIds);
+
+            Directory.Delete(cache, recursive: true);
+            var second = new PlacementDelivery(dropFirstAcknowledgement: false);
+            await RunDaemonAsync("coding-second", second);
+            var cold = (await store.GetHostPlacementAsync("host", ct))!;
+            Assert.Equal(("coding", "coding-second", 2L), (cold.RunnerId, cold.InstanceId, cold.Version));
+            Assert.Contains(project.ProjectId, cold.RepositoryIds);
+            Assert.Empty(cold.WarmRepositoryIds);
+            Assert.False(Directory.Exists(cache));
+
+            using var stale = await writer.PutAsJsonAsync(PlacementPath, request with { ExpectedVersion = cold.Version }, ct);
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Equal("runner-instance-stale", (await stale.Content.ReadFromJsonAsync<ApiError>(ct))?.Code);
+            using var staleProbe = await writer.PostAsJsonAsync(probePath,
+                new ProjectRepositoryProbeRequest(origin, origin, true, true, false, InstanceId: "coding-first"), ct);
+            Assert.Equal(HttpStatusCode.Conflict, staleProbe.StatusCode);
+            Assert.Equal(cold.Version, (await store.GetHostPlacementAsync("host", ct))!.Version);
+
+            async Task RunDaemonAsync(string instance, PlacementDelivery transport)
+            {
+                using var http = authority.CreateDefaultClient(transport);
+                http.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+                using var client = new Runner.TaskServerClient(http, options.RunnerId, authToken: codingToken,
+                    options: options, runnerInstanceId: instance);
+                await client.EnsureCompatibleAsync(ct);
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var logs = new ConcurrentQueue<string>();
+                var daemon = new Runner.RemoteRunnerDaemon(options, client, logs.Enqueue).RunAsync(stop.Token);
+                try
+                {
+                    var completed = await Task.WhenAny(daemon, transport.Acknowledged.Task).WaitAsync(ct);
+                    await completed;
+                    Assert.True(transport.Acknowledged.Task.IsCompletedSuccessfully,
+                        "Daemon stopped before publication. " + string.Join(Environment.NewLine, logs));
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    Assert.Fail("Daemon publication timed out. " + string.Join(Environment.NewLine, logs));
+                }
+                finally
+                {
+                    await stop.CancelAsync();
+                    try { await daemon.WaitAsync(ct); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                }
+            }
+
+            async Task RegisterReviewAsync(string instance)
+            {
+                using var http = authority.CreateClient();
+                http.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+                using var client = new Runner.TaskServerClient(http, reviewOptions.RunnerId, authToken: reviewToken,
+                    options: reviewOptions, runnerInstanceId: instance);
+                await client.EnsureCompatibleAsync(ct);
+                await client.RegisterAsync(reviewOptions.RunnerName, "review-executor", ct);
+                await client.AdvertiseCapabilitiesAsync(
+                    [new(CapabilityProtocol.ReviewExecutor, "executor")], null, 1, ct);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(contextRoot, previousContextRoot);
+            if (!git.HasExited) git.Kill(entireProcessTree: true);
+            await git.WaitForExitAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Replaying_or_republishing_a_stale_probe_cannot_extend_warmth()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(Queued));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, count: 0);
+        await RegisterAsync(store);
+        const string origin = "https://github.com/example/repository.git";
+        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "develop"), "operator", default);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "runner",
+            new ProjectRepositoryProbeRequest(origin, origin, true, true, false, InstanceId: "instance"), default);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        var request = new UpsertHostPlacementRequest("runner", "instance", ["coding"], "linux", "x64",
+            ["process"], [], [], [project.ProjectId], [project.ProjectId], 0, RunnerObserved: true);
+        var warm = await store.UpsertHostPlacementAsync("host", request, "runner", default);
+        Assert.Single(warm.WarmRepositoryIds);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty((await store.GetHostPlacementAsync("host", default))!.WarmRepositoryIds);
+        var replay = await store.UpsertHostPlacementAsync("host", request, "runner", default);
+        Assert.Equal((warm.Version, warm.UpdatedAt), (replay.Version, replay.UpdatedAt));
+        Assert.Empty(replay.WarmRepositoryIds);
+        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.UpsertHostPlacementAsync("host", request with { ExpectedVersion = warm.Version }, "runner", default));
+        Assert.Equal("repository-proof-required", stale.Code);
+    }
+
+    private static Runner.RunnerOptions DaemonOptions(string root, string role)
+        => new()
+        {
+            ServerUrl = "http://localhost",
+            RunnerId = role,
+            RunnerName = role,
+            Hostname = "host",
+            BackendName = "fixture",
+            BaseBranch = "develop",
+            WorkDir = Path.Combine(root, role, "work"),
+            StateDir = Path.Combine(root, role, "state"),
+            Role = role,
+            HostAdapter = true,
+            PostMergeEnabled = false,
+            HostMaxParallelism = 1,
+            PollSeconds = 2,
+            CodexCliBin = Path.Combine(root, "missing-codex"),
+            ClaudeCliBin = Path.Combine(root, "missing-claude"),
+        };
+
+    private static async Task<string> RunnerTokenAsync(TaskServerStore store, string runner, CancellationToken ct)
+        => (await store.CreatePrincipalAsync(new CreatePrincipalRequest("fixture-" + runner,
+            TaskServerPrincipalKinds.Runner, RunnerId: runner), "test", ct)).Credential!;
+
+    private static async Task GitAsync(string cwd, CancellationToken ct, params string[] args)
+    {
+        var result = await Runner.ProcessRunner.RunAsync("git", args, cwd, ct: ct);
+        Assert.True(result.Success, result.StdErr);
+    }
+
+    private static async Task WaitForGitAsync(int port, Process daemon, CancellationToken ct)
+    {
+        while (true)
+        {
+            Assert.False(daemon.HasExited, "Fixture Git daemon exited.");
+            using var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(IPAddress.Loopback, port, ct);
+                return;
+            }
+            catch (SocketException) { await Task.Delay(50, ct); }
+        }
+    }
+
+    private sealed class PlacementDelivery(bool dropFirstAcknowledgement) : DelegatingHandler
+    {
+        public List<UpsertHostPlacementRequest> Requests { get; } = [];
+        public TaskCompletionSource Acknowledged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method != HttpMethod.Put || request.RequestUri!.AbsolutePath != PlacementPath)
+                return await base.SendAsync(request, ct);
+            Requests.Add((await request.Content!.ReadFromJsonAsync<UpsertHostPlacementRequest>(ct))!);
+            var response = await base.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode) return response;
+            if (dropFirstAcknowledgement && Requests.Count == 1)
+            {
+                response.Dispose();
+                throw new HttpRequestException("Fixture dropped a committed acknowledgement.");
+            }
+            Acknowledged.TrySetResult();
+            return response;
+        }
+    }
+
+    private sealed class PlacementAuthority(string dataDirectory) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                    ["AUTH"] = "bearer",
+                    ["STUDIO_AUTH_TOKEN"] = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                    ["ENGINE_AUTH_TOKEN"] = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"),
+                }));
+        }
+    }
 
     [Theory]
     [InlineData("coding", "linux", "x64", "container", "sha256:a", "codex", "project", true)]

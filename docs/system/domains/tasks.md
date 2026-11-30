@@ -526,6 +526,22 @@ named in `TaskServer:DynamicPlacementCanaryHostIds`. An empty host list keeps
 admissions unchanged. `TaskServer:DynamicPlacementWarmPreferenceSeconds` defaults
 to 30 and is clamped to five minutes.
 
+The coding daemon publishes this record after registration on standalone
+authorities that advertise `host-placement-observation`. A supervised host
+uses its coding adapter for placement. Review and other adapters retain
+their own registration and capability reporting. Publication uses the
+registered host ID, runner ID and instance ID. Retrying a committed write
+with the same body and expected version returns the same version and
+observation time. A superseded runner instance cannot publish.
+
+The coding daemon reports repository access after its origin read/write probe.
+For warmth, the shared project clone must also point at the registered origin
+and contain the integration commit fetched by that probe. The observation
+does not create or fetch into the clone. The authority removes warmth from
+daemon observations after three minutes without a refresh, or when the
+admitted probe expires after five minutes, fails, or belongs to an older
+instance.
+
 The coding claim transaction computes typed eligibility against the existing
 project capability requirements and the current runtime capacity version.
 It records matched and rejected requirements, actual versus shadow status,

@@ -186,6 +186,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
+        SupportsHostPlacementObservation = serverCapabilities.Contains(Contract.HostPlacementProtocol.Capability, StringComparer.Ordinal);
         UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
@@ -402,6 +403,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+    internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
         ? 0 : _centralRuntimeCapacityVersion ?? 0;
@@ -1171,6 +1173,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                request, ct)
            ?? throw new TaskServerException(500, "Empty repository probe response.");
 
+    private static string HostPlacementPath(string hostId)
+        => $"/api/v1/hosts/{Uri.EscapeDataString(hostId)}/placement-advertisement";
+
+    internal async Task<long> GetHostPlacementVersionAsync(string hostId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(HostPlacementPath(hostId), ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return 0;
+        response.EnsureSuccessStatusCode();
+        var current = await response.Content.ReadFromJsonAsync<Contract.HostPlacementAdvertisement>(
+            TaskServerContractJson, ct);
+        return current?.Version ?? throw new TaskServerException(500, "Empty host placement response.");
+    }
+
+    internal Task<Contract.HostPlacementAdvertisement?> AdvertiseHostPlacementAsync(
+        string hostId, Contract.UpsertHostPlacementRequest request, CancellationToken ct)
+        => SendJsonAsync<Contract.UpsertHostPlacementRequest, Contract.HostPlacementAdvertisement>(
+            HttpMethod.Put, HostPlacementPath(hostId), request, ct);
+
     public async Task<Contract.RunnerGitSetupWork?> ClaimGitSetupAsync(string runnerId, CancellationToken ct)
     {
         using var response = await _http.PostAsJsonAsync(
@@ -1556,6 +1576,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     private double? _advertisementRoundTripMs;
+    private IReadOnlyList<Contract.AdvertisedCapabilityDto> _placementCapabilities = [];
+    internal IReadOnlyList<Contract.AdvertisedCapabilityDto> PlacementCapabilities
+        => Volatile.Read(ref _placementCapabilities);
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
     public async Task AdvertiseCapabilitiesAsync(
@@ -1622,6 +1645,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
         if (snapshot?.ConfiguredModelRoutes is { } configuredRoutes)
             RunnerModelAcceptanceProbe.Shared.UseConfiguredModels(configuredRoutes);
+        if (SupportsHostPlacementObservation && options.Role == "coding")
+            Volatile.Write(ref _placementCapabilities, capabilities);
     }
 
     public async Task<Contract.HostQuotaClaimResponse?> ClaimHostQuotaAsync(

@@ -1,12 +1,13 @@
 namespace AgentRunner;
 
 /// <summary>Repository purpose is independent of the credential used to reach its origin.</summary>
-public sealed record RepositoryAccessBinding(string Purpose, string Origin, bool RequiresPush);
+public sealed record RepositoryAccessBinding(string Purpose, string Origin, bool RequiresPush, string? Ref = null);
 public sealed record RepositoryAccessProof(
     string Purpose, string Origin, bool FetchVerified, bool PushVerified,
     bool PushRequired, string Status)
 {
     public bool Ready => FetchVerified && (!PushRequired || PushVerified);
+    public string? CommitSha { get; init; }
 }
 public sealed record RepositoryBindingProbeResult(IReadOnlyList<RepositoryAccessProof> Proofs)
 {

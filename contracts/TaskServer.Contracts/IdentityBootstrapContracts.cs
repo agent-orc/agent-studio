@@ -141,7 +141,8 @@ public sealed record ProjectRepositoryProbeRequest(
     bool FetchSucceeded,
     bool PushSucceeded,
     bool UsedFallbackRemote,
-    string? Detail = null);
+    string? Detail = null,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryProbeDto(
     string ProjectId,
@@ -149,7 +150,8 @@ public sealed record ProjectRepositoryProbeDto(
     bool Admitted,
     string Verdict,
     string? Detail,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryStatusDto(
     ProjectRepositoryDto Registration,

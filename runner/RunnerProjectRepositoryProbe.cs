@@ -10,10 +10,14 @@ public sealed class RunnerProjectRepositoryProbe(
     // not fetch each private repository again every minute because of that.
     private static readonly TimeSpan ReadOnlyHostProbeInterval = TimeSpan.FromMinutes(30);
     private readonly Dictionary<string, DateTime> _lastReadOnlyProbe = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ProjectRepositoryDto Registration, ProjectRepositoryProbeDto Receipt, string? Commit)>
+        _placementProofs = new(StringComparer.Ordinal);
 
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
 
-    public async Task PollAsync(CancellationToken shutdown)
+    public Task PollAsync(CancellationToken shutdown) => PollAsync(null, shutdown);
+
+    internal async Task PollAsync(RunnerHostPlacementPublisher? placement, CancellationToken shutdown)
     {
         // A monolith maps neither the project repository status nor the probe report.
         var absence = new FeatureRouteAbsence("repository origin probe", log);
@@ -21,7 +25,7 @@ public sealed class RunnerProjectRepositoryProbe(
         {
             try
             {
-                await RunOnceAsync(shutdown);
+                await RunOnceAsync(placement, shutdown);
                 absence.RecordAnswered();
             }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { break; }
@@ -36,11 +40,39 @@ public sealed class RunnerProjectRepositoryProbe(
         }
     }
 
-    public async Task RunOnceAsync(CancellationToken ct)
+    public Task RunOnceAsync(CancellationToken ct) => RunOnceAsync(null, ct);
+
+    private async Task RunOnceAsync(RunnerHostPlacementPublisher? placement, CancellationToken ct)
     {
-        foreach (var project in await client.ListProjectsAsync(ct))
+        var projects = await client.ListProjectsAsync(ct);
+        var repositories = new List<string>();
+        var warm = new List<string>();
+        foreach (var project in projects.OrderBy(project => project.ProjectId, StringComparer.Ordinal))
         {
-            try { await ProbeProjectAsync(project.ProjectId, ct); }
+            try
+            {
+                var status = await client.GetProjectRepositoryAsync(project.ProjectId, ct);
+                if (status is null || string.IsNullOrWhiteSpace(status.Registration.RepositoryUrl))
+                {
+                    _placementProofs.Remove(project.ProjectId);
+                    continue;
+                }
+                await ProbeProjectAsync(status, placement is not null, ct);
+                if (placement is null || repositories.Count == 256
+                    || !_placementProofs.TryGetValue(project.ProjectId, out var verified)
+                    || !Fresh(verified.Receipt)) continue;
+
+                repositories.Add(project.ProjectId);
+                if (verified.Commit is { Length: > 0 } commit)
+                {
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                    if (await GitWorkspace.IsProjectCacheWarmAsync(options, project.ProjectId,
+                        verified.Registration.RepositoryUrl, verified.Registration.IntegrationRef,
+                        commit, deadline.Token))
+                        warm.Add(project.ProjectId);
+                }
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception exception)
             {
@@ -48,19 +80,32 @@ public sealed class RunnerProjectRepositoryProbe(
                 log($"repository origin probe deferred projectId={project.ProjectId} type={exception.GetType().Name}");
             }
         }
+        if (placement is not null)
+        {
+            var visible = projects.Select(project => project.ProjectId).ToHashSet(StringComparer.Ordinal);
+            foreach (var removed in _placementProofs.Keys.Where(id => !visible.Contains(id)).ToArray())
+                _placementProofs.Remove(removed);
+            await placement.PublishAsync(repositories, warm, ct);
+        }
     }
 
-    private async Task ProbeProjectAsync(string projectId, CancellationToken ct)
+    private static bool Fresh(ProjectRepositoryProbeDto probe)
+        => probe.Admitted && DateTime.UtcNow - probe.ObservedAt < HostPlacementProtocol.RepositoryProofLifetime;
+
+    private async Task ProbeProjectAsync(ProjectRepositoryStatusDto status, bool observePlacement, CancellationToken ct)
     {
-        var status = await client.GetProjectRepositoryAsync(projectId, ct);
-        if (status is null || string.IsNullOrWhiteSpace(status.Registration.RepositoryUrl)) return;
-        if (status.Probes.Any(probe => probe.RunnerId == options.RunnerId && probe.Admitted
-            && TimeProvider.System.GetUtcNow().UtcDateTime - probe.ObservedAt < TimeSpan.FromMinutes(5)))
+        var projectId = status.Registration.ProjectId;
+        var last = status.Probes.FirstOrDefault(probe => probe.RunnerId == options.RunnerId);
+        if (last is not null && Fresh(last) && (!observePlacement
+            || (_placementProofs.TryGetValue(projectId, out var previous)
+                && previous.Registration == status.Registration && previous.Receipt == last)))
             return;
+        _placementProofs.Remove(projectId);
         if (options.Role == "review")
         {
             var now = TimeProvider.System.GetUtcNow().UtcDateTime;
-            if (_lastReadOnlyProbe.TryGetValue(projectId, out var last) && now - last < ReadOnlyHostProbeInterval)
+            if (_lastReadOnlyProbe.TryGetValue(projectId, out var lastReadOnly)
+                && now - lastReadOnly < ReadOnlyHostProbeInterval)
                 return;
             _lastReadOnlyProbe[projectId] = now;
         }
@@ -77,7 +122,8 @@ public sealed class RunnerProjectRepositoryProbe(
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(45));
             proof = await (firstRunGit ?? git).ProveAsync(
-                new RepositoryAccessBinding("workspace", origin, RequiresPush: true),
+                new RepositoryAccessBinding("workspace", origin, RequiresPush: true,
+                    Ref: observePlacement ? status.Registration.IntegrationRef : null),
                 firstRunGit is null ? null : "first-run",
                 deadline.Token);
         }
@@ -88,9 +134,11 @@ public sealed class RunnerProjectRepositoryProbe(
             proof = new RepositoryAccessProof("workspace", origin, false, false, true,
                 "probe-failed");
         }
-        await client.ReportProjectRepositoryProbeAsync(options.RunnerId, projectId,
+        var receipt = await client.ReportProjectRepositoryProbeAsync(options.RunnerId, projectId,
             new ProjectRepositoryProbeRequest(origin, origin,
                 proof.FetchVerified, proof.PushVerified, UsedFallbackRemote: false,
-                Detail: proof.Status), ct);
+                Detail: proof.Status, InstanceId: observePlacement ? client.RunnerInstanceId : null), ct);
+        if (observePlacement && receipt.Admitted && receipt.InstanceId == client.RunnerInstanceId)
+            _placementProofs[projectId] = (status.Registration, receipt, proof.CommitSha);
     }
 }

@@ -770,6 +770,23 @@ public sealed partial class GitWorkspace
     private static bool SameRemote(string actual, string expected) =>
         string.Equals(actual.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
 
+    internal static async Task<bool> IsProjectCacheWarmAsync(
+        RunnerOptions options, string projectId, string origin, string integrationRef,
+        string expectedCommit, CancellationToken ct)
+    {
+        var cache = Path.Combine(CachePathForProject(options.WorkDir, projectId), "repo");
+        if (!Directory.Exists(Path.Combine(cache, ".git"))) return false;
+
+        var configured = await ProcessRunner.RunAsync("git",
+            ["config", "--local", "--get-all", "remote.origin.url"], cache, ct: ct);
+        if (!configured.Success || !SameRemote(configured.StdOut, origin)) return false;
+
+        var trackingRef = $"refs/remotes/origin/{ToBranchName(integrationRef)}";
+        var local = await ProcessRunner.RunAsync("git",
+            ["rev-parse", "--verify", trackingRef + "^{commit}"], cache, ct: ct);
+        return local.Success && local.StdOut.Trim().Equals(expectedCommit, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task ConfigureOriginAsync(CancellationToken ct)
     {
         var fetchUrl = _gitRemote
