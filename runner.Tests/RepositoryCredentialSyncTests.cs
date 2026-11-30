@@ -106,9 +106,12 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
     }
 
     [Theory]
-    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
-    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, false)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, false)]
     [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, false, false, false)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, null, false, false)]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, true, true)]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, false, true, true)]
     [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, null, true, true)]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.HostKeyWriteDenied, null, true, true)]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, null, true, true)]

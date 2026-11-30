@@ -1201,18 +1201,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            var error = TryReadError<RepositoryCredentialError>(body);
-            var code = error?.Error;
+            var code = TryReadError<RepositoryCredentialError>(body)?.Error;
             // Older local servers use the same write refusal as the service credential route.
             // The reloading service handler can replace the host key before sending the request.
             if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
                 && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
                     hostKey, StringComparison.Ordinal))
                 code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code)
-            {
-                RepositoryAppConnected = error?.AppConnected,
-            };
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code);
         }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.GitHubApp.RepositoryCredentialsResponse>(
@@ -2605,7 +2601,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal static TimeSpan EffectiveRequestTimeout(int configuredSeconds)
         => TimeSpan.FromSeconds(Math.Clamp(configuredSeconds, 1, 90));
 
-    private sealed record RepositoryCredentialError(string? Error, bool? AppConnected);
+    private sealed record RepositoryCredentialError(string? Error);
 
     private static string? TryReadApiErrorCode(string response) => TryReadError<Contract.ApiError>(response)?.Code;
 
@@ -2634,7 +2630,6 @@ public sealed class TaskServerException(int statusCode, string message, string? 
     })
 {
     public int StatusCode { get; } = statusCode;
-    internal bool? RepositoryAppConnected { get; init; }
     public string? ErrorCode { get; } = statusCode switch
     {
         413 => "ProxyBodyLimitExceeded",

@@ -66,11 +66,13 @@ returns these errors in its JSON `error` field:
 | `401 host-key-required` | The request lacks a valid key for this runner. |
 | `403 host-key-write-access-denied` | A valid read key requested write access. This replaces `write-access-denied` in the local profile. |
 
-The `host-key-required` response also includes `appConnected`. Studio marks the
-host as connected but not ready when the runner reports a missing or invalid
-key and either the App is connected or the host has a key file configured.
-A read key refusal for a coding host also blocks readiness. Check the host key
-shown in the readiness reason and follow the installation steps above.
+The `host-key-required` response also includes `appConnected`, which describes
+the server's App connection. A local runner with `RUNNER_REPOSITORY_KEY_FILE`
+configured reports itself as unready if the server rejects its key. Hosts that
+use their own Git credentials can keep working when the App serves other hosts.
+A read key refusal for a coding host also blocks readiness, including when an
+older local server returns `write-access-denied`. Follow the installation steps
+above to install a key with the required access.
 
 ## Give a host access in a networked profile
 
