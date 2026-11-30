@@ -3,6 +3,7 @@
 import argparse
 from collections import deque
 from contextlib import contextmanager, ExitStack
+import errno
 import fcntl
 import hashlib
 import json
@@ -139,8 +140,8 @@ def join_flight(active):
         fcntl.flock(flight, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return flight
-    with command_process(flight.fileno()) as (poll, _):
-        if poll is not None and not poll.poll(0):
+    with command_process(flight.fileno()) as (wait_for_exit, _):
+        if wait_for_exit is not None and not wait_for_exit(0):
             return flight
     # No process is still running this flight. Followers that already opened
     # the file can still read its result after unlink.
@@ -157,45 +158,85 @@ def flight_record(fd):
         return None
 
 
-def process_start(pid):
+def write_flight_record(fd, record):
+    encoded = json.dumps(record).encode() + b"\n"
+    size = os.fstat(fd).st_size
+    # A launcher may have died or received a short write before the newline.
+    # Keep the next record on its own line so the reader can recover it.
+    if size and os.pread(fd, 1, size - 1) != b"\n":
+        encoded = b"\n" + encoded
+    if os.write(fd, encoded) != len(encoded):
+        raise OSError("Incomplete check command registration" if isinstance(record, dict)
+                      else "Incomplete check result")
+
+
+def process_identity(pid):
     # The comm field may contain spaces and parentheses. Field 22 is the
-    # process start time in clock ticks.
+    # process start time in clock ticks. Field 3 is the process state.
     stat = Path(f"/proc/{pid}/stat").read_bytes()
-    return int(stat.rsplit(b")", 1)[1].split()[19])
+    fields = stat.rsplit(b")", 1)[1].split()
+    return int(fields[19]), fields[0]
+
+
+def command_is_running(record):
+    try:
+        start, state = process_identity(record["pid"])
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return start == record["start"] and state not in (b"Z", b"X")
+
+
+def wait_for_proc_exit(record, timeout):
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while command_is_running(record):
+        delay = 0.1 if deadline is None else min(0.1, deadline - time.monotonic())
+        if delay <= 0:
+            return False
+        time.sleep(delay)
+    return True
 
 
 @contextmanager
 def command_process(fd):
     record = flight_record(fd)
-    if not isinstance(record, dict) or not hasattr(os, "pidfd_open"):
+    if not isinstance(record, dict):
         yield None, None
         return
-    pid = record["pid"]
     with ExitStack() as stack:
-        poll = None
-        try:
-            process = os.pidfd_open(pid)
-            stack.callback(os.close, process)
-            if process_start(pid) == record["start"]:
-                poll = select.poll()
-                poll.register(process, select.POLLIN)
-        except (FileNotFoundError, ProcessLookupError):
-            pass
-        yield poll, record
+        process = None
+        if hasattr(os, "pidfd_open"):
+            try:
+                process = os.pidfd_open(record["pid"])
+            except ProcessLookupError:
+                yield None, None
+                return
+            except OSError as error:
+                if error.errno != errno.ENOSYS:
+                    raise
+            else:
+                stack.callback(os.close, process)
+        if not command_is_running(record):
+            yield None, None
+        elif process is None:
+            yield lambda timeout: wait_for_proc_exit(record, timeout), record
+        else:
+            poll = select.poll()
+            poll.register(process, select.POLLIN)
+            yield lambda timeout: bool(poll.poll(None if timeout is None else math.ceil(timeout * 1000))), record
 
 
 def wait_for_interrupted_command(fd):
-    with command_process(fd) as (poll, record):
-        if poll is None:
+    with command_process(fd) as (wait_for_exit, record):
+        if wait_for_exit is None:
             return False
         remaining = max(0, record["deadline"] - time.monotonic())
-        if poll.poll(math.ceil(remaining * 1000)):
+        if wait_for_exit(remaining) or not command_is_running(record):
             return False
         try:
             os.killpg(record["pid"], signal.SIGKILL)
         except ProcessLookupError:
             pass
-        poll.poll()
+        wait_for_exit(None)
         return True
 
 
@@ -373,9 +414,9 @@ def run_worker(flight, commands, seconds, results, label, check):
 def worker_main(fd, request):
     commands, seconds, results, label, check = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
-    with os.fdopen(int(fd), "wb") as flight:
+    with os.fdopen(int(fd), "wb", buffering=0) as flight:
         code, summary = run_check(commands, seconds, Path(results), label, check, flight)
-        flight.write(json.dumps([code, summary]).encode() + b"\n")
+        write_flight_record(flight.fileno(), [code, summary])
 
 
 def command_main(request):
@@ -394,12 +435,9 @@ def exec_command(request):
     try:
         # Keep the flight lock and the supervisor's status pipe until the
         # record is visible. The check and its descendants get only the log.
-        if hasattr(os, "pidfd_open"):
-            pid = os.getpid()
-            record = {"pid": pid, "start": process_start(pid), "deadline": deadline}
-            encoded = json.dumps(record).encode() + b"\n"
-            if os.write(flight_fd, encoded) != len(encoded):
-                raise OSError("Incomplete check command registration")
+        pid = os.getpid()
+        start, _ = process_identity(pid)
+        write_flight_record(flight_fd, {"pid": pid, "start": start, "deadline": deadline})
         os.close(flight_fd)
         os.dup2(log_fd, sys.stdout.fileno())
         os.close(log_fd)

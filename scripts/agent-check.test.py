@@ -23,6 +23,12 @@ SCRIPT = Path(__file__).with_name("agent-check.sh")
 SPEC = importlib.util.spec_from_file_location("agent_check", SCRIPT.with_suffix(".py"))
 agent_check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agent_check)
+PIDFD_ENOSYS_STARTUP = (
+    'import errno, os\n'
+    'def unavailable(*args):\n'
+    '    raise OSError(errno.ENOSYS, "pidfd_open unavailable")\n'
+    'os.pidfd_open = unavailable\n'
+)
 
 
 class AgentCheckTests(unittest.TestCase):
@@ -285,11 +291,49 @@ class AgentCheckTests(unittest.TestCase):
     def test_killed_worker_and_supervisor_keep_the_flight_until_its_command_finishes(self):
         self.assert_active_after_kill(kill_owner=False, kill_worker=True, kill_supervisor=True)
 
+    def test_killed_worker_and_supervisor_keep_the_flight_without_pidfd_open(self):
+        self.assert_active_after_kill(
+            kill_owner=False, kill_worker=True, kill_supervisor=True,
+            python_startup='import os\nif hasattr(os, "pidfd_open"):\n    del os.pidfd_open\n',
+        )
+
+    def test_killed_worker_and_supervisor_keep_the_flight_when_pidfd_open_returns_enosys(self):
+        self.assert_active_after_kill(
+            kill_owner=False, kill_worker=True, kill_supervisor=True,
+            python_startup=PIDFD_ENOSYS_STARTUP,
+        )
+
+    def test_later_check_replaces_an_interrupted_flight_when_pidfd_open_returns_enosys(self):
+        self.assert_active_after_kill(
+            kill_owner=True, kill_worker=True, kill_supervisor=True,
+            python_startup=PIDFD_ENOSYS_STARTUP,
+        )
+
+    def test_short_registration_write_still_publishes_the_worker_failure(self):
+        # Inject a partial write only in the launcher, after it starts.
+        self.write_python_startup(
+            'import os, sys\n'
+            'if sys.argv[1:2] == ["--exec-command"]:\n'
+            '    write = os.write\n'
+            '    def short_registration(fd, data):\n'
+            '        return write(fd, data[:5]) if data.startswith(b\'{"pid"\') else write(fd, data)\n'
+            '    os.write = short_registration\n'
+        )
+        with patch.dict(os.environ, {"PYTHONPATH": str(self.results)}):
+            result = self.run_fixture("Build should not start\n", 0, "build")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Error: Incomplete check command registration", result.stdout)
+        log = Path(result.stdout.split(" | log: ")[1].splitlines()[0])
+        self.assertNotIn("Build should not start", log.read_text())
+
+    def write_python_startup(self, source):
+        (self.results / "sitecustomize.py").write_text(source)
+
     @staticmethod
     def open_fifo(path, flags):
         return os.open(path, flags | os.O_NONBLOCK)
 
-    def assert_active_after_kill(self, *, kill_owner, kill_worker, kill_supervisor=False):
+    def assert_active_after_kill(self, *, kill_owner, kill_worker, kill_supervisor=False, python_startup=None):
         ready = self.results / "ready"
         release = self.results / "release"
         for fifo in (ready, release):
@@ -301,6 +345,9 @@ class AgentCheckTests(unittest.TestCase):
             "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
             "CHECK_READY": str(ready), "CHECK_RELEASE": str(release),
         }
+        if python_startup:
+            self.write_python_startup(python_startup)
+            env["PYTHONPATH"] = str(self.results)
         with (
             open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
             open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
@@ -338,6 +385,8 @@ class AgentCheckTests(unittest.TestCase):
                     self.assertIsNotNone(flight, "a surviving command lost its flight")
                     with flight:
                         finish.write(b"done\n")
+                        if python_startup and kill_owner:
+                            agent_check.wait_for_interrupted_command(flight.fileno())
                         stdout, _ = owner.communicate(timeout=10)
                         agent_check.fcntl.flock(flight, agent_check.fcntl.LOCK_SH)
                         if kill_worker:
@@ -352,6 +401,16 @@ class AgentCheckTests(unittest.TestCase):
                             else:
                                 self.assertEqual(code, 0)
                                 self.assertIn(" | PASS | ", summary)
+                    if python_startup and kill_owner:
+                        # With the owner and worker gone, the active file remains.
+                        # A later wrapper invocation must retire it and run again.
+                        self.assertTrue(active.exists())
+                        dotnet.write_text("#!/bin/sh\nexit 0\n")
+                        later = subprocess.run(
+                            [SCRIPT, "build"], env=env, capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertEqual(later.returncode, 0, later.stderr)
+                        self.assertIn(" | PASS | ", later.stdout)
                 finally:
                     finish.write(b"done\n")
                     if owner.poll() is None:
