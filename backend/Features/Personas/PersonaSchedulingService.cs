@@ -43,6 +43,8 @@ public sealed record PersonaOccurrenceReceipt(
 
 public sealed record PersonaNoCallAttempt(DateTime AtUtc, string Reason);
 
+internal sealed record PersonaReportPublication(PersonaActivationV1 Activation, PersonaOccurrenceResponseV1 Response);
+
 public sealed record PersonaBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
     long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, PersonaBudgetPersona> Personas);
 public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSessions,
@@ -63,7 +65,8 @@ public sealed class PersonaSchedulingService
     public const string ManualRunTrigger = "manual.run";
 
     private sealed record State(long? PoolOverride, int MaxOpenPerWorkspace,
-        IReadOnlyList<PersonaOccurrenceReceipt> Receipts);
+        IReadOnlyList<PersonaOccurrenceReceipt> Receipts,
+        IReadOnlyDictionary<string, PersonaReportPublication>? PendingReports = null);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
@@ -364,9 +367,10 @@ public sealed class PersonaSchedulingService
         }
     }
 
-    public PersonaOccurrenceReceipt? Finish(string workspaceId, string key, string hostId,
+    internal PersonaOccurrenceReceipt? Finish(string workspaceId, string key, string hostId,
         string claimToken, bool success, string? reason, long input, long output, string? project,
-        string? actualModel = null, long cacheRead = 0, long cacheWrite = 0)
+        string? actualModel = null, long cacheRead = 0, long cacheWrite = 0,
+        PersonaReportPublication? publication = null, DateTime? finishedAtUtc = null)
     {
         lock (_gate)
         {
@@ -377,9 +381,37 @@ public sealed class PersonaSchedulingService
             var finished = current with { State = success ? PersonaOccurrenceStates.Completed : PersonaOccurrenceStates.Failed,
                 Reason = reason, InputTokens = Math.Max(0, input), OutputTokens = Math.Max(0, output),
                 CacheReadTokens = Math.Max(0, cacheRead), CacheWriteTokens = Math.Max(0, cacheWrite),
-                Project = project, ActualModel = actualModel, FinishedAtUtc = DateTime.UtcNow };
-            Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray() });
+                Project = project, ActualModel = actualModel, FinishedAtUtc = finishedAtUtc ?? DateTime.UtcNow };
+            var pending = state.PendingReports;
+            if (publication is not null)
+            {
+                var next = pending?.ToDictionary() ?? new Dictionary<string, PersonaReportPublication>();
+                next.Add(key, publication);
+                pending = next;
+            }
+            Save(workspaceId, state with
+            {
+                Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray(),
+                PendingReports = pending,
+            });
             return finished;
+        }
+    }
+
+    internal IReadOnlyDictionary<string, PersonaReportPublication> PendingReports(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).PendingReports ?? new Dictionary<string, PersonaReportPublication>();
+    }
+
+    internal void MarkReportPublished(string workspaceId, string key)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.PendingReports is not { } pending || !pending.ContainsKey(key)) return;
+            var remaining = pending.ToDictionary();
+            remaining.Remove(key);
+            Save(workspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });
         }
     }
 

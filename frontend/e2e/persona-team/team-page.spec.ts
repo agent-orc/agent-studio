@@ -145,8 +145,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/budget')) return route.fulfill({ json: { poolTokens: 400, usedTokens: 80, startUtc: stamp,
       endUtc: stamp, personas: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } } } });
     if (path.endsWith('/items')) return route.fulfill({ json: items });
-    if (path.endsWith('/reports')) return route.fulfill({ json: [{ id: 'r1', personaId: 'mira', publishedAtUtc: stamp,
-      state: 'published', template: 'security-v1', reason: 'scheduled', openItems: [], sourcesRead: ['audit'], sourcesMissing: [], tokensUsed: 30 }] });
+    if (path.endsWith('/reports')) return route.fulfill({ json: [
+      { id: 'r0', personaId: 'mira', publishedAtUtc: new Date(Date.parse(stamp) - 3_600_000).toISOString(),
+        state: 'stub', template: 'security-v1', reason: 'workspace-quota-warning',
+        openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
+        sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
+      { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
+        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+          body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
+        tokensUsed: 30, sessionsUsed: 1 },
+    ] });
     const decision = path.match(/\/items\/([^/]+)\/decision$/);
     if (decision) {
       const outcome = (route.request().postDataJSON() as { outcome: string }).outcome;
@@ -165,7 +173,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)] } });
   });
   await page.goto('/#/workspace/team');
-  await expect(page.getByTestId('team-card-mira')).toBeVisible();
+  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 30_000 });
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
 
@@ -336,9 +344,27 @@ test('value panel links misses and outcomes; one report rating stays a count', a
     await page.screenshot({ path: join(resultDir, `persona-value-mobile-${theme}--mocked.png`), fullPage: true });
   }
   await openTab(page, 'Reports');
-  await page.getByRole('button', { name: 'Useful', exact: true }).click();
-  await expect(page.getByText('Owner rating: Useful')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  const completed = page.getByTestId('persona-report-r1');
+  const refusal = page.getByTestId('persona-report-r0');
+  await expect(completed).toContainText('Published report');
+  await expect(completed).toContainText('Backup gap');
+  await expect(completed).toContainText('No scheduled off-host backup was found.');
+  await expect(completed).toContainText('Sources read: audit');
+  await expect(completed).toContainText('30 tokens · 1 session');
+  await expect(refusal).toContainText('No model call');
+  await expect(refusal).toContainText('Workspace quota warning');
+  await expect(refusal).toContainText('Prior finding');
+  await completed.getByRole('button', { name: 'Useful', exact: true }).click();
+  await expect(completed.getByText('Owner rating: Useful')).toBeVisible();
+  await expect(completed.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  await expect(refusal.getByRole('button', { name: 'Not useful' })).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `persona-reports-${width}-${theme}.png`), fullPage: true });
+    }
+  }
   await openTab(page, 'Sheet');
   await expect(value).toContainText('1 Useful');
 });

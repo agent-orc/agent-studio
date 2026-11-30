@@ -88,6 +88,12 @@ public static class PersonaImportanceService
 
 public static class PersonaFingerprint
 {
+    internal static string RefusalKey(string occurrenceKey) => "stub:" + occurrenceKey;
+
+    internal static bool IsRefusal(PersonaItemV1 item) =>
+        item.Kind == PersonaItemKinds.ReportLine && item.History.FirstOrDefault() is { } first &&
+        item.Fingerprint == WatcherFingerprint.Compute("persona", "_workspace", RefusalKey(first.OccurrenceKey).ToLowerInvariant());
+
     public static string Compute(PersonaItemDraftV1 draft, PersonaGroundsV1? grounds = null)
     {
         if (draft.FingerprintKey.StartsWith("ops:", StringComparison.Ordinal))
@@ -120,12 +126,15 @@ public sealed class PersonaItemStore
 
     public PersonaItemV1 Upsert(string workspaceId, string personaId, string roleId,
         string occurrenceKey, PersonaItemDraftV1 draft, int floor, DateTime now,
-        PersonaGroundsV1? grounds = null)
+        PersonaGroundsV1? grounds = null, bool replayable = false)
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
+            if (replayable && items.FirstOrDefault(i => i.PersonaId == personaId && i.Fingerprint == fingerprint &&
+                    i.History.Any(change => change.OccurrenceKey == occurrenceKey && change.AtUtc == now)) is { } delivered)
+                return delivered;
             var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
