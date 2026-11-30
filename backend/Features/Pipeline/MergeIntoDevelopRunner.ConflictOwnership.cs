@@ -58,7 +58,7 @@ public partial class MergeIntoDevelopRunner
     }
 
     private ConflictPublication? ConflictGateApproval(string folder, string repo, string branch,
-        string sha, BuildTestGateResult? gate, LinkedIntegrationConflict conflict)
+        string sha, BuildTestGateResult? gate, LinkedIntegrationConflict conflict, bool alreadyPublished = false)
     {
         var prefix = IsReleaseBranch(branch) ? PreMainTestGateStep : IntegrationGateJournal.PreDevelopBuildGateStep;
         bool SameTree(string? candidate) => ReviewSubjectStore.IsValidResultSha(candidate)
@@ -68,8 +68,11 @@ public partial class MergeIntoDevelopRunner
         if (gate is { Verdict: BuildTestGateVerdict.Ok } && SameTree(gate.ExpectedSha) && SameTree(gate.TestedSha))
             return new(sha, gate.GateId, gate.Reason);
 
+        // The ordinary integration projection can mark an ungated merge
+        // verified. A new conflict publication needs an actual gate pass.
         var verified = IntegrationVerificationStore.Read(folder);
         return verified is { State: IntegrationVerificationStates.Verified }
+            && (alreadyPublished || verified.GateVerdict == nameof(BuildTestGateVerdict.Ok))
             && IntegrationVerificationProjection.SameBranch(verified.IntegrationBranch, branch)
             && SameTree(verified.Sha) && verified.DeliveryShas.Contains(
                 conflict.Resolution!.CommitSha, StringComparer.OrdinalIgnoreCase)

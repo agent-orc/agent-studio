@@ -824,16 +824,21 @@ public sealed partial class MergeIntoDevelopRunner
             string? conflictApprovalError = null;
             bool SaveConflictApproval(string publicationBranch, string? publicationSha)
             {
-                if (sharedConflict?.Resolution is null || conflictCard is null
-                    || !conflictOwnership!.IsResolution(conflictCard, sharedConflict)
-                    || sharedConflict.Target != publicationBranch || !ReviewSubjectStore.IsValidResultSha(publicationSha))
+                if (sharedConflict?.Owner is null || sharedConflict.Target != publicationBranch)
                     return true;
-                var conflictApproval = ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
-                    publicationSha!, preMainResult ?? preDevelopResult, sharedConflict);
                 try
                 {
-                    return conflictApproval is null
-                        || conflictOwnership.Approve(conflictCard, sharedConflict, conflictApproval);
+                    if (!conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
+                        return false;
+                    var gate = IsReleaseBranch(publicationBranch) ? preMainResult : preDevelopResult;
+                    if (!ReviewSubjectStore.IsValidResultSha(publicationSha)
+                        || ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
+                            publicationSha!, gate, sharedConflict) is not { } approval)
+                    {
+                        conflictApprovalError = "The conflict resolution has no matching gate approval for publication.";
+                        return false;
+                    }
+                    return conflictOwnership.Approve(conflictCard!, sharedConflict, approval);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
                 {
@@ -1004,7 +1009,7 @@ public sealed partial class MergeIntoDevelopRunner
                 && conflictOwnership!.IsResolution(conflictCard, sharedConflict)
                 && result.ContainmentSha is { } contained && !result.VerificationPending
                 && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
-                    verification?.Gate, sharedConflict) is { } containedApproval)
+                    verification?.Gate, sharedConflict, alreadyPublished: true) is { } containedApproval)
                 conflictOwnership.Confirm(conflictCard, sharedConflict, containedApproval);
 
             // A cleanly rolled-back supersession is routine, not a failure; only

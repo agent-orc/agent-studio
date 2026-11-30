@@ -61,7 +61,71 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
     }
 
     [Fact]
-    public async Task Restart_after_resolution_and_after_push_reconciles_the_same_receipt_on_both_cards()
+    public void Repair_registration_keeps_the_original_claim_admitted_before_the_link()
+    {
+        var tip = Sha('b');
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        Assert.Null(ownership.QueueHold(_original, _delivery, "develop",
+            new IntegrationConflictReport
+            {
+                IntegrationTipSha = tip, DeliverySha = _delivery.ResultSha, ConflictedFiles = ["shared.txt"],
+            }, git: null));
+        Pin(_original, _delivery);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var original = Claim(leases, _original);
+        Assert.True(original.Granted);
+
+        Link(_delivery, tip);
+        IntegrationConflictOwnership.LinkRepair(_repair, _original);
+        var restarted = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority,
+            utcNow: null, new IntegrationConflictOwnership(_scanner));
+        Assert.False(Claim(restarted, _repair).Granted);
+        Assert.Null(authority.GetTaskProjection(_repair.TaskKey).CurrentRunAttempt);
+        Assert.NotNull(new IntegrationConflictOwnership(_scanner).Owned(_original,
+            original.Lease!.AttemptId!, original.Lease.FencingToken, "develop"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Linked_resolution_with_no_matching_gate_cannot_enqueue_a_push(bool useFence)
+    {
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var lease = Claim(leases, _repair).Lease!;
+        var resolution = ResolveConflict(lease);
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
+        ReviewSubjectStore.Write(_repair.FolderPath, delivery with
+        {
+            TaskKey = _repair.TaskKey, RunAttemptId = resolution.AttemptId, FencingToken = lease.FencingToken,
+            ImmutableResultRef = resolution.Ref, ResultSha = resolution.CommitSha,
+        });
+        Assert.Equal(resolution, ownership.ForDelivery(_repair, "develop")?.Resolution);
+        Git(_root, $"push origin HEAD:{resolution.Ref}");
+        Git(_root, $"reset --hard {target}");
+        var queue = new IntegrationPushQueue();
+        var runner = new MergeIntoDevelopRunner(git,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<MergeIntoDevelopRunner>.Instance, taskScanner: _scanner, pushQueue: queue);
+
+        var result = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root,
+            "develop", CancellationToken.None, publicationFence: useFence ? publish => { publish(); return true; } : null,
+            reviewedResultSha: resolution.CommitSha);
+
+        Assert.True(result.FailureCode == AcceptedIntegrationFailureCodes.IntegrationError,
+            $"Unexpected integration result {result.Outcome} ({result.FailureCode}): {result.Error}");
+        Assert.Contains("gate approval", result.Error);
+        Assert.False(queue.Reader.TryRead(out _));
+        Assert.Equal(target, Git(_root, "rev-parse origin/develop"));
+        Assert.Null(ownership.ForDelivery(_repair, "develop")!.Candidate);
+    }
+
+    private (ReviewSubjectRecord Delivery, string Target) CreateConflict()
     {
         var origin = Path.Combine(_root, "remote.git");
         Git(_root, $"init --bare \"{origin}\"");
@@ -81,19 +145,31 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var target = Git(_root, "rev-parse HEAD");
         Git(_root, $"remote add origin \"{origin}\"");
         Git(_root, "push origin develop");
+        return (delivery, target);
+    }
+
+    private ContinuationBaseRecord ResolveConflict(RunLeaseInfoDto lease)
+    {
+        Git(_root, "merge --no-commit --no-ff --strategy=ours delivery");
+        File.WriteAllText(Path.Combine(_root, "shared.txt"), "target\ndelivery\n");
+        Git(_root, "add shared.txt");
+        Git(_root, "commit -m resolved");
+        return new ContinuationBaseRecord("refs/heads/results/repair", Git(_root, "rev-parse HEAD"),
+            "continue-round-result", lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+    }
+
+    [Fact]
+    public async Task Restart_after_resolution_and_after_push_reconciles_the_same_receipt_on_both_cards()
+    {
+        var (delivery, target) = CreateConflict();
         Link(delivery, target);
 
         var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
         var owner = new IntegrationConflictOwnership(_scanner);
         var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, owner);
         var lease = Claim(leases, _repair).Lease!;
-        Git(_root, "merge --no-commit --no-ff --strategy=ours delivery");
-        File.WriteAllText(Path.Combine(_root, "shared.txt"), "target\ndelivery\n");
-        Git(_root, "add shared.txt");
-        Git(_root, "commit -m resolved");
-        var resolutionSha = Git(_root, "rev-parse HEAD");
-        var resolution = new ContinuationBaseRecord("refs/heads/results/repair", resolutionSha,
-            "continue-round-result", lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+        var resolution = ResolveConflict(lease);
+        var resolutionSha = resolution.CommitSha;
         Assert.False(owner.RecordResolution(_repair, lease.FencingToken + 1, "develop", resolution));
         var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
         Assert.True(owner.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
@@ -151,12 +227,15 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
             1, "repair-recorded", delivery, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Conflict)
                 with { PreviousIntegrationSha = tip }, "develop", ["shared.txt"], _repair.Id,
             _repair.CreationSource!, null));
-        // Exercise the explicit link in the existing v1 quarantine on restart.
+        // The v1 quarantine also locates the original without a repair sidecar.
         foreach (var card in new[] { _original, _repair })
-            Assert.True(ContinuationBaseStore.Save(card.FolderPath, new ContinuationBaseRecord(
-                delivery.ImmutableResultRef!, delivery.ResultSha, "continue-round-result",
-                delivery.RunAttemptId, FixedTime, RetainUntilIntegrated: true)));
+            Pin(card, delivery);
     }
+
+    private static void Pin(TaskInfo card, ReviewSubjectRecord delivery)
+        => Assert.True(ContinuationBaseStore.Save(card.FolderPath, new ContinuationBaseRecord(
+            delivery.ImmutableResultRef!, delivery.ResultSha, "continue-round-result",
+            delivery.RunAttemptId, FixedTime, RetainUntilIntegrated: true)));
 
     private TaskInfo Card(string id, string? source)
     {

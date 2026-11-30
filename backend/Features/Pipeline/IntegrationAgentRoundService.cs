@@ -299,8 +299,14 @@ public sealed class IntegrationAgentRoundService
         }
         involvedCards = involvedCards.Concat(context?.Cards ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
+        var ownershipReport = result.ConflictReport ?? new IntegrationConflictReport
+        {
+            DeliverySha = subject.ResultSha,
+            IntegrationTipSha = tip,
+            ConflictedFiles = conflictedFiles.ToList(),
+        };
         if (new IntegrationConflictOwnership(_scanner).QueueHold(job, subject, request.IntegrationBranch,
-                result.ConflictReport, _git) is { } ownershipHold)
+                ownershipReport, _git) is { } ownershipHold)
             return Task.FromResult(Failed(ownershipHold));
 
         var action = RemoteIntegrationContinuationPolicy.Decide(

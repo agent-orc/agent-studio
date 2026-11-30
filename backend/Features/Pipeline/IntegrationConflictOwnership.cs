@@ -13,7 +13,7 @@ internal sealed record QuarantinedIntegrationDelivery(
 internal sealed record ConflictPublication(string Sha, string GateId, string Reason);
 
 internal sealed record LinkedIntegrationConflict(
-    string Id, string OriginalCardId, string RepairCardId, ReviewSubjectRecord Delivery,
+    string Id, string OriginalCardId, string? RepairCardId, ReviewSubjectRecord Delivery,
     string Target, string TargetTip, IReadOnlyList<string> Paths,
     ConflictOwner? Owner = null, ContinuationBaseRecord? Resolution = null,
     ConflictPublication? Candidate = null, ConflictPublication? Publication = null);
@@ -35,6 +35,15 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         // Preserve the older identity when the per-card quarantine advances.
         if (ReadQuarantine(original.FolderPath) is { } previous && Seed(original, previous) is { } seed)
             Update(ConflictPath(original.FolderPath, seed.Id), seed, current => current);
+        // Attach the repair to the existing record, including any owner
+        // admitted while only the original card was claimable.
+        if (Seed(original, quarantine) is { RepairCardId: { } repairId } linked)
+            Update(ConflictPath(original.FolderPath, linked.Id), linked,
+                current => current.RepairCardId == repairId ? current : current with
+                {
+                    RepairCardId = repairId,
+                    Paths = current.Paths.Union(linked.Paths, StringComparer.Ordinal).ToArray(),
+                });
         Write(Path.Combine(original.FolderPath, QuarantineFile), quarantine);
     }
 
@@ -64,6 +73,9 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     private static string SubjectRef(ReviewSubjectRecord subject)
         => subject.ImmutableResultRef ?? subject.ResultRef ?? "";
 
+    private static string SelectedPath(TaskInfo card)
+        => Path.Combine(card.FolderPath, OwnershipPrefix + ".selected.json");
+
     private static bool SameSha(string? left, string? right)
         => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
@@ -83,25 +95,32 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
 
     private static LinkedIntegrationConflict? Seed(TaskInfo original, QuarantinedIntegrationDelivery link)
     {
-        var tip = link.Result.ConflictReport?.IntegrationTipSha ?? link.Result.PreviousIntegrationSha;
-        if (link.RepairCardId is null || link.RepairSource != RepairSource(original, link.IntegrationBranch)
-            || !ReviewSubjectStore.IsValidResultSha(tip) || !ReviewSubjectStore.IsValidResultSha(link.Subject.ResultSha)
-            || string.IsNullOrWhiteSpace(SubjectRef(link.Subject)))
+        return link.RepairSource == RepairSource(original, link.IntegrationBranch)
+            ? Seed(original, link.Subject, link.IntegrationBranch, link.RepairCardId,
+                link.Result.ConflictReport?.IntegrationTipSha ?? link.Result.PreviousIntegrationSha, link.ConflictedFiles)
+            : null;
+    }
+
+    private static LinkedIntegrationConflict? Seed(TaskInfo original, ReviewSubjectRecord delivery,
+        string branch, string? repairId, string? tip, IReadOnlyList<string> paths)
+    {
+        if (!ReviewSubjectStore.IsValidResultSha(tip) || !ReviewSubjectStore.IsValidResultSha(delivery.ResultSha)
+            || string.IsNullOrWhiteSpace(SubjectRef(delivery)))
             return null;
-        var target = TargetOf(link.IntegrationBranch);
+        var target = TargetOf(branch);
         var id = IntegrationConflictLedger.Hash(JsonSerializer.Serialize(new[]
         {
-            original.TaskKey, link.Subject.Repository, target, link.Subject.RunAttemptId,
-            SubjectRef(link.Subject), link.Subject.ResultSha.ToLowerInvariant(), tip!.ToLowerInvariant(),
+            original.TaskKey, delivery.Repository, target, delivery.RunAttemptId,
+            SubjectRef(delivery), delivery.ResultSha.ToLowerInvariant(), tip!.ToLowerInvariant(),
         }));
-        return new(id, original.Id, link.RepairCardId, link.Subject, target, tip!, link.ConflictedFiles);
+        return new(id, original.Id, repairId, delivery, target, tip!, paths);
     }
 
     private IEnumerable<(string Path, LinkedIntegrationConflict Conflict)> ReadConflicts(TaskInfo card)
     {
         var original = Original(card);
-        if (original is null || ReadQuarantine(original.FolderPath) is not { } link) yield break;
-        var seed = Seed(original, link);
+        if (original is null) yield break;
+        var seed = ReadQuarantine(original.FolderPath) is { } link ? Seed(original, link) : null;
         if (seed is not null)
         {
             var path = ConflictPath(original.FolderPath, seed.Id);
@@ -141,26 +160,38 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     internal string? QueueHold(TaskInfo card, ReviewSubjectRecord subject, string branch,
         IntegrationConflictReport? report, GitService? git)
     {
-        var entry = Find(card, conflict => conflict.Target == TargetOf(branch)
-            && Matches(subject, conflict.Delivery));
-        if (entry is not { } linked) return null;
-        var conflict = linked.Conflict;
+        try { return PrepareConflict(card, subject, branch, report, git); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration conflict admission preparation");
+            return "The integration conflict could not be prepared. Retry the continuation.";
+        }
+    }
+
+    private string? PrepareConflict(TaskInfo card, ReviewSubjectRecord subject, string branch,
+        IntegrationConflictReport? report, GitService? git)
+    {
+        var conflict = Find(card, conflict => conflict.Target == TargetOf(branch)
+            && Matches(subject, conflict.Delivery))?.Conflict;
         if (report is not null && ReviewSubjectStore.IsValidResultSha(report.IntegrationTipSha)
             && (string.IsNullOrEmpty(report.DeliverySha) || SameSha(report.DeliverySha, subject.ResultSha))
-            && !SameSha(report.IntegrationTipSha, conflict.TargetTip)
-            && git?.ResolveRepoRootForWatchPath(card.WatchPath) is { } repo
-            && git.TargetTouchedPaths(repo, conflict.Publication?.Sha ?? conflict.TargetTip, report.IntegrationTipSha, conflict.Paths))
+            && (conflict is null ? !IsRepair(card)
+                : !SameSha(report.IntegrationTipSha, conflict.TargetTip)
+                    && git?.ResolveRepoRootForWatchPath(card.WatchPath) is { } repo
+                    && git.TargetTouchedPaths(repo, conflict.Publication?.Sha ?? conflict.TargetTip,
+                        report.IntegrationTipSha, conflict.Paths)))
         {
             var original = Original(card)!;
-            var changed = Seed(original, new QuarantinedIntegrationDelivery(1, "repair-recorded",
-                conflict.Delivery, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Conflict) with { PreviousIntegrationSha = report.IntegrationTipSha }, branch, report.ConflictedFiles,
-                conflict.RepairCardId, RepairSource(original, branch), null))!;
-            var path = ConflictPath(Path.GetDirectoryName(linked.Path)!, changed.Id);
-            conflict = Update(path, changed, current => current);
-            // Remember the exact conflict selected by this queue operation before Ready.
-            Write(Path.Combine(card.FolderPath, OwnershipPrefix + ".selected.json"), conflict.Id);
+            var seed = Seed(original, subject, branch, conflict?.RepairCardId,
+                report.IntegrationTipSha, report.ConflictedFiles);
+            if (seed is not null)
+                conflict = Update(ConflictPath(original.FolderPath, seed.Id), seed, current => current);
         }
-        return HoldReason(conflict, card);
+        if (conflict is null) return null;
+        if (HoldReason(conflict, card) is { } hold) return hold;
+        // Remember the exact conflict selected by this queue operation before Ready.
+        Write(SelectedPath(card), conflict.Id);
+        return null;
     }
 
     private static string? HoldReason(LinkedIntegrationConflict conflict, TaskInfo card)
@@ -182,7 +213,7 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
 
     private (string Path, LinkedIntegrationConflict Conflict)? ForClaim(TaskInfo card, string branch)
     {
-        if (Read<string>(Path.Combine(card.FolderPath, OwnershipPrefix + ".selected.json")) is { } selected
+        if (Read<string>(SelectedPath(card)) is { } selected
             && ContinuationBaseStore.Read(card.FolderPath) is { RetainUntilIntegrated: true } pin
             && Find(card, conflict => conflict.Id == selected && conflict.Target == TargetOf(branch)
                 && (Matches(pin, conflict.Delivery) || MatchesResolution(pin, conflict.Resolution))) is { } entry)
@@ -272,7 +303,8 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
 
     internal LinkedIntegrationConflict? ForDelivery(TaskInfo card, string branch)
     {
-        if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))) return null;
+        if (!IsRepair(card) && !File.Exists(Path.Combine(card.FolderPath, QuarantineFile))
+            && !File.Exists(SelectedPath(card))) return null;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         if (subject is null) return ForClaim(card, branch)?.Conflict;
         var selected = ForClaim(card, branch)?.Conflict;
