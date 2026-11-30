@@ -65,6 +65,29 @@ reader parses the definition, and the Studio reader exercises review planning an
 quality selection when affected. For required review classes, the resulting plan
 must carry test receipt obligations. Probes do not run project commands.
 
+### Reader-cohort API
+
+A standalone publisher builds the cohort from two reads and holds publication if
+either fails.
+
+- `GET /api/v1/integrations/runtime-readers` on the Task Server requires the
+  `runs:claim` or `management` scope. Behind the Studio proxy, runner tokens need
+  the runner claim scope. The `200` response is a `RuntimeReaderCohort`:
+  `{"readers":[{"role","instance","release","revision","integrity","capabilities"}]}`.
+  `role` is `studio`, `task-server`, `runner` or `gate`. `release`, `revision` and
+  `integrity` are `null` when a reader did not report them. The response covers the
+  running Task Server, eligible registered releases and unresolved worker
+  instances. A response without a `task-server` reader counts as unavailable.
+- `GET /api/runner/post-merge/projects/{project}?runtimeReaders=true` on the Studio
+  requires the runner claim scope and a runner bound to the project. Without that
+  binding it returns `404`. A post-merge instance header without the current grant
+  returns `409`. The `200` response is the post-merge project state, with
+  `runtimeReaders` set to the Studio's local cohort: the running build, registered
+  local runners and pull-gate workers. Without the query parameter,
+  `runtimeReaders` is `null`.
+
+The publisher joins both lists and resolves each reader in the artifact catalog.
+
 The durable receipt binds the target ref and tip, candidate commit and tree,
 input content digests, release and archive identities, capability set and receipt
 version. Reuse checks the archived bytes and reads the live cohort again. The remote
