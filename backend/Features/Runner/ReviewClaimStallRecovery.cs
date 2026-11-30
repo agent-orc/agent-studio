@@ -15,7 +15,8 @@ public sealed class ReviewClaimStallRecovery(
     IAtomicJsonFileWriter writer,
     ILogger<ReviewClaimStallRecovery> logger)
 {
-    private const string ReceiptIdKey = "receiptId";
+    internal const string ReceiptIdKey = "receiptId";
+    internal const string ExecutorsKey = "executorIds";
     private readonly object _gate = new();
     private readonly string _directory = Path.Combine(
         configuration["TaskRepository"] is { Length: > 0 } root && !string.IsNullOrWhiteSpace(root)
@@ -52,7 +53,7 @@ public sealed class ReviewClaimStallRecovery(
                 + $"the queue passed {queue.StagnantThresholdMinutes} minutes without a claim. "
                 + "Codex checkout reads remain blocked on those executors.";
             receipt = new(Guid.NewGuid().ToString("N"), oldest.TaskKey, oldest.AttemptId,
-                task?.WatchPath, task?.Id, queue.ObservedAt, summary);
+                task?.WatchPath, task?.Id, queue.ObservedAt, summary, resumed.Order(StringComparer.Ordinal).ToArray());
             Persist(receipt);
         });
         if (receipt is null) return;
@@ -116,7 +117,11 @@ public sealed class ReviewClaimStallRecovery(
                 Actor = TimelineActors.System,
                 Summary = receipt.Summary,
                 RunId = receipt.AttemptId,
-                Details = new() { [ReceiptIdKey] = receipt.Id },
+                Details = new()
+                {
+                    [ReceiptIdKey] = receipt.Id,
+                    [ExecutorsKey] = JsonSerializer.Serialize(receipt.ExecutorIds ?? []),
+                },
             }, entry => entry.Kind == TimelineEventKinds.ReviewClaimPauseScoped
                 && entry.Details?.GetValueOrDefault(ReceiptIdKey) == receipt.Id);
         var watchPath = task?.WatchPath ?? receipt.WatchPath;
@@ -136,5 +141,5 @@ public sealed class ReviewClaimStallRecovery(
     private string PathFor(string id) => Path.Combine(_directory, id + ".json");
 
     private sealed record RecoveryReceipt(
-        string Id, string TaskKey, string AttemptId, string? WatchPath, string? JobId, DateTime At, string Summary);
+        string Id, string TaskKey, string AttemptId, string? WatchPath, string? JobId, DateTime At, string Summary, string[]? ExecutorIds = null);
 }

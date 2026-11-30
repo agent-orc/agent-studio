@@ -67,6 +67,7 @@ public record TaskInfo
     /// Drives the <c>lane-entry</c> sort (newest entry on top).
     /// </summary>
     public DateTime EnteredLaneAt { get; init; }
+    [JsonIgnore] internal DateTime? RecordedLaneEntryAt { get; init; }
     /// <summary>
     /// Per-job orchestrator token totals, surfaced on the kanban card as a
     /// small "token bubble". Populated at endpoint-read time from the

@@ -45,6 +45,26 @@ public static class WatcherEndpoints
             return Results.Ok(new { cases = all });
         });
 
+        group.MapGet("/queue-evidence", (HttpContext context, ProjectRegistry projects,
+            QueueEvidenceProjection projection, int? limit) =>
+        {
+            bool Visible(string? project)
+            {
+                if (string.IsNullOrWhiteSpace(project)) return false;
+                if (project == QuotaProbeSignalProbe.WorkspaceProject)
+                    return RunnerProjectBinding.Runner(context) is null
+                        && (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+                            ? access.Allows(IamPermissions.ProjectRead, PermissionTarget.WorkspaceWide)
+                            : context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+                                || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User));
+                return RunnerProjectBinding.Allows(context, project, projects)
+                    && ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRead, projects);
+            }
+
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(projection.Read(Visible, limit));
+        });
+
         group.MapGet("/stalls", (HttpContext context, IConfiguration configuration,
             WatcherCaseStore cases, ProjectRegistry projects) =>
         {

@@ -158,13 +158,16 @@ public sealed class TimelineLog : IDisposable
     /// </para>
     /// </summary>
     public List<TimelineEvent> ReadAll(string jobFolderPath)
+        => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes);
+
+    internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
     {
         if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
         var path = TaskPaths.TimelineLog(jobFolderPath);
         if (!File.Exists(path)) return [];
         var result = new List<TimelineEvent>();
-        var lines = BoundedFileRead.ReadTailLines(path, BoundedFileRead.LedgerBytes, out var truncated);
-        if (truncated)
+        var lines = BoundedFileRead.ReadTailLines(path, maxBytes, out var truncated);
+        if (truncated && maxBytes == BoundedFileRead.LedgerBytes)
             _logger.LogWarning(
                 "TimelineLog: {Path} exceeds {MaxBytes} bytes; reading the newest events only",
                 path, BoundedFileRead.LedgerBytes);

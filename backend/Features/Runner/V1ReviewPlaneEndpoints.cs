@@ -451,6 +451,7 @@ public static class V1ReviewPlaneEndpoints
             QuotaAdmissionRecorder quotaAdmissionRecorder,
             AgentStudio.Quota.WorkspaceQuotaService workspaceQuota,
             ReviewClaimUnclaimableLog unclaimableLog,
+            ReviewQueueEvidence queueEvidence,
             CauseBreakerService causeBreakers,
             AgentStudio.Projects.ProjectRepositoryVisibility repositoryVisibility,
             AgentStudio.Clients.ClientIdentityStore clients,
@@ -663,7 +664,11 @@ public static class V1ReviewPlaneEndpoints
                     // AGT-2987: an empty queue and a queue this executor cannot
                     // serve used to read the same. Name the unclaimable attempts
                     // and the capability keys they need instead.
-                    var unclaimable = authority.ListUnclaimableReviews(executor.Capabilities, repositoryFacts);
+                    var refusals = authority.ListReviewClaimRefusals(executor.Capabilities, repositoryFacts);
+                    var unclaimable = refusals.Select(item => item.Refusal).ToArray();
+                    foreach (var (refusal, plan) in refusals.Where(item => reviewer is null
+                        || RunnerProjectBinding.Allows(reviewer, ReviewAttemptProject(item.Refusal.TaskKey, projects, scanner), projects)).Take(100))
+                        RecordEvidence(refusal, plan);
                     unclaimableLog.Record(runnerId, unclaimable);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
@@ -678,6 +683,11 @@ public static class V1ReviewPlaneEndpoints
                     return response;
                 checkoutRefusal ??= response;
             }
+
+            void RecordEvidence(Contract.ReviewUnclaimableAttemptDto refusal, Contract.ReviewPlanDto? plan,
+                string reason = Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
+                IReadOnlyList<ReviewStepRequirement>? steps = null)
+                => queueEvidence.RecordRefusal(runnerId, request.InstanceId, executor.HostId, refusal, plan, reason, steps);
 
             IResult HandOut(ReviewAttemptDto review)
             {
@@ -707,6 +717,7 @@ public static class V1ReviewPlaneEndpoints
                         new(review.AttemptId, review.TaskKey, review.CreatedAt, missingRepositoryAccess),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
@@ -727,6 +738,7 @@ public static class V1ReviewPlaneEndpoints
                             Contract.ReviewLibraryStepPolicy.MissingCapabilities(subject.Plan, executor.Capabilities, routePending: true)),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
@@ -744,6 +756,7 @@ public static class V1ReviewPlaneEndpoints
                 string? quotaDeferredReason;
                 string? hostCapabilityDeferredCode;
                 var checkoutRouteUnavailable = false;
+                var deniedSteps = new List<ReviewStepRequirement>();
                 var missingModelAcceptance = new Dictionary<string, string>(StringComparer.Ordinal);
                 if (subjectTask is not null)
                     subject = ApplyQuotaFallbackToAspects(
@@ -765,6 +778,7 @@ public static class V1ReviewPlaneEndpoints
                         out quotaDeferredReason,
                         out hostCapabilityDeferredCode,
                         out checkoutRouteUnavailable,
+                        deniedSteps,
                         immutablePlan: subject.Plan.Commands.Any(command => command.LibraryStep is not null),
                         decisionIdentity: review.AttemptId);
                 else
@@ -794,16 +808,20 @@ public static class V1ReviewPlaneEndpoints
                         Contract.ReviewUnclaimableAttemptDto[] unclaimable =
                             [new(review.AttemptId, review.TaskKey, review.CreatedAt, missing)];
                         unclaimableLog.Record(runnerId, unclaimable, reason);
+                        var requiredKeys = deniedSteps.Select(step => step.CapabilityKey)
+                            .Distinct(StringComparer.Ordinal).ToArray();
+                        RecordEvidence(unclaimable[0] with { MissingCapabilities = requiredKeys },
+                            review.Subject.Plan, hostCapabilityDeferredCode!, deniedSteps);
                         return Results.Ok(new Contract.ReviewClaimResponse(
                             "empty", Message: reason,
                             Reason: hostCapabilityDeferredCode,
                             MissingCapabilities: missing,
                             UnclaimableAttempts: unclaimable));
                     }
-                    unclaimableLog.Record(runnerId,
-                        [new Contract.ReviewUnclaimableAttemptDto(
-                            review.AttemptId, review.TaskKey, review.CreatedAt,
-                            [quotaDeferredReason])],
+                    var quotaRefusal = new Contract.ReviewUnclaimableAttemptDto(
+                        review.AttemptId, review.TaskKey, review.CreatedAt, [quotaDeferredReason]);
+                    unclaimableLog.Record(runnerId, [quotaRefusal], Contract.ReviewClaimEmptyReasons.QuotaDeferred);
+                    RecordEvidence(quotaRefusal with { MissingCapabilities = [] }, review.Subject.Plan,
                         Contract.ReviewClaimEmptyReasons.QuotaDeferred);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                         Contract.ReviewClaimEmptyReasons.QuotaDeferred,
@@ -819,12 +837,19 @@ public static class V1ReviewPlaneEndpoints
                     Contract.ReviewUnclaimableAttemptDto[] unclaimable =
                         [new(review.AttemptId, review.TaskKey, review.CreatedAt, [Contract.ReviewCapabilities.CodexCheckoutRead])];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
                         $"Codex checkout reads are unavailable on host '{executor.HostId}'."));
                 }
                 unclaimableLog.Clear(review.AttemptId);
                 var lease = ToLease(authority, review);
+                context.Response.OnCompleted(() =>
+                {
+                    if (context.Response.StatusCode == StatusCodes.Status200OK && !ct.IsCancellationRequested)
+                        queueEvidence.RecordDelivery(review.TaskKey, lease);
+                    return Task.CompletedTask;
+                });
                 return Results.Ok(new Contract.ReviewClaimResponse(
                     "claimed",
                     ToAttempt(review),
@@ -2997,6 +3022,7 @@ public static class V1ReviewPlaneEndpoints
         out string? deferredReason,
         out string? hostCapabilityDeferredCode,
         out bool checkoutRouteUnavailable,
+        List<ReviewStepRequirement> deniedSteps,
         bool immutablePlan = false,
         string? decisionIdentity = null)
     {
@@ -3062,6 +3088,7 @@ public static class V1ReviewPlaneEndpoints
                     var capabilityKey = checkoutBlocked
                         ? Contract.ReviewCapabilities.CodexCheckoutRead
                         : deniedFallbackKey ?? Contract.CapabilityProtocol.ModelAcceptance(plan.CliType, plan.Model!);
+                    deniedSteps.Add(new(command.StepId, capabilityKey));
                     capabilityDeferred = modelDecision == Contract.ModelAcceptanceAdmission.Unavailable
                         ? Contract.ReviewClaimEmptyReasons.HostModelUnavailable
                         : Contract.ReviewClaimEmptyReasons.HostCapabilityMissing;
