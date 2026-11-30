@@ -3911,6 +3911,18 @@
             <code>WaitForCapabilityRecovery</code>. A new subscription window reopens model probing.
             The next ready advertisement clears the recorded dispatch wait.</td>
         </tr>
+        <tr id="case-model-acceptance-probe-survived-restart">
+          <td>2026-11-28</td>
+          <td><code>AGT-4391</code><br><span class="small">model-acceptance-probe-survived-restart</span></td>
+          <td>A stopped Codex acceptance probe in the review unit survived a deploy restart and was reparented to PID 1.
+            The operator ended it manually. The signal that originally stopped the process could not be reproduced.</td>
+          <td>The unit preserved children with <code>KillMode=process</code>. The daemon could exit before its
+            background probe or the CLI wrapper finished cancellation.</td>
+          <td>The probe now runs in its own session. Timeout kills its tree and records an inconclusive verdict
+            with a ten-minute expiry. Shutdown awaits teardown, and unit stop and daemon startup sweep abandoned probe processes.
+            Cancellation and sweeps verify ownership and signal through the same process descriptor, which remains tied to the
+            original process after its PID is recycled.</td>
+        </tr>
         <tr id="case-after-merge-two-coding-hosts">
           <td>2026-11-28</td>
           <td><code>AGT-4433</code><br><span class="small">after-merge-two-coding-hosts</span></td>
