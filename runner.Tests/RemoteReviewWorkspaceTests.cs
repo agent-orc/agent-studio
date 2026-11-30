@@ -3205,6 +3205,70 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("Pass", ReviewReportDiagnosisPolicy.Normalize(Report(evidence, workspace), subject.Plan).Outcome);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Required_assertion_reports_inherited_red_and_missing_trx_remains_incomplete(bool writeReport)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string testClass = "Example.RequiredTests";
+        const string testName = testClass + ".Assertion";
+        const string filter = "FullyQualifiedName~" + testClass + ".";
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            ["test.sh"] = $$"""
+                while [ "$1" != --results-directory ]; do shift; done
+                mkdir -p "$2"
+                cat > "$2/review.trx" <<'TRX'
+                <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                  <TestDefinitions><UnitTest id="one"><TestMethod className="{{testClass}}" /></UnitTest></TestDefinitions>
+                  <Results><UnitTestResult testId="one" testName="{{testName}}" outcome="Failed" /></Results>
+                  <ResultSummary outcome="Failed">
+                    <Counters total="1" passed="0" failed="1" error="0" aborted="0" />
+                    <RunInfos><RunInfo outcome="Error"><Text>[xUnit.net 00:00:00.10]     {{testName}} [FAIL]</Text></RunInfo></RunInfos>
+                  </ResultSummary>
+                </TestRun>
+                TRX
+                exit 1
+                """,
+        });
+        var (baseline, subjectSha) = await SeedSubjectBranchAsync();
+        var body = writeReport ? """sh test.sh "$@" """ : "exit 1";
+        var command = new ReviewCommandDto("verify-required", "build-tests", "sh",
+            ["-lc", $$"""dotnet() { {{body}}; }; dotnet test Fixture.csproj --filter "{{filter}}" """],
+            CompareToBaseline: true, RequiredTests: new(filter, [testClass]));
+        var next = BaselineCommand("exit 0") with { StepId = "verify-next" };
+        var (workspace, subject) = Workspace("required-review", subjectSha, [command, next], 26235,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var run = await workspace.ExecutePlanAsync(default);
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(
+            Report(run, workspace), subject.Plan);
+        var verdict = Assert.Single(settled.Verdicts, item => item.EvidenceChecked!
+            .Split(';')[0] == "command:" + command.StepId);
+        if (writeReport)
+        {
+            Assert.Equal("IntegrationBranchDefect", settled.Outcome);
+            Assert.Equal("IntegrationBranchDefect", verdict.Classification);
+            Assert.Contains(testName, verdict.Summary, StringComparison.Ordinal);
+            var measured = Assert.Single(settled.Commands, item => item.StepId == command.StepId
+                && item.WorkspaceRole == "candidate");
+            Assert.Equal(baseline, measured.BaselineSha);
+            Assert.Equal([testName], measured.PreExistingFailures);
+            Assert.Empty(measured.NewFailures!);
+            Assert.Contains(settled.Verdicts, item => item.EvidenceChecked == "command:" + next.StepId
+                && item.Status == "pass");
+        }
+        else
+        {
+            Assert.Equal("ReviewInfra", settled.Outcome);
+            Assert.Equal(ReviewRequiredTestPolicy.Incomplete, settled.FailureClassification);
+            Assert.Equal(ReviewRequiredTestPolicy.Incomplete, verdict.Classification);
+            Assert.Contains("VSTest report unavailable", verdict.Summary, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Candidate_report_retry_with_missing_declared_dependencies_is_harness_defect()
     {
