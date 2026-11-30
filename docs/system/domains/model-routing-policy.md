@@ -953,15 +953,20 @@ Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
 Server to require an installation routing decision for coding and agent review
 claims. The setting defaults to `false`. A quota-only installation can keep
 `TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
-and continue to claim through standalone routing. The Task Server derives its
-routing credential from the installation's existing quota service or Studio
-proxy credential. A loopback installation that shares a service-user state
-directory can also use its automatically provisioned routing key. An upgrade
-requires no new model-routing secret. Keep the existing Studio origin in
-`TaskServer:QuotaAdmissionBaseUrl` and use HTTPS between hosts.
+and continue to claim through standalone routing. The Task Server can derive a
+routing credential from the installation's quota service or Studio proxy
+credential. If these credentials cannot authenticate, a split installation uses
+the Task Server's automatically provisioned key. Studio checks proof of that
+key through its existing `TaskServer:BaseUrl` connection to the Task Server,
+using its current Studio principal. The Task Server keeps the key in its
+private data directory. A loopback installation that shares a service-user
+state directory can use a shared local routing key. Keep the existing Studio
+origin in `TaskServer:QuotaAdmissionBaseUrl` and use HTTPS between hosts.
+Paired installations, including those upgrading from
+`TaskServer:ModelSelectionBearerToken`, need no configuration changes.
 
-The startup check validates the configured URL and verifies the service identity
-through `GET /api/model-selection/plan`. A Studio backend that is still
+Startup validates the configured URL. Once the Task Server is listening, it
+verifies the service identity through `GET /api/model-selection/plan`. A Studio backend that is still
 restarting or has yet to be upgraded produces a startup warning. Enabled
 claims wait for a fresh, authorized planning decision.
 
@@ -979,7 +984,9 @@ route, original route and reason. Review evidence retains that receipt and
 actual provider/model. The Task Server also saves the selected route against the issued
 run or review attempt in the claim transaction. After fenced completion, it
 publishes that assignment to Studio. Pending execution receipts survive a Task
-Server restart and the ledger deduplicates delivery by selection ID.
+Server restart and the ledger deduplicates delivery by selection ID. Studio
+rejections keep the receipt pending and defer its next delivery attempt by 15
+minutes. The publisher can deliver other receipts during that interval.
 
 Completed model calls emit idempotent `executed` receipts tied to their selection
 id. The usage view counts completed calls and switched calls per provider for

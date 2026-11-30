@@ -4,6 +4,12 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Cli;
 
+internal sealed class ModelSelectionServiceEndpoint
+{
+    internal static ModelSelectionServiceEndpoint Instance { get; } = new();
+    private ModelSelectionServiceEndpoint() { }
+}
+
 /// <summary>
 /// Cross-CLI observability surface: the multi-CLI introspection
 /// routes under <c>/api/cli</c> (model catalogs, session
@@ -36,7 +42,8 @@ public static class CliEndpoints
                 : Results.Ok(policy.SetReserve(setting.Points)));
         app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
             context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
-                ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden));
+                ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden))
+            .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
             AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
             IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
@@ -62,7 +69,7 @@ public static class CliEndpoints
                 CorrectnessFloor: request.Consumer == AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding
                     ? () => routing.CorrectnessFloor(request.TaskType, task?.Title ?? request.TaskTitle, request.TaskPrompt) : null,
                 DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
-        });
+        }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
@@ -84,7 +91,8 @@ public static class CliEndpoints
             Results.Ok(ledger.Query(provider, project, consumer, rule, from, to, cursor,
                 taskKey: taskKey, eventId: eventId, since: since, until: until)));
         app.MapGet("/api/model-selection/active", (ModelSelectionLedger ledger) => Results.Ok(ledger.Active()));
-        app.MapPost(RoutePermissionCatalog.ModelSelectionEventsPath, IngestModelSelectionEvent);
+        app.MapPost(RoutePermissionCatalog.ModelSelectionEventsPath, IngestModelSelectionEvent)
+            .WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapPost(RoutePermissionCatalog.ModelSelectionExecutionsPath, (HttpContext context,
             ModelRouteExecutionReport report, ModelSelectionLedger ledger, ModelSelectionService selection) =>
         {
@@ -94,7 +102,7 @@ public static class CliEndpoints
             return result == ModelSelectionExecutionStatus.Rejected
                 ? Results.UnprocessableEntity(new { error = "Execution assignment does not match the routing decision." })
                 : Results.Ok(new { added = result == ModelSelectionExecutionStatus.Recorded });
-        });
+        }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
 
         cliGroup.MapGet("/types", () => Results.Ok(CliTypes.All));
 

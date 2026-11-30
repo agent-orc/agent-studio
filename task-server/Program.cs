@@ -149,15 +149,9 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
     && string.IsNullOrWhiteSpace(builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)))
     builder.WebHost.UseUrls(configuredUrl);
 
-var app = builder.Build();
+await using var app = builder.Build();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
-{
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
-    var routing = app.Services.GetRequiredService<HttpModelRouteAdmission>();
-    if (!await routing.VerifyCredentialAsync(app.Lifetime.ApplicationStopping))
-        app.Logger.LogWarning(
-            "Studio has not verified the Task Server model routing identity. Claims still require a routing decision.");
-}
 var store = app.Services.GetRequiredService<TaskServerStore>();
 // The broker lists the store's repositories, so the store reads GitHub's visibility through this hook.
 store.ReportedRepositoryPrivate = app.Services
@@ -360,6 +354,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();
 app.MapReleaseSuiteVerdictEndpoints();
 app.MapBoardReadModelEndpoints();
@@ -424,7 +419,16 @@ static async Task BootstrapPrincipalAsync(
         Console.WriteLine($"Initial {kind} principal created with the configured credential file.");
 }
 
-await app.RunAsync();
+await app.StartAsync();
+if (modelRouteAdmissionEnabled)
+{
+    var routing = app.Services.GetRequiredService<HttpModelRouteAdmission>();
+    if (!await routing.VerifyCredentialAsync(app.Lifetime.ApplicationStopping)
+        && !app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        app.Logger.LogWarning(
+            "Studio has not verified the Task Server model routing identity. Claims still require a routing decision.");
+}
+await app.WaitForShutdownAsync();
 return 0;
 
 static void PrintInventoryTable(LegacyMigrationInventory inventory, TextWriter writer)

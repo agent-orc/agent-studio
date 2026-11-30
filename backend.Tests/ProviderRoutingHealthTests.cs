@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.Cli;
+using AgentStudio.Host;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -14,9 +15,11 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StandaloneTaskServer = TaskServerAssembly::AgentStudio.TaskServer;
+using TaskServerProgram = TaskServerAssembly::Program;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -42,8 +45,10 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Null(health.UnavailableReason("claude"));
     }
 
-    [Fact]
-    public async Task Networked_routing_accepts_failure_samples_only_from_the_task_server()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Networked_routing_accepts_failure_samples_only_from_the_task_server(bool legacyRemoteConfiguration)
     {
         const string planPath = ModelRouteAuthorityPaths.Plan;
         const string eventsPath = "/api/model-selection/events";
@@ -60,6 +65,26 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             ["TaskServer:QuotaAdmissionBearerToken"] = secret,
         };
         Directory.CreateDirectory(_root);
+        var serverOptions = Options.Create(new StandaloneTaskServer.TaskServerOptions
+        {
+            DataDirectory = Path.Combine(_root, "task-server"),
+            QuotaAdmissionBaseUrl = "https://studio.test",
+            QuotaAdmissionBearerToken = legacyRemoteConfiguration ? null : secret,
+            ModelRouteAdmissionEnabled = true,
+        });
+        var remote = new TaskCompletionSource<TestServer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (legacyRemoteConfiguration)
+        {
+            // Studio already has a persisted peer credential. Task Server's old startup
+            // token differs from the credential Studio uses, as after principal rotation.
+            var peerCredential = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var installed = new StandaloneTaskServer.TaskServerStore(serverOptions, clock);
+            await installed.InitializeAsync();
+            await installed.EnsureBootstrapPrincipalAsync("studio-peer", TaskServerPrincipalKinds.Studio,
+                peerCredential, null, default);
+            settings["TaskServer:BaseUrl"] = "https://task-server.test";
+            settings["TaskServer:AuthToken"] = peerCredential;
+        }
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var now = clock.GetUtcNow().UtcDateTime;
         new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
@@ -68,7 +93,18 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         ]);
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.UseEnvironment("Test").ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(settings))
-                .ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock))));
+                .ConfigureTestServices(services =>
+                {
+                    services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
+                    if (legacyRemoteConfiguration)
+                    {
+                        services.AddHttpClient(TaskServerPlaneProxy.ClientName)
+                            .ConfigurePrimaryHttpMessageHandler(() => new RemoteHandler(remote.Task));
+                        services.AddHttpClient(TaskServerPlaneProxy.ModelRoutingVerificationClientName,
+                                client => client.Timeout = TimeSpan.FromSeconds(15))
+                            .ConfigurePrimaryHttpMessageHandler(() => new RemoteHandler(remote.Task));
+                    }
+                }));
         var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false };
         using var runner = factory.CreateClient(options);
         using var authority = factory.CreateClient(options);
@@ -138,21 +174,28 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
         Assert.Empty(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
 
-        var serverOptions = Options.Create(new StandaloneTaskServer.TaskServerOptions
+        var clients = new StudioClients(factory, options);
+        await using var remoteFactory = legacyRemoteConfiguration
+            ? new RemoteTaskServerFactory(serverOptions.Value, enrollment.Secret, clients, clock) : null;
+        StandaloneTaskServer.HttpModelRouteAdmission admission;
+        StandaloneTaskServer.TaskServerStore store;
+        if (remoteFactory is not null)
         {
-            DataDirectory = Path.Combine(_root, "task-server"),
-            QuotaAdmissionBaseUrl = options.BaseAddress.ToString(),
-            QuotaAdmissionBearerToken = secret,
-            ModelRouteAdmissionEnabled = true,
-        });
-        var routingClient = new StandaloneTaskServer.TaskServerModelRoutingClient(new StudioClients(factory, options), serverOptions);
-        var admission = new StandaloneTaskServer.HttpModelRouteAdmission(routingClient, clock);
-        var publisher = new StandaloneTaskServer.TaskServerModelSelectionPoster(routingClient, serverOptions,
-            NullLogger<StandaloneTaskServer.TaskServerModelSelectionPoster>.Instance);
-        var store = new StandaloneTaskServer.TaskServerStore(serverOptions, clock,
-            new StandaloneTaskServer.ApplicationResultFinalizationSummaryGenerator(), null, null,
-            selectionPoster: publisher, modelRouteAdmission: admission);
-        await store.InitializeAsync();
+            remote.SetResult(remoteFactory.Server);
+            store = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.TaskServerStore>();
+            admission = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.HttpModelRouteAdmission>();
+        }
+        else
+        {
+            var routingClient = new StandaloneTaskServer.TaskServerModelRoutingClient(clients, serverOptions);
+            admission = new StandaloneTaskServer.HttpModelRouteAdmission(routingClient, clock);
+            var publisher = new StandaloneTaskServer.TaskServerModelSelectionPoster(routingClient, serverOptions,
+                NullLogger<StandaloneTaskServer.TaskServerModelSelectionPoster>.Instance);
+            store = new StandaloneTaskServer.TaskServerStore(serverOptions, clock,
+                new StandaloneTaskServer.ApplicationResultFinalizationSummaryGenerator(), null, null,
+                selectionPoster: publisher, modelRouteAdmission: admission);
+            await store.InitializeAsync();
+        }
         var workspace = await store.CreateWorkspaceAsync(new AgentStudio.TaskServer.Contracts.CreateWorkspaceRequest("Routing"), "test", default);
         var cardProject = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, project, "ROUTE"),
             "test", default);
@@ -207,6 +250,48 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => factory.CreateClient(options);
+    }
+
+    private sealed class RemoteTaskServerFactory(StandaloneTaskServer.TaskServerOptions options, string legacyToken,
+        IHttpClientFactory studio, TimeProvider clock) : WebApplicationFactory<TaskServerProgram>
+    {
+        protected override IHost CreateHost(IHostBuilder builder)
+        {
+            builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskServer:DataDirectory"] = options.DataDirectory,
+                ["TaskServer:QuotaAdmissionBaseUrl"] = options.QuotaAdmissionBaseUrl,
+                ["TaskServer:ModelRouteAdmissionEnabled"] = "true",
+                ["TaskServer:ModelSelectionBearerToken"] = legacyToken,
+                ["TaskServer:RequireHostProjectPolicy"] = "false",
+                ["AUTH"] = "bearer",
+                ["STUDIO_AUTH_TOKEN"] = Guid.NewGuid().ToString("N"),
+                ["ENGINE_AUTH_TOKEN"] = Guid.NewGuid().ToString("N"),
+            }));
+            return base.CreateHost(builder);
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing")
+                .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["AllowedHosts"] = "task-server.test" }))
+                .ConfigureTestServices(services =>
+                {
+                    services.RemoveAll<IHostedService>();
+                    services.AddSingleton(clock);
+                    services.AddSingleton(studio);
+                });
+        }
+    }
+
+    private sealed class RemoteHandler(Task<TestServer> remote) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            using var transport = new HttpMessageInvoker((await remote.WaitAsync(ct)).CreateHandler());
+            return await transport.SendAsync(request, ct);
+        }
     }
 
     public void Dispose()

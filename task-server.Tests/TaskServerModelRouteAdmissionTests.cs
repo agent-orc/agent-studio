@@ -50,6 +50,7 @@ public sealed class TaskServerModelRouteAdmissionTests
         if (routesRemotely)
         {
             Assert.NotNull(routing);
+            await authority.IdentityRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(1, authority.IdentityReads);
             authority.PlanStatus = planFailure;
             Assert.Equal("empty", (await ClaimCodingAsync()).Status);
@@ -112,10 +113,19 @@ public sealed class TaskServerModelRouteAdmissionTests
                     ExecutionKind: command.ExecutionKind, CliType: command.CliType,
                     ModelSelection: command.ModelSelection! with { LedgerId = "unrelated-selection" })],
                 [], []);
-            authority.ExecutionStatus = HttpStatusCode.ServiceUnavailable;
+            var rejected = planFailure == HttpStatusCode.Forbidden;
+            authority.ExecutionStatus = rejected ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.ServiceUnavailable;
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Single(authority.Executions);
             authority.ExecutionStatus = HttpStatusCode.OK;
+            if (rejected)
+            {
+                await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
+                Assert.Single(authority.Executions);
+                clock.Advance(TimeSpan.FromMinutes(15));
+                await store.PublishPendingModelRouteExecutionsAsync(null, default);
+                Assert.Equal(2, authority.Executions.Count);
+            }
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Equal(2, authority.Executions.Count);
@@ -188,6 +198,7 @@ public sealed class TaskServerModelRouteAdmissionTests
         await using var factory = new TaskServerFactory(temp.Path, authority, new ManualTimeProvider(Start), "true",
             AuthorityUrl);
         Assert.IsType<HttpModelRouteAdmission>(factory.Services.GetRequiredService<IModelRouteAdmission>());
+        await authority.IdentityRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(1, authority.IdentityReads);
     }
 
@@ -261,6 +272,7 @@ public sealed class TaskServerModelRouteAdmissionTests
         public HttpStatusCode ExecutionStatus { get; set; } = HttpStatusCode.OK;
         public List<ModelRouteExecutionReport> Executions { get; } = [];
         public int IdentityReads { get; private set; }
+        public TaskCompletionSource IdentityRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int QuotaReads { get; private set; }
         public List<string> Consumers { get; } = [];
 
@@ -276,10 +288,17 @@ public sealed class TaskServerModelRouteAdmissionTests
                 QuotaReads++;
                 return Reply(HttpStatusCode.OK, new WorkspaceQuotaVerdict(true, null));
             }
+            if (token is not null && ModelRouteAuthorityCredential.IsManaged(token))
+            {
+                Assert.Equal(ModelRouteAuthorityPaths.Plan, path);
+                Assert.Equal(HttpStatusCode.Forbidden, PlanStatus);
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }
             Assert.Equal(ModelRouteAuthorityCredential.Derive(QuotaToken), token);
             if (path == ModelRouteAuthorityPaths.Plan && request.Method == HttpMethod.Get)
             {
                 IdentityReads++;
+                IdentityRead.TrySetResult();
                 return new HttpResponseMessage(IdentityStatus);
             }
             Assert.Equal(HttpMethod.Post, request.Method);

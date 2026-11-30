@@ -59,13 +59,19 @@ public static class OperatorSweepTriggers
         string lane,
         OperatorSweepReviewFacts? latestReview,
         string? currentDeliverySha,
-        IEnumerable<TimelineEvent> timeline)
+        IEnumerable<TimelineEvent> timeline,
+        Contract.ReviewReportRequest? report = null)
     {
         if (!string.Equals(lane, TaskStates.HumanReview, StringComparison.Ordinal)) return null;
         if (latestReview is not { Outcome: ReviewTerminalOutcome.ProductFailure }) return null;
         if (!string.IsNullOrWhiteSpace(currentDeliverySha)
             && !string.IsNullOrWhiteSpace(latestReview.ExpectedResultSha)
             && !string.Equals(currentDeliverySha, latestReview.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (report?.Verdicts.Any(verdict => Contract.ReviewGradingPolicy.IsBlockingToken(verdict.Status)
+                && verdict.FindingClaims is { Count: 0 }) == true
+            && !report.Verdicts.SelectMany(Contract.ReviewFollowUpFinding.FromVerdict)
+                .Any(finding => Contract.ReviewGradingPolicy.IsBlockingToken(finding.Status)))
             return null;
         var subject = "review:" + latestReview.AttemptId;
         return new OperatorSweepTrigger(subject, HasReceipt(timeline, OperatorSweepKinds.FixRounds, subject));

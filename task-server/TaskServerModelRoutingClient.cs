@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Options;
 
@@ -25,7 +27,16 @@ public sealed class TaskServerModelRoutingClient(IHttpClientFactory clients, IOp
         }
 
         var local = ModelRouteAuthorityCredential.Local(origin, provision: true);
-        return local is null ? new HttpResponseMessage(HttpStatusCode.Forbidden) : await SendWithCredentialAsync(local);
+        if (local is not null)
+        {
+            var response = await SendWithCredentialAsync(local);
+            if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized))
+                return response;
+            response.Dispose();
+        }
+
+        var managed = ModelRouteAuthorityCredential.Managed(options.Value.ResolveDataDirectory(), provision: true)!;
+        return await SendWithCredentialAsync(managed);
 
         async Task<HttpResponseMessage> SendWithCredentialAsync(string credential)
         {
@@ -33,5 +44,21 @@ public sealed class TaskServerModelRoutingClient(IHttpClientFactory clients, IOp
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
             return await client.SendAsync(message, ct);
         }
+    }
+
+    internal static void MapServiceVerification(IEndpointRouteBuilder app)
+    {
+        app.MapPost(ModelRouteAuthorityPaths.VerifyService, (HttpContext context, ModelRouteServiceProof proof,
+            TaskServerBootstrapOptions bootstrap, IOptions<TaskServerOptions> options) =>
+        {
+            if (bootstrap.RequiresAuthentication && context.TaskServerPrincipal()?.Kind != TaskServerPrincipalKinds.Studio)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (proof.Digest is not { Length: 64 }
+                || ModelRouteAuthorityCredential.Managed(options.Value.ResolveDataDirectory(), provision: false) is not { } key
+                || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(proof.Digest),
+                    Encoding.UTF8.GetBytes(ModelRouteAuthorityCredential.Digest(key))))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.NoContent();
+        }).RequireTaskServerScope(TaskServerScopes.Management);
     }
 }

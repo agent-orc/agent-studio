@@ -86,7 +86,8 @@ public sealed class HttpModelRouteAdmission(TaskServerModelRoutingClient routing
         {
             return false;
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (Exception exception) when (exception is OperationCanceledException or IOException
+            or UnauthorizedAccessException or InvalidOperationException)
         {
             return false;
         }
@@ -105,7 +106,8 @@ public sealed class HttpModelRouteAdmission(TaskServerModelRoutingClient routing
                 ?? throw new InvalidDataException("Model routing authority returned an empty result.");
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
-            or InvalidDataException or JsonException or ObjectDisposedException or ArgumentException)
+            or InvalidDataException or IOException or UnauthorizedAccessException or JsonException
+            or InvalidOperationException or ArgumentException)
         {
             return Wait(request, "Model routing authority unavailable; claim waits for a successful routing read.");
         }

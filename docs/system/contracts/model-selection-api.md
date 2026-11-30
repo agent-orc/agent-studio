@@ -43,8 +43,8 @@ be read, the API returns HTTP 200 with the relevant registry entries marked
 `available: false`. `isDefault` identifies the policy default independently
 of `available`. Pickers use both fields when preselecting a model. The create
 form also reevaluates its automatic selection when a refreshed catalogue
-marks the selected model unavailable. If no available policy default is
-listed, the form delegates the selection to the server and omits the model
+omits the selected model or marks it unavailable. If no available policy
+default is listed, the form delegates the selection to the server and omits the model
 and thinking level from the create request. Explicit selections remain
 visible with their availability status.
 
@@ -140,8 +140,9 @@ host, project, card, step, and selected route. Studio validates the assignment
 against the stored planning receipt and records the issued attempt ID on the
 execution row. Both the row and the provider circuit use the selected route.
 The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
-and a mismatched assignment returns HTTP 422. The general event ingestion
-route refuses completed execution events.
+and a mismatched assignment returns HTTP 422. The Task Server keeps a rejected
+receipt pending for retry. The general event ingestion route refuses completed
+execution events.
 
 The usage cockpit response (`GET /api/usage/cockpit`) adds `shortStepReservePoints` and `routingUsage`, an array of `{ "provider": string, "executions": number, "switchExecutions": number }`. It counts `executed` receipts for the current usage-calendar week in visible projects; unscoped receipts require permission to see unattributed usage. A switched execution has different `from.cliType` and `to.cliType`. Return receipts use the returned route as `from`, so they do not count as switches. Historical calls without execution receipts are not inferred.
 

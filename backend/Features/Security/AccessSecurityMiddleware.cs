@@ -359,13 +359,22 @@ public sealed class AccessSecurityMiddleware
         if (!isPlan && !isExecution && !isEvent) return false;
 
         var bearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
-        if (IsWellFormedBearer(context.Request.Headers.Authorization)
-            && bearer is { Length: 64 } && bearer.All(Uri.IsHexDigit)
-            && IsTaskServerModelRoutingCredential(context, bearer))
+        if (IsWellFormedBearer(context.Request.Headers.Authorization) && bearer is not null)
         {
-            context.Items[TaskServerModelRoutingItem] = true;
-            await _next(context);
-            return true;
+            var authenticated = ModelRouteAuthorityCredential.IsManaged(bearer)
+                ? await TaskServerPlaneProxy.VerifyModelRoutingServiceAsync(context, bearer)
+                : bearer.Length == 64 && bearer.All(Uri.IsHexDigit) && IsTaskServerModelRoutingCredential(context, bearer);
+            if (authenticated is true)
+            {
+                context.Items[TaskServerModelRoutingItem] = true;
+                await _next(context);
+                return true;
+            }
+            if (authenticated is null)
+            {
+                await Reject(context, 503, "model-routing-authority-unavailable", "The Task Server service identity could not be verified.");
+                return true;
+            }
         }
 
         if (!isPlan && !isExecution) return false;

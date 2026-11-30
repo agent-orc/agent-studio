@@ -15,7 +15,10 @@ public static class ModelRouteAuthorityPaths
 {
     public const string Plan = "/api/model-selection/plan";
     public const string Executions = "/api/model-selection/executions";
+    public const string VerifyService = "/api/v1/management/model-routing/verify-service";
 }
+
+public sealed record ModelRouteServiceProof(string Digest);
 
 public interface IModelRouteAdmission
 {

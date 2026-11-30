@@ -121,8 +121,9 @@ public sealed partial class TaskServerStore
             : (subject with { Plan = subject.Plan with { Commands = commands } }, null);
     }
 
-    private static Task ApplyModelRouteAssignmentMigrationAsync(SqliteConnection connection, CancellationToken ct)
-        => ExecuteAsync(connection, """
+    private static async Task ApplyModelRouteAssignmentMigrationAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await ExecuteAsync(connection, """
             CREATE TABLE IF NOT EXISTS model_route_assignments(
                 attempt_id TEXT NOT NULL,
                 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -135,6 +136,8 @@ public sealed partial class TaskServerStore
             CREATE INDEX IF NOT EXISTS ix_model_route_assignments_pending
                 ON model_route_assignments(attempt_id) WHERE provider_failure IS NOT NULL;
             """, ct);
+        await EnsureColumnAsync(connection, "model_route_assignments", "publish_after", "TEXT", ct);
+    }
 
     private static async Task StoreModelRouteAssignmentsAsync(SqliteConnection connection, SqliteTransaction transaction,
         string taskId, string attemptId, string executorId, string host,
@@ -197,6 +200,7 @@ public sealed partial class TaskServerStore
             """, ct, transaction, ("$attempt", attemptId), ("$selection", selectionId));
 
     private readonly SemaphoreSlim _modelRoutePublishGate = new(1);
+    private static readonly TimeSpan RejectedRouteReceiptRetry = TimeSpan.FromMinutes(15);
 
     internal async Task PublishPendingModelRouteExecutionsAsync(string? attemptId, CancellationToken ct)
     {
@@ -208,17 +212,28 @@ public sealed partial class TaskServerStore
             await using (var command = Command(connection, """
                 SELECT assignment_json, provider_failure FROM model_route_assignments
                  WHERE provider_failure IS NOT NULL AND ($attempt IS NULL OR attempt_id = $attempt)
+                   AND (publish_after IS NULL OR publish_after <= $now)
                  ORDER BY rowid LIMIT 16;
-                """, ("$attempt", attemptId)))
+                """, ("$attempt", attemptId), ("$now", Iso(UtcNow))))
             await using (var reader = await command.ExecuteReaderAsync(ct))
                 while (await reader.ReadAsync(ct))
                     reports.Add(new(JsonSerializer.Deserialize<ModelRouteAssignment>(reader.GetString(0))!, reader.GetBoolean(1)));
 
             foreach (var report in reports)
             {
-                if (!await _selectionPoster.PostExecutionAsync(report, ct)) return;
-                await InWriteTransactionAsync((connection, transaction) => RemoveModelRouteAssignmentAsync(
-                    connection, transaction, report.Assignment.AttemptId, report.Assignment.SelectionId, ct), ct);
+                var result = await _selectionPoster.PostExecutionAsync(report, ct);
+                if (result == ModelSelectionPublishResult.Unavailable) return;
+
+                var assignment = report.Assignment;
+                if (result == ModelSelectionPublishResult.Delivered)
+                    await InWriteTransactionAsync((connection, transaction) => RemoveModelRouteAssignmentAsync(
+                        connection, transaction, assignment.AttemptId, assignment.SelectionId, ct), ct);
+                else
+                    await InWriteTransactionAsync((connection, transaction) => ExecuteAsync(connection, """
+                        UPDATE model_route_assignments SET publish_after = $after
+                         WHERE attempt_id = $attempt AND selection_id = $selection;
+                        """, ct, transaction, ("$after", Iso(UtcNow.Add(RejectedRouteReceiptRetry))),
+                        ("$attempt", assignment.AttemptId), ("$selection", assignment.SelectionId)), ct);
             }
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is (SqliteException or IOException))

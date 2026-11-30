@@ -1,5 +1,9 @@
+using System.Text.Json;
+using AgentStudio.Operator;
 using AgentStudio.Personas;
+using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -44,6 +48,139 @@ public sealed class PersonaActivationStoreTests : IDisposable
     }
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
+
+    [Fact]
+    public async Task Fleet_subscriber_records_scoped_facts_reconciles_gaps_and_reminds_once()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root }).Build();
+        var workspaces = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance);
+        var workspace = workspaces.EnsureDefaultWorkspace(_clock).Id;
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance, clock: _clock);
+        var alpha = projects.EnsureProjectForStorage(Path.Combine(_root, "alpha"), "alpha", workspace, _clock);
+        var beta = projects.EnsureProjectForStorage(Path.Combine(_root, "beta"), "beta", workspace, _clock);
+        var activations = new PersonaActivationStore(Path.Combine(_root, "fleet-personas"), new PersonaCatalogue(),
+            _security, id => workspaces.Find(id)?.Id, _clock);
+        var scope = new FleetOperatorScope(workspaces, projects, activations, _security);
+        var decisionLog = new OperatorDecisionLog(null, TimeSpan.FromHours(24), _clock);
+        var caseAuthority = new OperatorCoordinationStore(config, _clock);
+        var journal = new FleetOperatorJournal(caseAuthority, _clock);
+        var grounds = new FleetDiagnosisGrounds(_clock);
+        var facts = new ShadowFacts();
+        FleetOperatorSubscriber Subscriber() => new(decisionLog, facts, journal, scope, grounds, _clock,
+            NullLogger<FleetOperatorSubscriber>.Instance);
+        var subscriber = Subscriber();
+        var store = caseAuthority.LocalOperatorCases!;
+
+        Assert.False(activations.List(workspace).Personas.Single(row => row.Id == FleetOperatorPolicy.RoleId).StartsActive);
+        await subscriber.ReconcileAsync(default);
+        Assert.Empty(facts.ReadProjects);
+        Assert.Empty(store.List(alpha.Id, null, null));
+        Assert.Equal("step-up-required", Refused(() => activations.Activate(workspace, FleetOperatorPolicy.RoleId,
+            new PersonaActivateRequest(), Owner())).Code);
+
+        var activation = activations.Activate(workspace, FleetOperatorPolicy.RoleId, new PersonaActivateRequest(
+            Scope: new(Projects: [alpha.Id], Areas: [FleetOperatorPolicy.Pressure, FleetOperatorPolicy.Cursor],
+                Hosts: ["host-alpha"])), SteppedUpOwner());
+        await subscriber.ReconcileAsync(default);
+        Assert.Equal([alpha.Id], facts.ReadProjects);
+        Assert.Empty(store.List(alpha.Id, null, null));
+
+        facts.Pressure = "warning";
+        var observed = _clock.GetUtcNow();
+        decisionLog.Append([Signal()]);
+        _clock.Advance(TimeSpan.FromSeconds(9));
+        await subscriber.ReconcileAsync(default);
+        var summary = Assert.Single(store.List(alpha.Id, null, null));
+        var first = store.Read(alpha.Id, summary.CaseId);
+        Assert.Equal(2, first.Revisions.Count);
+        Assert.InRange(first.Revisions[1].Receipt.RecordedAtUtc - observed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+        Assert.Equal("owner-request", first.Revisions[1].Payload!.Value.GetProperty("detail").GetProperty("disposition").GetString());
+        Assert.Contains("host-alpha", first.Revisions[0].Payload!.Value.GetRawText());
+        Assert.DoesNotContain("host-beta", first.Revisions[0].Payload!.Value.GetRawText());
+        Assert.Empty(store.List(beta.Id, null, null));
+        Assert.Empty(grounds.Read(workspace, activation, [beta]));
+        Assert.Single(grounds.Read(workspace, activation, [alpha, beta]));
+
+        decisionLog.Append([Signal(), Signal()]);
+        await subscriber.ReconcileAsync(default);
+        subscriber = Subscriber();
+        await subscriber.ReconcileAsync(default);
+        Assert.Single(store.List(alpha.Id, null, null));
+        Assert.Equal(2, store.Read(alpha.Id, summary.CaseId).Case.Revision);
+
+        facts.Unavailable = true;
+        _clock.Advance(TimeSpan.FromMinutes(29));
+        await Assert.ThrowsAsync<IOException>(() => subscriber.ReconcileAsync(default));
+        await subscriber.ReconcileRemindersAsync(default);
+        Assert.Equal(2, store.Read(alpha.Id, summary.CaseId).Case.Revision);
+        subscriber = Subscriber();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await subscriber.ReconcileRemindersAsync(default);
+        var reminded = store.Read(alpha.Id, summary.CaseId);
+        Assert.Equal(3, reminded.Case.Revision);
+        var reminder = reminded.Revisions[2].Payload!.Value.GetProperty("detail");
+        Assert.Equal("owner-reminder", reminder.GetProperty("annotationType").GetString());
+        Assert.Contains(_ownerId, reminder.GetProperty("text").GetString());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await subscriber.ReconcileRemindersAsync(default);
+        Assert.Equal(3, store.Read(alpha.Id, summary.CaseId).Case.Revision);
+
+        facts.Unavailable = false;
+        facts.Pressure = "critical";
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await subscriber.ReconcileAsync(default);
+        var changed = Assert.Single(store.List(alpha.Id, FleetOperatorPolicy.Pressure, null), row => row.CaseId != summary.CaseId);
+        store.Append(alpha.Id, changed.CaseId, "human:operator", JsonSerializer.SerializeToElement(new
+        {
+            idempotencyKey = "ack-1", expectedRevision = 2, kind = "annotation",
+            detail = new { targetRevision = 2, annotationType = "acknowledgement", text = "Acknowledged." },
+        }), "reviews");
+        decisionLog.Append([Signal()]);
+        _clock.Advance(TimeSpan.FromHours(25));
+        decisionLog.Append([Signal()]);
+        await subscriber.ReconcileRemindersAsync(default);
+        await subscriber.ReconcileAsync(default);
+        Assert.Single(store.List(alpha.Id, FleetOperatorPolicy.Cursor, null));
+        Assert.Equal(3, store.Read(alpha.Id, changed.CaseId).Case.Revision);
+
+        Assert.Equal(PersonaStates.Active,
+            activations.List(workspace).Personas.Single(row => row.Id == FleetOperatorPolicy.RoleId).Activation!.State);
+        Assert.Equal(["observe", "persona.report.publish"], activation.Operations);
+        activations.StopAll(workspace, SteppedUpOwner());
+        facts.Pressure = "new-refusal";
+        decisionLog.Append([Signal()]);
+        await subscriber.ReconcileAsync(default);
+        Assert.Equal(2, store.List(alpha.Id, FleetOperatorPolicy.Pressure, null).Count);
+        Assert.Empty(grounds.Read(workspace, activation, [alpha]));
+
+        OperatorDecisionFact Signal() => new(OperatorDecisionTypes.HostDiskPressure,
+            "host.disk-pressure|host-alpha", alpha.Id, null, "fixture", Now, []);
+    }
+
+    private sealed class ShadowFacts : IFleetOperatorFacts
+    {
+        public bool Unavailable { get; set; }
+        public string? Pressure { get; set; }
+        public List<string> ReadProjects { get; } = [];
+
+        public Task<IReadOnlyList<FleetFact>> ReadAsync(ProjectRecord project, PersonaActivationV1 activation,
+            DateTime now, CancellationToken ct)
+        {
+            ReadProjects.Add(project.Id);
+            if (Unavailable) throw new IOException("Fixture fact source unavailable.");
+            return Task.FromResult<IReadOnlyList<FleetFact>>(Pressure is not { } pressure ? [] :
+            [
+                Host("host-alpha", FleetOperatorPolicy.Pressure),
+                Host("host-beta", FleetOperatorPolicy.Pressure),
+                Host("host-alpha", FleetOperatorPolicy.Guardian),
+            ]);
+
+            FleetFact Host(string id, string area) => FleetFact.From(area, id, "fake-hosts", now,
+                Pressure!, FleetAdviceKind.OwnerRequest, "owner", "Review current disk pressure.",
+                new { level = Pressure }, id);
+        }
+    }
 
     [Fact]
     public void Activation_without_a_step_up_answers_step_up_required_and_records_nothing()
