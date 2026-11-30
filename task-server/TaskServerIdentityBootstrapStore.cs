@@ -587,6 +587,7 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.TaskKeyPrefix)
             || string.IsNullOrWhiteSpace(request.WorkspaceId))
             throw new ArgumentException("Workspace id, project name and task key prefix are required.");
+        var pin = request.PinnedRunnerId is null ? null : RequireIdentifier(request.PinnedRunnerId, "Pinned runner id");
         var url = ProjectRepositoryPolicy.Canonicalize(request.RepositoryUrl);
         var repositoryId = RepositoryIdentityContract.FromUrl(url)!;
         var integrationRef = ProjectRepositoryPolicy.RequireRef(request.IntegrationRef, "Integration ref");
@@ -629,7 +630,8 @@ public sealed partial class TaskServerStore
             {
                 if (projectMatches && existing.RepositoryUrl == url && existing.IntegrationRef == integrationRef
                     && existing.ReleaseRef == releaseRef && existing.DeliveryPolicy == policy
-                    && existing.RepositoryVisibility == visibility)
+                    && existing.RepositoryVisibility == visibility
+                    && (pin is null || (await ReadProjectPlacementAsync(connection, transaction, projectId, ct))?.PinnedRunnerId == pin))
                     return;
                 throw new TaskServerConflictException(
                     "project-repository-registered",
@@ -642,9 +644,20 @@ public sealed partial class TaskServerStore
                     "repository-owned-by-other-project",
                     $"Repository is already registered to project '{owner}'.");
             if (!projectExists)
+            {
+                if (await ScalarAsync(connection, "SELECT 1 FROM workspaces WHERE id = $workspace;",
+                    ct, transaction, ("$workspace", request.WorkspaceId)) is null)
+                    throw new ArgumentException("The selected workspace no longer exists.");
+                if (await ScalarAsync(connection, "SELECT 1 FROM projects WHERE task_key_prefix = $prefix OR name = $name;",
+                    ct, transaction, ("$prefix", request.TaskKeyPrefix.Trim().ToUpperInvariant()), ("$name", request.Name.Trim())) is not null)
+                    throw new TaskServerConflictException("project-identity-in-use", "Project name or short code is already in use.");
                 await CreateProjectInTransactionAsync(connection, transaction,
                     new CreateProjectRequest(request.WorkspaceId, request.Name, request.TaskKeyPrefix, projectId),
                     projectId, actorId, Iso(now), ct);
+            }
+            if (pin is not null)
+                await SetProjectPlacementAsync(connection, transaction, projectId,
+                    new UpdateProjectPlacementRequest([], pin, 1, 0), actorId, ct);
             await ExecuteAsync(connection, """
                 INSERT INTO project_repositories(
                     project_id, repository_id, repository_url, integration_ref, release_ref,

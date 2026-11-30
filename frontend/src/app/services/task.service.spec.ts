@@ -87,6 +87,14 @@ describe('TaskService', () => {
     cli.flush({});
   });
 
+  it('opens the empty standalone board with its timestamp outside the task lanes', () => {
+    service.refresh();
+    http.expectOne(groupedRequest).flush({ backlog: [], ready: [], generatedAt: '2026-11-29T12:00:00Z' });
+    http.expectOne('/api/v1/studio/runner/status').flush({ projects: [] });
+    expect(service.grouped()).toEqual(emptyGrouped);
+    expect(service.jobs()).toEqual([]);
+  });
+
   it('discovers registry projects while their watch paths catch up', () => {
     let paths: unknown;
     service.getProjectPaths().subscribe(value => { paths = value; });

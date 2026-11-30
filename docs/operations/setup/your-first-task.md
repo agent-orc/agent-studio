@@ -51,8 +51,7 @@ fresh host probes; **Refresh** reads them again.
    registered URL into backend-managed storage and records that checkout on
    the project.
 4. **First project**: **Create project** opens the dialog in step 3 of this
-   guide. Then register the credential-free **Repository clone URL** and
-   **Integration branch** with **Register repository**.
+   guide. Enter the **Repository clone URL** and **Integration branch** in that dialog.
 5. **Execution host**: verified when a host's heartbeat reaches the Task
    Server. In the one-box stack, `distributed-runner` (coding) and
    `distributed-review-runner` (review) are already running. Elsewhere, start
@@ -65,32 +64,31 @@ fresh host probes; **Refresh** reads them again.
 ## 3. Create the project
 
 Choose **Create project** in the checklist, or the **+** button on a workspace
-row in the Explorer (tooltip "Create project in this workspace"). The
-**Create a project** dialog has these parts:
+row in the Explorer (tooltip "Create project in this workspace"). If the
+one-box has no workspace, choose **Create workspace**, give it a name, then
+open **Create project** again.
 
-- **Repository setup**: **Use an existing repository**, or **Create a new
-  repository** on GitHub from a template.
-- **Identity**: workspace, **Display name**, **Short code** (2 to 6 uppercase
-  letters or digits, starting with a letter; task keys use it), and colour.
-- **Code location** (optional now): **Repository checkout path**, **Working
-  directory**, and **Repository URL**. These register where the source is;
-  they do not make the orchestrator a coding host. For a project that runs on
-  a runner host, the URL is enough; the host resolves its own checkout.
-- **Default coding agent**: the CLI and model new tasks use.
-- **Execution location**: the **Execution runner** that runs this project's
-  coding tasks. Choose the runner host, `distributed-runner` in the one-box
-  stack; the dialog preselects the first available one. When local coding is
-  disabled, the orchestrator is listed as **Local (board and orchestration
-  only)**, and a project with a checkout cannot be created on it: the dialog
-  says "Local coding is disabled on this orchestrator. Start a runner host
-  next to the source checkout and select it here." and keeps **Create
-  project** disabled. Offline and draining runners are listed but cannot be
-  selected.
+Select the workspace, enter the display name and short code, and enter the
+existing repository's credential-free clone URL and integration branch.
+Choose the coding runner under **Execution location** and select **Create
+project**. Studio registers the origin and pins coding work to the selected
+runner. The confirmation includes the stable project ID. You can find it
+again under **Environment > Installation** by hovering over the project name.
+
+On an authenticated installation, a host with no project policy cannot claim
+work. As the owner, open **Workspace Settings > Environment**, select the
+coding role on the chosen host, and expand **Capacity and leases**. Under
+**Project access**, set **Claim access** to **Selected projects**, enter the
+project ID in **Project IDs**, and select **Apply**. Keep existing IDs when
+adding to a policy. The saved allowlist names the projects the host can claim.
+
+The monolith dialog also offers repository provisioning, checkout paths,
+project colour, and a default coding agent.
 
 ![Create a project dialog with Identity, Code location, Default coding agent, and Execution location, where distributed-runner is selected as the execution runner](./images/your-first-task/create-project-dialog.png)
 
-Choose **Create project**. The project appears on the board immediately; no
-restart is needed. Details and the API form: [onboard-a-project.md](./onboard-a-project.md).
+The project appears on the board immediately. For the API form, see
+[onboard-a-project.md](./onboard-a-project.md).
 
 ## 4. Add `.agent-studio/project.yml`
 

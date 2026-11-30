@@ -2,10 +2,12 @@ import { Injectable, inject, signal } from '@angular/core';
 import {
   HubConnection,
   HubConnectionBuilder,
+  HttpTransportType,
   LogLevel,
 } from '@microsoft/signalr';
 import type { TaskInfo } from '../models/task.model';
 import type { WorkbenchHubEvent } from '../models/project-docs.model';
+import { AuthSessionState } from './auth.service';
 import { BuildUpdateNoticeService } from './build-update-notice.service';
 
 /**
@@ -70,6 +72,7 @@ export interface PlanUpdatedEvent {
  */
 @Injectable({ providedIn: 'root' })
 export class JobsHubClient {
+  private readonly auth = inject(AuthSessionState);
   private readonly buildUpdateNotice = inject(BuildUpdateNoticeService);
   /** True while the hub socket is up. The poll cadence does not depend on this — it is exposed for diagnostics / tests. */
   readonly connected = signal(false);
@@ -100,8 +103,12 @@ export class JobsHubClient {
     this.handlers = handlers;
     this.stopped = false;
 
-    const conn = new HubConnectionBuilder()
-      .withUrl('/hubs/v1/studio')
+    const builder = new HubConnectionBuilder();
+    // The one-box BFF forwards HTTP requests, including SignalR long polls.
+    const transport = this.auth.status()?.standaloneTaskServer
+      ? builder.withUrl('/hubs/v1/studio', HttpTransportType.LongPolling)
+      : builder.withUrl('/hubs/v1/studio');
+    const conn = transport
       .withAutomaticReconnect([...JobsHubClient.RECONNECT_DELAYS_MS])
       .configureLogging(LogLevel.Warning)
       .build();

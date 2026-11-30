@@ -26,6 +26,7 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
   return next(secured).pipe(catchError((error: unknown) => {
     if (error instanceof HttpErrorResponse
         && error.status === 401
+        && (!auth.status()?.standaloneTaskServer || req.url.startsWith('/api/v1/'))
         && !req.url.endsWith('/api/v1/studio/auth/login')
         && !req.url.endsWith('/api/v1/studio/auth/bootstrap')
         && !req.url.endsWith('/api/auth/login')

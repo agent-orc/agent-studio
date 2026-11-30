@@ -114,7 +114,10 @@ public sealed record RegisterProjectRepositoryRequest(
     string IntegrationRef,
     string? ReleaseRef = null,
     string DeliveryPolicy = ProjectDeliveryPolicies.ReviewedPublication,
-    string? RepositoryVisibility = null);
+    string? RepositoryVisibility = null)
+{
+    public string? PinnedRunnerId { get; init; }
+}
 
 /// <summary>Updates visibility for an already registered repository from the project setting.</summary>
 public sealed record SetProjectRepositoryVisibilityRequest(string RepositoryUrl, string? Visibility);

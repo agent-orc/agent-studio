@@ -44,6 +44,16 @@ describe('sessionSecurityInterceptor', () => {
     expect(auth.studioAllowed()).toBe(false);
   });
 
+  it('only expires a standalone session on a refusal from its own authority', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', standaloneTaskServer: true, authenticated: true, bootstrapRequired: false });
+    for (const url of ['/api/auth/iam/operator-agents', '/api/v1/projects']) {
+      http.get(url).subscribe({ error: () => undefined });
+      requests.expectOne(url).flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(auth.studioAllowed()).toBe(!url.startsWith('/api/v1/'));
+    }
+  });
+
   it('does not reinterpret a local-profile 401 as a server-session expiry', () => {
     const { http, requests, auth } = configure();
     auth.status.set({ profile: 'local', bootstrapRequired: false, authenticated: false });
