@@ -183,6 +183,45 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Equal(cardLog, await reopened.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default));
     }
 
+    [Theory]
+    [InlineData(true, "passed", 0, true)]
+    [InlineData(true, "failed", 1, true)]
+    [InlineData(true, "unavailable", null, false)]
+    [InlineData(false, "passed", 0, false)]
+    public async Task Settlement_attributes_only_the_original_completed_replacement_after_upload_replay(
+        bool replacesLocal, string status, int? exitCode, bool expectedReplacement)
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        ApprovePlan(settings, directory.Path);
+        var profile = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
+        var submission = Named(parent, profile, "build") with { ReplacesLocal = replacesLocal };
+        await SendAsync(store, submission); // The caller may lose this response after commit.
+
+        var replay = await store.SubmitAuthorCheckAsync(submission, "coding-principal", Stream.Null, default);
+        Assert.Equal("replayed", replay.SubmissionDisposition);
+        Assert.False(replay.ReplacedLocal);
+        var duplicate = await SendAsync(store, submission with { RequestId = Guid.NewGuid(), ReplacesLocal = true });
+        Assert.Equal("deduplicated", duplicate.SubmissionDisposition);
+        Assert.Equal(replay.CheckId, duplicate.CheckId);
+
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        var claim = await ClaimAsync(store, request with { AcceptAuthorCheckPlans = true });
+        var attemptId = claim.Lease!.AttemptId;
+        var report = new AuthorCheckSettlement(Authority(claim), status, exitCode, 20, [], 0, false);
+        Assert.Equal(expectedReplacement, (await store.SettleAuthorCheckAsync(attemptId, report, default)).ReplacedLocal);
+        Assert.Equal(expectedReplacement, (await store.SettleAuthorCheckAsync(attemptId, report, default)).ReplacedLocal);
+        Assert.Equal(expectedReplacement, (await ReceiptAsync(store, parent, submission.RequestId.ToString("N"))).ReplacedLocal);
+
+        var audit = await store.ListAuditAsync(0, default);
+        Assert.Single(audit, row => row.Action == "author-check.enqueued");
+        var settled = Assert.Single(audit, row => row.Action == "author-check.settled");
+        using var detail = JsonDocument.Parse(settled.DetailJson);
+        Assert.Equal(replay.CheckId, detail.RootElement.GetProperty("checkId").GetString());
+        Assert.Equal(expectedReplacement,
+            detail.RootElement.TryGetProperty("replacedLocal", out var attributed) && attributed.GetBoolean());
+    }
+
     [Fact]
     public async Task Failed_settlement_sanitizes_the_artifact_receipt_and_audit_from_raw_worker_output()
     {

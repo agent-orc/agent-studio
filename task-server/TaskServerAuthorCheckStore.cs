@@ -634,6 +634,7 @@ public sealed partial class TaskServerStore
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
                 LogBytes = log.Length, OmittedLogBytes = omitted, Diagnostics = diagnostics,
                 LogRedacted = report.LogRedacted || redacted, Steps = report.Steps, WorkerTiming = report.WorkerTiming,
+                ReplacedLocal = check.Submission.ReplacesLocal && status is ("passed" or "failed"),
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """

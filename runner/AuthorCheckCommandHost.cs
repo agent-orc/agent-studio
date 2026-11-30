@@ -12,7 +12,8 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Command(Guid RequestId, string Name, string[] Additions, bool Reconnect,
-        AuthorCheckTestClass? TestClass, int? TimeoutSeconds, string? Mode, string? CacheBand, Guid? RetryRequestId);
+        AuthorCheckTestClass? TestClass, int? TimeoutSeconds, string? Mode, string? CacheBand, Guid? RetryRequestId,
+        bool ReplacesLocal = false);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DirectoryInfo _directory;
     private readonly Socket _listener;
@@ -102,6 +103,7 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             if (command is null || command.Additions is null
                 || command.RequestId == Guid.Empty || command.Additions.Length > 64
                 || command.Additions.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 1024)
+                || (command.ReplacesLocal && (command.Reconnect || command.Mode == "local"))
                 || (command.Reconnect && (command.Additions.Length > 0 || command.TestClass is not null
                     || command.TimeoutSeconds is not null)))
                 throw new InvalidDataException("The author-check request or explicit file selection is invalid.");
@@ -205,7 +207,8 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             {
                 var watch = Stopwatch.StartNew();
                 var snapshot = await AuthorCheckGit.CaptureAsync(worktree, capture.FullName, profile.Base, command.Additions, ct);
-                var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot, selection);
+                var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot, selection,
+                    command.ReplacesLocal);
                 var bundle = Path.Combine(capture.FullName, "source.bundle");
                 var captureMs = watch.ElapsedMilliseconds;
                 watch.Restart();

@@ -70,7 +70,8 @@ public sealed record AuthorCheckSnapshot(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckSubmission(
     AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacesLocal = false);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckTestClass(string FullyQualifiedName);
@@ -110,7 +111,8 @@ public sealed record AuthorCheckReceipt(
     AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
     string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacedLocal = false)
 {
     public string Purpose => "advisory";
 }

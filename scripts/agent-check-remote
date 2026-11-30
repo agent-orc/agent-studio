@@ -80,6 +80,8 @@ def main():
         "testClass": {"fullyQualifiedName": args.test_class[0]} if args.test_class else None,
         "timeoutSeconds": args.timeout_seconds,
     }
+    if args.replaces_local:
+        request["replacesLocal"] = True
     if not args.remote:
         request.update(mode="auto" if args.auto else "local", cacheBand=cache_band,
                        retryRequestId=str(args.retry_request_id) if args.retry_request_id else None)
@@ -92,9 +94,11 @@ def main():
             with connection.makefile("rb") as response:
                 result = json.load(response)
     except (OSError, ValueError):
-        write_measurement(request_id, args.check, "unavailable", cache_band, started, reason="transport")
-        print("unavailable | command host disconnected")
-        return 2
+        if not args.local or args.retry_request_id:
+            write_measurement(request_id, args.check, "unavailable", cache_band, started, reason="transport")
+            print("unavailable | command host disconnected")
+            return 2
+        result = {"local": "command host disconnected"}
     if (reason := result.get("local")) and not args.remote:
         plan = result.get("plan")
         print_line(f"local | {reason}")
@@ -111,8 +115,7 @@ def main():
                       **{field: receipt.get(field) for field in (
                           "checkId", "status", "exitCode", "tree", "planDigest", "profileDigest", "hostId", "parentRunId",
                           "queueMs", "elapsedMs", "inputBytes", "logBytes", "workerTiming")},
-                      replacedLocal=bool(args.replaces_local and result.get("submission") == "enqueued"
-                                         and receipt["status"] in ("passed", "failed")),
+                      replacedLocal=receipt.get("replacedLocal", False),
                       submission=result.get("submission"), reconnect=args.reconnect)
     summary = receipt_summary(receipt, args.check)
     for line in summary:

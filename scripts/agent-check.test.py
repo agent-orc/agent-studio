@@ -207,7 +207,8 @@ class AgentCheckTests(unittest.TestCase):
                 (["--auto"], {"error": "capacity lost after submission"}, 2, False),
                 (["--remote"], {"local": "capacity-unavailable", "plan": plan, "error": "unavailable"}, 2, False),
                 (["--local", "--retry-request-id", str(uuid.uuid4())], {"error": "retry-unconfirmed"}, 2, False),
-                (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "enqueued"}, 0, False),
+                (["--auto", "--replaces-local"],
+                 {"receipt": {**receipt, "replacedLocal": True}, "submission": "replayed"}, 0, False),
                 (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "deduplicated"}, 0, False),
                 (["--auto", "--replaces-local"], {"local": "insufficient-timing", "plan": plan}, 0, True),
             ]
@@ -218,6 +219,7 @@ class AgentCheckTests(unittest.TestCase):
                                             text=True, timeout=10)
                     self.assertEqual(result.returncode, code, result.stderr)
                     request = future.result(10)
+                    self.assertEqual(request.get("replacesLocal", False), "--replaces-local" in options)
                     if "--retry-request-id" in options:
                         self.assertEqual(request["retryRequestId"], options[-1])
                     self.assertEqual(calls.exists(), launched)
@@ -225,6 +227,25 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual([record["route"] for record in records], ["unavailable"] * 4 + ["remote", "remote", "local"])
         self.assertTrue(records[-1]["executionOwner"])
         self.assertEqual(sum(record.get("replacedLocal", False) for record in records), 1)
+
+    def test_unreachable_command_host_allows_explicit_local_but_not_local_retry(self):
+        calls = self.results / "calls"
+        (self.results / "dotnet").write_text('#!/bin/sh\nprintf "build\\n" >> "$CHECK_CALLS"\n')
+        env = {
+            **os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(self.results / "missing.sock"),
+            "JOB_RESULTS_DIR": str(self.results), "CHECK_CALLS": str(calls),
+            "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+        }
+        for options in (["--remote"], ["--auto"], ["--local", "--retry-request-id", str(uuid.uuid4())]):
+            with self.subTest(options=options):
+                result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(calls.exists())
+        result = subprocess.run([SCRIPT, "build", "--local"], env=env, capture_output=True,
+                                text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["build"])
 
     def test_remote_rejects_commands_expressions_and_environment_options(self):
         for args in [
