@@ -502,6 +502,8 @@ public static class TimelineEventKinds
     /// executor, host, subject, and source run.
     /// </summary>
     public const string ReviewAttemptClaimed = "review_attempt_claimed";
+    public const string ReviewTargetMergeConflict = "review_target_merge_conflict";
+    public const string ReviewClaimPauseScoped = "review_claim_pause_scoped";
     /// <summary>
     /// AGT-2827: a project's build profile or a review pipeline step changed
     /// while this task's ReviewAttempt was still queued (Pending, unclaimed), so

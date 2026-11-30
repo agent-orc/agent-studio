@@ -90,6 +90,9 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 call.ReasoningLevel is not (null or "none" or "minimal" or "low" or "medium" or "high" or "xhigh") ||
                 call.ServiceTier is not (null or "standard") ||
                 (call.ResponseAlias is not null && !IsHash(call.ResponseAlias)) ||
+                (call.WaitEvidence is { } wait && (call.ResponseAlias is null
+                    || call.Kind is not ("wait" or "status") || wait.Operation is not ("status" or "log")
+                    || !IsHash(wait.ObservedStepDigest) || !IsHash(wait.EvidenceRevisionDigest))) ||
                 new[] { call.PromptTokens, call.CachedInput, call.Output, call.Reasoning }
                     .Any(value => value is < 0 or > 100_000_000) ||
                 call.CachedInput > call.PromptTokens || call.Reasoning > call.Output ||
@@ -153,6 +156,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     var (status, nanos, evidence) = ResolvePrice(call);
                     write.BindPrice(status, nanos, evidence);
                     await write.Revise.ExecuteNonQueryAsync(ct);
+                    if (call.WaitEvidence is not null)
+                        await write.WaitEvidence.ExecuteNonQueryAsync(ct);
                 }
                 if (call.ResponseAlias is not null)
                 {
@@ -219,6 +224,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         public SqliteCommand Identical { get; }
         public SqliteCommand Advance { get; }
         public SqliteCommand Revise { get; }
+        public SqliteCommand WaitEvidence { get; }
         public SqliteCommand Alias { get; }
         public SqliteCommand AliasMatches { get; }
 
@@ -231,9 +237,12 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 VALUES ($id, $workspace, $project, $fingerprint, $task, $card, $run, $ordinal, $at, $revision);
                 """);
             Identical = Prepare("""
-                SELECT 1 FROM model_call_revision WHERE call_id = $id AND revision = $revision
+                SELECT 1 FROM model_call_revision r
+                  LEFT JOIN model_call_wait_evidence w USING (call_id, revision)
+                 WHERE r.call_id = $id AND r.revision = $revision
                    AND kind = $kind AND model IS $model AND reasoning_level IS $level AND service_tier IS $tier
-                   AND prompt_tokens IS $prompt AND cached_input IS $cached AND output IS $output AND reasoning IS $reasoning;
+                   AND prompt_tokens IS $prompt AND cached_input IS $cached AND output IS $output AND reasoning IS $reasoning
+                   AND w.operation IS $operation AND w.observed_step_digest IS $step AND w.evidence_revision_digest IS $evidenceversion;
                 """);
             Advance = Prepare("UPDATE model_call SET current_revision = $revision WHERE id = $id;");
             Revise = Prepare("""
@@ -241,6 +250,10 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     prompt_tokens, fresh_input, cached_input, output, reasoning, total_tokens, price_status, usd_nanos, price_evidence)
                 VALUES ($id, $revision, $received, $kind, $model, $level, $tier, $prompt, $prompt - $cached,
                     $cached, $output, $reasoning, $prompt + $output, $status, $nanos, $evidence);
+                """);
+            WaitEvidence = Prepare("""
+                INSERT INTO model_call_wait_evidence (call_id, revision, operation, observed_step_digest, evidence_revision_digest)
+                VALUES ($id, $revision, $operation, $step, $evidenceversion);
                 """);
             Alias = Prepare("""
                 INSERT INTO model_call_alias (workspace_id, project_id, provider, response_alias, call_id)
@@ -251,7 +264,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                  WHERE workspace_id = $workspace AND project_id = $project AND provider = 'openai'
                    AND response_alias = $alias AND call_id = $id;
                 """);
-            commands = [find, Insert, Identical, Advance, Revise, Alias, AliasMatches];
+            commands = [find, Insert, Identical, Advance, Revise, WaitEvidence, Alias, AliasMatches];
 
             SqliteCommand Prepare(string sql)
             {
@@ -282,6 +295,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 ("$level", call.ReasoningLevel), ("$tier", call.ServiceTier), ("$prompt", call.PromptTokens),
                 ("$cached", call.CachedInput), ("$output", call.Output), ("$reasoning", call.Reasoning),
                 ("$alias", call.ResponseAlias),
+                ("$operation", call.WaitEvidence?.Operation), ("$step", call.WaitEvidence?.ObservedStepDigest),
+                ("$evidenceversion", call.WaitEvidence?.EvidenceRevisionDigest),
             };
             foreach (var cmd in commands)
             foreach (var (key, value) in values)
@@ -307,11 +322,16 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         }
     }
 
-    private const string ScopedCalls = """
+    private const string CallRevisions = """
         FROM model_call c
         JOIN model_call_revision r ON r.call_id = c.id AND r.revision = c.current_revision
+        """;
+
+    private const string ProjectFilter = """
         WHERE c.workspace_id = $workspace AND c.project_id = $project
         """;
+
+    private const string ScopedCalls = CallRevisions + " " + ProjectFilter;
 
     private const string WindowFilter = """
         AND c.happened_at_ms >= $from AND c.happened_at_ms < $until
@@ -342,7 +362,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         COALESCE(SUM(r.fresh_input), 0), COALESCE(SUM(r.cached_input), 0), COALESCE(SUM({KnownOutput}), 0),
         COUNT(r.usd_nanos), COALESCE(SUM(CASE WHEN r.usd_nanos IS NULL THEN {KnownTokens} END), 0),
         COUNT(*) - COUNT(r.total_tokens), SUM(r.usd_nanos),
-        COALESCE(SUM(CASE WHEN r.cached_input IS NULL THEN r.prompt_tokens END), 0)
+        COALESCE(SUM(CASE WHEN r.cached_input IS NULL THEN r.prompt_tokens END), 0),
+        COUNT(CASE WHEN r.kind = 'work' THEN 1 END)
         """;
 
     public static void ValidateWindow(long fromMs, long untilMs, string? card, int? run, string? cursor)
@@ -356,14 +377,15 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
     }
 
     public async Task<ModelCallWindow> QueryAsync(ProjectDto project, long fromMs, long untilMs,
-        string? card, int? run, string? cursor, CancellationToken ct)
+        string? card, int? run, string? cursor, CancellationToken ct, bool includeWaitCounts = false)
     {
         var (afterMs, afterId) = cursor is null ? (0L, "") : DecodeCursor(cursor);
         await readers.WaitAsync(ct);
         try
         {
             await using var connection = await OpenReadAsync(ct);
-            if (connection is null) return new ModelCallWindow(new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null), [], null, [], null);
+            if (connection is null) return new ModelCallWindow(new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null), [], null, [], null,
+                includeWaitCounts ? new(0, 0, []) : null);
             using var transaction = connection.BeginTransaction(deferred: true);
             SqliteCommand WindowCommand(string sql) => Command(connection, transaction, sql,
                 ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$from", fromMs),
@@ -375,6 +397,16 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             {
                 await row.ReadAsync(ct);
                 totals = ReadTotals(row);
+            }
+
+            if (includeWaitCounts)
+            {
+                await using var command = WindowCommand(WaitCountsQuery);
+                await using var row = await command.ExecuteReaderAsync(ct);
+                await row.ReadAsync(ct);
+                var evidence = String(row, 2)?.Split(',').Distinct(StringComparer.Ordinal).ToArray() ?? [];
+                return new ModelCallWindow(totals, [], null, [], null,
+                    new(row.GetInt64(0), row.GetInt64(1), evidence));
             }
 
             if (run.HasValue)
@@ -424,6 +456,32 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         finally { readers.Release(); }
     }
 
+    // Preserve exact historical evidence when a linked live row represents the response.
+    // Repeat ordering and evidence links use the rows that supplied the exact evidence.
+    private static readonly string WaitCountsQuery = $"""
+        WITH waits AS MATERIALIZED (
+            SELECT evidence.id, (
+                SELECT p.id FROM model_call_wait_evidence prior
+                  JOIN model_call p ON p.id = prior.call_id AND p.current_revision = prior.revision
+                 WHERE p.workspace_id = c.workspace_id AND p.project_id = c.project_id AND p.task_id = c.task_id
+                   AND p.happened_at_ms < evidence.happened_at_ms AND prior.operation = w.operation
+                   AND prior.observed_step_digest = w.observed_step_digest
+                   AND prior.evidence_revision_digest = w.evidence_revision_digest
+                 ORDER BY p.happened_at_ms, p.id LIMIT 1
+            ) AS prior_id
+              {CallRevisions}
+              LEFT JOIN codex_live_call live ON live.call_id = c.id
+              JOIN model_call evidence ON evidence.id = COALESCE(live.historical_id, c.id)
+              JOIN model_call_wait_evidence w ON w.call_id = evidence.id AND w.revision = evidence.current_revision
+              {ProjectFilter} AND r.kind != 'work'
+               {WindowFilter}
+        )
+        SELECT COUNT(*), COUNT(prior_id),
+            (SELECT group_concat(id || ',' || prior_id)
+                FROM (SELECT id, prior_id FROM waits WHERE prior_id IS NOT NULL ORDER BY id LIMIT 15))
+          FROM waits;
+        """;
+
     private static (long, string) DecodeCursor(string cursor)
     {
         if (cursor.Length <= 128)
@@ -449,14 +507,14 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
     private static ModelCallTotals ReadTotals(SqliteDataReader row, int i = 0)
         => new(row.GetInt64(i), row.GetInt64(i + 1), row.GetInt64(i + 2), row.GetInt64(i + 3),
             row.GetInt64(i + 4), row.GetInt64(i + 5), row.GetInt64(i + 6),
-            row.GetInt64(i + 7), row.GetInt64(i + 8), row.GetInt64(i + 9), Usd(row, i + 10), row.GetInt64(i + 11));
+            row.GetInt64(i + 7), row.GetInt64(i + 8), row.GetInt64(i + 9), Usd(row, i + 10), row.GetInt64(i + 11), row.GetInt64(i + 12));
 
     private static ModelCallTotals Subtract(ModelCallTotals a, ModelCallTotals b)
         => new(a.Calls - b.Calls, a.Tokens - b.Tokens, a.Waits - b.Waits, a.StatusChecks - b.StatusChecks,
             a.FreshInput - b.FreshInput, a.CachedInput - b.CachedInput, a.Output - b.Output,
             a.PricedCalls - b.PricedCalls, a.UnpricedTokens - b.UnpricedTokens, a.MissingUsage - b.MissingUsage,
             a.PricedCalls == b.PricedCalls ? null : (a.ListUsd ?? 0) - (b.ListUsd ?? 0),
-            a.UnclassifiedInput - b.UnclassifiedInput);
+            a.UnclassifiedInput - b.UnclassifiedInput, a.WorkCalls - b.WorkCalls);
 
     public async Task<ModelCallDetail?> DetailAsync(ProjectDto project, string id, CancellationToken ct)
     {
@@ -473,30 +531,32 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                        r.kind, r.model, r.reasoning_level, r.service_tier, r.prompt_tokens,
                        r.fresh_input, r.cached_input, r.output, r.reasoning, r.price_status,
                        r.usd_nanos, r.price_evidence, r.revision, c.fingerprint,
+                       w.operation, w.observed_step_digest, w.evidence_revision_digest,
                        stream.run_id, live.fence, stream.host_id, stream.runner_id, stream.cli_version,
                        stream.cgroup_ref, live.session_ref, live.classification_reason
-                FROM model_call c
-                JOIN model_call_revision r ON r.call_id = c.id AND r.revision = c.current_revision
+                {CallRevisions}
+                LEFT JOIN model_call_wait_evidence w ON w.call_id = c.id AND w.revision = c.current_revision
                 LEFT JOIN codex_live_call live ON live.call_id = c.id
                 LEFT JOIN codex_call_stream stream ON stream.id = live.stream_id
-                WHERE c.workspace_id = $workspace AND c.project_id = $project AND c.id = $id;
+                {ProjectFilter} AND c.id = $id;
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$id", id));
             await using var row = await command.ExecuteReaderAsync(ct);
             if (!await row.ReadAsync(ct)) return null;
             var aliased = row.GetBoolean(6);
             var kind = row.GetString(7);
-            var live = row.IsDBNull(21) ? null : new CodexCallSource(row.GetString(21), row.GetInt64(22),
-                row.GetString(23), row.GetString(24), String(row, 25), String(row, 26), row.GetString(27), row.GetString(28));
+            var wait = row.IsDBNull(21) ? null : new ModelCallWaitEvidence(row.GetString(21), row.GetString(22), row.GetString(23));
+            var live = row.IsDBNull(24) ? null : new CodexCallSource(row.GetString(24), row.GetInt64(25),
+                row.GetString(26), row.GetString(27), String(row, 28), String(row, 29), row.GetString(30), row.GetString(31));
             return new ModelCallDetail(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3),
                 row.GetInt32(4), row.GetInt64(5), "response-time-observed",
                 live is not null ? "codex-response-record" :
                     row.GetInt32(19) > 1 ? "historical-usage-revision" : aliased ? "codex-response-record" : "codex-export-response",
                 live is not null ? "fenced-launch" : "inferred-export-turn-join", kind,
-                live is not null ? "codex-tools-v1" : kind == "unknown" ? null : "agt-4375-v1",
+                live is not null ? "codex-tools-v1" : wait is not null ? "exact-process-evidence-v1" : kind == "unknown" ? null : "agt-4375-v1",
                 String(row, 8), String(row, 9), String(row, 10), Long(row, 11), Long(row, 12), Long(row, 13),
                 Long(row, 14), Long(row, 15), row.GetString(16), Usd(row, 17),
                 String(row, 18) is { } evidence ? JsonSerializer.Deserialize<ModelCallPriceEvidence>(evidence) : null,
-                aliased, row.GetInt32(19), row.GetString(20), null, live);
+                aliased, row.GetInt32(19), row.GetString(20), null, WaitEvidence: wait, LiveSource: live);
         }
         finally { readers.Release(); }
     }

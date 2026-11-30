@@ -121,6 +121,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Operator decision on the proposed tagging golden set and glossaries (AGT-2804) | [operations/tagging-golden-set-approval/index.html](../operations/tagging-golden-set-approval/index.html) |
 | Remote execution outcome and recovery | [contracts/run-outcome.md](../system/contracts/run-outcome.md#remote-execution-outcome-adapter) |
 | Operator API reference: continue with the card's result ref (`baseRef`, resolved `base`), the `batch-isolation-active` guard on continue, steer and requeue, and eject (AGT-3483) | [contracts/operator-api.md](../system/contracts/operator-api.md) |
+| Scoped operator shadow cases and stable comparison export | [API reference](../system/contracts/operator-api.md#operator-shadow-cases) · [v1 schema](../app/schemas/operator-case-export.schema.json) |
 | Review Plane claim/report/replay contract (two-phase report hand-off, idempotent replay, stale-lease claim requeue; AGT-2762) | [contracts/review-plane.md](../system/contracts/review-plane.md) |
 | Remote infrastructure scenario result contract | [contracts/remote-run-result.md](../system/contracts/remote-run-result.md) |
 | Deployment regression scenario (one seeded fixture, three targets, the gate every deployment card and release proves itself against; AGT-2739) | [operations/testing/deployment-scenario.md](../operations/testing/deployment-scenario.md) |
@@ -235,6 +236,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Wiki document companion schema | [schemas/wiki-document-companion.schema.json](../app/schemas/wiki-document-companion.schema.json) |
 | Persona descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/persona.schema.json](../app/schemas/persona.schema.json) · [tasks domain](../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | Persona occurrence and item contract (PT-4) | [schemas/persona-item.schema.json](../app/schemas/persona-item.schema.json) · [runner domain](../system/domains/runner.md) · [Dossier](../persona-team/index.html) |
+| Fleet operator shadow cases, diagnosis leases and metering (FO-2 to FO-4) | [operator API](../system/contracts/operator-api.md#fleet-operator-shadow-records) · [runner domain](../system/domains/runner.md#fleet-operator-diagnosis-leases) · [Dossier](../operator-persona/index.html) |
 | Wiki page lifecycle schema | [schemas/wiki-page-lifecycle.schema.json](../app/schemas/wiki-page-lifecycle.schema.json) |
 | Model qualification benchmark event schema | [schemas/model-qualification-event.schema.json](../app/schemas/model-qualification-event.schema.json) |
 | Model escalation and companion routing concept | [concepts/model-escalation-and-companion-routing.md](../concepts/model-escalation-and-companion-routing.md) |

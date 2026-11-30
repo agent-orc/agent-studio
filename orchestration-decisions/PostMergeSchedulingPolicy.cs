@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>Post-merge admission facts, independent of host queues and transports.</summary>
@@ -38,6 +40,41 @@ public static class PostMergeSchedulingPolicy
 
     /// <summary>Tie-breaker at the same creation instant, after age in PostMergeQueueOrder.</summary>
     public static int QueuePriority(string? kind) => kind == "post-merge" ? 1 : 0;
+}
+
+/// <summary>The exact tip and verification strength required of a post-merge measurement.</summary>
+public readonly record struct PostMergeVerification(string TipSha, string Kind)
+{
+    public string? NightlyTipSha => Kind == "nightly" ? TipSha : null;
+
+    public PostMergeVerification IncludeNightly(string? outstandingTipSha)
+        => outstandingTipSha is null ? this : this with { Kind = "nightly" };
+
+    public static PostMergeVerification? ForPlacement(PostMergeProjectState state, PostMergeVerification? requested,
+        DateTimeOffset now)
+    {
+        if (state.NightlyRequiredTipSha is { } requiredTip) return new(requiredTip, "nightly");
+        if (requested is not null) return requested;
+        return state.PendingWindow is { } window
+            && PostMergeSchedulingPolicy.DeadlineReached(window.OpenedAtUtc, window.WindowMinutes, now)
+            ? new(window.TipSha, "window") : null;
+    }
+
+    public static string? MissingNightlyFromGate(PostMergeProjectState state, GateSubject? subject, string? requestedTip)
+    {
+        if (state.NightlyRequiredTipSha is not null || subject is null || state.GateSubjectId != subject.SubjectId
+            || subject.Plan.PostMerge?.Kind != "nightly") return null;
+        var verification = new PostMergeVerification(subject.ExpectedSha, "nightly");
+        return state.Runs.Any(run => run.Id == subject.SubjectId && verification.IsMeasuredBy(run))
+            ? null : requestedTip ?? state.PendingWindow?.TipSha ?? verification.TipSha;
+    }
+
+    public bool IsCoveredBy(PostMergeVerification candidate)
+        => string.Equals(TipSha, candidate.TipSha, StringComparison.OrdinalIgnoreCase)
+           && (Kind == candidate.Kind || candidate.Kind == "nightly");
+
+    public bool IsMeasuredBy(PostMergeRunRecord run)
+        => run.Status is "green" or "red" && IsCoveredBy(new(run.TipSha, run.Kind));
 }
 
 /// <summary>

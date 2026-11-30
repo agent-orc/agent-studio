@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using TaskStates = AgentStudio.Shared.TaskStates;
@@ -323,19 +324,20 @@ public sealed partial class TaskServerStore
                     "Review executor has no available slot.");
                 return;
             }
-            var envelopeAdmission = await EvaluateHostEnvelopeAsync(
-                connection,
-                transaction,
-                executor.HostId,
-                HostRoles.Review,
-                request.ExecutorId,
-                ct);
-            if (!envelopeAdmission.Admitted)
+            var reservation = await EvaluateReviewReservationAsync(
+                connection, transaction, executor.HostId, request.ExecutorId, request.RuntimeCapacityAppliedVersion, ct);
+            if (!reservation.Admission.Admitted)
             {
                 response = ReviewClaimEmptyResponses.Empty(
                     ReviewClaimEmptyReasons.CapabilityAdmission,
-                    envelopeAdmission.Message ?? "Review host capacity admission is closed.")
-                    with { AdmissionReason = envelopeAdmission.Reason };
+                    reservation.Admission.Message ?? "Review host capacity admission is closed.")
+                    with { AdmissionReason = reservation.Admission.Reason };
+                return;
+            }
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, executor.HostId, ct))
+            {
+                response = ReviewClaimEmptyResponses.Empty(ReviewClaimEmptyReasons.NoAvailableSlot,
+                    "The physical host has no free review slot.");
                 return;
             }
             if (RequiresHostProjectPolicy
@@ -423,6 +425,10 @@ public sealed partial class TaskServerStore
                 var scannedRows = await ScanCandidatesAsync(offset);
                 foreach (var candidate in candidates)
                 {
+                    if (candidate.Attempt.Status != "queued" && candidate.Attempt.HostId is { } previousHost
+                        && PhysicalHostReservationPolicy.HoldsUnsettledReview(candidate.Attempt.Status,
+                            (await ReadPhysicalCapacityAsync(connection, transaction, previousHost, ct))?.PhysicalReservation is not null))
+                        continue; // Only fenced reclaim may reuse an unsettled physical reservation.
                     // SM-11: never hand a delivery's review to the principal that coded it.
                     var coding = await ReadDeliveryCodingPrincipalAsync(
                         connection, transaction, candidate.Subject.SourceRunId, ct);
@@ -556,7 +562,8 @@ public sealed partial class TaskServerStore
                        acquired_at = $acquired, expires_at = $expires, port_base = $portBase,
                        resource_namespace = $resourceNamespace,
                        required_capabilities_json = $requiredCapabilities,
-                       canary_capabilities_json = $canaryCapabilities
+                       canary_capabilities_json = $canaryCapabilities,
+                       reservation_half_cores = $reservationCharge, reservation_version = $reservationVersion
                  WHERE id = $attempt;
                 UPDATE runners SET last_seen_at = $acquired WHERE id = $executor;
                 """, ct, transaction,
@@ -565,6 +572,8 @@ public sealed partial class TaskServerStore
                 ("$acquired", Iso(acquired)), ("$expires", Iso(expires)),
                 ("$portBase", portBase), ("$resourceNamespace", resourceNamespace),
                 ("$attempt", attempt.AttemptId),
+                ("$reservationCharge", reservation.Grant?.HalfCores),
+                ("$reservationVersion", reservation.Grant?.AllocationVersion),
                 ("$requiredCapabilities", JsonSerializer.Serialize(capabilityAdmission.Required)),
                 ("$canaryCapabilities", JsonSerializer.Serialize(capabilityAdmission.Canaries)));
             await ReserveCanariesAsync(
@@ -603,11 +612,14 @@ public sealed partial class TaskServerStore
             response = new ReviewClaimResponse(
                 "claimed",
                 claimedAttempt,
-                subject,
+                subject with
+                {
+                    OpenFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings,
+                },
                 lease,
                 Message: selectedQuotaWarning,
                 RequiredCapabilities: capabilityAdmission.Required,
-                CanaryCapabilities: capabilityAdmission.Canaries);
+                CanaryCapabilities: capabilityAdmission.Canaries, PhysicalGrant: reservation.Grant);
         }, ct);
         LogUnclaimableReviews(request.ExecutorId, unclaimableToLog);
         return response!;
@@ -681,9 +693,12 @@ public sealed partial class TaskServerStore
             var admission = await EvaluateCapabilityAdmissionAsync(
                 connection, transaction, other.RunnerId, other.HostId, requirements, ct);
             if (!admission.Eligible) continue;
-            var envelope = await EvaluateHostEnvelopeAsync(
-                connection, transaction, other.HostId, HostRoles.Review, other.RunnerId, ct);
-            if (envelope.Admitted) return true;
+            var appliedVersion = await ScalarAsync(connection, """
+                SELECT runtime_capacity_applied_version FROM runners WHERE id = $id;
+                """, ct, transaction, ("$id", other.RunnerId)) as long?;
+            var reservation = await EvaluateReviewReservationAsync(
+                connection, transaction, other.HostId, other.RunnerId, appliedVersion, ct);
+            if (reservation.Admission.Admitted) return true;
         }
         return false;
     }
@@ -998,10 +1013,14 @@ public sealed partial class TaskServerStore
                 AcquiredAt = now,
                 ExpiresAt = expires,
             };
+            var grant = reclaimed.ReservationVersion is { } allocation && reclaimed.ReservationHalfCores is { } charge
+                ? new PhysicalHostGrant(await ResolvePhysicalHostIdAsync(connection, transaction, executor.HostId, ct),
+                    allocation, charge)
+                : null;
             result = new ReviewClaimResponse(
                 "claimed",
                 ToReviewAttempt(reclaimed),
-                Lease: ToReviewLease(reclaimed));
+                Lease: ToReviewLease(reclaimed), PhysicalGrant: grant);
             var responseJson = JsonSerializer.Serialize(result, ReviewJson);
             await RecordDeliveryAsync(
                 connection,
@@ -1031,6 +1050,17 @@ public sealed partial class TaskServerStore
                 ct);
         }, ct);
         return result!;
+    }
+
+    private static async Task<ReviewFindingRound?> ReadPreviousFindingRoundAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, string taskId, CancellationToken ct)
+    {
+        var json = await ScalarAsync(connection, """
+            SELECT json_extract(report_json, '$.findingRound') FROM review_attempts
+             WHERE task_id = $task AND json_type(report_json, '$.findingRound') = 'object'
+             ORDER BY reported_at DESC, rowid DESC LIMIT 1;
+            """, ct, transaction, ("$task", taskId));
+        return json is string value ? JsonSerializer.Deserialize<ReviewFindingRound>(value, ReviewJson) : null;
     }
 
     public async Task<ReviewReportDto> ReportReviewAsync(
@@ -1095,8 +1125,9 @@ public sealed partial class TaskServerStore
                     });
                 classified = (settledReport.Outcome, settledReport.FailureClassification);
             }
-            var storedJson = ReferenceEquals(settledReport, request)
-                ? payloadJson : JsonSerializer.Serialize(settledReport, ReviewJson);
+            settledReport = ReviewFindingIdentity.Record(settledReport, subject.TaskId,
+                await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
+            var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             var received = UtcNow;
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
@@ -1267,7 +1298,11 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
-        return await ReadReviewSubjectAsync(connection, transaction, subjectId, ct);
+        var subject = await ReadReviewSubjectAsync(connection, transaction, subjectId, ct);
+        return subject is null ? null : subject with
+        {
+            OpenFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings,
+        };
     }
 
     public async Task<ReviewAttemptDto?> GetReviewAttemptAsync(string attemptId, CancellationToken ct)
@@ -1412,6 +1447,10 @@ public sealed partial class TaskServerStore
         if (request.Workspace.DirtyAfter) return ("ReviewInfra", "MutatedAfter");
         if (string.IsNullOrWhiteSpace(request.Workspace.TreeHash))
             return ("ReviewInfra", "TreeHashMissing");
+        if (request.Outcome == ReviewOutcomeKinds.DeliveryMergeConflict)
+            return ReviewTargetMergeConflictDto.IsValid(request, subject.Plan)
+                ? (ReviewOutcomeKinds.DeliveryMergeConflict, null)
+                : ("ReviewInfra", "InvalidTargetMergeConflictEvidence");
         if (string.Equals(request.Outcome, ReviewOutcomeKinds.DeliveryPredatesReviewPlan,
                 StringComparison.Ordinal)
             && request.Commands.Count == 0 && request.Verdicts.Count == 0
@@ -2067,7 +2106,7 @@ public sealed partial class TaskServerStore
                    instance_id, host_id, lease_id, fence, acquired_at, expires_at,
                    report_id, report_sha256, report_idempotency_key, outcome,
                    failure_classification, summary, reported_at, cleaned_at, port_base,
-                   resource_namespace, created_at
+                   resource_namespace, created_at, reservation_half_cores, reservation_version
               FROM review_attempts WHERE id = $attempt;
             """, transaction, ("$attempt", attemptId));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -2092,7 +2131,8 @@ public sealed partial class TaskServerStore
             reader.IsDBNull(21)
                 ? ResourceNamespace(reader.GetString(0), reader.GetInt64(9))
                 : reader.GetString(21),
-            Parse(reader.GetString(22)));
+            Parse(reader.GetString(22)), reader.IsDBNull(23) ? null : reader.GetInt32(23),
+            reader.IsDBNull(24) ? null : reader.GetInt64(24));
     }
 
     private static void ValidateReviewAuthority(
@@ -2462,5 +2502,7 @@ public sealed partial class TaskServerStore
         DateTime? CleanedAt,
         int PortBase,
         string ResourceNamespace,
-        DateTime CreatedAt);
+        DateTime CreatedAt,
+        int? ReservationHalfCores,
+        long? ReservationVersion);
 }

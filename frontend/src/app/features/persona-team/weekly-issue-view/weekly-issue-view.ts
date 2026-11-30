@@ -2,6 +2,7 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, HostListener, Injectable, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { magazineHref } from '../../studio-shell/services/studio-route';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 
 interface IssueStory { id: string; title: string; persona: string; role: string; importance: number;
@@ -68,7 +69,8 @@ export class WeeklyIssueViewComponent {
     this.selection.issueId.set(issue?.id ?? null);
     this.tabs.open({ kind: 'team', personaId: 'magazine' });
   }
-  choose(issue: WeeklyIssue): void { this.selected.set(issue); this.closeDeck(); }
+  articleLink(article: IssueArticle): string { return magazineHref(article, window.location.hash); }
+  choose(issue: WeeklyIssue): void { this.selection.issueId.set(issue.id); this.closeDeck(); }
   deckFor(issue: WeeklyIssue): PresenterDeck | undefined {
     return this.decks().find(deck => deck.kind === 'weekly' && deck.id === issue.id);
   }

@@ -368,25 +368,7 @@ public sealed class RemoteRunnerDaemon
             }
         }
         SweepBuildNodesIfDue();
-        void StartModelAcceptanceProbe()
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunnerModelAcceptanceProbe.Shared.RefreshAsync(
-                        RunnerCapabilityProbe.ModelCandidates(_options), shutdown);
-                }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    _log("model acceptance probe stopped with the daemon");
-                }
-                catch (Exception exception)
-                {
-                    _log($"model acceptance probe failed: {exception.Message}");
-                }
-            }, shutdown);
-        }
+        await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
         await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
@@ -452,7 +434,8 @@ public sealed class RemoteRunnerDaemon
                         gitCapability.CanPush,
                         gitCapability.CanPushWorkflows,
                         gitCapability.Detail,
-                        connectivity: connectivity.Snapshot),
+                        connectivity: connectivity.Snapshot,
+                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                     capabilityGeneration,
@@ -468,7 +451,7 @@ public sealed class RemoteRunnerDaemon
             TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
             _log,
             shutdown);
-        if (_options.Role == "coding") StartModelAcceptanceProbe();
+        if (_options.Role == "coding") modelProbes.Start();
         if (!gitCapability.CanPush)
         {
             // Diagnosis only: read-only admission is already decided above, so a
@@ -661,7 +644,8 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.CanPush,
                                 gitCapability.CanPushWorkflows,
                                 gitCapability.Detail,
-                                connectivity: connectivity.Snapshot),
+                                connectivity: connectivity.Snapshot,
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation,
@@ -676,7 +660,7 @@ public sealed class RemoteRunnerDaemon
                         TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
                         _log,
                         shutdown);
-                    if (_options.Role == "coding") StartModelAcceptanceProbe();
+                    if (_options.Role == "coding") modelProbes.Start();
                     nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
                 }
                 // Record the attempt before entering any claim-path HTTP call.
@@ -699,7 +683,8 @@ public sealed class RemoteRunnerDaemon
                         ct => _client.AdvertiseCapabilitiesAsync(
                             RunnerCapabilityProbe.Advertise(
                                 _options, gitCapability.CanPush, gitCapability.CanPushWorkflows,
-                                gitCapability.Detail, connectivity: connectivity.Snapshot),
+                                gitCapability.Detail, connectivity: connectivity.Snapshot,
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation, ct),

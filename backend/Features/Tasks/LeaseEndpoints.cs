@@ -1709,6 +1709,7 @@ public static class LeaseEndpoints
                     TriggeredBy = remoteTrigger.TriggeredBy,
                     TriggerReason = remoteTrigger.TriggerReason,
                     TriggerSource = remoteTrigger.TriggerSource,
+                    ReviewFindingIds = remoteTrigger.ReviewFindingIds,
                     Cli = "remote-runner",
                     RunAttemptId = acquire.Lease.AttemptId,
                     DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
@@ -2097,6 +2098,10 @@ public static class LeaseEndpoints
                 req.RunnerId,
                 req.OutcomeDecision?.RawFacts.EffectiveModel,
                 req.SessionContinuation);
+            if (tokenReceipt is { Persisted: false, StatusCommands: not null })
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Status command receipt persistence failed",
+                    detail: $"Run {attemptId} settled, but its card counters could not be saved. Retry completion.");
             if (req.SessionContinuation is { } completedSession)
             {
                 AgentStudio.Runner.SessionContinuationLedgerStore.Append(
@@ -2104,7 +2109,7 @@ public static class LeaseEndpoints
                     AgentStudio.Runner.SessionContinuationLedgerStore.WithReceiptFallback(
                         completedSession, tokenReceipt.TotalTokens));
             }
-            if (!tokenReceipt.Persisted && !string.IsNullOrWhiteSpace(tokenReceipt.Warning))
+            if (!string.IsNullOrWhiteSpace(tokenReceipt.Warning))
             {
                 loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerCompletion").LogWarning(
                     "remote-token-receipt task={TaskKey} attempt={AttemptId} warning={Warning}",
@@ -2504,6 +2509,12 @@ public static class LeaseEndpoints
                     _ => $"TASK_{outcome.ToUpperInvariant()}",
                 },
             };
+            if (tokenReceipt.StatusCommands is { } statusCommands)
+            {
+                details["commandCalls"] = statusCommands.CommandCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["delayedCommandCalls"] = statusCommands.DelayedCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                details["repeatedStatusCommandShare"] = statusCommands.RepeatedStatusShare.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             if (reviewAttemptRequest?.Plan?.DeepReviewDecision is { } deepReview)
             {
                 details["deepReviewReceiptId"] = deepReview.ReceiptId;
@@ -3693,7 +3704,8 @@ public static class LeaseEndpoints
             RunTimeoutSeconds: operatorLimit ?? emergency.Item1,
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
             TaskTitle: task.Title,
-            AllowWebAccess: task.AllowWebAccess);
+            AllowWebAccess: task.AllowWebAccess,
+            StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds);
     }
 
     internal static string? BuildModeFraming(
@@ -3959,7 +3971,8 @@ public static class LeaseEndpoints
                 concernRound.RoundKind == RunTriggers.ReviewConcern
                     ? $"Review concern round {concernRound.Used} of {concernRound.Maximum}."
                     : $"Blocking findings from review {concernRound.ReviewAttemptId} require another coding run.",
-                $"review={concernRound.ReviewAttemptId};aspects={string.Join(',', concernRound.AspectIds)}");
+                $"review={concernRound.ReviewAttemptId};aspects={string.Join(',', concernRound.AspectIds)}")
+            { ReviewFindingIds = concernRound.FindingIds };
         }
 
         if (pendingIntent is not null)

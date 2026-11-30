@@ -20,6 +20,8 @@ public static class PersonaReportTemplates
             ["docs-v1"] = new("docs-v1", ["drift", "links", "index"], ["dossier", "card"]),
             ["deck-v1"] = new("deck-v1", ["claims", "numbers", "coverage"], ["magazine-issue"]),
             ["improvement-v1"] = new("improvement-v1", ["delivery-integrity", "review-quality", "capacity-economics", "credentials-operations"], ["watcher-case", "dossier", "card"]),
+            [FleetOperatorPolicy.ReportTemplate] = new(FleetOperatorPolicy.ReportTemplate,
+                ["unresolved-cases", "evidence-gaps", "owner-requests"], ["operator-case"]),
         };
 
     public static PersonaReportTemplateV1? Find(string id) => Templates.GetValueOrDefault(id);

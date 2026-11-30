@@ -7,7 +7,9 @@ public sealed partial class AccessSecurityStore
 {
     public static readonly TimeSpan MaxPersonaOccurrenceLifetime = TimeSpan.FromMinutes(30);
 
-    internal string? ModelWatchPrincipal()
+    internal string? ModelWatchPrincipal() => InstallationPersonaPrincipal(InstallationModelWatch.RoleId);
+
+    internal string? InstallationPersonaPrincipal(string role)
     {
         if (OperatorKillRequested) return null;
         lock (_gate)
@@ -16,11 +18,12 @@ public sealed partial class AccessSecurityStore
             var account = state.ServiceAccounts.FirstOrDefault(candidate =>
                 candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
                 && candidate.PersonaWorkspaceId == InstallationModelWatch.ScopeId
-                && candidate.PersonaId == InstallationModelWatch.RoleId);
+                && candidate.PersonaId == role);
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
-                    && grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft))
+                    && (role == InstallationMeasurements.OperationsRole
+                        || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
                 ? account.Id : null;
         }
     }
@@ -110,7 +113,7 @@ public sealed partial class AccessSecurityStore
     {
         if (workspaceId == InstallationModelWatch.ScopeId)
             throw new SecurityOperationException(403, "installation-persona-session-refused",
-                "The installation model watch uses server-side observations.");
+                "Installation duties use server-side observations.");
         if (string.IsNullOrWhiteSpace(occurrenceId) || occurrenceId.Length > 128 || minutes is < 1 or > 30)
             throw new SecurityOperationException(400, "invalid-occurrence", "An occurrence id and a lifetime of 1 to 30 minutes are required.");
         RequireNoOperatorKillRequest();

@@ -168,12 +168,12 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         Assert.False(Directory.Exists(path));
     }
 
-    private string LinkRunsDirectory(PersistedRunnerSlot slot)
+    private string LinkRunsDirectory(PersistedRunnerSlot slot, string? targetPath = null)
     {
         var copy = RunnerPreparationCopies.RootFor(_work, slot)!;
         var runs = Directory.GetParent(copy)!;
         runs.Parent!.Create();
-        var target = Directory.CreateDirectory(Path.Combine(_work, "relocated")).FullName;
+        var target = Directory.CreateDirectory(targetPath ?? Path.Combine(_work, "relocated")).FullName;
         Directory.CreateSymbolicLink(runs.FullName, target);
         return Path.Combine(target, Path.GetFileName(copy));
     }
@@ -312,6 +312,46 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
 
         Assert.Equal(0, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, false, _ => { }));
         Assert.False(Directory.Exists(copy));
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Sweep_continues_past_an_unreadable_linked_store_or_copy_and_retries_it(bool blockStore)
+    {
+        PlatformGate.LinuxOnly("uses Unix directory permissions on a symlink target");
+        Skip.If(Environment.IsPrivilegedProcess, "root bypasses directory read permissions");
+        var slot = Claim();
+        var deferred = LinkRunsDirectory(slot);
+        Directory.CreateDirectory(deferred);
+        File.WriteAllBytes(Path.Combine(deferred, "package"), new byte[21]);
+        File.WriteAllText(Path.Combine(deferred, ".release-pending"), "");
+        _state.Delete(slot);
+
+        var orphan = Claim("orphan", "healthy");
+        var orphanPath = Prepare(orphan, 30);
+        _state.Delete(orphan);
+        var live = Prepare(Claim("live", "healthy"), 40);
+        var blocked = blockStore ? Path.GetDirectoryName(deferred)! : deferred;
+        var mode = File.GetUnixFileMode(blocked);
+        try
+        {
+            File.SetUnixFileMode(blocked, UnixFileMode.UserExecute);
+            var messages = new List<string>();
+            Assert.Equal(40, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, true, messages.Add));
+            Assert.False(Directory.Exists(orphanPath));
+            Assert.True(File.Exists(Path.Combine(live, "package")));
+            Assert.True(File.Exists(Path.Combine(deferred, "package")));
+            Assert.Contains(messages, message => message.Contains(blocked, StringComparison.Ordinal));
+        }
+        finally
+        {
+            File.SetUnixFileMode(blocked, mode);
+        }
+
+        Assert.Equal(40, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, false, _ => { }));
+        Assert.False(Directory.Exists(deferred));
     }
 
     [SkippableFact]
@@ -484,6 +524,33 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         Assert.True(Directory.Exists(recent));
         Assert.True(File.Exists(Path.Combine(pilot, "entries", "keep")));
         Assert.True(File.Exists(Path.Combine(pilot, ".locks", "keep")));
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Legacy_pilot_retention_applies_when_a_project_links_to_its_runs_store(bool startup)
+    {
+        PlatformGate.LinuxOnly("uses a symlink to the legacy pilot store");
+        var pilot = Path.Combine(_work, "user-data", "cache", "agent-studio-m1-pilot");
+        var reserved = Claim();
+        var legacyRuns = Path.Combine(pilot, ProjectPreparationCacheSweep.RunsDirectoryName);
+        LinkRunsDirectory(reserved, legacyRuns);
+        var reservedPath = Prepare(reserved, 20, days: 2);
+        var recent = Claim("recent");
+        var recentPath = Prepare(recent, 30);
+        _state.Delete(recent);
+
+        var orphan = Directory.CreateDirectory(Path.Combine(legacyRuns, Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllBytes(Path.Combine(orphan, "payload"), new byte[40]);
+        Directory.SetLastWriteTimeUtc(orphan, AttemptTime.AddDays(-2));
+
+        Assert.Equal(50, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, long.MaxValue,
+            startup, _ => { }, pilot, AttemptTime));
+        Assert.False(Directory.Exists(orphan));
+        Assert.True(Directory.Exists(reservedPath));
+        Assert.True(Directory.Exists(recentPath));
     }
 
     [Fact]

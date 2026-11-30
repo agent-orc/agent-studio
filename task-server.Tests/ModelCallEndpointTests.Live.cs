@@ -40,7 +40,7 @@ public sealed partial class ModelCallEndpointTests
             at = clock.GetUtcNow().ToUnixTimeMilliseconds();
             query = $"/api/v1/projects/{project}/model-calls/query?fromMs={at - 1000}&untilMs={at + 60000}";
             var launch = Manifest(claim, at);
-            var first = Response(1, at + 5, 'a');
+            var first = Response(1, at + 5, 'a') with { Kind = "wait", ClassificationReason = "wait-operation" };
             var second = Response(2, at + 6, 'b');
             batch = new(1, launch, [first, second], new(at + 7, at + 6, 1, at + 1, at + 2, "interrupted"));
             using var runner = Client(factory, runnerToken);
@@ -57,13 +57,16 @@ public sealed partial class ModelCallEndpointTests
                 batch with { Launch = launch with { InstanceId = "old-instance" } })).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(Ingress, batch with { Events = [second] })).StatusCode);
             Assert.Equal(0, (await owner.GetFromJsonAsync<ModelCallWindow>(query))!.Totals.Calls);
+            var waitEvidence = new ModelCallWaitEvidence("log", new string('a', 64), new string('b', 64));
             var historical = new HistoricalModelCallBatch(new string('d', 64), [
-                new("AGT-1", 1, 1, at + 5, 1, "unknown", "gpt-6.2-sol", "high", 100, 60, 10, null, first.ResponseAlias),
+                new("AGT-1", 1, 1, at + 5, 1, "wait", "gpt-6.2-sol", "high", 100, 60, 10, null,
+                    first.ResponseAlias, WaitEvidence: waitEvidence),
                 new("AGT-1", 1, 2, at + 5, 1, "unknown", "gpt-6.2-sol", "high", 100, 60, 10, null),
             ]);
             clock.Advance(TimeSpan.FromSeconds(1));
             var import = $"/api/v1/management/model-calls/{project}/historical-import";
-            await ImportAsync(owner, import, historical);
+            using var importer = Client(factory, await ProvisionImporterAsync(owner));
+            await ImportAsync(importer, import, historical);
             var historicalRun = query + "&card=AGT-1&run=1";
             var imported = (await owner.GetFromJsonAsync<ModelCallWindow>(historicalRun))!;
             var store = factory.Services.GetRequiredService<TaskServerStore>();
@@ -80,9 +83,9 @@ public sealed partial class ModelCallEndpointTests
             Assert.Equal(imported.Totals, afterLiveLink.Totals);
             Assert.Equal(imported.Responses, afterLiveLink.Responses);
 
-            await ImportAsync(owner, import, historical with
+            await ImportAsync(importer, import, historical with
             {
-                Calls = [historical.Calls[0] with { Ordinal = 3, ResponseAlias = second.ResponseAlias }],
+                Calls = [historical.Calls[0] with { Ordinal = 3, Kind = "unknown", ResponseAlias = second.ResponseAlias, WaitEvidence = null }],
             });
             var conflictingUsage = first with { Sequence = 3, Output = 11 };
             var later = batch with { Events = [conflictingUsage], Progress = batch.Progress with { ObservedAtMs = at + 8 } };
@@ -109,6 +112,9 @@ public sealed partial class ModelCallEndpointTests
         Assert.Equal(batch.Launch.RunId, detail.LiveSource?.RunId);
         Assert.Equal(HostId, detail.LiveSource?.HostId);
         Assert.Equal(3, (await reader.GetFromJsonAsync<ModelCallWindow>(query))!.Totals.Calls);
+        var waits = (await reader.GetFromJsonAsync<ModelCallWindow>(query + "&waitCounts=true"))!.WaitCounts!;
+        Assert.Equal(1, waits.ClassifiedWaits);
+        Assert.Equal(0, waits.RepeatedWaits);
         var historicalRows = (await reader.GetFromJsonAsync<ModelCallWindow>(query + "&card=AGT-1&run=1"))!;
         Assert.Equal(3, historicalRows.Totals.Calls);
         Assert.Equal(330, historicalRows.Totals.Tokens);

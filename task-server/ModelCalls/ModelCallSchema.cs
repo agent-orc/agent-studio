@@ -106,6 +106,17 @@ internal static class ModelCallSchema
             historical_id TEXT UNIQUE REFERENCES model_call (id)
         );
         CREATE INDEX IF NOT EXISTS ix_codex_live_stream ON codex_live_call (stream_id);
+        CREATE TABLE IF NOT EXISTS model_call_wait_evidence (
+            call_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            operation TEXT NOT NULL,
+            observed_step_digest TEXT NOT NULL,
+            evidence_revision_digest TEXT NOT NULL,
+            PRIMARY KEY (call_id, revision),
+            FOREIGN KEY (call_id, revision) REFERENCES model_call_revision (call_id, revision)
+        );
+        CREATE INDEX IF NOT EXISTS ix_model_call_wait_match
+            ON model_call_wait_evidence (observed_step_digest, evidence_revision_digest, operation);
         CREATE TABLE IF NOT EXISTS coverage_receipt (
             workspace_id TEXT NOT NULL,
             project_id TEXT NOT NULL,
