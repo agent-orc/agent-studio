@@ -47,6 +47,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             Kind = entry.Kind,
             Consumer = entry.Consumer,
             Host = entry.Host,
+            ExecutorId = entry.ExecutorId,
             Project = entry.Project,
             PipelineType = entry.PipelineType,
             StepId = entry.StepId,

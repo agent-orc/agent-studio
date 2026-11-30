@@ -2,15 +2,15 @@ namespace AgentRunner;
 
 /// <summary>
 /// Durable bookkeeping for a finalization (result transfer, completion
-/// recording, hand-back) that could not reach the Task Server. It is the only
+/// recording, hand-back) that could not verify publication or reach the Task Server. It is the only
 /// state the daemon poll loop needs to re-drive the very same attempt later,
 /// which is why it is persisted inside the slot instead of being held in the
 /// memory of the worker task that failed.
 /// </summary>
-/// <param name="Attempts">Number of finalization attempts that ended in a transport fault.</param>
+/// <param name="Attempts">Number of deferred finalization attempts.</param>
 /// <param name="PendingSinceUtc">When the first of those attempts failed.</param>
 /// <param name="NextAttemptAtUtc">Earliest instant the poll loop may re-drive.</param>
-/// <param name="LastReason">Short transport reason of the most recent failure.</param>
+/// <param name="LastReason">Short reason for the most recent failure.</param>
 /// <param name="Teardown">
 /// The secured delivery of this attempt, when teardown already succeeded before
 /// the transport fault. A re-drive finds the worktree gone and would otherwise
@@ -77,7 +77,7 @@ public static class FinalizationRetryPolicy
     };
 
     /// <summary>
-    /// A transport fault belongs to finalization retry only when both durable
+    /// A publication or transport fault belongs to finalization retry only when both durable
     /// facts agree: the run crossed the persisted finalization boundary and the
     /// worker result is still present. Earlier faults retain the normal failure
     /// and lease-release behavior.

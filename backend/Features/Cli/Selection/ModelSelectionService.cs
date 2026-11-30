@@ -138,6 +138,13 @@ public sealed class ModelSelectionService : IModelSelectionService
         return added;
     }
 
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelRouteExecutionReport report)
+    {
+        var status = ledger.RecordTaskServerExecution(report, out var provider);
+        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        return status;
+    }
+
     public bool IsOperatorSwitchActive(string? cliType)
         => _preference?.Get(cliType ?? CliTypes.Claude).Active == true;
 
@@ -326,6 +333,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 AdmissionOutcome = result.Outcome,
                 QuotaSubscriptionKey = subscriptionKey,
                 AccountQuota = result.AccountQuota,
+                ExecutorId = request.ExecutorId,
             };
             try
             {
@@ -338,7 +346,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 {
                     // Preflight and dispatch can select the same remote claim twice.
                     var key = string.Join("|", call.ExecutionPath, call.DecisionKey,
-                        request.Project, request.TaskKey, request.Host?.HostId,
+                        request.Project, request.TaskKey, request.Host?.HostId, request.ExecutorId,
                         result.Outcome, result.Rule, result.Primary, result.Route, subscriptionKey, result.AccountQuota,
                         System.Text.Json.JsonSerializer.Serialize(result.Quota?.WindowPaces));
                     lock (_receiptSync)

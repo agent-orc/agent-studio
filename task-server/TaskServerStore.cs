@@ -1972,7 +1972,11 @@ public sealed partial class TaskServerStore
             }
 
             if (modelSelection is not null)
+            {
+                await StoreModelRouteAssignmentsAsync(connection, transaction, task.TaskId, runId, request.RunnerId,
+                    capabilityRunner.HostId, [(modelSelection, null, null)], ct);
                 await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, modelSelection, ct);
+            }
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");
@@ -2434,8 +2438,6 @@ public sealed partial class TaskServerStore
         ProviderRejectionRecoveryPlan? providerRecovery = null;
         RunDto? completed = null;
         var healthReceipts = new List<object>();
-        string? executionSelectionId = null;
-        string? executionProvider = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
             if (request.OutcomeDecision is not null
@@ -2818,16 +2820,14 @@ public sealed partial class TaskServerStore
                     modelFallback = providerRecovery?.Fallback,
                     mechanicalFallbackReason = mechanicalFallback ? request.SessionContinuation!.FallbackReason : null,
                 }), ct);
-            var selectionJson = Convert.ToString(await ScalarAsync(connection,
-                "SELECT payload_json FROM events WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1;",
-                ct, transaction, ("$run", runId)), CultureInfo.InvariantCulture);
-            if (!string.IsNullOrWhiteSpace(selectionJson))
-                {
-                using var selectionDocument = JsonDocument.Parse(selectionJson);
-                executionSelectionId = selectionDocument.RootElement.GetProperty("selectionId").GetString();
-                executionProvider = selectionDocument.RootElement.TryGetProperty("provider", out var providerValue)
-                    ? providerValue.GetString() : request.SessionContinuation?.Provider;
-            }
+            var execution = request.OutcomeDecision;
+            var observedProvider = execution?.RawFacts.EffectiveCliType ?? request.SessionContinuation?.Provider;
+            var providerFailure = execution?.Outcome is ExecutionOutcomeKind.CliCrash
+                or ExecutionOutcomeKind.TransientModelCapacity or ExecutionOutcomeKind.ProviderRejectedRequest;
+            await CompleteModelRouteAssignmentsAsync(connection, transaction, runId, (assignment, _) =>
+                execution?.RawFacts.LaunchFailed == true || observedProvider is not null
+                    && !string.Equals(observedProvider, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase)
+                    ? null : providerFailure, ct);
             completed = new RunDto(
                 runId,
                 lease.TaskId,
@@ -2841,11 +2841,7 @@ public sealed partial class TaskServerStore
                 resultHandoff?.Envelope.RepositoryId,
                 BriefVersion: claimedBriefVersion);
         }, ct);
-        if (_selectionPoster is not null && executionSelectionId is not null)
-            await _selectionPoster.PostAsync(new { id = "executed:" + executionSelectionId,
-                kind = "executed", executionId = executionSelectionId, consumer = "coding", executionProvider,
-                providerFailure = request.OutcomeDecision?.Outcome is ExecutionOutcomeKind.CliCrash
-                    or ExecutionOutcomeKind.TransientModelCapacity or ExecutionOutcomeKind.ProviderRejectedRequest }, CancellationToken.None);
+        await PublishPendingModelRouteExecutionsAsync(runId, CancellationToken.None);
         if (_selectionPoster is not null)
             foreach (var receipt in healthReceipts)
                 await _selectionPoster.PostAsync(receipt, CancellationToken.None);
@@ -4990,6 +4986,7 @@ public sealed partial class TaskServerStore
             ON CONFLICT(version) DO NOTHING;
             """, ct, ("$version", CurrentSchemaVersion), ("$now", Iso(UtcNow)));
         await ApplyReviewMigrationAsync(connection, ct);
+        await ApplyModelRouteAssignmentMigrationAsync(connection, ct);
         await ApplyOneShotJobMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "one_shot_jobs", "claim_instance_id", "TEXT", ct);
         await ApplyReviewPackageMigrationAsync(connection, ct);

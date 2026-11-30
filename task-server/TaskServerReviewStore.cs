@@ -457,7 +457,7 @@ public sealed partial class TaskServerStore
                         continue;
                     }
                     var routing = await RouteReviewAsync(connection, transaction, candidate.Subject,
-                        request.ExecutorId, executor.Capabilities, ct);
+                        candidate.Attempt.AttemptId, request.ExecutorId, executor.Capabilities, ct);
                     if (routing.Subject is null)
                     {
                         capabilityBlock = routing.Reason;
@@ -583,6 +583,10 @@ public sealed partial class TaskServerStore
                 capabilityAdmission.Canaries,
                 attempt.AttemptId,
                 ct);
+            await StoreModelRouteAssignmentsAsync(connection, transaction, attempt.TaskId, attempt.AttemptId,
+                request.ExecutorId, executor.HostId, subject.Plan.Commands
+                    .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
+                    .Select(command => (command.ModelSelection, (string?)command.StepId, (string?)command.Aspect)), ct);
             var claimedAttempt = attempt with
             {
                 Status = "leased",
@@ -1157,6 +1161,14 @@ public sealed partial class TaskServerStore
                 await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
             var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             var received = UtcNow;
+            await CompleteModelRouteAssignmentsAsync(connection, transaction, attemptId, (assignment, aspect) =>
+            {
+                var evidence = request.Commands.FirstOrDefault(command => command.StepId == assignment.StepId
+                    && command.Aspect == aspect && command.Phase == "verification" && command.WorkspaceRole == "candidate"
+                    && command.ExitCode is not null && command.VerifyReusedFromAttemptId is null
+                    && string.Equals(command.CliType ?? command.FileName, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase));
+                return evidence?.ExitCode is { } exitCode ? exitCode != 0 : null;
+            }, ct);
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
             var reportId = $"rrpt_{Guid.NewGuid():N}";
@@ -1212,12 +1224,7 @@ public sealed partial class TaskServerStore
                 classified.Classification, settledReport.Summary,
                 payloadHash, received, retry, taskState);
         }, ct);
-        if (_selectionPoster is not null)
-            foreach (var command in request.Commands.Where(command => command.ModelSelection?.LedgerId is not null))
-                await _selectionPoster.PostAsync(new { id = "executed:" + command.ModelSelection!.LedgerId,
-                    kind = "executed", executionId = command.ModelSelection.LedgerId, consumer = "review-aspect",
-                    executionProvider = command.CliType ?? command.ModelSelection.Route.CliType,
-                    providerFailure = command.ExitCode is not null and not 0 }, CancellationToken.None);
+        await PublishPendingModelRouteExecutionsAsync(attemptId, CancellationToken.None);
         return result!;
     }
 
