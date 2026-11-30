@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -153,7 +154,8 @@ public sealed partial class TaskServerStore
         string permitId,
         WorkPermitAcceptRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? claimPrincipalId = null)
     {
         RequireAdmission();
         ValidateHostContract(request.SchemaVersion);
@@ -241,10 +243,13 @@ public sealed partial class TaskServerStore
                     $"Project '{projectId}' refuses runner '{request.RunnerId}': {placementRefusal}.");
             // Rechecked in the accept transaction: a rejection or a stale probe
             // after the offer must not become a lease.
-            if (await ModelAcceptanceRefusalAsync(connection, transaction, taskId, request.RunnerId, ct)
+            SelectionResult? selectedRoute = null;
+            SelectionResult? routeWait = null;
+            if (await ModelAcceptanceRefusalAsync(connection, transaction, taskId, request.RunnerId, ct,
+                    onRouteWait: result => routeWait = result, onRouteSelected: result => selectedRoute = result)
                 is { } modelRefusal)
                 throw new TaskServerConflictException(
-                    "work-permit-model-unverified",
+                    routeWait?.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "work-permit-model-unverified",
                     $"Runner '{request.RunnerId}' has no fresh acceptance for the task route ({modelRefusal}).");
             if (expiresAt <= UtcNow)
                 throw new TaskServerConflictException("work-permit-expired", $"Permit '{permitId}' has expired.");
@@ -253,6 +258,18 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(
                     "work-permit-task-not-ready",
                     $"Permit '{permitId}' refers to task state '{taskState}', not '2-ready'.");
+            }
+
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, request.HostId, ct);
+            PhysicalHostGrant? grant = null;
+            if (capacity?.PhysicalReservation is not null)
+            {
+                var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, true, ct);
+                var reservation = await EvaluateHostReservationAsync(connection, transaction, request.HostId,
+                    request.RunnerId, ReservationRole.Coding, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+                if (!reservation.Admission.Admitted)
+                    throw new TaskServerConflictException(reservation.Admission.Reason!, reservation.Admission.Message!);
+                grant = reservation.Grant;
             }
 
             var fence = Convert.ToInt64(await ScalarAsync(connection,
@@ -264,11 +281,16 @@ public sealed partial class TaskServerStore
             var authorityDeadline = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
             var containmentStepExecutionId = $"pst_01_{Guid.NewGuid():N}";
             var resultStepExecutionId = $"pst_02_{Guid.NewGuid():N}";
+            var statusCommandInterval = await ReadStatusCommandIntervalAsync(connection, transaction, projectId, ct)
+                ?? StatusCommandInterval.DefaultSeconds;
             await ExecuteAsync(connection, """
                 INSERT INTO fence_counters(task_id, last_fence) VALUES ($task, $fence)
                 ON CONFLICT(task_id) DO UPDATE SET last_fence = excluded.last_fence;
-                INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at)
-                VALUES ($run, $task, 'running', $runner, $fence, $now, $now);
+                INSERT INTO runs(id, task_id, status, runner_id, fence, created_at, started_at,
+                                 coding_host_id, claim_principal_id, reservation_half_cores, reservation_version,
+                                 status_command_interval_seconds)
+                VALUES ($run, $task, 'running', $runner, $fence, $now, $now, $host, $principal, $grant, $allocation,
+                        $status_command_interval);
                 INSERT INTO leases(task_id, lease_id, run_id, runner_id, instance_id, fence, acquired_at, expires_at, status)
                 VALUES ($task, $lease, $run, $runner, $instance, $fence, $now, $deadline, 'active');
                 UPDATE tasks SET state = '3-progress', version = version + 1, updated_at = $now
@@ -287,13 +309,18 @@ public sealed partial class TaskServerStore
                 VALUES ($result_step, $run, $result_step_id, $runner, 'available');
                 """, ct, transaction,
                 ("$task", taskId),
+                ("$host", request.HostId),
+                ("$principal", claimPrincipalId),
                 ("$fence", fence),
                 ("$run", createdRunId),
+                ("$grant", grant?.HalfCores),
+                ("$allocation", grant?.AllocationVersion),
                 ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId),
                 ("$lease", leaseId),
                 ("$now", Iso(now)),
                 ("$deadline", Iso(authorityDeadline)),
+                ("$status_command_interval", statusCommandInterval),
                 ("$key", request.IdempotencyKey),
                 ("$permit", permitId),
                 ("$containment_step", containmentStepExecutionId),
@@ -303,6 +330,9 @@ public sealed partial class TaskServerStore
             if (await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct) is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct);
             await BindPermitContinuationAsync(connection, transaction, taskId, createdRunId, fence, ct);
+            if (selectedRoute is not null)
+                await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
+                    request.HostId, selectedRoute, ct);
             await AuditAsync(connection, transaction, actorId, "work.permit.accepted", "run", createdRunId,
                 JsonSerializer.Serialize(new
                 {
@@ -652,11 +682,16 @@ public sealed partial class TaskServerStore
                     ?? throw new InvalidOperationException("Accepted permit has no lease.");
         TaskDto task;
         RunDto run;
+        PhysicalHostGrant? grant = null;
+        int? statusCommandInterval;
         await using (var command = Command(connection, """
             SELECT t.id, t.project_id, t.task_key, t.title, t.state, t.version, t.created_at, t.updated_at, t.body,
                    t.archive_state, t.archived_at,
-                   r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at
+                   r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at,
+                   COALESCE(s.physical_host_id, r.coding_host_id), r.reservation_version, r.reservation_half_cores,
+                   r.status_command_interval_seconds
               FROM runs r JOIN tasks t ON t.id = r.task_id
+              LEFT JOIN physical_host_siblings s ON s.host_id = r.coding_host_id
              WHERE r.id = $run;
             """, transaction, ("$run", runId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -672,6 +707,9 @@ public sealed partial class TaskServerStore
                 Parse(reader.GetString(14)),
                 reader.IsDBNull(15) ? null : Parse(reader.GetString(15)),
                 reader.IsDBNull(16) ? null : Parse(reader.GetString(16)));
+            if (!reader.IsDBNull(19))
+                grant = new PhysicalHostGrant(reader.GetString(17), reader.GetInt64(18), reader.GetInt32(19));
+            statusCommandInterval = reader.IsDBNull(20) ? null : reader.GetInt32(20);
         }
 
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
@@ -691,6 +729,10 @@ public sealed partial class TaskServerStore
         var mechanicalBase = MechanicalFallbackBase(previousSession);
         var (baseRef, baseSha, baseReason) = await ReadRunContinuationBaseAsync(connection, transaction, runId, ct);
         var followUp = await ReadRunFollowUpAsync(connection, transaction, task.TaskId, runId, ct);
+        var selectionJson = await ScalarAsync(connection, """
+            SELECT json_extract(payload_json, '$.selection') FROM events
+             WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1;
+            """, ct, transaction, ("$run", runId)) as string;
         return new WorkPermitAcceptanceDto(
             status,
             permitId,
@@ -706,7 +748,11 @@ public sealed partial class TaskServerStore
             ContinuationBaseRef: baseRef ?? mechanicalBase.Ref,
             ContinuationBaseSha: baseSha ?? mechanicalBase.Sha,
             ContinuationBaseReason: baseRef is null ? null : baseReason,
-            FollowUp: followUp);
+            FollowUp: followUp,
+            PhysicalGrant: grant,
+            StatusCommandIntervalSeconds: statusCommandInterval
+                ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
+            ModelSelection: selectionJson is null ? null : JsonSerializer.Deserialize<SelectionResult>(selectionJson));
     }
 
     private static async Task<PostStepPlanDto> ReadPostStepAsync(

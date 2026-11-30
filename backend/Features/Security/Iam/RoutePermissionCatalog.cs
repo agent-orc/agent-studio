@@ -67,6 +67,10 @@ public static class RoutePermissionEndpointExtensions
 /// </summary>
 public static class RoutePermissionCatalog
 {
+    internal const string ModelSelectionPlanPath = AgentStudio.TaskServer.Contracts.ModelRouteAuthorityPaths.Plan;
+    internal const string ModelSelectionExecutionsPath = AgentStudio.TaskServer.Contracts.ModelRouteAuthorityPaths.Executions;
+    internal const string ModelSelectionEventsPath = "/api/model-selection/events";
+
     private sealed record Rule(string Methods, string[] Segments, RequiredPermissionMetadata Permission);
 
     private static readonly IReadOnlyList<Rule> Rules = Build();
@@ -214,7 +218,10 @@ public static class RoutePermissionCatalog
 
         // --- Runner and engine service routes (credential scopes decide) ----
         Add("R", IamPermissions.RunnerService, "/api/quota/admission/{}");
-        Add("POST", IamPermissions.RunnerService, "/api/model-selection/events", "/api/model-selection/plan");
+        // AccessSecurityMiddleware requires the dedicated Task Server bearer for planning.
+        Add("GET", IamPermissions.RunnerService, ModelSelectionPlanPath);
+        Add("POST", IamPermissions.RunnerService, ModelSelectionPlanPath, ModelSelectionExecutionsPath);
+        Add("POST", IamPermissions.RunnerService, ModelSelectionEventsPath);
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/claim");
         Add("PUT", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/report");
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/review-package-claims");
@@ -248,8 +255,11 @@ public static class RoutePermissionCatalog
             "/api/runner/post-merge/projects/{}/escalation-check",
             "/api/runner/post-merge/projects/{}/window",
             "/api/runner/post-merge/projects/{}/placement",
+            "/api/runner/post-merge/projects/{}/claim",
+            "/api/runner/post-merge/projects/{}/grant",
             "/api/runner/post-merge/projects/{}/close-window");
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         Add("GET", IamPermissions.RunnerService, "/api/runner/release-candidates/{}/{}");
         Add("PUT", IamPermissions.RunnerService, "/api/runner/release-suite-verdicts");
         Add("GET", IamPermissions.RunnerService, "/api/deploy/jobs/{}/{}/artifact");
@@ -266,6 +276,7 @@ public static class RoutePermissionCatalog
         // Studio's browser reads installation-wide declared topology, even when
         // a project scope is requested. Runner credentials do not call it.
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure");
+        Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/work-placement");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library/refresh");
 
@@ -387,6 +398,9 @@ public static class RoutePermissionCatalog
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/operator-cases", "", "export", "{}");
+        Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-cases", "", "{}/revisions", "{}/hold");
+        Add("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-cases/{}/reviews");
         Add("POST", IamPermissions.ProjectCardsWrite, "/api/tasks/{}/attention");
 
         // --- Workspace administration, settings, and operation -------------
@@ -473,7 +487,8 @@ public static class RoutePermissionCatalog
             "title", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
             "cli-type", "thinking-level", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
-            "decision/reopen", "promote-concept", "concept-dossier", "planning-closure");
+            "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
+            "magazine-deliverable", "magazine-deliverable/preview");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
@@ -498,6 +513,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceOperate, "/api/projects/{}/operator-candidate-verifications");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/queue-stalls/release");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/infrastructure/{}/retry");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/pipeline-health");
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/pipeline-health/result-pushes/{}/disposition");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/failed-tests");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/isolation-evidence");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/run-evidence");

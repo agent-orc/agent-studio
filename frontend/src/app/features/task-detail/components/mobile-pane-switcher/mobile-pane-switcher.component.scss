@@ -24,7 +24,7 @@ app-mobile-pane-switcher { display: none; }
   .detail__mobile-pane-switcher[data-show-git='false'] .segmented.segmented {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .detail__mobile-pane-switcher .segmented__option {
+  .detail__mobile-pane-switcher .segmented.segmented .segmented__option {
     min-width: 0;
     min-height: var(--studio-target-coarse-min);
   }

@@ -396,7 +396,7 @@ public sealed class IntegrationAgentRoundService
             subject.ResultSha,
             conflictedFiles,
             prompt,
-            IntegrationContinuationPrompt.VerificationScope.Trim()));
+            AgentStudio.TaskServer.Contracts.MechanicalRoundDelta.ConflictVerification));
 
         var position = _states.PromoteToReadyTop(
             job.Id, job.WatchPath,
@@ -428,6 +428,7 @@ public sealed class IntegrationAgentRoundService
                 [IntegrationRecoveryBudget.DeliveryChainIdKey] = budget.DeliveryChainId!,
                 ["deliveryRef"] = subject.ImmutableResultRef ?? subject.ResultRef!,
                 ["resultSha"] = subject.ResultSha,
+                ["reviewAttemptId"] = request.ReviewAttemptId ?? string.Empty,
                 ["integrationBranch"] = request.IntegrationBranch,
                 ["mode"] = ContinueModes.Steer,
                 ["reason"] = AttributionAmbiguousReason,
@@ -621,7 +622,8 @@ public sealed class IntegrationAgentRoundService
             conflictedFiles: conflictedFiles, runnerMergesIntegration: true,
             integrationTip: result.PreviousIntegrationSha,
             involvedCards: involvedCards,
-            evidence: context is null ? null : $"Delivery base: {context.BaseSha}.\n{context.Changes}");
+            evidence: context is null ? null : $"Delivery base: {context.BaseSha}.\n{context.Changes}",
+            focusConflictResolution: true);
     }
 
     private static IntegrationAgentRoundStartResult Failed(

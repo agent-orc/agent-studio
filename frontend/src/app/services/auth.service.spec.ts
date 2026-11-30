@@ -19,7 +19,7 @@ describe('standalone Studio identity projection', () => {
   afterEach(() => http.verify());
 
   const user = { userId: 'owner-1', username: 'owner', displayName: 'Owner', role: 'owner',
-    projectIds: ['demo'], disabled: false, mustChangePassword: false };
+    projectIds: ['demo'], hasPasskey: true, disabled: false, mustChangePassword: false };
 
   it('opens an authenticated standalone session from the Task Server status shape', () => {
     auth.initialize();
@@ -28,7 +28,7 @@ describe('standalone Studio identity projection', () => {
       bootstrapRequired: false, authenticated: true, user,
     });
     expect(auth.studioAllowed()).toBe(true);
-    expect(auth.status()?.user).toMatchObject({ id: 'owner-1', projects: ['demo'] });
+    expect(auth.status()?.user).toMatchObject({ id: 'owner-1', projects: ['demo'], hasPasskey: true });
     expect(auth.status()?.bootstrapCodeRequired).toBe(false);
 
     auth.login('owner', 'password').subscribe();

@@ -60,20 +60,16 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         clock.Advance(TimeSpan.FromHours(2));
         service.AskOwnerWhenOverdue(project);
         service.AskOwnerWhenOverdue(project);
-        // RT-1 (AGT-3988): two hours ask the owner once; the repair keeps its lane.
+        // The elapsed timer leaves the existing repair and its lane in place.
         var asked = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.False(asked.Escalated);
-        Assert.Equal(Now.AddHours(2), asked.OwnerAskedAtUtc);
-        Assert.Equal(nameof(RedDevelopOwnerOption.KeepFixingForward), asked.OwnerQuestion!.Recommended);
-        Assert.Equal("red", asked.OwnerQuestion.RedRunId);
+        Assert.Null(asked.OwnerAskedAtUtc);
+        Assert.Null(asked.OwnerQuestion);
         Assert.Equal(TaskStates.Ready, scanner.FindJob(opened.RepairCardId, projectPath)!.State);
         Assert.Null(store.Read(project.Id).AttributionEscalatedTaskId);
         Assert.DoesNotContain(ReviewDecisionLog.ReadAll(_root, project.DisplayName),
             record => record.JobId == opened.RepairCardId);
-        var choices = Assert.Single(OwnerItems(project, store)).OwnerOptions;
-        Assert.NotNull(choices);
-        Assert.Equal(3, choices.Count);
-        Assert.Equal(nameof(RedDevelopOwnerOption.KeepFixingForward), Assert.Single(choices, choice => choice.Recommended).Id);
+        Assert.Empty(OwnerItems(project, store));
         clock.Advance(TimeSpan.FromMinutes(37));
         var green = red with { Id = "green", Status = "green", Verdicts = [new("dotnet test", 0, false)],
             StartedAtUtc = Now.AddMinutes(156), FinishedAtUtc = Now.AddMinutes(157), Failure = null };
@@ -90,7 +86,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     [InlineData(TaskStates.HumanReview)]
     [InlineData(TaskStates.Completed)]
     [InlineData(TaskStates.Archive)]
-    public void Overdue_receipt_and_poll_leave_delivery_owned_repairs_alone_and_ask_the_owner_once(string lane)
+    public void Overdue_receipt_and_poll_leave_delivery_owned_repairs_in_place(string lane)
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
         var repair = mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
@@ -113,17 +109,13 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(lane, scanner.FindJob(repair, project.StorageLocation)!.State);
         var incident = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.False(incident.Escalated);
-        Assert.NotNull(incident.OwnerAskedAtUtc);
+        Assert.Null(incident.OwnerAskedAtUtc);
         Assert.DoesNotContain(ReviewDecisionLog.ReadAll(_root, project.DisplayName), row => row.JobId == repair);
-        var item = Assert.Single(OwnerItems(project, store));
-        Assert.Equal(repair, item.CardKey);
-        Assert.Contains("keep fixing forward", item.Reason);
-        Assert.Contains("switch the project to strict", item.Reason);
-        Assert.Contains(item.Evidence, link => link.Label == "latest red receipt");
+        Assert.Empty(OwnerItems(project, store));
     }
 
     [Fact]
-    public void A_clean_independent_suspect_recommends_reverting_the_attributed_merge()
+    public void A_clean_independent_suspect_routes_to_a_revert_card()
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
         var red = Red() with
@@ -138,9 +130,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
 
         var incident = Assert.Single(store.Read(project.Id).Incidents!);
         Assert.Equal(nameof(RedDevelopRepairAction.Revert), incident.Action);
-        Assert.Equal(nameof(RedDevelopOwnerOption.RevertAttributedMerge), incident.OwnerQuestion!.Recommended);
-        Assert.Contains("Recommended: revert the attributed merge " + Tip[..12],
-            Assert.Single(OwnerItems(project, store)).Reason);
+        Assert.Null(incident.OwnerQuestion);
+        Assert.Empty(OwnerItems(project, store));
     }
 
     [Fact]
@@ -164,9 +155,10 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         service.AskOwnerWhenOverdue(project);
 
         var incidents = store.Read(project.Id).Incidents!;
-        Assert.NotNull(incidents.Single(item => item.Fingerprint == "fingerprint").OwnerAskedAtUtc);
+        Assert.Equal(Now, incidents.Single(item => item.Fingerprint == "fingerprint").FirstRedAtUtc);
+        Assert.Equal(Now.AddMinutes(90), incidents.Single(item => item.Fingerprint == "other").FirstRedAtUtc);
         Assert.Null(incidents.Single(item => item.Fingerprint == "other").OwnerAskedAtUtc);
-        Assert.Single(OwnerItems(project, store));
+        Assert.Empty(OwnerItems(project, store));
     }
 
     [Theory]
@@ -236,8 +228,14 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         if (live)
         {
-            guardian.SetLive(project.Id, false, "owner", true, clock.GetUtcNow().AddDays(-7));
-            guardian.SetLive(project.Id, true, "owner", true, clock.GetUtcNow());
+            EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
+            Assert.Null(mutations.CreateJob(new()
+            {
+                Project = project.Id,
+                Title = "Untrusted repair request",
+                CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
+                CreatedBy = AgentStudio.Personas.LineGuardianStore.Principal(project.Id),
+            }));
         }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
@@ -247,7 +245,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).Audit).Actor);
         var comparison = Assert.Single(guardian.Read(project.Id).Decisions);
         Assert.Equal(!live, comparison.Shadow);
-        Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).IncidentLog).Principal);
+        Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).IncidentLog,
+            log => log.Test == entry.Test).Principal);
         var request = service.RequestGuardianOperation(project, "red", "Demo.Tests.Fails", "quarantine.lift");
         Assert.NotNull(request);
         Assert.Null(entry.LiftedAtUtc);
@@ -301,13 +300,13 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Equal(TaskStates.Ready, repair.State);
         Assert.Equal(repair.Id, scanner.ScanAllJobs().Where(card => card.State == TaskStates.Ready).MinBy(card => card.Order)!.Id);
         var quarantine = Quarantines(store).Read(project.Id);
-        Assert.Single(quarantine.IncidentLog);
-        Assert.True(quarantine.IncidentLog[0].Reason.Length <= 280);
+        var decision = Assert.Single(quarantine.IncidentLog, log => log.Test == entry.Test);
+        Assert.True(decision.Reason.Length <= 280);
         Assert.Single(quarantine.Audit);
     }
 
     [Fact]
-    public void Base_twice_red_stops_the_line_and_asks_after_sixty_minutes()
+    public void Base_twice_red_keeps_the_line_stopped_after_sixty_minutes()
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
         var red = TypedRed(category: "base");
@@ -319,18 +318,23 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         service.AskOwnerWhenOverdue(project);
         service.AskOwnerWhenOverdue(project);
         var incident = Assert.Single(store.Read(project.Id).Incidents!);
-        var question = Assert.Single(incident.OwnerQuestions);
-        Assert.Equal("LineStopAge", question.Reason);
-        Assert.Equal("KeepFixingForward", question.Recommended);
-        Assert.Single(OwnerItems(project, store));
+        Assert.Empty(incident.OwnerQuestions);
+        Assert.NotNull(store.Read(project.Id).LineStop);
+        Assert.Empty(OwnerItems(project, store));
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Lift_requires_two_covering_greens_containing_the_repair_and_relapse_asks_the_owner(bool containsRepair)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void Lift_requires_two_covering_greens_and_relapse_routes_a_new_repair(bool containsRepair, bool live)
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup(containsRepair);
+        if (live)
+        {
+            var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+            EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
+        }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -353,7 +357,145 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var relapse = Assert.Single(service.ActiveQuarantines(project));
         Assert.NotEqual(entry.Card, relapse.Card);
         var incident = store.Read(project.Id).Incidents!.Single(item => item.ResolvedAtUtc is null);
-        Assert.Equal("ReholdNewCardHigherRung", Assert.Single(incident.OwnerQuestions).Recommended);
+        Assert.Empty(incident.OwnerQuestions);
+    }
+
+    private static void EnableLiveGuardian(AgentStudio.Personas.LineGuardianStore guardian, string projectId, DateTimeOffset now)
+    {
+        guardian.SetLive(projectId, false, "owner", true, now.AddDays(-7));
+        guardian.SetLive(projectId, true, "owner", true, now);
+    }
+
+    [Fact]
+    public void Owner_lift_before_first_poll_requires_a_new_failure_for_relapse()
+    {
+        var (project, clock, scanner, _, _, store, service) = Setup();
+        var red = TypedRed();
+        Record(store, service, project, red);
+        var quarantines = Quarantines(store);
+        var entry = Assert.Single(service.ActiveQuarantines(project));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var lifted = quarantines.Lift(project.Id, entry.Id, "owner", true, [], [], clock.GetUtcNow());
+        service.CloseLifted(project, lifted);
+
+        service.AskOwnerWhenOverdue(project);
+        clock.Advance(TimeSpan.FromHours(2));
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, red);
+
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.Single(quarantines.Read(project.Id).Entries);
+        Assert.Single(scanner.ScanAllJobsWithArchive());
+        var closed = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(lifted.LiftedAtUtc, closed.ResolvedAtUtc);
+        Assert.Equal(red.Id, closed.LatestEvidenceRunId);
+
+        var relapse = red with { Id = "post-lift", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow() };
+        Record(store, service, project, relapse);
+        service.CloseLifted(project, lifted);
+        service.Apply(project, red);
+        var active = Assert.Single(store.Read(project.Id).Incidents!, item => item.ResolvedAtUtc is null);
+        Assert.Equal(relapse.Id, active.LatestEvidenceRunId);
+        Assert.NotEqual(entry.Card, Assert.Single(service.ActiveQuarantines(project)).Card);
+    }
+
+    [Fact]
+    public void Poll_after_restart_recovers_a_terminal_receipt_even_with_an_open_incident()
+    {
+        var (project, clock, scanner, mutations, states, store, service) = Setup();
+        Record(store, service, project, TypedRed());
+        var first = Assert.Single(service.ActiveQuarantines(project));
+        states.MoveJob(first.Card, TaskStates.Progress, project.StorageLocation);
+        store.UpdateIncidents(project.Id, items => [Assert.Single(items) with { LatestEvidenceRunId = null }]);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var red = TypedRed(test: "Demo.Tests.Second") with
+        {
+            Id = "unapplied", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow(),
+            Failure = Red().Failure! with { FailingTests = ["Demo.Tests.Second"] },
+        };
+        Assert.NotNull(store.Record(project.Id, red with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, red));
+
+        store = new PostMergeRunStore(store.Root);
+        service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        service.AskOwnerWhenOverdue(project);
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, red);
+
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        Assert.Equal(2, scanner.ScanAllJobsWithArchive().Count());
+        Assert.Equal(2, store.Read(project.Id).Incidents!.Count);
+        Assert.Single(Quarantines(store).Read(project.Id).Audit, row => row.After.Test == "Demo.Tests.Second");
+        clock.Advance(TimeSpan.FromHours(24));
+        service.AskOwnerWhenOverdue(project);
+        Assert.Equal(1, Quarantines(store).Read(project.Id).Entries.Single(entry => entry.Id == first.Id).Renewals);
+    }
+
+    [Fact]
+    public void Poll_finishes_a_persisted_lift_and_does_not_apply_a_pre_lift_failure()
+    {
+        var (project, clock, scanner, mutations, states, store, service) = Setup();
+        var initial = TypedRed();
+        Record(store, service, project, initial);
+        var entry = Assert.Single(service.ActiveQuarantines(project));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var unapplied = initial with { Id = "pre-lift", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow() };
+        Assert.NotNull(store.Record(project.Id, unapplied with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, unapplied));
+        var lifted = Quarantines(store).Lift(project.Id, entry.Id, "owner", true, [], [], clock.GetUtcNow());
+
+        service = new PostMergeIncidentService(new PostMergeRunStore(store.Root), mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        service.AskOwnerWhenOverdue(project);
+        service.AskOwnerWhenOverdue(project);
+
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.Single(scanner.ScanAllJobsWithArchive());
+        var incident = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Equal(lifted.LiftedAtUtc, incident.ResolvedAtUtc);
+        Assert.Equal(initial.Id, incident.LatestEvidenceRunId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Later_unrelated_receipt_does_not_strand_a_persisted_failure(bool deliverLaterReceipt)
+    {
+        var (project, clock, scanner, mutations, states, store, _) = Setup();
+        var first = TypedRed();
+        Assert.NotNull(store.Record(project.Id, first with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, first));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var second = TypedRed(test: "Demo.Tests.Second") with
+        {
+            Id = "later", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow(),
+            Failure = Red().Failure! with { Fingerprint = "second", FailingTests = ["Demo.Tests.Second"] },
+        };
+        Assert.NotNull(store.Record(project.Id, second with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
+        Assert.NotNull(store.Record(project.Id, second));
+
+        store = new PostMergeRunStore(store.Root);
+        var service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance);
+        if (deliverLaterReceipt) service.Apply(project, second);
+        else service.AskOwnerWhenOverdue(project);
+
+        Assert.Equal(new[] { first.Id, second.Id }, store.Read(project.Id).Incidents!.Select(item => item.LatestEvidenceRunId));
+        service.AskOwnerWhenOverdue(project);
+        service.Apply(project, first);
+        service.Apply(project, second);
+        Assert.Equal(2, service.ActiveQuarantines(project).Count);
+        Assert.Equal(2, scanner.ScanAllJobsWithArchive().Count());
+        var quarantine = Quarantines(store).Read(project.Id);
+        Assert.Equal(2, quarantine.Audit.Count);
+        Assert.Equal(new[] { "red:applied", "later:applied" }, quarantine.IncidentLog
+            .Where(log => log.Class == "Applied").Select(log => log.DecisionId));
+        Assert.Equal("green", store.Read(project.Id).DevelopState);
     }
 
     [Fact]
@@ -381,7 +523,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     }
 
     [Fact]
-    public void Fourth_held_test_stops_line_and_raises_the_cap_owner_question()
+    public void Fourth_held_test_stops_line_without_raising_the_cap()
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
         for (var i = 1; i <= 4; i++)
@@ -391,9 +533,8 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         }
         Assert.Equal(3, service.ActiveQuarantines(project).Count);
         Assert.NotNull(store.Read(project.Id).LineStop);
-        var question = Assert.Single(store.Read(project.Id).Incidents!.SelectMany(item => item.OwnerQuestions));
-        Assert.Equal("CapExceeded", question.Reason);
-        Assert.Equal("StopLine", question.Recommended);
+        Assert.Empty(store.Read(project.Id).Incidents!.SelectMany(item => item.OwnerQuestions));
+        Assert.Contains(Quarantines(store).Read(project.Id).IncidentLog, log => log.Actions.Contains("LineStop"));
     }
 
     [Fact]
@@ -423,7 +564,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     }
 
     [Fact]
-    public void Ladder_renews_once_while_repair_is_in_progress_then_asks_at_forty_eight_hours_even_after_green()
+    public void Ladder_renews_once_then_preserves_the_evidence_floor_after_unrelated_green()
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
         Record(store, service, project, TypedRed());
@@ -438,9 +579,9 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         clock.Advance(TimeSpan.FromHours(24));
         service.AskOwnerWhenOverdue(project);
         service.AskOwnerWhenOverdue(project);
-        var question = Assert.Single(store.Read(project.Id).Incidents!.Single().OwnerQuestions);
-        Assert.Equal("RenewalLimit", question.Reason);
-        Assert.Equal("ReportOnlyWithCard", question.Recommended);
+        Assert.Empty(store.Read(project.Id).Incidents!.Single().OwnerQuestions);
+        Assert.NotNull(store.Read(project.Id).LineStop);
+        Assert.Equal(1, Quarantines(store).Read(project.Id).Entries.Single().Renewals);
     }
 
     [Theory]

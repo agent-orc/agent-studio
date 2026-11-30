@@ -63,16 +63,59 @@ or commit attribution.
 
 Studio's project dialog offers an existing repository and a generated GitHub
 repository. The generated mode sends owner, repository name, visibility and
-template to `POST /api/projects`. The backend reads
-`AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` from the host environment, creates the
-repository through `IProjectRepositoryProvisioner`, installs the selected
-product template on `main` and `develop`, and checks out `develop` under
-`ProjectOnboarding:RepositoryRoot` (or the host's local application data
-directory). The token stays out of the browser, project registry, task storage
-and Git remote URL. The template's `.agent-studio/project.yml` is the
-repository-owned build and test contract. Studio validates the initial local
-build profile before offering the "Hello world change" card. Registration
+template to `POST /api/projects`. Set `ProjectOnboarding:AllowedOwners` to the
+list of GitHub account logins Studio may provision for. An empty list disables
+generated repository creation. In the networked profile this operation requires
+the Studio Owner role.
+
+The provisioner resolves the platform-only workspace secret
+`secret://workspace/AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN` with an audited
+provisioning or rollback purpose. The grant must authenticate `GET /user`.
+Studio uses `POST /user/repos` for that login and `POST /orgs/{owner}/repos`
+for another allowed owner. The grant seeds `main` and `develop`, clones
+`develop` over HTTPS, and can delete the new repository if onboarding fails.
+It stays out of the browser, project registry, task storage, Git remote URL,
+and runner credentials. With `ProjectOnboarding:AllowLegacyProvisioningToken`
+explicitly enabled, Studio may read the legacy environment binding when the
+workspace secret is missing. Keep this setting disabled when proving the
+deposited route and retire the environment binding after canary and production
+proof.
+
+Before registering the project, Studio checks the new repository against an
+adopted App installation for its owner. It uses the Task Server broker when
+configured and the local broker otherwise. If the installation does not yet
+cover the repository, Studio uses the provisioning grant to request access
+for that repository ID and checks coverage again. Failure to confirm coverage
+rolls back provisioning. Deploy the Task Server with the
+[provisioning coverage endpoint](#task-server-provisioning-coverage) before
+upgrading a Studio backend that uses it.
+
+Studio stages the clone under `ProjectOnboarding:RepositoryRoot` (or the host's
+local application data directory), then moves it into its final path. The
+attempt journal and GitHub repository description identify the creation attempt.
+A retry can finish pending cleanup for the same request and GitHub account
+after checking the description and the recorded GitHub repository ID. If the
+create response was lost, Studio records the ID from the first lookup that
+matches the attempt description before trying to delete. Rollback calls
+`DELETE /repositories/{id}` so a replacement at the same name cannot become
+the deletion target. A failed delete keeps the journal for recovery. Verify
+this ID route with the deposited grant in both personal and organization
+sandboxes before cutover. [Octokit repository client](https://github.com/octokit/octokit.net/blob/main/Octokit/Clients/RepositoriesClient.cs)
+
+An interruption while moving the checkout can require operator inspection if
+the checkout may already be in use. The template's `.agent-studio/project.yml` is
+the repository-owned build and test contract. Studio validates the initial
+local build profile before offering the "Hello world change" card. Registration
 failures compensate the registry, task storage and newly created repository.
+
+A future organization-only App provisioner needs an explicit mapping from the
+allowed organization to a dedicated provisioning installation. Prove its
+create, seed, clone, delete and App handoff permissions on freshly created
+repositories before enabling it. GitHub documents separate token types for
+repository creation and the authenticated-user lookup.
+[Repository operations](https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28#create-an-organization-repository),
+[authenticated-user lookup](https://docs.github.com/en/rest/users/users?apiVersion=2022-11-28#get-the-authenticated-user),
+[installation repository access](https://docs.github.com/en/rest/apps/installations?apiVersion=2022-11-28#add-a-repository-to-an-app-installation)
 
 When `QualityStudio:BaseUrl` is set, a separate registration attempt follows
 project creation. Its failure never rolls back the project. The 15-minute
@@ -88,6 +131,43 @@ The service token is `secret://workspace/quality-studio-api-token` by default;
 `QualityStudio:ApiTokenReference` may point to another platform secret.
 `POST /api/projects/{projectName}/quality-studio/reconcile` runs one Owner retry;
 the matching GET supplies the Deck status panel.
+
+### Task Server provisioning coverage
+
+`GET /api/v1/management/github-app/provisioning-coverage` checks whether the
+adopted GitHub App installation covers a newly created repository before
+project registration. Studio calls it with its Task Server service identity
+when `TaskServer:BaseUrl` is configured. The route requires the `management`
+scope in authenticated deployments. A human acting through Studio must have
+the Owner role. Runner credentials cannot call the route.
+
+| Required query parameter | Meaning |
+|---|---|
+| `repositoryUrl` | URL of a `github.com` repository. Studio sends the URL-encoded HTTPS clone URL, such as `https%3A%2F%2Fgithub.com%2Fexample-org%2Fnew-project.git`. |
+| `personalOwner` | Boolean. Use `true` to match an adopted `User` installation and `false` to match an adopted `Organization` installation. |
+
+The broker matches the owner and account type against adopted installations. It
+asks GitHub for the repository's current installation without relying on the
+registered repository catalog or cached coverage. A `200 OK` response uses the
+following JSON fields and carries `Cache-Control: no-store`.
+
+| `installationId` | `covered` | Meaning |
+|---|---|---|
+| Positive integer | `true` | GitHub confirmed that the adopted installation covers the repository. |
+| Positive integer | `false` | Studio has adopted an installation for this owner and account type. GitHub did not find an installation for the repository. Studio can request access for the new repository ID and then check again. |
+| `null` | `false` | The broker could not establish an eligible installation. This includes a missing connection, adoption or App secret, an installation mismatch, or a concurrent change to the connection. |
+
+Missing or malformed required query parameters return `400`. A supplied URL
+that fails repository validation returns `400` with `invalid-repository` in
+the `error` field. Authentication or authorization failures return `401` or
+`403`. The coverage handler returns `502` with `github-refused` or
+`github-unreachable` for GitHub or transport failures, `504` with
+`github-timeout` for a GitHub request timeout, and `503` with
+`root-store-unavailable` for an unavailable encrypted root store.
+
+The check returns installation metadata only. Studio makes any subsequent
+access request to GitHub with the dedicated provisioning grant and requires
+confirmed coverage before enrolment.
 
 ## Board read contract
 
@@ -302,7 +382,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   all recommendations`; use one entry per slice. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
-  promotes its predecessors first.
+  promotes its predecessors first. An entry can also declare existing producer
+  cards by stable key in `externalDependsOn`. These use the ordinary
+  dependency pickup gate. See the
+  [Dossier promotion contract](pipeline.md#post-step-lifecycle-and-ownership).
 - Promotion and acceptance are separate actions (AGT-3701).
   `POST /api/tasks/{id}/promote-concept` (from Human review or Accepted) only
   creates the selected slices (`itemIndexes`, empty for all), records the
@@ -1575,13 +1658,23 @@ names the gate and the count, and the card lists which files and why from
 `withheld-commit-candidates.json`; see the
 [commit / push doctrine](../../operations/git/commit-push-doctrine.md).
 
-`ParkedCardRecallSweep` re-evaluates those conditions on a timer and through
-`GET /api/parked-cards`. A card whose precondition is provably gone is REPORTED -
-one `parked_blocker_resolved` timeline row plus a `recallable` status on
-`TaskInfo.ParkedBlocker` - and is never re-queued: "no auto rerun" stays the
-decision of whoever parked the card, and re-queueing remains the operator lane
-move that opens a fresh review-attempt epoch. A condition no probe can decide is
-reported as `undeterminable` rather than optimistically as resolved.
+`ParkedCardRecallSweep` evaluates those conditions on a timer and through
+`GET /api/parked-cards`. It records a `parked_blocker_resolved` timeline row
+and projects `recallable` when a probe proves recovery. A condition without
+enough evidence reads `undeterminable`.
+
+The timer can restore the first unchanged Auto Review watchdog park for an
+immutable delivery. It requires a `review-retry-available` verdict, the
+exact intervention receipt, and a remaining infrastructure retry budget when
+applicable. The timer submits these facts through the AI Operator gateway.
+With `Orchestration:Transitions:OperatorDecision` set to `Engine`, the card
+stays parked until the engine returns a recall decision. The authority
+rechecks the blocker, receipt and delivery before applying it through Retry review.
+A pending intent, pickup hold, or explicit question keeps the park
+under its existing owner. Legacy ancestry and human-owned parks remain
+report-only, as does the GET route. The normal lane change and review attempt
+records audit a successful restore. Retry review and Undo remain available
+under their usual fences.
 
 An Auto Review watchdog park is typed `environmental` with the
 `auto-review-stranded` cause detail and a
@@ -1854,6 +1947,36 @@ accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
 
+#### Acceptance candidates (AGT-4290)
+
+Send `includeCandidates: true` to the same readiness POST for a scoped
+candidate report. A project sweep includes Human Review and Ready cards with
+a queued round. Named items can also inspect a card whose window has closed.
+Each item includes the current attempt, brief and result, the containing
+published tip, verification evidence, the completion disposition, the
+receiving owner, and any pending claim. The cutoff is unknown while a claim
+can still happen. A lease receipt or observed entry into Progress supplies
+the cutoff when pickup wins.
+
+The acceptance observer publishes `acceptance-rail.candidate-changed` through
+the project-scoped operator decision feed on task, review, verification and
+publication changes. It reconciles at startup and once a minute to recover
+missed inputs. Available candidates go to the acceptance rail where its
+existing policy permits automatic acceptance. Queued Ready rounds go to the
+human operator. A verification gap identifies the tree to attest or awaits
+covering post-merge green. A content gap requests a verdict for the current
+brief.
+
+Consumers recheck a feed observation by sending its `opportunityId` as the
+named item's `expectedOpportunityId` on the readiness POST. The returned ID
+identifies the current published occurrence when it matches the fresh preview.
+The preview can show available evidence while publication is pending, with no
+handoff ID. A claim or changed evidence invalidates the handoff, and the feed
+records the closure. When the same evidence becomes eligible again, the
+observer publishes a new ID.
+Acceptance continues through the existing move path and its own admission
+checks. Both the candidate read and the observer submit zero moves.
+
 ## Task-tab refinement projection
 
 The task-detail inspector orders its tabs as `Task | Activity | Result`.
@@ -1986,6 +2109,11 @@ scheduling (PT-3) read these records.
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants, and starts in `shadow` until one report period has passed.
+  On Team, verify an authenticator or recovery code, or select Use passkey if
+  the signed-in account has one. Activate submits the current session to the
+  server. A successful activation consumes verification, and another activation
+  then needs a fresh code or passkey. An unused verification expires after
+  five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
   step-up. `.../fork` copies a catalogue persona into a custom persona
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
@@ -2073,24 +2201,24 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `task-server/TaskServerStore.cs`: inventory, orphan-count, result, and report
   wire shapes plus transactional import, exact post-import validation, orphan
   ledger persistence, and backup/restore inventory continuity.
-- `backend/Endpoints/Tasks/*`: task CRUD, runner, files, git, review evidence,
+- [`backend/Features/Tasks/`](../../../backend/Features/Tasks/): task CRUD, runner, files, git, review evidence,
   merge, pipeline, and query endpoints.
-- `backend/Services/TaskAccess/*`: typed read/list/mutate/transition/subscribe
+- [`backend/Features/TaskAccess/`](../../../backend/Features/TaskAccess/): typed read/list/mutate/transition/subscribe
   boundary for task state.
-- `backend/Services/Tasks/TaskScannerService.cs`: task scan and projection.
-- `backend/Services/Tasks/TaskMutationService.cs`: metadata edits.
-- `backend/Services/Tasks/TaskTransitionService.cs`: lane transition owner and
+- [`backend/Features/Tasks/TaskScannerService.cs`](../../../backend/Features/Tasks/TaskScannerService.cs): task scan and projection.
+- [`backend/Features/Tasks/TaskMutationService.cs`](../../../backend/Features/Tasks/TaskMutationService.cs): metadata edits.
+- [`backend/Features/Tasks/TaskTransitionService.cs`](../../../backend/Features/Tasks/TaskTransitionService.cs): lane transition owner and
   side effects.
-- `backend/Services/Tasks/TaskStateMachine.cs`: durable lane state handling.
-- `backend/Services/Tasks/TaskJsonFile.cs`: `job.json` persistence.
-- `backend/Services/Tasks/LaneMutexRegistry.cs`: per-project lane serialization.
-- `backend/Services/Tasks/CommitAttributionService.cs` and
+- [`backend/Features/Tasks/TaskStateMachine.cs`](../../../backend/Features/Tasks/TaskStateMachine.cs): durable lane state handling.
+- [`backend/Features/Tasks/TaskJsonFile.cs`](../../../backend/Features/Tasks/TaskJsonFile.cs): `job.json` persistence.
+- [`backend/Features/Tasks/LaneMutexRegistry.cs`](../../../backend/Features/Tasks/LaneMutexRegistry.cs): per-project lane serialization.
+- [`backend/Features/Tasks/CommitAttributionService.cs`](../../../backend/Features/Tasks/CommitAttributionService.cs) and
   `CommitAttributionRunner.cs`: deterministic commit-to-task binding.
 - `backend/Features/TestRuns/TestRunService.cs` and
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
-- `backend/Services/Tasks/ReviewEvidenceLog.cs` and
+- [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/Personas/`: persona descriptor, catalogue, workspace
   activation store and routes (PT-1); `backend/Policies/personas/` holds the
@@ -2388,8 +2516,11 @@ their authoritative checks; display state never grants permission to mutate.
   header, `[data-testid="git-state-stamp"]`) and converges on it through the
   existing SignalR job hub via a `gitStateChanged` push, the same convergence
   pattern as `jobsBulkChanged`.
-- **Telemetry.** Every run logs `git-index-run repository=... spawns=... ms=...
-  trigger=...`; a run over `GitStateIndex:SlowRunWarnMs` (default 5 s) also
+- **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
+  outcome, elapsed time, and total and per-command Git spawn counts. It includes
+  the attempted input version if captured, distinct process runner failures,
+  and the index error if one occurred. A run over
+  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
   logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per
@@ -3045,3 +3176,56 @@ escalation path. A report arriving after integration returns to Ready with an
 already fulfilled dependency. Human input requests retain their
 decision semantics. This wait does not change the report-only parked-card
 recall sweep or automatically reopen existing operator parks.
+
+## Magazine deliverables on research cards
+
+A research card can commission a Magazine article through `POST /api/tasks`.
+Supply `mode: "research"` and a `magazineDeliverable` object with `scope`
+(`installation`, `workspace:<id>`, or `project:<id>`) and an optional `slug`,
+`personaId`, `roleId`, and `reportingWindow`. The reporting window has
+inclusive ISO dates `start` and `end`. Persona and role IDs come from the
+built-in catalogue. Studio resolves the scope to its canonical ID, checks card
+write and `magazine.write` for that audience, and records the authenticated
+author and authorization time. If the author omits the slug, Studio derives
+it once from the card key.
+
+The generated brief names acceptance as the authorization to publish and
+requests `results/article.md` (Markdown), `results/article.json` (title,
+summary, kind, persona, and sources), and `results/items.json` (the scored
+item array). The research Result tab continues to use `results/report.html`
+as its primary document. Files under `results/` carry article content. The
+task declaration supplies the destination and its authority.
+
+Task detail returns the declaration as `info.magazineDeliverable` on the
+local host, and as `magazineDeliverable` on the standalone Task Server
+detail DTO. It is also included in the local task core response. Legacy cards
+omit the field. The declaration shows `publicationStatus: "awaiting-publication"`
+until a publication worker can record a durable receipt.
+
+An authorized author can attach the declaration once with
+`PUT /api/tasks/{key}/magazine-deliverable` and body
+`{ "magazineDeliverable": { ... } }`. Attachment preserves the original
+brief and all submitted files. For historical publication, include the
+`acceptedResultVersion` and first send that body to
+`POST /api/tasks/{key}/magazine-deliverable/preview`. Show the returned scope,
+slug and exact version to the author before submitting the PUT with the
+returned `confirmation`. A change to the audience, slug, author, period,
+byline or version calls for a new preview.
+
+Local historical versions use `git-<full SHA>` from the task workspace
+history. The commit must record the card entering Completed from Human review
+and contain the three fixed bundle files. The standalone store uses
+`run-<run ID>` and verifies the recorded acceptance, a completion outcome
+that requires result evidence, and the three artifacts submitted by that run.
+Historical attachment requires an explicit accepted version.
+
+The connector forwards create and attachment to the standalone Task Server.
+The create route accepts legacy `watchPath` values that identify a project
+directly or match a registered watch path assigned to that project. An explicit
+`project` or `projectId` takes precedence.
+Standalone deployments also expose `POST /api/v1/studio/tasks` and the
+attachment routes under `/api/v1/projects/{projectId}/tasks/{key}`. The
+transitional Studio edge applies its IAM bindings before lending its own
+credential. Direct standalone callers use the installation's Studio session
+or management authority in addition to task-write authorization. A
+project-bound operator needs access to the card project and the target project.

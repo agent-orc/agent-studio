@@ -10,6 +10,8 @@ using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using SetStatusCommandIntervalRequest = AgentStudio.TaskServer.Contracts.SetStatusCommandIntervalRequest;
+using StatusCommandInterval = AgentStudio.TaskServer.Contracts.StatusCommandInterval;
 using AgentStudio.ExecutionPreparation;
 using ProjectDefinitionIssue = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssue;
 using ProjectDefinitionReader = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader;
@@ -365,6 +367,7 @@ public static class ProjectSettingsEndpoints
                     executionRunner = kv.Value.ExecutionRunner,
                     remoteExecutionEnabled = kv.Value.RemoteExecutionEnabled,
                     orchestratorModel = kv.Value.OrchestratorModel,
+                    statusCommandIntervalSeconds = kv.Value.StatusCommandIntervalSeconds ?? StatusCommandInterval.DefaultSeconds,
                     codingEmergencyLimitSeconds = kv.Value.CodingEmergencyLimitSeconds,
                     effectiveCodingEmergencyLimitSeconds = defaults.ResolveCodingEmergencyLimit(kv.Key).Seconds,
                     codingEmergencyLimitSource = defaults.ResolveCodingEmergencyLimit(kv.Key).Source,
@@ -471,7 +474,8 @@ public static class ProjectSettingsEndpoints
             string? pipelineType,
             ProjectSettingsService settings,
             TaskScannerService scanner,
-            ProjectRegistry projects) =>
+            ProjectRegistry projects,
+            IConfiguration configuration) =>
         {
             if (!string.IsNullOrWhiteSpace(pipelineType) && !PipelineTypes.IsValid(pipelineType))
                 return Results.BadRequest(new { error = $"Unknown pipeline type '{pipelineType}'" });
@@ -524,17 +528,15 @@ public static class ProjectSettingsEndpoints
 
             object ProjectPipelineStepDto(PipelineStep s, string phase, string? pipelineId = null)
             {
-                var resolved = PipelineStepModelDefaults.Resolve(projectSettings, s);
                 var configured = PipelineStepConfigResolver.Lookup(projectSettings, s.Id);
-                var cliType = configured?.CliType ?? s.CliType ?? PipelineStepModelDefaults.RuntimeDefaultCliFor(s);
-                var thinking = resolved is null
-                    ? null
+                var resolved = PipelineStepModelDefaults.UsesModel(s)
+                    ? PipelineStepModelDefaults.ResolveRoute(projectSettings, s, configuration)
+                    : default;
+                var cliType = resolved.Route.CliType ?? configured?.CliType ?? s.CliType;
+                var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
-                        projectSettings,
-                        s,
-                        cliType,
-                        resolved.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s));
+                        projectSettings, s, cliType, resolved.Route.Model,
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -552,12 +554,12 @@ public static class ProjectSettingsEndpoints
                     stub = s.Stub,
                     deferred = s.Deferred,
                     model = s.Model,
-                    resolvedModel = resolved?.Model,
-                    modelSource = resolved?.Source,
+                    resolvedModel = resolved.Route.Model,
+                    modelSource = resolved.Source,
                     overridesWorkspace = configured is { Model: not null } or { CliType: not null } or { ThinkingLevel: not null }
                         || ProjectSettingsService.HasModelSelectionOverride(projectSettings, type, s.Id),
-                    resolvedThinkingLevel = thinking?.ThinkingLevel,
-                    thinkingLevelSource = thinking?.Source,
+                    resolvedThinkingLevel = resolved.Route.ThinkingLevel,
+                    thinkingLevelSource = thinkingSource,
                     // The core agent run cannot be disabled or model-overridden
                     // here (it uses the task's own CLI + model). Only steps that
                     // the runtime actually resolves through PipelineStepConfigResolver
@@ -1689,6 +1691,18 @@ public static class ProjectSettingsEndpoints
             return Results.Ok(new { codingEmergencyLimitSeconds = request.Seconds,
                 effectiveSeconds = resolved.Seconds, source = resolved.Source });
         });
+
+        app.MapPut("/api/projects/{projectName}/status-command-interval", (
+            string projectName, SetStatusCommandIntervalRequest request,
+            ProjectSettingsService settings, TaskScannerService scanner) =>
+        {
+            if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            if (request.Seconds is < 0)
+                return Results.BadRequest(new { error = "seconds must be zero or greater, or null to use the default." });
+            settings.SetStatusCommandInterval(projectName, request.Seconds);
+            return Results.Ok(new { statusCommandIntervalSeconds = request.Seconds ?? StatusCommandInterval.DefaultSeconds });
+        }).RequirePermission(IamPermissions.ProjectSettingsWrite);
 
         // ADR-0026: per-project autonomy slider for the orchestrator-prep
         // loop. Returns the resolved level (default 2 when not set) so the

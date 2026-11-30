@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -17,10 +18,12 @@ namespace AgentStudio.Tests;
 public sealed class GitStaleLockGuardTests : IDisposable
 {
     private readonly string _root;
+    private readonly ITestOutputHelper _output;
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 10, 4, 0, 0, 0, TimeSpan.Zero));
 
-    public GitStaleLockGuardTests()
+    public GitStaleLockGuardTests(ITestOutputHelper output)
     {
+        _output = output;
         _root = Path.Combine(Path.GetTempPath(), "git-stale-lock-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
     }
@@ -858,20 +861,24 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
-    public void Process_inventory_times_out_when_stdout_remains_open()
+    [Trait("Category", "MachineBound")]
+    public async Task Process_inventory_times_out_when_stdout_remains_open()
     {
+        // A probe that waits for EOF instead of timing out would return the marker.
         var start = ShellProcess(OperatingSystem.IsWindows()
-            ? "Start-Sleep -Seconds 30"
-            : "sleep 30");
+            ? "Start-Sleep -Seconds 30; Write-Output inventory-completed"
+            : "sleep 30; printf inventory-completed");
         var clock = Stopwatch.StartNew();
 
-        var output = GitProcessLockOwnerProbe.ReadProcessOutput(start, TimeSpan.FromMilliseconds(250));
+        var output = await Task.Run(() => GitProcessLockOwnerProbe.ReadProcessOutput(start, TimeSpan.FromMilliseconds(250)))
+            .WaitAsync(TimeSpan.FromMinutes(1));
 
+        _output.WriteLine($"Process inventory returned after {clock.Elapsed}.");
         Assert.Null(output);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"Inventory blocked for {clock.Elapsed}");
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Process_inventory_returns_output_after_successful_exit()
     {
         var start = ShellProcess(OperatingSystem.IsWindows()
@@ -907,6 +914,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [SkippableFact]
+    [Trait("Category", "MachineBound")]
     public void Probe_sees_a_running_git_process_whose_cwd_is_the_repository_on_linux()
     {
         Skip.IfNot(OperatingSystem.IsLinux(), "the /proc inventory is Linux-only");

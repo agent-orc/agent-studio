@@ -1,0 +1,66 @@
+using System.Text.Json;
+using AgentStudio.Persistence;
+using AgentStudio.Security;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Operator;
+
+internal sealed record DecisionDeskActionRequest(string? OccurrenceId, string? Revision, string? Reason,
+    string? IdempotencyKey, string? Instruction = null);
+
+internal sealed record DecisionDeskIntent(string Project, string SubjectKey, string OccurrenceId,
+    string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction);
+
+internal sealed record DecisionDeskEffect(string Lane, string? FollowUp = null, string? NextRoundId = null);
+
+internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent, string Actor, DateTimeOffset RecordedAtUtc)
+{
+    public string Status { get; init; } = "recorded";
+    public string? TargetLane { get; init; }
+    public string? SourceLane { get; init; }
+    public string? ApprovalId { get; init; }
+    public string? ApprovedBy { get; init; }
+    public string? DelegatedBy { get; init; }
+    public string? GrantId { get; init; }
+    public string? ArmingId { get; init; }
+    public string? Operation { get; init; }
+    public long? AuditSequence { get; init; }
+    public string? Timeline { get; init; }
+    public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
+    public string? SourceTaskId { get; init; }
+    public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }
+    public DateTimeOffset? ResolvedAtUtc { get; init; }
+    public DecisionDeskEffect? Effect { get; init; }
+    public JsonElement? Failure { get; init; }
+    public string? UncoveredPublication { get; init; }
+    public string? ProofRoute { get; init; }
+
+    public required string IntentDigest { get; init; }
+    public int HttpStatus { get; init; } = 200;
+}
+
+/// <summary>Durable command identity lives beside the installation's other operator state.</summary>
+internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAtomicJsonFileWriter writer)
+{
+    internal SemaphoreSlim Gate { get; } = new(1, 1);
+
+    internal static string Id(string actor, string key)
+        => ControlPlaneAuditLog.Sha256Hex(JsonSerializer.Serialize(new[] { actor, key }));
+
+    internal DecisionDeskReceipt? Read(string id)
+    {
+        if (id.Length != 64 || !id.All(Uri.IsHexDigit)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<DecisionDeskReceipt>(File.ReadAllText(PathFor(id)))
+                ?? throw new IOException("The decision receipt is empty.");
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    internal void Save(DecisionDeskReceipt receipt) => writer.WriteJson(PathFor(receipt.Id), receipt);
+
+    private string PathFor(string id) => Path.Combine(configuration["TaskRepository"]
+        ?? throw new InvalidOperationException("TaskRepository is required."), ".operator", "decision-desk", id + ".json");
+}

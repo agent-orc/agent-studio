@@ -11,7 +11,8 @@ public sealed class TaskServerOptions
     public string ListenUrl { get; set; } = "http://127.0.0.1:5071";
     public string? QuotaAdmissionBaseUrl { get; set; }
     public string? QuotaAdmissionBearerToken { get; set; }
-    public string? ModelSelectionBearerToken { get; set; }
+    /// <summary>Require the installation routing authority for coding and agent review claims.</summary>
+    public bool ModelRouteAdmissionEnabled { get; set; }
     public int MinimumLeaseSeconds { get; set; } = 30;
     public int MaximumLeaseSeconds { get; set; } = 900;
     /// <summary>Shadow is the default. Canary admission requires an explicit operator switch.</summary>
@@ -24,6 +25,7 @@ public sealed class TaskServerOptions
     /// drained cohorts; <c>off</c> refuses subject materialization.
     /// </summary>
     public string PostWorkMode { get; set; } = "shadow";
+    public AuthorCheckPilotOptions AuthorCheck { get; set; } = new();
     /// <summary>
     /// DP-S4 gate admission: <c>slot</c> keeps one fixed gate slot per host
     /// (default); <c>canary</c> reserves a host grant only on
@@ -91,8 +93,18 @@ public sealed class TaskServerOptions
     public bool WorkspaceExportPush { get; set; }
     public string WorkspaceExportBranch { get; set; } = "main";
     public int WorkspaceExportPushTimeoutSeconds { get; set; } = 600;
-    public string CodexCliTargetVersion { get; set; } = "0.166.0";
-    public string ClaudeCliTargetVersion { get; set; } = "2.1.305";
+    public string CodexCliTargetVersion { get; set; } = "0.172.0";
+    public string ClaudeCliTargetVersion { get; set; } = "2.1.332";
+
+    internal void ValidateModelRouteAdmission()
+    {
+        if (!Uri.TryCreate(QuotaAdmissionBaseUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https")
+            || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            throw new InvalidOperationException(
+                "TaskServer:ModelRouteAdmissionEnabled requires TaskServer:QuotaAdmissionBaseUrl to be an absolute HTTP(S) URL for the Studio backend without credentials, a query, or a fragment.");
+
+    }
 
     public string ResolveRetentionArchivePath()
         => string.IsNullOrWhiteSpace(RetentionArchivePath)

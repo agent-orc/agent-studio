@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.RegularExpressions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -191,9 +192,122 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
         var reading = Assert.Single(readings!);
         Assert.Equal(observed, reading.ObservedAt);
         Assert.Equal(18, Assert.Single(reading.Windows).UsedPct);
-        Assert.Equal(digest, reading.SubscriptionKey);
+        Assert.Equal(ProviderAccountDigest.Create("codex", null), reading.SubscriptionKey);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await runner.GetAsync("/api/v1/quota/readings")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Quota_claims_share_canonical_accounts_and_owner_confirmation_resolves_aliases()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 1, 22, 0, 0, TimeSpan.Zero));
+        await using var factory = Factory(temp.Path, clock);
+        using var studio = Client(factory, StudioToken);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        using var first = await RegisterAsync("coding-a", "host-a", ReviewCapabilities.CodingExecutor);
+        using var second = await RegisterAsync("review-b", "host-b", ReviewCapabilities.ReviewExecutor);
+        using var third = await RegisterAsync("coding-c", "host-c", ReviewCapabilities.CodingExecutor);
+        var digest = ProviderAccountDigest.Create("codex", "fixture-account-a");
+        var other = ProviderAccountDigest.Create("codex", "fixture-account-b");
+        var alias = ProviderAccountDigest.Create("codex", "fixture-alias-b");
+        var fallback = ProviderAccountDigest.Create("codex", null);
+        var generation = "native-cli-store:100";
+
+        var primary = await ClaimAsync(first, "coding-a", digest, new(digest, generation));
+        Assert.True(primary.Granted);
+        var reportResponse = await first.PutAsJsonAsync("/api/v1/runners/coding-a/quota/report",
+            new HostQuotaReportRequest("coding-a-instance", "codex", digest, primary.ProbeId!,
+                clock.GetUtcNow().UtcDateTime, null, null, [new("Weekly", 18, null, null)], null));
+        reportResponse.EnsureSuccessStatusCode();
+        var shared = await ClaimAsync(second, "review-b", digest, new(digest, generation));
+        Assert.Equal(primary.SubscriptionKey, shared.Reading?.SubscriptionKey);
+        Assert.False(shared.Granted);
+
+        var refreshed = await ClaimAsync(first, "coding-a", digest, new(digest, "native-cli-store:200"));
+        Assert.Equal(digest, refreshed.Reading?.SubscriptionKey);
+
+        var unresolved = await ClaimAsync(third, "coding-c", other, new(alias, generation, IsAlias: true));
+        var unidentified = await ClaimAsync(second, "review-b", digest, new(null, generation));
+        Assert.True(unresolved.Granted);
+        Assert.False(unidentified.Granted);
+        Assert.Equal(fallback, unresolved.SubscriptionKey);
+        Assert.Equal(fallback, unidentified.SubscriptionKey);
+
+        var bindings = (await studio.GetFromJsonAsync<ProviderAccountBindingDto[]>("/api/v1/management/provider-account-bindings"))!;
+        Assert.Equal("native-cli-store:200", bindings.Single(binding => binding.RunnerId == "coding-a").Generation);
+        var pending = bindings.Single(binding => binding.RunnerId == "coding-c");
+        Assert.Equal("host-c", pending.HostId);
+        Assert.Equal(alias, pending.ObservedAccountDigest);
+        Assert.Equal("unknown", pending.Confidence);
+        var confirmationPath = "/api/v1/management/provider-account-bindings/coding-c/codex";
+        var selection = new ConfirmProviderAccountRequest(pending.Revision, other);
+        studio.DefaultRequestHeaders.Add(CredentialViewProtocol.ActingRoleHeader, StudioUserRoles.Owner);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await studio.PutAsJsonAsync(confirmationPath, selection)).StatusCode);
+
+        var owner = await store.BootstrapStudioAuthAsync(
+            new StudioBootstrapRequest("owner", "fixture pass phrase " + Guid.NewGuid().ToString("N")), false, default);
+        studio.DefaultRequestHeaders.Add("X-Studio-Session-Token", owner.SessionToken);
+        var factor = await store.BeginStudioTotpAsync(owner.SessionToken, default);
+        await store.ConfirmStudioTotpAsync(owner.SessionToken,
+            SecondFactorCodes.CurrentTotp(factor, clock.GetUtcNow().UtcDateTime), default);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await studio.PutAsJsonAsync(confirmationPath, selection)).StatusCode);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        await store.VerifyStudioStepUpAsync(owner.SessionToken,
+            SecondFactorCodes.CurrentTotp(factor, clock.GetUtcNow().UtcDateTime), default);
+        Assert.Equal(HttpStatusCode.Conflict, (await studio.PutAsJsonAsync(confirmationPath,
+            selection with { Revision = Guid.NewGuid().ToString("N") })).StatusCode);
+        var confirmedResponse = await studio.PutAsJsonAsync(confirmationPath, selection);
+        confirmedResponse.EnsureSuccessStatusCode();
+        var confirmed = await confirmedResponse.Content.ReadFromJsonAsync<ProviderAccountBindingDto>();
+        Assert.Equal("owner-confirmed", confirmed?.Confidence);
+        Assert.Equal(other, confirmed?.SubscriptionKey);
+        var distinct = await ClaimAsync(third, "coding-c", fallback,
+            new(alias, "native-cli-store:300", IsAlias: true));
+        Assert.True(distinct.Granted);
+        Assert.Equal(other, distinct.SubscriptionKey);
+        Assert.NotEqual(primary.SubscriptionKey, distinct.SubscriptionKey);
+        var missingAlias = await ClaimAsync(third, "coding-c", fallback, new(null, "native-cli-store:400"));
+        Assert.Equal(other, missingAlias.SubscriptionKey);
+        var recoveredAlias = await ClaimAsync(third, "coding-c", fallback, new(alias, "native-cli-store:400", IsAlias: true));
+        Assert.Equal(other, recoveredAlias.SubscriptionKey);
+        Assert.Empty((await studio.GetFromJsonAsync<CredentialViewDto>("/api/v1/management/credential-view"))!.AccountNotices!);
+
+        var unknown = bindings.Single(binding => binding.RunnerId == "review-b");
+        var unidentifiedPath = "/api/v1/management/provider-account-bindings/review-b/codex";
+        var identify = new ConfirmProviderAccountRequest(unknown.Revision, digest);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await studio.PutAsJsonAsync(unidentifiedPath, identify)).StatusCode);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        await store.VerifyStudioStepUpAsync(owner.SessionToken,
+            SecondFactorCodes.CurrentTotp(factor, clock.GetUtcNow().UtcDateTime), default);
+        (await studio.PutAsJsonAsync(unidentifiedPath, identify)).EnsureSuccessStatusCode();
+        Assert.Equal(digest, (await ClaimAsync(second, "review-b", fallback, new(null, generation))).Reading?.SubscriptionKey);
+        var uncheckedRefresh = await ClaimAsync(second, "review-b", fallback, new(null, "native-cli-store:500"));
+        Assert.Equal(digest, uncheckedRefresh.SubscriptionKey);
+        Assert.Equal(digest, uncheckedRefresh.Reading?.SubscriptionKey);
+        var view = await studio.GetFromJsonAsync<CredentialViewDto>("/api/v1/management/credential-view");
+        Assert.Equal(new CredentialAccountNoticeDto("host-b", "review-b", "codex", "recheck-unavailable"),
+            Assert.Single(view!.AccountNotices!));
+
+        async Task<HttpClient> RegisterAsync(string id, string host, string capability)
+        {
+            var issued = await CreateAsync(studio, id, TaskServerPrincipalKinds.Runner, [TaskServerScopes.RunsWrite], id);
+            await store.RegisterRunnerAsync(id, new(id, host, id + "-instance", "1.0", TaskServerProtocol.Current,
+                [capability]), id, default);
+            await store.AdvertiseCapabilitiesAsync(new(id, id + "-instance", CapabilityProtocol.CurrentSchemaVersion,
+                clock.GetUtcNow().UtcDateTime, 180, 1,
+                [new(capability, "executor"), new("provider-auth:codex", "provider-auth")]), id, default);
+            return Client(factory, issued.Credential);
+        }
+
+        static async Task<HostQuotaClaimResponse> ClaimAsync(HttpClient client, string id, string key,
+            ProviderAccountObservation account)
+        {
+            using var response = await client.PostAsJsonAsync($"/api/v1/runners/{id}/quota/claim",
+                new HostQuotaClaimRequest(id + "-instance", "codex", key, account));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<HostQuotaClaimResponse>())!;
+        }
     }
 
     [Fact]

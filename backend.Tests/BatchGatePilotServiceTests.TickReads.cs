@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Pipeline;
+using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts.BatchGate;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +31,93 @@ public sealed class BatchGatePilotTickReadTests(ITestOutputHelper output) : Batc
         await pilot.TickAsync(CancellationToken.None);
         return new TickReads(store.ManifestListings - listings, store.ManifestReads - reads,
             store.ManifestParses - parses);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_waiting_batch_poll()
+    {
+        using var factory = BuildFactory();
+        using var client = factory.CreateClient();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
+        settings.SetIntegrationBranch(ProjectName, "develop");
+        settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(
+            Enabled: true, Scope: "code", CloseSize: 8, MaximumSize: 8, PressureSize: 8));
+        for (var index = 0; index < 7; index++)
+            SeedMember(factory, $"POLL-{index}", $"src/Poll{index}.cs");
+        var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+
+        await PollCost.MeasureAsync(output, "batch-pilot-first", () => pilot.TickAsync(CancellationToken.None));
+        var second = await PollCost.MeasureAsync(output, "batch-pilot-second", () => pilot.TickAsync(CancellationToken.None));
+
+        Assert.Equal(7, store.ListPending().Count);
+        Assert.Empty(store.ListManifests());
+        Assert.Equal((0, 0), second);
+
+        var git = factory.Services.GetRequiredService<AgentStudio.Git.GitService>();
+        var firstTip = RemoteTip();
+        // A remote-only update must be visible within the existing 30-second hosted cadence.
+        var clone = Path.Combine(_workspace, "remote-writer");
+        Git(_workspace, "clone", "-q", _origin, clone);
+        Git(clone, "-c", "user.name=Batch Test", "-c", "user.email=batch-test@example.invalid",
+            "commit", "-qm", "new integration tip", "--allow-empty");
+        Git(clone, "push", "-q", "origin", "HEAD:develop");
+        Assert.Equal(firstTip, git.GetBranchTip(_repo, "refs/remotes/origin/develop"));
+        _clock += TimeSpan.FromSeconds(5);
+
+        var changed = await PollCost.MeasureAsync(output, "batch-pilot-after-remote-change",
+            () => pilot.TickAsync(CancellationToken.None));
+        Assert.NotEqual(firstTip, git.GetBranchTip(_repo, "refs/remotes/origin/develop"));
+        Assert.True(changed.Spawns > 0);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_accepted_integration_backstop_poll()
+    {
+        var sha = RemoteTip();
+        for (var index = 0; index < 18; index++)
+        {
+            var id = $"accepted-poll-{index}";
+            var folder = Path.Combine(_watchPath, TaskStates.Completed, id);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+            {
+                id,
+                key = id,
+                title = id,
+                state = TaskStates.Completed,
+                requiresIntegration = true,
+                commits = new[] { new { sha, message = "base" } },
+                completionClaim = new { resultSha = sha },
+                integrationRecords = new[] { new
+                {
+                    id = $"operator-acceptance-{index}",
+                    classification = IntegrationRecordClasses.IntegratedVerified,
+                    integrationBranch = "develop",
+                    integrationSha = sha,
+                    sourceSha = sha,
+                } },
+            }));
+        }
+
+        using var factory = BuildFactory();
+        using var client = factory.CreateClient();
+        EnableBatchGate(factory, closeSize: 2);
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var backstop = factory.Services.GetRequiredService<AcceptedIntegrationBackstopHostedService>();
+        Assert.Equal(18, scanner.ScanAllAutomationJobs().Count(AcceptedIntegrationBackstopPolicy.IsRecoveryCandidate));
+
+        Task Poll()
+        {
+            Assert.Equal(0, backstop.RunOnce());
+            return Task.CompletedTask;
+        }
+
+        await PollCost.MeasureAsync(output, "accepted-backstop-first", Poll);
+        var second = await PollCost.MeasureAsync(output, "accepted-backstop-second", Poll);
+        Assert.Equal((0, 0), second);
     }
 
     [Fact]

@@ -120,12 +120,15 @@ public sealed class PersonaItemStore
 
     public PersonaItemV1 Upsert(string workspaceId, string personaId, string roleId,
         string occurrenceKey, PersonaItemDraftV1 draft, int floor, DateTime now,
-        PersonaGroundsV1? grounds = null)
+        PersonaGroundsV1? grounds = null, bool replaySafe = false)
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
         lock (_gate)
         {
-            var items = Load(workspaceId);
+            var items = Load(workspaceId).ToList();
+            if (replaySafe && items.FirstOrDefault(i => i.PersonaId == personaId && i.Fingerprint == fingerprint &&
+                    i.History.Any(change => change.OccurrenceKey == occurrenceKey)) is { } published)
+                return published;
             var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
@@ -162,6 +165,7 @@ public sealed class PersonaItemStore
                 items.Add(item);
             }
             Save(workspaceId, items);
+            _states[workspaceId] = items;
             return item;
         }
     }

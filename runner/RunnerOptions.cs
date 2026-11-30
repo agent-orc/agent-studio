@@ -20,6 +20,7 @@ public sealed class RunnerOptions
 
     /// <summary>Studio API URL for red-develop containment facts when integration claims use a direct Task Server URL.</summary>
     public string? PostMergeStateUrl { get; init; }
+    public bool PostMergeEnabled { get; init; } = true;
 
     /// <summary>Stable per-runner identity used as the lease owner (fencing is per task, not per pid).</summary>
     public required string RunnerId { get; init; }
@@ -276,6 +277,7 @@ public sealed class RunnerOptions
 
     /// <summary>Hard cap on a single CLI run before the runner gives up and reports a blocked completion.</summary>
     public int RunTimeoutSeconds { get; init; }
+    public int ModelAcceptanceProbeTimeoutSeconds { get; init; } = RunnerModelAcceptanceProbe.DefaultTimeoutSeconds;
 
     /// <summary>
     /// Bootstrap/fallback host slot ceiling. A versioned Task Server persists
@@ -570,6 +572,7 @@ public sealed class RunnerOptions
             Hostname = Val("hostname", "RUNNER_HOSTNAME", Environment.MachineName),
             BackendName = Val("backend-name", "RUNNER_BACKEND_NAME", "remote-runner"),
             Role = Val("role", "RUNNER_ROLE", "coding").Trim().ToLowerInvariant(),
+            PostMergeEnabled = OptOut(Val("post-merge", "RUNNER_POST_MERGE_ENABLED")),
             HostAdapter = OptIn(Val("host-adapter", "RUNNER_HOST_ADAPTER")),
             AuthToken = authToken.Length > 0 ? authToken : null,
             AuthTokenFile = authTokenFile.Length > 0 ? authTokenFile : null,
@@ -649,6 +652,8 @@ public sealed class RunnerOptions
                 ? drainTimeoutValue
                 : EnvInt("RUNNER_DRAIN_TIMEOUT_SECONDS", 3600),
             RunTimeoutSeconds = EnvInt("RUNNER_RUN_TIMEOUT_SECONDS", AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds),
+            ModelAcceptanceProbeTimeoutSeconds = Math.Min(600, EnvInt("RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS",
+                RunnerModelAcceptanceProbe.DefaultTimeoutSeconds)),
             HostMaxParallelism = hostMaxParallelism,
             HostCodingSlots = EnvIntAllowingZero("RUNNER_HOST_CODING_SLOTS", hostMaxParallelism),
             HostReviewSlots = EnvIntAllowingZero("RUNNER_HOST_REVIEW_SLOTS", hostMaxParallelism),

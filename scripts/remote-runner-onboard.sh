@@ -19,8 +19,8 @@ git_push_remote=""
 package_id="CodingAgentRunner"
 runner_command="agent-host"
 minimum_version="0.5.0"
-codex_cli_version="0.166.0"
-claude_cli_version="2.1.305"
+codex_cli_version="0.172.0"
+claude_cli_version="2.1.332"
 provider_auth_file="/etc/agent-runner/provider-auth.env"
 skip_auth=0
 host_record=""
@@ -655,6 +655,8 @@ EnvironmentFile=$env_file
 # after the role-specific file gives the centrally rotated value precedence.
 EnvironmentFile=$provider_auth_file
 ExecStart=$agent_host_root/current/$runner_command --poll
+# Acceptance probes are daemon-owned and must end even after a forced stop.
+ExecStopPost=$agent_host_root/current/$runner_command model-probe-cleanup --help
 Restart=always
 RestartSec=10s
 TimeoutStopSec=90s

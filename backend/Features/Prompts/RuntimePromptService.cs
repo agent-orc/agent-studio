@@ -40,10 +40,6 @@ public sealed partial class RuntimePromptService
     private static readonly IReadOnlyDictionary<string, string?> NoValues =
         new Dictionary<string, string?>();
 
-    // One source of truth for the guard filter: the gate's guard-first step.
-    private static readonly IReadOnlyDictionary<string, string?> VerificationScopeValues =
-        new Dictionary<string, string?> { ["guard_filter"] = AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter };
-
     private readonly IConfiguration _configuration;
     private readonly ILogger<RuntimePromptService> _logger;
     private readonly ConcurrentDictionary<string, LoadedPrompt> _cache = new(StringComparer.OrdinalIgnoreCase);
@@ -69,9 +65,8 @@ public sealed partial class RuntimePromptService
         IReadOnlyDictionary<string, string?> values,
         PromptCallContext? context = null)
     {
-        var loaded = Load(templateName);
-        var rendered = RenderContent(loaded.Content, values);
-        RecordCall(templateName, loaded, rendered, values, context);
+        var (rendered, record) = PrepareRender(templateName, values);
+        record(context);
         return rendered;
     }
 
@@ -82,6 +77,14 @@ public sealed partial class RuntimePromptService
     /// </summary>
     public string RenderUnrecorded(string templateName, IReadOnlyDictionary<string, string?> values)
         => RenderContent(Load(templateName).Content, values);
+
+    internal (string Text, Action<PromptCallContext?> Record) PrepareRender(
+        string templateName, IReadOnlyDictionary<string, string?> values)
+    {
+        var loaded = Load(templateName);
+        var rendered = RenderContent(loaded.Content, values);
+        return (rendered, context => RecordCall(templateName, loaded, rendered, values, context));
+    }
 
     /// <summary>
     /// Records and returns a project-level pipeline prompt override. Legacy
@@ -165,7 +168,11 @@ public sealed partial class RuntimePromptService
             parts.Add(Render(ModeFramingApproval, NoValues, context).Trim());
         if (TaskModes.Normalize(mode) == TaskModes.Coding)
         {
-            parts.Add(Render(ModeFramingVerificationScope, VerificationScopeValues, context).Trim());
+            parts.Add(Render(ModeFramingVerificationScope, new Dictionary<string, string?>
+            {
+                ["guard_filter"] = AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter,
+                ["documentation_impact_severity"] = RenderDocumentationImpactSeverity(context),
+            }, context).Trim());
             parts.Add(RenderCodeQualityChecklist(context));
         }
         if (allowWebAccess)
@@ -176,6 +183,9 @@ public sealed partial class RuntimePromptService
 
     internal string RenderCodeQualityChecklist(PromptCallContext? context) =>
         Render(CodeQualityChecklist, NoValues, context).Trim();
+
+    internal string RenderDocumentationImpactSeverity(PromptCallContext? context) =>
+        Render("documentation-impact-severity.md", NoValues, context).Trim();
 
     /// <summary>
     /// Renders the mandatory, task-specific Dossier update contract. Selection
