@@ -98,16 +98,12 @@ internal static partial class ReviewTestFailureAttribution
             for (var index = start + 1; index < raw.Length; index++)
             {
                 var heading = ConsoleHeading(raw[index]);
-                if (TestResultHeading().IsMatch(heading) || TestRunSummary().IsMatch(heading))
+                if (TestResultHeading().IsMatch(heading) || TestRunSummary().IsMatch(heading)
+                    || (process.ReviewTestReportPath is { } reportPath && heading == $"Results File: {reportPath}"))
                 {
                     // Without a stack boundary, this could be text asserted by
                     // the test. A partial message cannot prove a reproduction.
-                    if (!stack) return null;
-                    if (heading.StartsWith("Passed ", StringComparison.Ordinal)
-                        || heading.StartsWith("Skipped ", StringComparison.Ordinal))
-                        continue;
-                    if (TestRunSummary().IsMatch(heading)
-                        && raw.Skip(index + 1).Any(item => ConsoleHeading(item) == "Stack Trace:"))
+                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index + 1, heading))
                         return null;
                     break;
                 }
@@ -163,14 +159,71 @@ internal static partial class ReviewTestFailureAttribution
         return null;
     }
 
+    private static bool HasAmbiguousStackAfterBoundary(string[] lines, int start, string boundary)
+    {
+        var afterSummary = TestRunSummary().IsMatch(boundary);
+        if (!afterSummary && !IsNonFailingResult(boundary)) return false;
+
+        // A sibling's output can contain stack text. Keep looking at each
+        // boundary so that a later bare stack cannot confirm a partial assertion.
+        var inSiblingOutput = false;
+        for (var index = start; index < lines.Length; index++)
+        {
+            var line = AnsiEscape().Replace(lines[index], "");
+            // VSTest prefixes each captured line, including blank lines. Its
+            // payload can look exactly like another test result or a summary.
+            if (inSiblingOutput && line.StartsWith(' ')) continue;
+            inSiblingOutput = false;
+            line = XunitPrefix().Replace(line, "");
+            var heading = line.Trim();
+            if (TestRunSummary().IsMatch(heading))
+            {
+                afterSummary = true;
+            }
+            else if (!afterSummary && TestResultHeading().IsMatch(heading))
+            {
+                // A failed sibling has its own stack diagnostic.
+                if (!IsNonFailingResult(heading)) break;
+            }
+            else if (!afterSummary && (heading is "Standard Output Messages:" or "Standard Error Messages:"
+                or "Debug Traces Messages:" or "Additional Information Messages:"))
+            {
+                inSiblingOutput = true;
+            }
+            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsNonFailingResult(string heading)
+        => heading.StartsWith("Passed ", StringComparison.Ordinal)
+            || heading.StartsWith("Skipped ", StringComparison.Ordinal);
+
+    private static string StripConsoleFraming(string line)
+        => XunitPrefix().Replace(AnsiEscape().Replace(line, ""), "");
+
     private static string ConsoleHeading(string line)
-        => XunitPrefix().Replace(AnsiEscape().Replace(line, ""), "").Trim();
+        => StripConsoleFraming(line).Trim();
 
     private static bool IsAssertionHeading(string heading, string test, bool vstest)
         => vstest
             ? heading == "Failed " + test || (heading.StartsWith("Failed " + test + " [", StringComparison.Ordinal)
                 && TestResultHeading().IsMatch(heading))
             : heading == test + " [FAIL]";
+
+    internal static bool IsXunitFailureNotice(string? text, IReadOnlySet<string> failures)
+    {
+        const string suffix = " [FAIL]";
+        if (text is null) return false;
+        var line = AnsiEscape().Replace(text, "").Trim();
+        var prefix = XunitPrefix().Match(line);
+        return prefix.Success && line.Length > prefix.Length + suffix.Length
+            && line.EndsWith(suffix, StringComparison.Ordinal)
+            && failures.Contains(line[prefix.Length..^suffix.Length].TrimStart());
+    }
 
     [GeneratedRegex(@"^(?:\x1b\[[0-?]*[ -/]*[@-~])+")]
     private static partial Regex LeadingAnsi();
@@ -186,6 +239,9 @@ internal static partial class ReviewTestFailureAttribution
 
     [GeneratedRegex(@"^(?:[ \t]+at .+ in (?<path>.+):line [0-9]+|[ \t]+(?<path>(?:/|[A-Za-z]:[/\\]).+)\([0-9]+(?:,[0-9]+)?\): at .+)\r?$")]
     private static partial Regex StackSource();
+
+    [GeneratedRegex(@"^[ \t]+at .+\(.*\)")]
+    private static partial Regex StackFrame();
 
     internal static DeliveryFailureDiagnosisResult DiagnoseAssertions(IReadOnlyList<ReviewAssertionEvidenceDto> proofs)
     {

@@ -55,8 +55,8 @@ continues to compute importance for scheduled persona items.
   up to 2,000 characters. Text fields contain nonblank text without NUL
   characters. Limits count UTF-16 code units.
 - Evidence is an array of up to 16 text entries of at most 1,000 characters
-  each. Entries can cite references. Studio treats them as text and never
-  opens files or fetches URLs from them.
+  each. Studio renders them as text and can resolve a standalone citation to a
+  Studio source. Evidence entries never open files or fetch URLs.
 - `MagazineEditorialItems.ValidateAndOrder` validates the typed array for
   Magazine writes and report delivery readers. The item model requires an
   integer JSON token for `importance` and a JSON boolean for `needsOwner`.
@@ -132,6 +132,50 @@ The body is text in a JSON string. Studio never renders it as HTML or
 executes it. The MAG-2 views must render the Markdown through the
 frontend's sanitizing renderer.
 
+## Accepted research articles
+
+A Studio research card can declare a canonical Magazine scope, slug, catalogue
+persona and role, and an inclusive reporting window. The Human Review entry
+binds the three fixed deliverables to that review generation. Studio checks
+the same UTF-8 Markdown and JSON bytes at acceptance. It validates the full
+bundle with Magazine rules and adds the originating card to the sources. The
+declaration controls the destination and byline. The server records new
+revisions under `service-account:accepted-research-publisher` and checks
+that the declaring principal still has Magazine write authority.
+
+The Human Review accept button, the shared lane move and automatic acceptance
+use the same completion handoff. Invalid or changed bundles leave the card in
+Human Review with a card-specific error. A valid bundle is staged before the
+lane change. The card's committed acceptance authorizes publication. The card
+detail and core APIs expose `magazineDeliverable.publication` with status
+`pending`, `published` or `failed`, plus the delivery ID, accepted result
+version, reporting window, destination and revision when available. A
+temporary storage error keeps the card Completed and shows a retryable receipt.
+The recovery worker processes the pending index under `.magazine/.accepted-research/`
+in batches of up to 16, with up to six publication attempts. The Magazine head
+stores the receipt for each committed delivery, including when there is a
+newer revision. New revisions also store the provenance in the revision body.
+
+Corrections use a fresh reviewed result and an explicit `expectedRevision` in
+the declaration. An authorized operator can revise the expected revision on
+the same commission before acceptance. A slug linked to another research card
+cannot be claimed. For an existing manually published article, the authorized
+operator can specify `matchRevision`. Studio verifies the reviewed content,
+byline, sources and any existing scores at that revision. A complete match
+records the existing revision. Missing scores or a missing originating card
+source require one enrichment revision with the matched revision as If-Match.
+A stale enrichment fails with a revision conflict.
+
+For an already accepted workspace card, preview the attachment with
+`POST /api/tasks/{id}/magazine-deliverable/preview` and send its confirmation
+to `PUT /api/tasks/{id}/magazine-deliverable`. Both calls name the accepted
+`git-<commit SHA>` and the declaration. Studio verifies that the first parent
+held the Human Review card and that the acceptance commit held the same
+regular blobs in Completed. Publication reads those Git objects and provides
+the same card receipt. The standalone Task Server keeps its own declaration
+and artifact history. This Studio publication handoff uses the workspace card
+acceptance authority.
+
 ## Views (MAG-2)
 
 The header Magazine action opens the installation scope. Workspace rows in
@@ -139,10 +183,31 @@ the Explorer open their scope, and the project hub Magazine rail opens the
 project scope. Installation and workspace views list the visible scopes below
 them. Lists put pinned articles first, then order by update time. A browser
 remembers the latest revision opened for each article and marks a later
-revision as updated. An article shows its sources and read-only revision
-history. Its Markdown is rendered without raw HTML, and references are
-resolved against the viewer's available cards, Dossiers and projects when
-shown. Unresolved references remain text.
+revision as updated. The list and article heading show lead importance on a
+0 to 100 scale, or `Unscored` for an article with no score. Findings follow
+the displayed revision in descending importance and include the rationale,
+evidence, proposal and Owner flag. An article also shows its sources and
+read-only revision history. Studio renders its Markdown without raw HTML and
+resolves references against the viewer's available cards, Dossiers and
+projects. Unresolved references remain text.
+
+### Studio article links
+
+Studio opens a scope list at `#/magazine/{scope}`, the current article at
+`#/magazine/{scope}/{slug}`, and a pinned revision at
+`#/magazine/{scope}/{slug}/{revision}`. Encode each scope and slug as its own
+path segment, for example `#/magazine/workspace%3Aws-demo/security-report/1`.
+The reader's **Copy revision link** action pins the revision currently on
+screen. Missing and denied articles show the same scoped unavailable state.
+Articles opened from the Project Hub carry `?from=project-hub` so the reader's
+Back link returns to the project's Magazine rail through reloads and revision
+changes. Copied revision links contain only the article address.
+
+Issue stories, Feed notices and decision receipts can pass their
+`{ scope, slug, revision }` reference to `magazineHref`. Omit the revision
+for a link that always opens the latest version. The reader checks access
+through the existing Magazine API on every open, including reloads and browser
+history traversal. [Studio route formatter](../../../frontend/src/app/features/studio-shell/services/studio-route.ts)
 
 ## Access
 

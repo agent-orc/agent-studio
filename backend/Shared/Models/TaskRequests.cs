@@ -184,7 +184,8 @@ public enum MoveJobStatus
     SourceStateMismatch,
     IntegrationFailed,
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
-    ActiveBatchMember
+    ActiveBatchMember,
+    MagazinePublicationRefused
 }
 
 public record OperatorReissueInstructions
@@ -208,6 +209,7 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Pipeline.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
+    public string? UncoveredPublication { get; init; }
 }
 
 /// <summary>Result of <c>POST /api/tasks/{id}/restore-from-failed-pickup</c>.</summary>
@@ -326,6 +328,7 @@ public record CreateTaskRequest
     /// </summary>
     public string WatchPath { get; init; } = "";
     public string? PromptMarkdown { get; init; }
+    public AgentStudio.TaskServer.Contracts.MagazineDeliverableRequest? MagazineDeliverable { get; init; }
     /// <summary>
     /// Optional structured delivery boundary used by requirement-fit review.
     /// Use <c>bounded-slice</c> for one independently shippable Dossier

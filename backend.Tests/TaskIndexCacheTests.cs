@@ -17,6 +17,7 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class TaskIndexCacheTests : IDisposable
 {
+    private static readonly TimeSpan PublicationTimeout = TimeSpan.FromSeconds(30);
     private readonly string _watchPath;
     private readonly IConfiguration _config;
     private readonly TaskScannerService _scanner;
@@ -165,7 +166,7 @@ public class TaskIndexCacheTests : IDisposable
         {
             entered.TrySetResult(true);
             release.Task.GetAwaiter().GetResult();
-            return old with { Title = "After" };
+            return new(old with { Title = "After" });
         }));
         await entered.Task;
         var timedRead = cache.GetDetailFactsAsync("card-a", _watchPath, CancellationToken.None).AsTask();
@@ -204,7 +205,7 @@ public class TaskIndexCacheTests : IDisposable
             Assert.False(facts.Warming);
 
             cache.MoveCoreFromFolder(old.FolderPath, target,
-                () => old with { FolderPath = target, State = TaskStates.Progress });
+                () => new(old with { FolderPath = target, State = TaskStates.Progress }));
         }
         finally { endMove(); }
         var after = cache.GetDetailFacts("card-a", _watchPath);
@@ -255,14 +256,151 @@ public class TaskIndexCacheTests : IDisposable
         {
             entered.TrySetResult(true);
             release.Task.GetAwaiter().GetResult();
-            return old;
+            return new(old);
         }));
         await entered.Task;
         var writer = Task.Run(() => _cache.PublishCoreFromFolder(old.FolderPath,
-            () => old with { Title = "After" }));
+            () => new(old with { Title = "After" })));
         release.TrySetResult(true);
         await Task.WhenAll(watcher, writer);
         Assert.Equal("After", _cache.GetDetailFacts("card-a", _watchPath).Info?.Title);
+    }
+
+    [Fact]
+    public async Task WatcherLegacyRepair_AllowsOverlappingModelEditAndAnotherProjectPublication()
+    {
+        var timeout = TimeSpan.FromSeconds(10);
+        var otherPath = Path.Combine(_watchPath, "other-project");
+        _config["WatchPaths:1:Name"] = "other-project";
+        _config["WatchPaths:1:Path"] = otherPath;
+        _config["TaskRepository"] = _watchPath;
+        var taskPath = SeedCard(_watchPath, "card-a");
+        var otherTaskPath = SeedCard(otherPath, "card-b");
+        var logger = new PausedLegacyReadLogger();
+        var scanner = new TaskScannerService(_config, logger,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, _config));
+        var cache = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, _config);
+        scanner.SetIndexCache(cache);
+        Assert.Equal(2, cache.GetSnapshot().Count);
+        var initialRevision = cache.GetCoreRevision(_watchPath, "card-a");
+        var writer = new PausedRoutingWriter(taskPath);
+        var mutations = new TaskMutationService(scanner,
+            new ClientIdentityStore(_config, NullLogger<ClientIdentityStore>.Instance),
+            new ProjectRegistry(_config, NullLogger<ProjectRegistry>.Instance),
+            new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
+            NullLogger<TaskMutationService>.Instance, fileWriter: writer);
+
+        var routing = Task.Run(() => mutations.SetJobModel("card-a", ModelIds.Gpt6Sol, _watchPath));
+        try
+        {
+            // The model edit has prepared a replacement and holds the folder
+            // lock. An external edit makes the card legacy before it commits.
+            await writer.Entered.Task.WaitAsync(timeout);
+            File.WriteAllText(taskPath,
+                """{"id":"old-id","state":"2-ready","cliType":"codex","title":"Legacy"}""");
+            cache.NotifyCoreFileChanged(taskPath);
+            await logger.Observed.Task.WaitAsync(timeout);
+            logger.Release.TrySetResult();
+
+            Assert.True(TaskJsonFile.UpdateField(Path.GetDirectoryName(otherTaskPath)!,
+                "title", "Published independently", NullLogger.Instance));
+            var unrelated = Task.Run(() => scanner.PublishCoreFromFolder(
+                Path.GetDirectoryName(otherTaskPath)!, otherPath, "other-project", TaskStates.Ready));
+            await unrelated.WaitAsync(timeout);
+            Assert.Equal("Published independently", cache.GetCore("card-b", otherPath).Record?.Title);
+            writer.Release.TrySetResult(true);
+        }
+        finally
+        {
+            // Abort before publication on failure, so the original lock cycle
+            // can unwind and the regression fails with a bounded timeout.
+            logger.Release.TrySetResult();
+            writer.Release.TrySetResult(false);
+            await routing.WaitAsync(timeout);
+        }
+
+        Assert.True(await routing);
+        Assert.True(SpinWait.SpinUntil(
+            () => cache.GetCoreRevision(_watchPath, "card-a") == initialRevision + 2, timeout));
+        using var persisted = JsonDocument.Parse(File.ReadAllText(taskPath));
+        Assert.Equal("card-a", persisted.RootElement.GetProperty("id").GetString());
+        Assert.Equal("routing-owner", persisted.RootElement.GetProperty("ownerClientId").GetString());
+        Assert.Equal(ModelIds.Gpt6Sol, persisted.RootElement.GetProperty("model").GetString());
+        var committed = Assert.IsType<TaskInfo>(cache.GetDetailFacts("card-a", _watchPath).Info);
+        Assert.Equal("routing-owner", committed.OwnerClientId);
+        Assert.Equal(ModelIds.Gpt6Sol, committed.Model);
+        Assert.Equal(ModelIds.Gpt6Sol, cache.GetCore("card-a", _watchPath).Record?.Model);
+        Assert.Equal(TaskCoreSourceStamp.Read(taskPath),
+            new TaskCoreSourceStamp(committed.TaskJsonLength, committed.TaskJsonWriteTicks));
+
+        static string SeedCard(string watchPath, string id)
+        {
+            var folder = Path.Combine(watchPath, TaskStates.Ready, id);
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, "task.json");
+            File.WriteAllText(path, $$"""
+                {"id":"{{id}}","state":"2-ready","cliType":"codex","ownerClientId":"routing-owner","title":"Before"}
+                """);
+            return path;
+        }
+    }
+
+    [Fact]
+    public void PublishCoreFromFolder_CommitsLegacyRepairsBeforePublishingTheSourceStamp()
+    {
+        WriteJob(TaskStates.Ready, "card-a", "Before");
+        _cache.GetSnapshot();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, "card-a");
+        var path = Path.Combine(folder, "task.json");
+        File.WriteAllText(path, """{"id":"old-id","title":"Legacy","state":"2-ready"}""");
+
+        _scanner.PublishCoreFromFolder(folder, _watchPath, "cache-test", TaskStates.Ready);
+
+        using var persisted = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal("card-a", persisted.RootElement.GetProperty("id").GetString());
+        Assert.Equal(DefaultClientIdentity.Id, persisted.RootElement.GetProperty("ownerClientId").GetString());
+        var committed = Assert.IsType<TaskInfo>(_cache.GetDetailFacts("card-a", _watchPath).Info);
+        Assert.Equal(DefaultClientIdentity.Id, committed.OwnerClientId);
+        Assert.Equal(TaskCoreSourceStamp.Read(path),
+            new TaskCoreSourceStamp(committed.TaskJsonLength, committed.TaskJsonWriteTicks));
+    }
+
+    private sealed class PausedLegacyReadLogger : ILogger<TaskScannerService>
+    {
+        public TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning
+                && formatter(state, exception).Contains("has divergent id", StringComparison.Ordinal)
+                && Observed.TrySetResult())
+                Release.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+        }
+    }
+
+    private sealed class PausedRoutingWriter(string taskPath) : IAtomicJsonFileWriter
+    {
+        private readonly AtomicJsonFileWriter _writer = new();
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Write(string path, string content) => _writer.Write(path, content);
+
+        public void ReplaceExisting(string path, string content)
+        {
+            if (path == taskPath)
+            {
+                Entered.TrySetResult();
+                if (!Release.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult())
+                    throw new IOException("Aborted the paused model write");
+            }
+            _writer.ReplaceExisting(path, content);
+        }
     }
 
     public TaskIndexCacheTests()
@@ -826,70 +964,50 @@ public class TaskIndexCacheTests : IDisposable
         Assert.Equal(3, Volatile.Read(ref scans));
     }
 
-    [Fact]
-    public async Task LaterMutation_DoesNotMoveGoalpostForAlreadyWaitingReader()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LaterMutation_DoesNotMoveGoalpostForAlreadyWaitingReader(bool mutateBeforeRegistration)
     {
-        var secondScanEntered = new ManualResetEventSlim(false);
-        var releaseSecondScan = new ManualResetEventSlim(false);
-        var thirdScanEntered = new ManualResetEventSlim(false);
-        var releaseThirdScan = new ManualResetEventSlim(false);
-        var waiterCalling = new ManualResetEventSlim(false);
-        var scans = 0;
-        var cache = new TaskIndexCache(
-            _scanner,
-            NullLogger<TaskIndexCache>.Instance,
-            _config,
-            () =>
-            {
-                var scan = Interlocked.Increment(ref scans);
-                if (scan == 2)
-                {
-                    secondScanEntered.Set();
-                    Assert.True(releaseSecondScan.Wait(TimeSpan.FromSeconds(5)));
-                }
-                if (scan == 3)
-                {
-                    thirdScanEntered.Set();
-                    Assert.True(releaseThirdScan.Wait(TimeSpan.FromSeconds(5)));
-                }
-                return [new TaskInfo { Id = $"job-{scan}", State = TaskStates.Ready }];
-            });
+        var gate = new GatedScan(Timeout.InfiniteTimeSpan);
+        var cache = NewCache(gate);
+        var initial = await BoardRead(cache, null).WaitAsync(PublicationTimeout);
+        Assert.Equal("job-1", Assert.Single(initial.Live).Id);
 
-        Assert.Equal("job-1", Assert.Single(cache.GetSnapshot()).Id);
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
-        var owner = Task.Run(() => cache.GetSnapshot());
-        Assert.True(secondScanEntered.Wait(TimeSpan.FromSeconds(5)));
-
-        var alreadyWaiting = Task.Run(() =>
-        {
-            waiterCalling.Set();
-            return cache.GetSnapshot();
-        });
-        Assert.True(waiterCalling.Wait(TimeSpan.FromSeconds(5)));
-        Assert.NotSame(alreadyWaiting, await Task.WhenAny(
-            alreadyWaiting, Task.Delay(TimeSpan.FromMilliseconds(150))));
-
-        // This mutation overlaps the waiting read. It must make a later reader
-        // refresh again, but it must not move the older reader's consistency
-        // target and serialize that reader behind another full workspace scan.
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
-
+        gate.Hold();
+        Task<IReadOnlyList<TaskInfo>>? reader = null;
         try
         {
-            releaseSecondScan.Set();
-            Assert.Equal("job-2", Assert.Single(await owner).Id);
-            Assert.Same(alreadyWaiting, await Task.WhenAny(
-                alreadyWaiting, Task.Delay(TimeSpan.FromSeconds(2))));
-            Assert.Equal("job-2", Assert.Single(await alreadyWaiting).Id);
-            Assert.False(thirdScanEntered.IsSet);
-            Assert.Equal(2, Volatile.Read(ref scans));
+            cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, null)).WaitAsync(PublicationTimeout));
+            Assert.True(gate.Entered.Wait(PublicationTimeout), "The first mutation scan did not enter.");
+
+            if (mutateBeforeRegistration) cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+            reader = Task.Run<IReadOnlyList<TaskInfo>>(() => cache.GetSnapshot());
+            // This cache has one blocking reader. Its counter advances after it
+            // captures its target and joins the in-flight refresh.
+            Assert.True(SpinWait.SpinUntil(() => cache.BlockingRefreshWaits == 1, PublicationTimeout),
+                "The snapshot reader did not register for the held refresh.");
+            if (!mutateBeforeRegistration) cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, null)).WaitAsync(PublicationTimeout));
         }
         finally
         {
-            releaseSecondScan.Set();
-            releaseThirdScan.Set();
-            await Task.WhenAll(owner, alreadyWaiting);
+            gate.Release.Set();
+            if (reader is not null) await reader.WaitAsync(PublicationTimeout);
         }
+
+        var expectedScan = mutateBeforeRegistration ? 3 : 2;
+        Assert.Equal($"job-{expectedScan}", Assert.Single(await reader).Id);
+        Assert.Equal(expectedScan, gate.Scans);
+
+        var final = await cache.WaitForCurrentMutationPublicationAsync(CancellationToken.None)
+            .WaitAsync(PublicationTimeout);
+        Assert.Equal(initial.Generation + 2, final.Generation);
+        Assert.Equal("job-3", Assert.Single(final.Live).Id);
+        Assert.Same(final, await BoardRead(cache, null).WaitAsync(PublicationTimeout));
+        Assert.Equal(3, gate.Scans);
     }
 
     [Fact]
@@ -1302,10 +1420,18 @@ public class TaskIndexCacheTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task OptimisticReorder_BoardServesPinnedOrderUntilBackgroundPublish()
     {
+        var (writersRead, published) = await ReadDuringPausedReorderAsync();
+        Assert.Equal(["a", "b"], OrderedIds(writersRead));
+        Assert.Equal(["b", "a"], OrderedIds(published));
+    }
+
+    private async Task<(TaskIndexPublication WritersRead, TaskIndexPublication Published)> ReadDuringPausedReorderAsync()
+    {
         string[] disk = ["a", "b"];
-        var gate = new GatedScan
+        var gate = new GatedScan(Timeout.InfiniteTimeSpan)
         {
             Produce = _ =>
             {
@@ -1315,33 +1441,39 @@ public class TaskIndexCacheTests : IDisposable
             },
         };
         var cache = NewCache(gate);
-        Assert.Equal(["a", "b"], OrderedIds(await BoardRead(cache, "client-x")));
+        var initial = await BoardRead(cache, "client-x").WaitAsync(PublicationTimeout);
+        Assert.Equal(["a", "b"], OrderedIds(initial));
 
-        // Watcher churn starts a background walk that reads the old order...
         gate.Hold();
-        cache.Invalidate(TaskIndexCache.InvalidationSource.External);
-        _ = await BoardRead(cache, "client-y");
-        Assert.True(gate.Entered.Wait(TimeSpan.FromSeconds(5)));
-
-        // ...and the writer's reorder lands while that walk is still running.
-        Volatile.Write(ref disk, ["b", "a"]);
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation, clientId: "client-x");
-        var writersRead = BoardRead(cache, "client-x");
-        Assert.Equal(["a", "b"], OrderedIds(await writersRead.WaitAsync(TimeSpan.FromSeconds(2))));
-
-        gate.Release.Set();
-        await WaitForRefreshAsync(cache);
-        var deadline = System.Diagnostics.Stopwatch.StartNew();
-        while (!OrderedIds(await BoardRead(cache, "client-x")).SequenceEqual(["b", "a"]))
+        TaskIndexPublication writersRead;
+        Task<TaskIndexPublication> publication;
+        try
         {
-            Assert.True(deadline.Elapsed < TimeSpan.FromSeconds(5), "The post-mutation index was not published.");
-            await Task.Delay(10);
-        }
-        Assert.Equal(3, gate.Scans);
+            cache.Invalidate(TaskIndexCache.InvalidationSource.External);
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, "client-y")).WaitAsync(PublicationTimeout));
+            Assert.True(gate.Entered.Wait(PublicationTimeout), "The watcher scan did not capture the old order.");
+            Volatile.Write(ref disk, ["b", "a"]);
+            cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation, clientId: "client-x");
 
-        static string[] OrderedIds(TaskIndexPublication publication)
-            => publication.Live.OrderBy(task => task.Order).Select(task => task.Id).ToArray();
+            writersRead = await Task.Run(() => BoardRead(cache, "client-x")).WaitAsync(PublicationTimeout);
+            Assert.Same(initial, writersRead);
+            publication = cache.WaitForCurrentMutationPublicationAsync(CancellationToken.None);
+            Assert.False(publication.IsCompleted);
+        }
+        finally
+        {
+            gate.Release.Set();
+        }
+
+        var published = await publication.WaitAsync(PublicationTimeout);
+        Assert.Equal(initial.Generation + 2, published.Generation);
+        Assert.Equal(3, gate.Scans);
+        Assert.Same(published, await BoardRead(cache, "client-x").WaitAsync(PublicationTimeout));
+        return (writersRead, published);
     }
+
+    private static string[] OrderedIds(TaskIndexPublication publication)
+        => publication.Live.OrderBy(task => task.Order).Select(task => task.Id).ToArray();
 
     [Fact]
     public async Task AWriteBurst_CoalescesBoardRefreshes_AndDoesNotBlockReaders()

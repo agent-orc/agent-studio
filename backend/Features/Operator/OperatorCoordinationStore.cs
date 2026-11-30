@@ -4,6 +4,9 @@ using System.Text.RegularExpressions;
 using System.Net.Http.Json;
 using AgentStudio.Host;
 using AgentStudio.Security;
+using AgentStudio.TaskServer;
+using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace AgentStudio.Operator;
 
@@ -22,10 +25,74 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
     private static readonly Regex TokenPattern = new(@"(?<![A-Za-z0-9])(?:api|sat|oas|inv|rnr|enr|ssn|otl)\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private readonly object _gate = new();
+    private OperatorCaseStore? _operatorCases;
     private string Folder => Path.Combine(configuration["TaskRepository"]
         ?? throw new InvalidOperationException("TaskRepository is required."), ".operator");
     private string LogPath => Path.Combine(Folder, "operator-log.jsonl");
     private string LeasesPath => Path.Combine(Folder, "attention-leases.json");
+
+    internal bool UsesTaskServer => TaskServerPlaneProxy.IsConfigured(configuration);
+    internal OperatorCaseStore? LocalOperatorCases
+    {
+        get
+        {
+            if (UsesTaskServer || string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return null;
+            lock (_gate)
+                return _operatorCases ??= new(Path.Combine(Folder, "cases"), clock, ProjectOperatorCase);
+        }
+    }
+
+    internal async Task<IResult> DispatchCaseAsync(OperatorCaseRequest request, string workspace, string project,
+        string actor, bool owner, CancellationToken ct)
+    {
+        if (LocalOperatorCases is { } local)
+            return OperatorCaseEndpoints.Execute(local, request, workspace, project, actor);
+        if (!UsesTaskServer) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        var path = $"{OperatorCaseEndpoints.TaskServerPrefix}/{Uri.EscapeDataString(project)}/{OperatorCaseEndpoints.Segment}";
+        if (request.CaseId is { } id) path += $"/{id:D}";
+        if (request.Operation is "export" or "revisions" or "reviews" or "hold") path += "/" + request.Operation;
+        if (request.Family is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "family", request.Family);
+        if (request.Provenance is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "provenance", request.Provenance);
+        using var outbound = new HttpRequestMessage(request.IsWrite ? HttpMethod.Post : HttpMethod.Get, path);
+        if (request.Body is { } body) outbound.Content = JsonContent.Create(body);
+        outbound.Headers.TryAddWithoutValidation(CredentialViewProtocol.ActingRoleHeader,
+            owner ? StudioUserRoles.Owner : request.IsWrite ? StudioUserRoles.Operator : StudioUserRoles.Viewer);
+        outbound.Headers.TryAddWithoutValidation("X-Actor-Id", actor);
+        if (clients is null) return Results.StatusCode(StatusCodes.Status502BadGateway);
+        try
+        {
+            using var response = await clients.CreateClient(TaskServerPlaneProxy.ClientName).SendAsync(outbound, ct);
+            var json = await response.Content.ReadAsStringAsync(ct);
+            return Results.Content(json, "application/json", statusCode: (int)response.StatusCode);
+        }
+        catch (HttpRequestException)
+        {
+            return Results.Json(new { error = "task-server-unavailable" }, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
+
+    internal async Task<T> ExecuteCaseAsync<T>(OperatorCaseRequest request, string workspace,
+        string actor, CancellationToken ct)
+    {
+        var result = await DispatchCaseAsync(request, workspace, request.Project, actor, owner: false, ct);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 400 } failed)
+            throw new OperatorCaseException(failed.StatusCode.Value, "operator-case-unavailable");
+        if (result is IValueHttpResult { Value: T value }) return value;
+        if (result is ContentHttpResult { ResponseContent: { } body } &&
+            JsonSerializer.Deserialize<T>(body, CaseJson) is { } remote) return remote;
+        throw new IOException("The case authority returned an empty result.");
+    }
+
+    private static readonly JsonSerializerOptions CaseJson = new(JsonSerializerDefaults.Web);
+
+    private void ProjectOperatorCase(OperatorCaseSummary summary, OperatorCaseReceipt receipt)
+    {
+        lock (_gate)
+            OperatorCaseJournal.Project(LogPath, receipt.AuditReference, cursor =>
+                new OperatorLogEntry(cursor, OperatorCaseJournal.ProjectionActor, receipt.RecordedAtUtc.UtcDateTime,
+                    summary.Project, "observed", $"Operator case {receipt.AuditReference}.", [], [receipt.AuditReference]));
+    }
 
     public static string Redact(string text) => TokenPattern.Replace(
         CredentialRedactor.Redact(text).Replace("[REDACTED_CREDENTIAL]", "[redacted]", StringComparison.Ordinal),
@@ -37,7 +104,7 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             || request.Text.Length > 16_000
             || request.Kind?.Trim().ToLowerInvariant() is not ("observed" or "decided" or "did" or "handoff"))
             throw new ArgumentException("A project, valid kind and text up to 16000 characters are required.");
-        if (clients is null || !TaskServerPlaneProxy.IsConfigured(configuration)) return Append(actor, request);
+        if (clients is null || !UsesTaskServer) return Append(actor, request);
         using var outbound = new HttpRequestMessage(HttpMethod.Post, "/api/v1/studio/operator-log")
         {
             Content = JsonContent.Create(new
@@ -54,9 +121,9 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
     }
 
     public async Task<IReadOnlyList<OperatorLogEntry>> ReadAsync(string? project, long after,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? canonicalProject = null)
     {
-        if (clients is null || !TaskServerPlaneProxy.IsConfigured(configuration)) return Read(project, after);
+        if (clients is null || !UsesTaskServer) return Read(project, after, canonicalProject: canonicalProject);
         var query = $"?after={after}" + (project is null ? "" : "&project=" + Uri.EscapeDataString(project));
         using var response = await clients.CreateClient(TaskServerPlaneProxy.ClientName)
             .GetAsync("/api/v1/studio/operator-log" + query, ct);
@@ -88,7 +155,7 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
         }
     }
 
-    public IReadOnlyList<OperatorLogEntry> Read(string? project, long after, int limit = 200)
+    public IReadOnlyList<OperatorLogEntry> Read(string? project, long after, int limit = 200, string? canonicalProject = null)
     {
         lock (_gate)
         {
@@ -97,7 +164,8 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
                 .Select(line => JsonSerializer.Deserialize<OperatorLogEntry>(line))
                 .Where(entry => entry is not null && entry.Cursor > after
                     && (project is null || entry.Project == "*"
-                        || string.Equals(entry.Project, project, StringComparison.OrdinalIgnoreCase)))
+                        || string.Equals(entry.Project, project, StringComparison.OrdinalIgnoreCase)
+                        || entry.Actor == OperatorCaseJournal.ProjectionActor && entry.Project == canonicalProject))
                 .Take(Math.Clamp(limit, 1, 1000)).Cast<OperatorLogEntry>().ToArray();
         }
     }

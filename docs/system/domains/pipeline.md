@@ -27,6 +27,40 @@ pipeline view.
   records the serialized-argument failure mode and the validation and resource
   caps required before parallel work starts.
 
+## Result push delivery contract
+
+`GET /api/projects/{projectName}/pipeline-health` requires `ProjectRead`.
+In its `alerts` array, a `result-push-unsecured` entry carries two optional
+fields. `resultPush` is the typed receipt with the attempt ID, repository and
+push remote identities, intended ref, local SHA, UTC observation time,
+custody, refusal, exit code and retry count. `deliveryId` is the stable identifier
+for that rejected delivery. Other alerts, including the repository-wide
+`result-push-incident`, have these fields unset. Operations keeps the incident
+open until each affected delivery is resolved. Deployment information provides
+timeline context.
+
+`POST /api/projects/{projectName}/pipeline-health/result-pushes/{deliveryId}/disposition`
+requires `ProjectRunsOperate` for the named project. Send a JSON body such as
+`{"reason":"Retained work archived in the project recovery repository."}`.
+The reason must contain non-whitespace text and be at most 2,000 characters.
+The server records the actor and reason in the project's delivery journal.
+
+| Status | Meaning |
+| --- | --- |
+| `204 No Content` | The delivery was dispositioned or already has a recorded disposition. |
+| `400 Bad Request` | The body or reason is invalid. |
+| `401 Unauthorized` | Authentication is required. |
+| `403 Forbidden` | The caller lacks the required project access. |
+| `404 Not Found` | The project or delivery is unknown, or remote verification already resolved the delivery. |
+
+Verified containment resolves the delivery for the matching push remote, ref
+and retained SHA. On the monolith path, the runner replays pending receipts
+under the original fenced attempt identity. A refused push receipt is queued
+under the runner work directory if the state outbox cannot be written.
+If neither location is writable, settlement requires a server acknowledgement.
+The project journal deduplicates deliveries and applies dispositions after
+their corresponding rejection even when the runner clock is ahead.
+
 ## Failure evidence for fix rounds
 
 A red integration gate, batch isolation or per-task fallback, and a red Remote
@@ -188,16 +222,23 @@ not establish that card finding.
 
 ### Shared affected-suite selection (AGT-4031)
 
-Activation is staged across deployments. This card ships the parser, schema
-and gate behavior while keeping this repository's `.agent-studio/project.yml`
-unchanged, so the deployed gate host can validate its own upgrade. A missing
-`testSelection` keeps the legacy gate planners; the shared selector and
-post-merge window fail closed to the full inventory. Unknown fields remain
-errors. After deploying the new readers to gate hosts, an operator follow-up
-adds the map and documentation command. The tested activation candidate is
-[`testdata/project-test-selection.project.yml`](../../../testdata/project-test-selection.project.yml);
-its map is guarded against the tracked source inventory even before activation.
-The rules below describe behavior once a project opts in.
+AGT-4031 shipped the parser, schema and gate behavior as the first rollout
+step. Before enabling this repository's
+[`testdata/project-test-selection.project.yml`](../../../testdata/project-test-selection.project.yml)
+candidate, record the release version or source SHA and a successful read of
+the same candidate for every serving runner, review and gate reader. Include
+the reader that plans review and gate commands and the worker that reads the
+definition for post-merge execution. A checkout test verifies source behavior.
+An offline probe of a deployed artifact verifies that artifact's reader.
+Activation requires matching the probed artifacts to the serving roles.
+
+If any serving reader rejects the candidate or its version and acceptance
+are unverified, keep the live `.agent-studio/project.yml` on the legacy plan.
+An absent map keeps the legacy gate planners and full post-merge selection.
+Unknown fields remain validation errors. After verifying the deployed readers,
+add only the map and the `docs-check` command and routine suite to the live
+definition. The inventory guard checks the candidate against the live
+definition and tracked source folders before activation.
 
 The repository-owned `testSelection` rows in `.agent-studio/project.yml` are
 shared by review build/tests, batch gates, integration gates and affected
@@ -211,8 +252,9 @@ its requirements. A `suites: ['*']` row selects the full declared inventory.
 - `docs/` and the listed root documentation files select `docs-check`, the
   existing public-documentation check. They start no .NET build or test and
   do not run the broad repository preparation script.
-- `backend/` selects backend build checks and backend tests. Runner and Task
-  Server rows include the other declared test projects that depend on them.
+- Backend changes select backend build checks and backend tests. Engine
+  changes select the engine and backend routine suites. Runner and Task Server
+  changes also select the engine suite, whose cutover tests exercise both.
 - Shared contracts, repository build configuration, project definition and
   project graph changes select everything. MSBuild `.props`, `.targets`,
   `.proj` and `.csproj` inputs and `.sln`, `.slnx` and `.slnf` solution inputs
@@ -263,10 +305,11 @@ legacy generated-map path. Whole .NET routine invocations remain post-merge
 obligations in these opted-in fast reviews. Only an unfiltered invocation or
 one filtered solely by `Category!=MachineBound` is recognized as whole-project.
 Explicit class or trait selections and unrecognized filters remain selected
-even when they exactly match a declared command. The selection audit records the
-commands and their reasons without treating selection as execution: attempted
-commands and tests must come from execution receipts, and selected commands
-without receipts remain missing evidence. A narrowed check never claims a
+even when they exactly match a declared command. This also applies to .NET
+commands selected through a folder map without a fixed-check inventory. The
+selection audit records the commands and their reasons. Execution receipts
+identify attempted commands and tests. Selected commands without receipts
+remain missing evidence. A narrowed check never claims a
 complete routine suite. Docs-only and report-only reviews, balanced and strict
 strategies, batch gates, full and nightly verification keep their existing
 semantics. The opt-in file does not activate the shared `testSelection` map.
@@ -295,10 +338,11 @@ batch that needs other suites.
 `dailySummary.selectionEfficiency` exposes `before` (legacy selector) and
 `after` (`project-test-selection`) cohorts with runs, distinct cards, total gate
 minutes and minutes per card. Batch retries add minutes without adding a card
-again; cache hits add no host execution. Compare dated daily summaries across
-deployment. An empty cohort has null minutes per card. These are observed
-cohorts, not a controlled estimate; no historical runtime data is reconstructed
-or timing improvement claimed without measured ledger rows.
+again. Cache hits add no host execution. After activation, compare the same
+gate stages in dated pre-activation and post-activation summaries. Check
+receipt coverage for selected, attempted, selected-but-unstarted and omitted
+suites alongside gate minutes per card. An empty cohort has null minutes per
+card. Use observed ledger rows and receipts for the comparison.
 
 ### Gate run ledger (AGT-3500)
 
@@ -577,8 +621,8 @@ classified by the `HumanReviewEscalation` funnel when its own run path
 escalates it, and the funnel still records the card ID in the post-merge run
 state (`attributionEscalatedTaskId`, cleared by a green T3 receipt). The record
 is evidence only and stays readable for compatibility; placement ignores it.
-A red incident that lasts two hours asks the owner instead (see Red develop
-repair below), and switching a project to `strict` stays an owner setting.
+The repair or evidence-based hold continues when the incident reaches two
+hours. Switching a project to `strict` stays an owner setting.
 Agent Studio is no longer held in `pre-merge`
 (owner decision of 20 to 22 November 2026, AGT-3965); it follows its testing
 strategy like every project. The gate-economics seven-day view reports lead
@@ -680,16 +724,22 @@ All shards for that command share a directory and have distinct indices in
 `0..count-1`. Green requires every index; partial red or inconclusive evidence
 must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
-apostrophes use the runner's `'\''` escape. The store recognizes UNC paths by
-two leading separators followed by a name. Windows drive and UNC paths accept
-either separator, including mixed separators in the UNC prefix. Backslashes
-remain literal in POSIX paths. Extra arguments after the path invalidate coverage.
+apostrophes use the runner's `'\''` escape. UNC paths require a host and share
+before the run directory. They can begin with `\\` or use `/` throughout with
+exactly two leading slashes. Windows drive paths and UNC paths beginning with
+`\\` accept either separator after the prefix. One leading slash or three or
+more leading slashes denote a POSIX path, where backslashes are literal even
+at the start of the first directory name.
+The absolute path must name a shard file directly inside `post-merge-<run-id>`,
+with a decimal index and no leading zeros. Dot segments and extra arguments
+invalidate coverage.
 The route returns HTTP 409 for plan or
 coverage conflicts and HTTP 400 for malformed or oversized receipt fields.
 Neither refusal advances green state or consumes the active claim.
 
-Exact terminal replay remains idempotent; changed replay conflicts. Legacy
-receipts without optional suite or envelope fields remain supported for exact
+Exact terminal replay remains idempotent even if the stored command evidence
+predates current validation. Legacy receipts without optional suite or envelope
+fields remain supported for exact
 command coverage, within the existing 64-command and 64-verdict bounds.
 Green advances last green; red keeps
 the previous green; an unchanged tip records a skip. The gate-economics row
@@ -973,7 +1023,15 @@ require their existing covering-pass lift evidence.
 Needs-you projects a separate pickup warning after ten minutes while develop
 is red and the repair has not reached Progress or Auto Review. It includes the
 first red time, repair key and current lane, and disappears when the repair
-starts or the incident resolves. The RT owner-decision ladder remains in place.
+starts or the incident resolves. The RT ladder applies the automatic
+dispositions below.
+
+Batch red and isolation rows in operator attention are observations. They
+include the available run classification and base check, the live flight stage
+and progress deadline, or the owner's next scheduled recovery when known.
+A legacy two-hour post-merge question remains in the incident journal and
+clears from the attention list on resolving receipt evidence.
+
 Repair briefs list each failing test's first diagnostic; new runners preserve
 these before compacting console output. Older receipts explicitly say when a
 diagnostic was not recorded. When a declared lint command outside a test suite
@@ -1012,18 +1070,23 @@ exact directories, with recursive suite-area fallback for zero or more than
 Repair, attributed-revert and owner-exempt cards pass their own hold. Later
 first-parent merges are coupled only by exact file overlap.
 
-The new policy centralizes the proposed bounds: held 24 hours plus one
-24-hour renewal while the repair is in Progress or Auto Review (including the
-integration wait), report-only seven days, three held and eight total per
-project, three distinct flaky runs in 14 days, seven-day relapse window and
-an owner question after 60 minutes of line stop. Renewals extend the original
-expiry by 24 hours, with a maximum age of 48 hours. Two consecutive covering
-passes in the standard envelope must contain the repair integration to lift.
-Owner questions name their reason, options and recommendation. A fourth held
-test stops the line and asks the owner; a total-cap breach also asks the owner.
-No action changes testing strategy or moves a reviewed or settled card. `RedDevelopRepairPolicy` keeps its existing API
-and two-hour compatibility behavior, delegating safe-revert and exact-file
-hold predicates to the new policies until host adoption in later slices.
+Held quarantines run for 24 hours, with one 24-hour renewal while the repair
+is in Progress or Auto Review. Report-only entries last seven days. A project
+can have three held and eight total entries. Two consecutive covering passes
+in the standard envelope must contain the repair integration to lift. Seven
+days after a lift bound the relapse window, and three distinct flaky runs in
+14 days can start report-only.
+
+AGT-4102 applies automatic defaults to the RT ladder. A confirmed routine
+failure above either cap and a held quarantine that exhausts its renewal
+window keep verification required and enter the line-stop repair path.
+Report-only cap pressure keeps the check active and routes repair within the
+existing limits. A confirmed routine relapse uses the existing bounded rehold
+and new repair route. The safe attributed revert and fix-forward routes stay
+available as evidence permits. Optional guardian classification stops when
+its budget is exhausted for the incident. A scope or permission question
+remains an owner decision. No default grants a higher cap, changes placement
+or lifts a hold on elapsed time alone.
 
 Policy evidence is covered by `RedTestTriagePolicyTests`,
 `BisectVerdictPolicyTests` and `HoldScopePolicyTests`. The historical-red
@@ -1088,16 +1151,14 @@ Until RT-6 provides measured canary/reference comparisons, RT-3's run-owned
 envelope is the working standard-envelope assumption. Explicit negative
 `envelopeCanaryPassed` or `fingerprintMatchesReference` facts override it.
 
-The periodic escalation check re-evaluates open incidents even after unrelated
-green runs: one rung up at two hours for waiting repairs, one renewal at
-24 hours if the repair is in progress, and an owner choice at 48 hours. A line
-stop asks the owner at 60 minutes. Cap breaches and relapses within seven days
-also raise owner items with their options and recommendation. Each reason is
-asked once per incident. No timer changes testing strategy or moves a reviewed
-or settled repair. The remote integration executor holds every non-repair
-publication during a line stop. RT-5 applies covering-folder integration holds and the shared union readers
-described below. Model classification
-requests are logged for RT-8; RT-4 itself makes no model classification call.
+The periodic check re-evaluates open incidents even after unrelated green
+runs. A waiting repair can move up one rung at two hours. An in-progress repair
+can receive the single held renewal at 24 hours. Expiry without admissible
+renewal and a confirmed failure beyond a quarantine cap record a line stop.
+The test and its repair still require covering evidence. The remote integration
+executor holds non-repair publication during a line stop. Explicit permissions
+continue to require an owner decision. RT-5 applies covering-folder integration
+holds and the shared union readers described below.
 
 Every applied decision records the PersonaLogEntryV1 decision fields: id,
 rule/revision, frozen-facts digest, class/confidence, actions, held cards, lift
@@ -1163,13 +1224,10 @@ suspect paths with the failing test project's tracked reference graph and
 tests merge points with the [attribution protocol](#attribution-protocol-rt-3),
 bisecting when several candidates remain. Unknown graph edges retain the
 suspect. `RedDevelopRepairPolicy` in the pure decision
-library decides with the vocabulary `Revert`, `FixForward`, `Hold` and
-`AskOwner` (RT-1, AGT-3988): revert for one clean independent suspect, fix
-forward otherwise, hold while the repair is in Auto Review, Human Review,
-Completed or Archive, and ask the owner once the incident is two hours old,
-whatever the lane. `AskOwner` never moves a card. A repair card carries
-the evidence and uses the normal integration path, whose publication lease
-guards the eventual revert. The card starts at the front of Preparation.
+library returns `Revert` for one clean independent suspect or `FixForward`
+otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
+or Archive. The repair card starts at the front of Ready and uses the normal
+integration path and publication lease.
 
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
@@ -1178,26 +1236,16 @@ repeat red receipt reuses that card; a green receipt closes open incidents and
 records their red duration. When a new incident's fingerprint matches an
 earlier repair card, `RedDevelopRepairPolicy.RecurringCard` decides: a card in
 Preparation, Ready, Escalated or another waiting lane is reopened to
-Preparation with the new evidence, a card in Progress, Auto Review or Human
+Ready with the new evidence, a card in Progress, Auto Review or Human
 Review is linked without a move, and a Completed or Archived card stays
 settled while a new repair card is created. A red terminal verdict blocks
 release creation. The scheduled runner calls
 `POST /api/runner/post-merge/projects/{project}/escalation-check` even when
-the checkout is busy; the route keeps its name and now only asks the owner.
+the checkout is busy. The check re-evaluates repair and quarantine state.
+Legacy `ownerAskedAtUtc` and `ownerQuestion` fields remain readable as incident
+history. The old elapsed-time question projects as a repair observation until
+the incident resolves.
 
-At two hours of incident age the decision is `AskOwner`. The incident records
-`ownerAskedAtUtc` and `ownerQuestion` (options, recommended option, reason,
-and the latest red receipt's run ID and tip), and Needs you shows one
-`post-merge.red-incident` item per open incident (key: project, fingerprint
-and incident start), so repeated receipts and checks never add a second item.
-The item names the latest red receipt, the failing tests and the attributed
-merge, and offers three answers: revert the attributed merge, keep fixing
-forward, or switch the project to `strict` until develop is green. The
-recommended answer is revert when exactly one clean independent suspect
-exists, otherwise keep fixing forward. The owner applies the answer through
-existing routes: a note on the repair card (or a revert card), or
-`PUT /api/projects/{project}/testing`. Studio never switches the strategy
-itself. A green receipt resolves the incident and clears the item.
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed
 paths with open incident paths under its publication lease. An overlap
@@ -2723,7 +2771,7 @@ comparison before Quality Studio's verdict contract can decide a review.
   durable automatic steer, and bounded hand-off to Human Review. The durable
   Part 2 consumer shape is defined in
   [the UI task pipeline contract](../contracts/ui-task-pipeline.md).
-- `backend/Services/Pipeline/PipelineExecutionLog.cs`: per-run
+- [`backend/Features/Pipeline/PipelineExecutionLog.cs`](../../../backend/Features/Pipeline/PipelineExecutionLog.cs): per-run
   `pipeline-execution.json` history consumed by the Overview and future
   pipeline surfaces.
 - `backend/Features/Pipeline/RemotePipelineExecutionProjection.cs`: read-time
@@ -3082,8 +3130,8 @@ comparison before Quality Studio's verdict contract can decide a review.
   boundary.
 - `backend/Features/Pipeline/TaskSpawnerPostStepRunner.cs` (+ `TaskSpawnerDecision.cs`,
   `TaskSpawnerModelSelector.cs`, `SpawnedTaskLedger.cs`): the opt-in
-  `post-task-spawner` step (AGT-2028). After a task settles it asks the best
-  available model whether the change set is relevant to a configured target
+  `post-task-spawner` step (AGT-2028). After the aspect reviews it asks the
+  synthesis model whether the change set is relevant to a configured target
   project and, on a conservative yes, creates a follow-up card there via
   `TaskMutationService.CreateJob` with a `relatedTo` back-reference. Generic (not
   website-hardwired): target project, relevance question, and spawn lane come from
@@ -3101,7 +3149,7 @@ comparison before Quality Studio's verdict contract can decide a review.
   current-state line is derived from the task's title / newest commit / typed
   outcome. Driven from `ReviewDecisionOrchestrator` (`RunAgentsWikiSyncPostStep`),
   next to the wiki-maintenance / wiki-learnings producers.
-- `backend/Services/Pipeline/PipelineStepConfigResolver.cs`: effective model and
+- [`backend/Features/Pipeline/PipelineStepConfigResolver.cs`](../../../backend/Features/Pipeline/PipelineStepConfigResolver.cs): effective model and
   step config resolution.
 - `backend/Shared/Models/PipelineTypes.cs` and
   `backend/Features/Pipeline/PipelineTypeSettings.cs`: resolve each card to the
@@ -3216,9 +3264,9 @@ comparison before Quality Studio's verdict contract can decide a review.
   matches and oversized feature omissions; these are selected paths, not
   attempted tests. The existing wrapper report supplies execution and
   zero-test evidence. Full feature coverage remains a post-merge obligation.
-- `backend/Services/Pipeline/PipelineStepConditionEvaluator.cs`: per-step
+- [`backend/Features/Pipeline/PipelineStepConditionEvaluator.cs`](../../../backend/Features/Pipeline/PipelineStepConditionEvaluator.cs): per-step
   condition evaluation.
-- `backend/Services/Pipeline/ProjectPipelineOrder.cs`: project-level step order
+- [`backend/Features/Pipeline/ProjectPipelineOrder.cs`](../../../backend/Features/Pipeline/ProjectPipelineOrder.cs): project-level step order
   handling.
 - `backend/Features/Pipeline/ProjectStackDetector.cs`: bounded convention-based
   Angular, .NET, and Node detection from repository markers. Pipeline catalogue
@@ -3227,12 +3275,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   `PipelineStepProbeService.cs`: effective shell-command projection and isolated
   per-step probes. Probes do not create or move tasks and execute through the
   build/test gate runner so they share its machine lock.
-- `backend/Services/Pipeline/ProjectPipelineCostService.cs` and
+- [`backend/Features/Pipeline/ProjectPipelineCostService.cs`](../../../backend/Features/Pipeline/ProjectPipelineCostService.cs) and
   `PipelineCostCalculator.cs`: cost summary projection.
-- `backend/Services/Runner/PostAbortReviewStepService.cs` and
-  `backend/Services/Runner/PostAbortReview.cs`: abort-review contract and
+- [`backend/Features/Runner/PostAbortReviewStepService.cs`](../../../backend/Features/Runner/PostAbortReviewStepService.cs) and
+  [`backend/Features/Runner/PostAbortReview.cs`](../../../backend/Features/Runner/PostAbortReview.cs): abort-review contract and
   deterministic decider.
-- `backend/Services/Runner/ReviewDecisionOrchestrator.cs`: post-core review and
+- [`backend/Features/Runner/ReviewDecisionOrchestrator.cs`](../../../backend/Features/Runner/ReviewDecisionOrchestrator.cs): post-core review and
   final orchestrator decision recording. `RunCodeReviewGradePostStepAsync` wires
   the automatic quality-grade step (see below) after the aspect fan-out.
 - `backend/Features/Runner/ReissuePromptExperiment.cs` and
@@ -3243,11 +3291,11 @@ comparison before Quality Studio's verdict contract can decide a review.
   coding model, reviewer, rubric, pipeline, or gate. The predeclared contract
   and promotion threshold live in
   [Finding-first reissue prompt experiment](../../quality/pipeline-time-economy/reissue-prompt-experiment.md).
-- `backend/Services/Review/CodeReviewStepService.cs`: the shared code-review
+- [`backend/Features/Review/CodeReviewStepService.cs`](../../../backend/Features/Review/CodeReviewStepService.cs): the shared code-review
   engine. `CodeReviewMode.Verdict` is the legacy user-triggered pass/concerns/block
   review; `CodeReviewMode.Grade` is the automatic pipeline pass that assigns an
   A/B/C/D quality grade and writes a rendered `code-review-grade-<ts>.md`.
-- `backend/Services/Review/CodeReviewGrade.cs`: grade enum, the
+- [`backend/Features/Review/CodeReviewGrade.cs`](../../../backend/Features/Review/CodeReviewGrade.cs): grade enum, the
   `[[CODE_REVIEW_GRADE: grade=<A|B|C|D>; summary=<short>]]` sentinel parser, the
   `code-review:grade-{a..d}` tag mapping, and the grade->pass/concerns/block
   severity mapping.
@@ -3255,9 +3303,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   parsing, the bounded per-finding council policy, targeted follow-up rendering,
   and the reaction sidecar stored beside each automatic grade artifact.
 - `backend/Features/Review/CodeReviewGradeModelSelector.cs`: resolves the grade
-  model/CLI from `CodeReviewStep:DefaultModel` / `CodeReviewStep:DefaultCli`,
-  defaulting to Codex's live-discovered flagship (gpt-5.5 fallback) at its top
-  advertised reasoning level.
+  route from `CodeReviewStep:DefaultModel`, `CodeReviewStep:DefaultCli`, and
+  `CodeReviewStep:DefaultThinkingLevel`. It takes the built-in Codex route
+  (`gpt-6.2-sol` at `medium`) from `PipelineStepModelDefaults`.
+  With only a non-Codex CLI configured, the selector looks up that CLI's
+  registry model default and leaves the thinking default to the normal
+  resolver.
 - `backend/Features/Cli/Routing/OneShot/PromptLoggingCliOneShot.cs`: the
   central-dispatch decorator over `ICliOneShot.RunAsync` that captures the raw
   final prompt of every one-shot step-call. `backend/Host/Program.cs` registers
@@ -4015,15 +4066,16 @@ operator changes cause the step to fail before its writer runs.
   A D records a `Failed` step row so it stands out in the Overview, and A-C
   record `Passed`. Named findings from that review are inputs to the separate
   council decision above and can therefore start a bounded round. The grade
-  model is quality-first: it defaults to the
-  live-discovered Codex flagship with the top supported reasoning level
-  (`CodeReviewStep:DefaultModel`, CLI `CodeReviewStep:DefaultCli`), while the four
-  bounded aspect reviews use Codex's gpt-mini compatibility family (`gpt-5.6-luna`,
-  resolved through `ModelFamilyResolver` rather than a pinned literal - see
-  [model-routing-policy.md](model-routing-policy.md#model-families-and-migrations))
-  at `high`. Opt out per deployment
-  with `CodeReviewStep:AutoGrade=false`. An
-  unparseable reply degrades to grade C, never silently A.
+  and unconfigured Codex aspects use the shared quality route from
+  `PipelineStepModelDefaults`: Codex `gpt-6.2-sol` at `medium`. The grade's
+  deployment defaults are configurable through `CodeReviewStep:DefaultModel`,
+  `CodeReviewStep:DefaultCli`, and `CodeReviewStep:DefaultThinkingLevel`.
+  Aspects use `ReviewDecisionOrchestrator:Cli` and
+  `ReviewDecisionOrchestrator:AspectModel` for their host defaults, with
+  `ReviewDecisionOrchestrator:Model` as the model fallback setting.
+  Project orchestrator model and thinking settings and per-step model, CLI,
+  and thinking overrides still apply. Opt out per deployment with
+  `CodeReviewStep:AutoGrade=false`. An unparseable reply degrades to grade C.
 - The grade is reporting evidence, not a success gate. It therefore runs before
   the red build/test-gate reissue branch and before the aspect-infrastructure
   escalation branch. A grade transport/runtime failure records `Failed` with its
@@ -4100,9 +4152,18 @@ operator changes cause the step to fail before its writer runs.
   `implement all recommendations` entry. Multi-slice work uses separate entries
   in the Dossier with one card per slice. An entry names the slice ids it
   depends on in `dependsOn`; concept review accepts only ids of earlier
-  entries, and promotion writes them as `dependsOn` edges between the cards;
-  see
-  [workflow-sized task cutting](../../operations/workflow-sized-task-cutting.md).
+  entries, and promotion writes them as `dependsOn` edges between the cards.
+  Use the optional `externalDependsOn` string array in the same entry for
+  existing producer cards outside the slice list, for example
+  `"externalDependsOn": ["AGT-4289", "AGT-4324", "AGT-4325"]`. Omission or an
+  empty array adds no edges. Supply stable card keys and use `dependsOn` for
+  Dossier slice IDs. Concept validation rejects blank entries. Promotion
+  resolves the external keys case-insensitively, rejects unknown keys and
+  the source concept's key, and validates the resulting dependency graph.
+  It creates ordinary `references.dependsOn`
+  edges on the implementation card without promoting the producer cards.
+  A retry reuses the implementation card and restores missing edges.
+  See [workflow-sized task cutting](../../operations/workflow-sized-task-cutting.md).
 - `PipelineHealthService` is the visibility-only sensor for pipeline-wide
   failure modes. `BuildTestGateRunner` reports acquired/completed pairs into
   it, and the service reads the existing append-only `lane_changed` ledgers.
@@ -4135,8 +4196,30 @@ operator changes cause the step to fail before its writer runs.
 - Report cards get no Remote Review, so the `aspect-requirement-fit` step of
   the lightweight pipeline is their content verdict (AGT-3565).
   `ReportContentReviewService` runs it on this server after the summary step,
-  also when that step failed or degraded, with the `results/` inventory and the
-  visible text of `results/report.html` as evidence. The verdict is bound to
+  also when that step failed or degraded. The review receives the brief (up
+  to 8,000 characters), the recent log, and evidence from the current task
+  folder. It lists up to 40 files under `results/` with byte sizes, newest
+  first, and up to 20 subfolders with file counts. Links and rotated result
+  history are excluded. It includes up to 12 text excerpts and 64,000
+  characters of excerpts in total. Top-level `article.md`, `article.json`,
+  `cards.json`, and `deliverables.md` are read first, up to 12,000 characters
+  each. Other text excerpts are limited to 4,000 characters each.
+  The separate `results/status.md` summary is limited to 16,000 characters,
+  and the task-root runner record to 1,500. The primary HTML report supplies
+  up to 64,000 characters of visible text from its first 1,024,000 bytes.
+  For a clipped report, it also supplies headings and internal contents links
+  from that scan, each limited to 4,000 characters. Readable HTML with no
+  visible text, such as a chart-only report, supplies the file name, byte
+  size, and a note about the extract. Project prompt overrides receive the
+  delivery evidence too. Concept cards use their separate Dossier review.
+
+  An individual file read failure leaves the other evidence available.
+  When there are no readable result files, the requirement-fit step records
+  a failed `delivery-unreadable` execution with “Could not read the delivery.”
+  It makes no model call and writes no content verdict. A research delivery
+  without a readable `results/status.md` gets a warning in the delivery
+  transition. Its other readable artifacts remain available for review.
+  The verdict is bound to
   the run attempt and brief it reviewed (`content-review-context.json`), so a
   verdict for an older run never counts. Human review receives the report
   whatever the verdict; completion refuses anything but `pass` unless the
@@ -4353,11 +4436,16 @@ operator changes cause the step to fail before its writer runs.
   target - a project must both enable the step (`PipelineSteps["post-task-spawner"]`)
   and configure a target project before it fires. It runs in the reporting bracket
   (after the aspects, before the pipeline `Complete` mark) and is reporting-only:
-  it NEVER changes the source task's lane decision. The relevance + prompt-generation
-  model is quality-first (the live-discovered Codex flagship at its top effort via
-  `TaskSpawnerModelSelector`, layered under the per-project step override), while the
-  spawned card is left to the target project's default model. It is conservative and
-  spam-safe by three guards: a run whose aspects `Block` does not spawn (it is about
+  it NEVER changes the source task's lane decision. For relevance and prompt
+  synthesis, `TaskSpawnerModelSelector` uses the shared quality route from
+  `PipelineStepModelDefaults` (Codex `gpt-6.2-sol` at `medium`). Deployments can
+  set `TaskSpawnerStep:DefaultModel`, `TaskSpawnerStep:DefaultCli`, and
+  `TaskSpawnerStep:DefaultThinkingLevel`. Project orchestrator model and
+  thinking settings and per-step model, CLI, and thinking overrides still apply.
+  The create request leaves the CLI, model, and thinking level unset. When it
+  creates the follow-up card in the target project, `CreateJob` resolves those
+  fields using the owner client's defaults and the model registry. Three guards
+  limit spawning: a run whose aspects `Block` does not spawn (it is about
   to be reissued); an unparseable / not-relevant / prompt-less verdict spawns nothing;
   and the per-source `.metadata/spawned-tasks.jsonl` ledger caps spawns at
   `MaxPerSourceTask` (default 1) so the reissue loop can never double-spawn. Spawn
@@ -4624,13 +4712,16 @@ new fact even when its operator-facing summary is unchanged.
 - Review and abort-review changes need `ReviewDecisionOrchestrator*Tests`,
   `PostAbortReviewDeciderTests`, and `PostAbortReviewStepServiceTests`.
 - Quality-grade step changes need `CodeReviewStepServiceTests` (grade parsing,
-  tagging, MD render), `CodeReviewGradeModelSelectorTests` (live Codex flagship
-  default vs bounded aspect model), `CodeReviewGradeParsingTests` (sentinel
-  grammar), and `ReviewDecisionOrchestratorGradeStepTests` (end-to-end: the step
-  executes on normal, red build-gate, and aspect-infrastructure paths; invokes the
-  Codex flagship; records runtime errors as `Failed`; and stamps only authoritative
-  `code-review:grade-*` tags). `PipelineExecutionRestartTests` pins completed-row
-  terminalization plus deferred/stub preservation and legacy-read projection.
+  tagging, Markdown rendering), `CodeReviewGradeModelSelectorTests` (Codex
+  `gpt-6.2-sol` and `medium` defaults, plus explicit model and CLI values),
+  and `CodeReviewGradeParsingTests` (sentinel grammar).
+  `ReviewDecisionOrchestratorGradeStepTests` asserts that the grade and aspect
+  calls select `gpt-6.2-sol`, the grade row records `medium`, and the configured
+  grade model override reaches the call. It also covers grading on normal,
+  failed build-gate, and aspect-infrastructure failure paths, `Failed` rows
+  for runtime errors, and authoritative `code-review:grade-*` tags.
+  `PipelineExecutionRestartTests` pins completed-row terminalization plus
+  deferred/stub preservation and legacy-read projection.
 - Raw step-prompt capture changes need `StepPromptLogTests` (writer/reader
   round-trip with provenance, dedup for main-run shape, capture-before-failure)
   and the `overview-pane.component.spec.ts` step-prompt read-model assertion.
@@ -4639,13 +4730,15 @@ new fact even when its operator-facing summary is unchanged.
   the AGENTS.md pointer verify / self-heal) plus the `PipelineCatalogueTests`
   step-shape pin (opt-in Tool step, after wiki-learnings and before the decision
   in the standard pipeline, omitted from the lightweight report pipeline).
-- Task-spawner changes need `TaskSpawnerPostStepTests` (relevance sentinel parse
-  yes/no/unparseable, dedup-ledger budget + same-target block, best-available-model
-  default, and the end-to-end runner writing the follow-up card into a target
-  project's flat store with a `relatedTo` back-reference) plus the
+- Task-spawner changes need `TaskSpawnerPostStepTests` (relevance sentinel
+  parsing, ledger budget and same-target deduplication, the selector's Codex
+  `gpt-6.2-sol`/`medium` default and explicit CLI/model/thinking override,
+  and a runner test that checks the created card's default Codex
+  `gpt-6.2-sol`/`medium` route in the fixture, target lane, and `relatedTo`
+  back-reference in the target store) plus the
   `PipelineCatalogueTests` step-shape pin (opt-in Orchestrator step, after aspects
-  and before the decision in the standard pipeline, omitted from the lightweight
-  report pipeline).
+  and before the decision in the standard pipeline, omitted from the read-only
+  pipeline and the git step set).
 - Frontend pipeline rendering changes need Playwright or component coverage plus
   screenshots when the user-facing view changes.
 - Pipeline health changes need `PipelineHealthNightReplayTests`, the
@@ -5110,10 +5203,10 @@ Admission reserves 8,000 tokens, with metered overages charged, against
 bisect compute is charged from focused-run durations times the receipt's
 processor count, conservatively charging the run to each participating
 incident, and once per run for the project. At 90 core-minutes per incident
-or 600 per project week, model work stops and one budget owner item is raised;
-the deterministic rules keep running. A T2 operation request is never applied
-by the request route. Its owner item states the proposed expiry and one-use
-cap. Non-grantable operations fail closed in `LineGuardianPolicy`.
+or 600 per project week, a budget disposition closes optional model work for
+the incident and records a zero-use receipt. Deterministic repair rules continue.
+A T2 operation request needs an owner grant. Its owner item states the proposed
+expiry and one-use cap. Non-grantable operations fail closed in `LineGuardianPolicy`.
 
 `GET /api/projects/{name}/line-guardian` exposes the journal and owner items.
 Its `/role` subroute exposes the charter and rights catalogue.
@@ -5241,6 +5334,12 @@ lifecycle remain platform-owned. Teardown refuses untouched text conflict marker
 An operational merge error is aborted and recorded; abort failure retains evidence
 and never becomes a runnable handoff on an older tree.
 
+The prepared conflict round checks the edited paths with `git diff --check`
+against the preparation record's target SHA and then terminates for platform
+staging, commit and publication. This applies to document-only conflicts as
+well. The normal review and integration pipeline owns builds, tests, lint and
+live probes on the delivered result.
+
 AGT-4353: the integration pin carries `retainUntilIntegrated: true`. Claims and
 NeedsInput or commitless settlements retain it. A mechanical fallback advances
 the pin only if the published ref resolves to the exact reported commit and
@@ -5250,11 +5349,20 @@ the conflict receipt. Ordinary salvage bases retain their single-use behavior.
 The completion endpoint persists the fallback base and fresh-session reason before
 handing the lane decision to either authority. A failed write returns 503 while
 the card remains in Progress; an Engine return cannot bypass this custody step.
+When a fallback reports a changed result and a retained pin exists, the
+server returns 503 if it cannot verify the published ref or determine ancestry.
+This also protects reattached runs whose preparation record is unavailable.
 While a retained integration pin exists, continue-base discovery excludes failed
 runs and envelopes whose result equals their base, so an empty NeedsInput attempt
 cannot displace that delivery. Historical review rows and review-subject sidecars
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
+
+Operators can read daily UTC counts through
+`GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.
+Omit `day` for the current UTC date. Starts count the fenced worker receipt
+for the queued conflict prompt. Terminals count on their own UTC date. A
+timed-out run can also count as resolved when it published the merge.
 
 The existing decision library still bounds automatic rounds at two per card and
 target. `Used` includes charged rounds plus reserved capacity. New automatic
@@ -5348,6 +5456,33 @@ ancestry or mechanical replay alone does not invalidate identical tree proof.
 A changed or missing tree still requires one check on the final candidate.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
+
+The AGT-4484 pilot is off by default. An owner can set
+`Pipeline__FastIntegrationBackendGuards=true` on the integration coordinator
+and restart it to enable the two backend scanner classes in the Fast
+post-merge strategy. Unset the variable or set it to `false` to revert. The
+gate workers need the same release. The exact publication diff selects the
+pilot for backend, backend test, or shared .NET input changes. If that diff
+cannot be resolved, the gate refuses publication. The existing post-merge
+verification schedule continues to apply.
+
+The pre-develop gate runs both classes on its checked-out tree with
+`--no-build`. A train can supply the build outputs only inside the worker's
+leased warm checkout, with the same tree, toolchain and all currently owed
+build commands. A missing artifact takes the build path in that gate. The
+worker discards an unreadable build marker. If the marker cannot be removed,
+the gate uses an isolated checkout, including when the pilot is off. The
+existing verdict cache can reuse a result when the tree, resolved command
+plan and toolchain match and the receipt proves both scanner classes
+completed. The integration rollback journal requires that evidence for its
+current publication attempt. A failed scanner or missing result refuses
+publication.
+
+The numbered pre-develop receipt includes `backend-guards.json` with the
+filter, selected case counts, failed cases, test wall time and the artifact
+path classification (`train`, `warm`, `rebuilt` or `cold`). The receipt also
+records queue, restore and build timings separately. Reused results retain
+their original case counts and mark the current verdict as a cache hit.
 
 The SSH merge bundle freezes its ref in a temporary shared local clone, using
 Git alternates only while writing the self-contained transfer bundle. This

@@ -10,6 +10,19 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
+        => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
+
+    internal static Contract.ReviewCapabilityBlockerDto DescribeReviewCapabilityBlocker(
+        string attemptId, string taskKey, DateTime since, IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Describe(attemptId, taskKey, since, missing);
+
+    internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Reason(missing);
+
+    internal static bool AutomaticAcceptancePermits(int autonomyLevel)
+        => AutomaticAcceptancePolicy.Permits(autonomyLevel);
+
     public static Contract.ReviewReportRequest ReviewMeasurements(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
         => ReviewMeasurementPolicy.NormalizeReport(request, plan);
@@ -205,9 +218,7 @@ public static class MonolithTransitionAdapter
         => ReviewFindingMergePolicy.BlockingFingerprints(findings);
     public static IReadOnlyList<string> BlockingReviewFindingKeys(
         IEnumerable<ReviewVerdictDto> verdicts)
-        => BlockingReviewFindingKeys(verdicts.Select(item => new ReviewFollowUpFinding(
-            item.Aspect, item.Status, item.Summary, item.EvidenceChecked,
-            item.Missing, item.Classification)));
+        => BlockingReviewFindingKeys(verdicts.SelectMany(ReviewFollowUpFinding.FromVerdict));
     public static OperatorSweepDecision Sweep(string sweep, OperatorSweepTrigger? trigger, OperatorSweepGuardFacts facts)
         => OperatorSweepPolicy.Decide(sweep, trigger, facts);
 

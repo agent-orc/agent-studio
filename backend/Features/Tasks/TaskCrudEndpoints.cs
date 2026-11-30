@@ -2,6 +2,8 @@ using System.Diagnostics;
 
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 using AgentStudio.Prompts;
+using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
+using MagazineDeliverableDeclaration = AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration;
 namespace AgentStudio.Tasks;
 
 /// <summary>
@@ -718,13 +720,9 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
-            // ES-2 (ES-D8 A): both overrides need project.cards.override in the
-            // card's project, held by Owner and Admin, and by an operator
-            // session only for the one request an Owner approval admitted.
-            if (req.OperatorOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(OperatorAuthorityRequired);
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+                    req.Reason) is { } refusal)
+                return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
             if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
@@ -762,13 +760,9 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
-            // ES-2 (ES-D8 A): both overrides need project.cards.override in the
-            // card's project, held by Owner and Admin, and by an operator
-            // session only for the one request an Owner approval admitted.
-            if (req.OperatorOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(OperatorAuthorityRequired);
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+                    req.Reason) is { } refusal)
+                return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
             if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
@@ -892,9 +886,22 @@ public static class TaskCrudEndpoints
                     return Results.Conflict(new { error = "No pending older-brief delivery is available." });
                 if (card.State != TaskStates.Escalated)
                     return Results.Conflict(new { error = "The card is no longer parked for an older-brief decision." });
-                var current = authority.GetTaskProjection(card.TaskKey).CurrentRunAttempt;
+                // Remote claims and the attempts API use the public key when the card has one.
+                var current = authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt;
                 if (current?.AttemptId != offer.AttemptId || current.State != AttemptLifecycleState.Completed)
-                    return Results.Conflict(new { error = "The offered attempt is no longer current." });
+                {
+                    var offeredState = authority.GetRun(offer.AttemptId)?.State;
+                    return Results.Conflict(new
+                    {
+                        error = $"Offered attempt {offer.AttemptId} ({AttemptStateName(offeredState) ?? "missing"}). "
+                            + $"Current attempt {current?.AttemptId ?? "missing"} ({AttemptStateName(current?.State) ?? "missing"}). "
+                            + "The offered attempt must be current and completed.",
+                        offeredAttemptId = offer.AttemptId,
+                        offeredAttemptState = AttemptStateName(offeredState),
+                        currentAttemptId = current?.AttemptId,
+                        currentAttemptState = AttemptStateName(current?.State),
+                    });
+                }
                 if (req.Decision == "accept" && !TaskModes.IsReportOnly(card.Mode)
                     && current.ResultEnvelope is null)
                     return Results.Conflict(new { error = "This result has no immutable envelope to accept." });
@@ -905,18 +912,41 @@ public static class TaskCrudEndpoints
                     return Results.Conflict(new { error = "No published result or salvage ref is available as a starting point." });
 
                 var target = req.Decision == "accept" ? TaskStates.AutoReview : TaskStates.Ready;
-                var moved = await transitions.MoveAsync(card.Id, target, card.WatchPath, ct,
-                    cause: OperatorActor(context),
-                    reason: $"Operator chose {req.Decision} for older-brief delivery {offer.AttemptId}.",
-                    acceptOlderBriefDelivery: req.Decision == "accept"
-                        && !TaskModes.IsReportOnly(card.Mode));
+                var previousBase = req.Decision == "starting-point" ? ContinuationBaseStore.Read(card.FolderPath) : null;
+                var startingBase = req.Decision == "starting-point"
+                    ? new ContinuationBaseRecord(startingRef!, startingSha!, "older-brief-starting-point",
+                        offer.AttemptId, DateTime.UtcNow)
+                    : null;
+                if (startingBase is not null && !ContinuationBaseStore.TrySaveWhen(
+                        card.FolderPath, previousBase, startingBase, () => Directory.Exists(card.FolderPath)))
+                    return Results.Problem("Could not save the older-brief delivery as a continuation base.",
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+
+                MoveJobOutcome moved;
+                try
+                {
+                    moved = await transitions.MoveAsync(card.Id, target, card.WatchPath, ct,
+                        cause: OperatorActor(context),
+                        reason: $"Operator chose {req.Decision} for older-brief delivery {offer.AttemptId}.",
+                        expectedSourceState: TaskStates.Escalated,
+                        acceptOlderBriefDelivery: req.Decision == "accept"
+                            && !TaskModes.IsReportOnly(card.Mode));
+                }
+                finally
+                {
+                    // The base travels with a successful move. If the card stayed
+                    // parked, undo only this decision's write.
+                    if (startingBase is not null && Directory.Exists(card.FolderPath))
+                    {
+                        if (previousBase is null)
+                            ContinuationBaseStore.TryClearWhen(card.FolderPath, startingBase);
+                        else
+                            ContinuationBaseStore.TrySaveWhen(card.FolderPath, startingBase,
+                                previousBase, () => Directory.Exists(card.FolderPath));
+                    }
+                }
                 if (moved.Status != MoveJobStatus.Success) return MoveResult(moved);
                 var folder = moved.NewFolderPath ?? scanner.FindJob(card.Id, card.WatchPath)?.FolderPath ?? card.FolderPath;
-                if (req.Decision == "starting-point")
-                    AgentStudio.Runner.ContinuationBaseStore.Save(folder,
-                        new AgentStudio.Runner.ContinuationBaseRecord(
-                            startingRef!, startingSha!, "older-brief-starting-point",
-                            offer.AttemptId, DateTime.UtcNow));
                 OlderBriefDeliveryStore.Write(folder, offer with
                 {
                     Status = req.Decision,
@@ -1066,6 +1096,7 @@ public static class TaskCrudEndpoints
                 : null;
             if (productUser is not null)
             {
+                if (req.MagazineDeliverable is not null) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 var effectiveState = string.IsNullOrWhiteSpace(req.TargetState)
                     ? TaskKinds.IsDecision(req.Kind) ? TaskStates.Preparation : TaskStates.Backlog
                     : req.TargetState;
@@ -1226,7 +1257,26 @@ public static class TaskCrudEndpoints
                 }
             }
 
-            var jobId = mutations.CreateJob(req);
+            MagazineDeliverableDeclaration? declaration = null;
+            if (req.MagazineDeliverable is { } magazine)
+            {
+                if (!MagazineDeliverableContract.IsResearch(req.Mode, req.Kind)
+                    || req.TargetState is TaskStates.Completed or TaskStates.Archive)
+                    return Results.BadRequest(new { error = "Declare a Magazine destination on a research card before acceptance." });
+                var destinationProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
+                if (!ProjectAccessAuthorization.AllowsTasks(ctx, [destinationProject], IamPermissions.ProjectCardsWrite, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                var resolved = ResearchMagazineDeliverable.Authorize(ctx, magazine, projects,
+                    ctx.RequestServices.GetRequiredService<AgentStudio.Registry.WorkspaceRegistry>(),
+                    ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
+                if (resolved.Refusal is { } refusal) return refusal;
+                declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
+                    magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
+                {
+                    ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
+                };
+            }
+            var jobId = mutations.CreateJobWithMagazineDeclaration(req, declaration);
             if (jobId is not null) autoTag.Wake();
             return jobId is null
                 ? Results.Conflict("Job already exists or invalid input")
@@ -1234,6 +1284,7 @@ public static class TaskCrudEndpoints
         }
 
         group.MapPost("/", CreateTask);
+        ResearchMagazineDeliverable.MapAttachment(group);
 
         group.MapPost("/batch", async (CreateTaskBatchRequest request,
             HttpContext ctx,
@@ -1410,23 +1461,27 @@ public static class TaskCrudEndpoints
             return mutations.SetJobDossier(jobId, req, watchPath) ? Results.Ok() : Results.NotFound();
         });
 
-        group.MapPut("/{jobId}/title", (string jobId, string? project, string? watchPath, SetJobTitleRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/title", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTitleRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Title))
                 return Results.BadRequest(new { error = "Title is required" });
 
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTitle(jobId, req.Title, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
+            var result = mutations.WriteJobTitle(jobId, req.Title, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { title = result.Value, revision = result.Revision });
         });
 
-        group.MapPut("/{jobId}/task-type", (string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
                 return Results.BadRequest(new { error = "taskType is required" });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTaskType(jobId, req.TaskType, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
+            var result = mutations.WriteJobTaskType(jobId, req.TaskType, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { taskType = result.Value, revision = result.Revision });
         });
 
         group.MapPut("/{jobId}/requires-integration", (string jobId, string? project,
@@ -1434,8 +1489,8 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            return mutations.SetJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath)
-                ? Results.Ok() : Results.NotFound();
+            var status = mutations.WriteJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath);
+            return status == TaskJsonWriteStatus.Persisted ? Results.Ok() : TaskWriteError(status);
         });
 
         // Explicit content release for references.dependsOn edges with
@@ -1654,12 +1709,12 @@ public static class TaskCrudEndpoints
                     }),
                 });
 
-            bool changed;
-            try { changed = mutations.EditTaskWaitsOn(
+            TaskJsonWriteStatus writeStatus;
+            try { writeStatus = mutations.WriteTaskWaitsOn(
                 jobId, req.Add ?? [], removed, req.Reason, OperatorActor(ctx), watchPath); }
             catch (AgentStudio.Security.SecurityOperationException ex)
             { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
-            if (!changed) return Results.NotFound();
+            if (writeStatus != TaskJsonWriteStatus.Persisted) return TaskWriteError(writeStatus);
             var cycleResolved = !req.RequireCycleEdge
                 || !WaitsOnEvaluator.SitsOnCycle(
                     info.Key,
@@ -1718,6 +1773,25 @@ public static class TaskCrudEndpoints
         "archiveOverride needs project.cards.override in this project: the Admin or Owner role, "
         + "or for an operator session the Owner's approval of this request.";
 
+    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    {
+        TaskJsonWriteStatus.Missing => Results.NotFound(),
+        TaskJsonWriteStatus.Failed => Results.Json(new
+        {
+            error = "task-write-failed",
+            message = "The card could not be saved.",
+        }, statusCode: StatusCodes.Status500InternalServerError),
+        TaskJsonWriteStatus.Uncertain => Results.Conflict(new
+        {
+            error = "task-write-uncertain",
+            message = "The change may already be on disk. Reload the card before retrying.",
+        }),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Expected an unsuccessful task write."),
+    };
+
+    private static string? AttemptStateName(AttemptLifecycleState? state) =>
+        state?.ToString().ToLowerInvariant();
+
     /// <summary>
     /// The typed refusal of an override without <c>project.cards.override</c>.
     /// The code stays <c>operator-authority-required</c>, which the acceptance
@@ -1726,6 +1800,14 @@ public static class TaskCrudEndpoints
     private static IResult OverridePermissionRefusal(string message)
         => Results.Json(new { error = "operator-authority-required", message, permission = IamPermissions.ProjectCardsOverride },
             statusCode: StatusCodes.Status403Forbidden);
+
+    internal static IResult? CheckAcceptanceOverride(HttpContext context, string? project, string? reason)
+    {
+        if (!CompletionContractPolicy.IsUsableReason(reason?.Trim()))
+            return Results.BadRequest(new { error = OverrideReasonRequired });
+        return ProjectAccessAuthorization.HoldsCardOverride(context, project)
+            ? null : OverridePermissionRefusal(OperatorAuthorityRequired);
+    }
 
     /// <summary>The project of the card an override addresses; blank when the card is unknown, which fails closed.</summary>
     private static string? OverrideProject(TaskScannerService scanner, string jobId, string? watchPath)
@@ -1748,7 +1830,9 @@ public static class TaskCrudEndpoints
         string jobId, string? watchPath, MoveJobRequest request, HttpContext context,
         TaskTransitionService transitions, TaskScannerService scanner, RunLeaseService leases,
         AttemptAuthorityService authority, TimelineLog timeline,
-        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null)
+        AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
+        Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
+        bool requireCoveringPublicationProof = false)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1758,6 +1842,7 @@ public static class TaskCrudEndpoints
             var card = scanner.FindJob(jobId, watchPath);
             if (card is null) return Results.NotFound();
             if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
+            if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
             expectedState ??= request.ExpectedSourceState;
             if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
                 || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
@@ -1778,17 +1863,8 @@ public static class TaskCrudEndpoints
             var actor = AgentStudio.Operator.OperatorEndpoints.Actor(context);
             var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
                 && human.User.Role == StudioRoles.Owner;
-            if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
-                is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken })
-            {
-                if (attention.Current(card.TaskKey)?.Holder != actor)
-                    return Results.Conflict(new { error = "attention-lease-required" });
-                if (context.Request.Headers.IfMatch.Count == 0)
-                    return Results.Json(new { error = "card-revision-required" }, statusCode: StatusCodes.Status428PreconditionRequired);
-                if (!string.Equals(context.Request.Headers.IfMatch.ToString(),
-                        AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath), StringComparison.Ordinal))
-                    return Results.Json(new { error = "stale-card-revision" }, statusCode: StatusCodes.Status412PreconditionFailed);
-            }
+            if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
+                return coordinationRefusal;
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
             if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
@@ -1843,7 +1919,8 @@ public static class TaskCrudEndpoints
                 operatorOverride: request.OperatorOverride,
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
-                batchWithdrawalId: activeBatch?.BatchId);
+                batchWithdrawalId: activeBatch?.BatchId,
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success
@@ -1898,6 +1975,20 @@ public static class TaskCrudEndpoints
         {
             LeaseEndpoints.ClaimGate.Release();
         }
+    }
+
+    internal static IResult? CheckCardWriteCoordination(HttpContext context, TaskInfo card,
+        AgentStudio.Operator.OperatorCoordinationStore attention, bool requireRevision)
+    {
+        var apiToken = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
+            is ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken };
+        if (apiToken && attention.Current(card.TaskKey)?.Holder != AgentStudio.Operator.OperatorEndpoints.Actor(context))
+            return Results.Conflict(new { error = "attention-lease-required" });
+        if (!apiToken && !requireRevision) return null;
+        if (context.Request.Headers.IfMatch.Count == 0)
+            return Results.Json(new { error = "card-revision-required" }, statusCode: StatusCodes.Status428PreconditionRequired);
+        return context.Request.Headers.IfMatch.ToString() == AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath)
+            ? null : Results.Json(new { error = "stale-card-revision" }, statusCode: StatusCodes.Status412PreconditionFailed);
     }
 
     internal static string OperatorActor(HttpContext context)

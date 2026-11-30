@@ -10,8 +10,25 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
 
+if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
+{
+    try
+    {
+        Environment.ExitCode = ServingGeneration.Probe(workspace, stateRoot, Console.Out);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+        or InvalidDataException or NotSupportedException or System.Text.Json.JsonException or OverflowException)
+    {
+        Console.Error.WriteLine($"Serving candidate verification failed. {exception.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 {
+    if (ServingGeneration.IsManaged(taskRepository))
+        throw new InvalidOperationException("Managed serving generations require rollback by verified transfer.");
     AgentStudio.Runner.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
     return;
 }
@@ -98,6 +115,24 @@ var underTestHost = Array.Exists(
     a => a.GetName().Name?.StartsWith("xunit", StringComparison.OrdinalIgnoreCase) == true);
 HostStartupConfiguration.LoadLocalSettings(builder, args, underTestHost);
 
+// Acquire before constructing any writer, initializing durable state, or
+// starting Kestrel. The process, including its shutdown work, owns the grant.
+long? servingGeneration;
+try
+{
+    servingGeneration = ServingGeneration.Start(builder.Configuration,
+        AgentStudio.TaskServer.Contracts.LocalStateRoot.Resolve);
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+    or InvalidDataException or NotSupportedException or System.Text.Json.JsonException or OverflowException
+    or AgentStudio.TaskServer.Contracts.LocalStateRootUnavailableException)
+{
+    Log.Fatal("serving-generation-startup-failed {Reason}", exception.Message);
+    await Log.CloseAndFlushAsync();
+    Environment.ExitCode = 1;
+    return;
+}
+
 // AGT-3401: machine-local state (batch gates, gate cache, quota and routing
 // state) lives below an absolute local data directory. Resolve it before any
 // service touches it and stop here if it cannot be created; earlier versions
@@ -161,7 +196,15 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();
+builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.InstallationWardenHandoffs>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -190,6 +233,8 @@ builder.Services.AddHostedService<EngineApplierCanaryService>();
 var connectorProfile = ConnectorProfile.IsEnabled(builder.Configuration);
 builder.Services.AddSingleton<NetworkedLoginAddressHealth>();
 builder.Services.AddTaskServerPlaneProxy(builder.Configuration);
+builder.Services.AddSingleton<AgentStudio.Runner.ReviewCapabilityBlockerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Runner.ReviewCapabilityBlockerService>());
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -561,9 +606,12 @@ builder.Services.AddSingleton<CliOutputLogMaintenanceService>();
 // not yet load-bearing for the existing lane-folder code paths (F45c).
 builder.Services.AddSingleton<AgentStudio.Registry.WorkspaceRegistry>();
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectRegistry>();
-builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient("github-project-provisioning", client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Registry.IProvisioningCredentialSource,
-    AgentStudio.Registry.HostProvisioningCredentialSource>();
+    AgentStudio.Registry.SecretProvisioningCredentialSource>();
+builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryAppCoverage,
+    AgentStudio.Registry.ProjectRepositoryAppCoverage>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryCheckout,
     AgentStudio.Registry.GitProjectRepositoryCheckout>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectRepositoryProvisioner,
@@ -970,6 +1018,7 @@ builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
+builder.Services.AddSingleton<ReviewClaimStallRecovery>();
 builder.Services.AddSingleton<AdaptiveReviewParallelismAdvisor>();
 builder.Services.AddSingleton<CodingYieldAdvisor>();
 builder.Services.AddSingleton<ReviewInfrastructureRetryScheduler>();
@@ -1155,6 +1204,7 @@ if (!publicDemoExecutionProfile)
 }
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineExecutionLog>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthDetector>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.ResultPushJournal>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineHealthSensor>(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
@@ -1532,6 +1582,7 @@ if (!publicDemoExecutionProfile)
         sp.GetRequiredService<AgentStudio.Pipeline.AcceptedIntegrationBackstopHostedService>());
     builder.Services.AddHostedService<AgentStudio.Pipeline.IntegrationPushBackstopHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AcceptanceRailHostedService>());
+    builder.Services.AddHostedService<AcceptanceCandidateObserver>();
     builder.Services.AddHostedService<AgentStudio.Pipeline.GateEnvironmentRetryHostedService>();
 }
 // AGT-3011: the fix-round, gate-triage and salvage sweeps that used to run from
@@ -1572,8 +1623,14 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
+builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
+    () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
+builder.Services.AddSingleton<AgentStudio.Magazine.AcceptedResearchArticlePublisher>();
+if (!publicDemoExecutionProfile && !underTestHost)
+    builder.Services.AddHostedService<AgentStudio.Magazine.AcceptedResearchPublicationRecovery>();
 builder.Services.AddSingleton(sp => new OperatorDecisionLog(
     OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<OperatorDecisionOptions>().Retention, sp.GetRequiredService<TimeProvider>(),
@@ -1651,9 +1708,18 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
     (project, cardId) => sp.GetRequiredService<EnvironmentHealthService>().CardKey(project, cardId)));
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
+builder.Services.AddSingleton<DecisionDeskReadModel>();
+builder.Services.AddSingleton<DecisionDeskReceiptStore>();
+builder.Services.AddSingleton<DecisionDeskActions>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());
+    builder.Services.AddSingleton<AgentStudio.Personas.IFleetOperatorFacts, AgentStudio.Personas.FleetOperatorFacts>();
+    builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorScope>();
+    builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorJournal>();
+    builder.Services.AddHostedService<AgentStudio.Personas.FleetOperatorSubscriber>();
+}
 // AGT-3207: the AI Operator acts on the stall events (A0/A1), proposes A2
 // actions and never takes A3 ones; receipts, follow-up checks, rate limits.
 builder.Services.AddSingleton<AgentStudio.Watcher.StallInterventionStore>();
@@ -1702,11 +1768,13 @@ if (!publicDemoExecutionProfile)
 // AGT-2492 Wiedervorlage sweep. Parked cards carry a machine-readable blocker;
 // this re-checks those conditions so a card whose infrastructure precondition
 // was cleared is reported instead of sitting unnoticed (AGT-2220 lost four days
-// exactly that way). Report-only: it never re-queues a card.
+// exactly that way). The AI Operator decides a bounded watchdog recall.
 builder.Services.AddSingleton<AgentStudio.Tasks.IParkedBlockerProbe>(sp =>
     new AgentStudio.Tasks.ParkedBlockerProbe(sp.GetService<AgentStudio.Git.GitService>(),
         sp.GetService<AgentStudio.Runner.AttemptAuthorityService>()));
 builder.Services.AddSingleton<AgentStudio.Tasks.ParkedCardRecallSweep>();
+builder.Services.AddSingleton<IAiOperatorEffect>(sp =>
+    sp.GetRequiredService<AgentStudio.Tasks.ParkedCardRecallSweep>());
 builder.Services.AddHostedService<AgentStudio.Tasks.ParkedCardRecallSweepHostedService>();
 // AGT-2818: the pickup lanes get the same treatment the parked lane got. A card
 // the pickup gate skips is held, not queued, and the sweep names the existing
@@ -2013,6 +2081,9 @@ app.UseGitReadRequestGuard(app.Configuration);
 var publishedArtifactSha = app.Services.GetRequiredService<PublishedArtifactSha>().Value;
 app.Use(async (context, next) =>
 {
+    if (servingGeneration is { } generation)
+        context.Response.Headers[ServingGeneration.Header] =
+            generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
     if (publishedArtifactSha is not null && context.Request.Path.StartsWithSegments("/api"))
         context.Response.OnStarting(() =>
         {
@@ -2028,7 +2099,10 @@ app.Use(async (context, next) =>
 // An explicitly selected standalone Task Server owns task data. Legacy task
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
-// stay on the Studio receipt plane. The operator-intent POST moves cards
+// stay on the Studio receipt plane. Model routing is also Studio-owned.
+// Case and review capability routes use their own permission checks before
+// calling the standalone authority.
+// The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
 {
@@ -2041,9 +2115,13 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             || path.StartsWithSegments("/api/runner/orchestrator-decisions")
             || path.StartsWithSegments("/api/runner/personas")
             || segments is ["api", "workspaces", _, "decision-rules", ..];
+        var endpoint = context.GetEndpoint();
         if (context.Request.Path.StartsWithSegments("/api")
             && !context.Request.Path.StartsWithSegments("/api/v1")
-            && !studioDecisionPath)
+            && !studioDecisionPath
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new { code = "route-not-on-task-server" });

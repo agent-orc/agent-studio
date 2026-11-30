@@ -8,6 +8,37 @@ rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
 over SSH for each host action; no adapter is installed on the hosts. This
 implements the OP-6 Dossier's server-first, no-blocker-override option.
 
+## Serving generation
+
+The networked monolith can transfer writer custody between API releases on the
+same Docker host. Install the current Compose file and first stage releases
+that both support serving generations. To enroll an existing installation,
+set `STUDIO_SERVING_GENERATION=1` in its Compose environment before the next
+networked deploy. The switch verifies the candidate and stops the previous API
+container before starting the first managed owner. Enrollment is permanent
+for that workspace. Keep `workspace/.serving-authority/` and its lock file on
+the same local filesystem and bind them into every serving container through
+the existing workspace mount. Preserve them across restarts and replacement.
+
+The switch and rollback both boot the pinned API image in verification mode.
+That container has no network, mounts workspace and local state read-only, and
+runs only the authority readers. The probe checks the serving format, attempt
+snapshot, journal replay and archive schemas, and repository fence history.
+The current owner can continue serving during the probe. After it exits, the
+new API obtains the exclusive process lock, rechecks the formats and publishes
+the next generation before startup repairs, HTTP admissions or schedulers can
+run. Health checks confirm the reported generation. Restarts use the installed
+release and generation. Rollback verifies the earlier image against current
+state and activates it at a higher generation. Images without this contract
+cannot take custody of an enrolled workspace.
+
+The lock has no expiry. When the former API is unreachable, restore access to
+the Docker host and confirm the container has exited before transferring
+custody. A stopped or partitioned owner that still holds the lock blocks the
+transfer. The per-attempt and repository fences remain in place. New owners
+replay pending work from the existing attempt journal, integration phase and
+push markers. This procedure still uses the current API and web traffic switch.
+
 ## Private manifest
 
 Copy [`manifest.example.json`](../../../deploy/networked/manifest.example.json)
@@ -94,7 +125,7 @@ pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 `REVIEW_IMAGE_REF` for every service named in `reviewServices`. Its pinned
 `reviewBaseImage` must contain the runner runtime, Node/npm, the review tools,
 and an `agent` runtime user. The repository-owned `review_dockerfile()` in
-`deploy/networked/remote_host.py` installs Codex 0.166.0 and Claude 2.1.305 as
+`deploy/networked/remote_host.py` installs Codex 0.172.0 and Claude 2.1.332 as
 root, verifies the versions, then returns to `agent`. These pins participate in
 the build-plan digest; an old base cannot silently retain old CLIs. The adapter
 copies the checked agent-host publish output into the review image, records a

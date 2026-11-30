@@ -58,6 +58,20 @@ service. The Studio stores only the key's SHA-256 under
 `.security/github-app/host-keys/`. To revoke a host, run `revoke`; it loses its
 tokens at its next sync.
 
+The local `POST /api/v1/runners/{runnerId}/repository-credentials` endpoint
+returns these errors in its JSON `error` field:
+
+| HTTP status and code | Meaning |
+|---|---|
+| `401 host-key-required` | The request lacks a valid key for this runner. |
+| `403 host-key-write-access-denied` | A valid read key requested write access. This replaces `write-access-denied` in the local profile. |
+
+The `host-key-required` response also includes `appConnected`. Studio marks the
+host as connected but not ready when the runner reports a missing or invalid
+key and either the App is connected or the host has a key file configured.
+A read key refusal for a coding host also blocks readiness. Check the host key
+shown in the readiness reason and follow the installation steps above.
+
 ## Give a host access in a networked profile
 
 Hosts present their service credential, so no key is needed.
@@ -65,13 +79,49 @@ Hosts present their service credential, so no key is needed.
 - Task Server: enrolment decides. A host-join token with the role `coding` grants
   the scope `repositories:write`, one with the role `review` does not, and
   `POST /api/v1/management/enrolments` takes `repositoryWrite` directly. Every Runner
-  principal may read. A host enrolled before this feature reads only; enroll it
-  again with its role to change that.
-- Monolith: enroll the runner with the scope `repository.write` or
-  `repository.read` in addition to its other scopes.
+  principal may read. To grant write access to an existing coding host, follow
+  the [standalone host enrolment procedure](identity-and-project-bootstrap.md#enrol-a-host-principal)
+  with the same principal and runner IDs and install the new credential.
+- Monolith: in **Access > Runners > New enrollment code**, choose
+  **Coding – read and push** (`repository.write`) for coding or
+  **Review only – read** (`repository.read`) for review. Access is limited to
+  the chosen projects. The GitHub App issues short-lived repository tokens
+  automatically. To fix an already enrolled runner, use **New credential**
+  in its details and follow the [host installation steps](networked-task-server.md#enroll-a-runner).
 
-A Task Server needs `TaskServer:AttemptCredentialWrappingKeyFile`, because the
-connection lives in its encrypted root store.
+One-box Compose creates the Task Server's wrapping key on first start. The
+owner can choose **Connect GitHub** without supplying a secret. The key is
+`attempt_wrap_key` on the persistent `secrets` volume, readable by the Task
+Server at `/run/agent-studio-secrets/attempt_wrap_key`. Bootstrap reuses it.
+Keep a protected backup of that key separately from the encrypted `store` volume.
+
+For a separately configured Task Server, set `TaskServer:AttemptCredentialWrappingKeyFile`
+to a file containing a base64-encoded 32-byte key. On Linux, restrict the file
+to the service account (mode 0600). If registration reports that the store is
+unavailable, check that the service can read the key and write the root store.
+When recovering existing encrypted records, restore the matching key and store.
+
+Generated project onboarding checks the adopted App installation before
+registering the repository. Upgrade the Task Server first in a networked
+deployment. [Provisioning coverage API and rollout order](../../system/domains/tasks.md#task-server-provisioning-coverage).
+
+### Networked monolith API errors
+
+For `POST /api/v1/runners/{runnerId}/repository-credentials`, the networked
+monolith distinguishes authentication from repository permissions in the JSON
+`error` field:
+
+| HTTP status and code | Meaning |
+|---|---|
+| `401 runner-authentication-required` | The endpoint could not authenticate a runner credential bound to the runner ID in the URL. |
+| `403 repository-access-required` | The authenticated runner's credential has neither `repository.read` nor `repository.write`. |
+| `403 write-access-denied` | The authenticated runner has only `repository.read` and requested write access. |
+
+Clients that previously handled `401 host-key-required` from this endpoint in
+the networked profile should handle `401 runner-authentication-required` for
+runner authentication failures at the endpoint and `403 repository-access-required`
+for credentials that need a repository grant. In the latter case, issue and
+install a new credential with the role's required access.
 
 ## Keep the tunnels out of the operator's routes
 
@@ -180,8 +230,8 @@ that names people or teams in its bypass list needs the App added as well.
 |---|---|
 | Repository shows **App not installed** | Add it with **Add repositories or an account**. |
 | Repository shows **Needs confirmation** | Choose **Confirm installations**. |
-| Host log: `repository-credentials refused status=401` | The key file is missing, or the key was revoked. |
-| Host log: `repository-credentials refused status=403` | A read key asked for write access: the host's role and key disagree. |
+| Host log names `RUNNER_REPOSITORY_KEY_FILE` | In the local profile, check that the host has a valid key with the required access. |
+| Host log says the runner credential has no repository access or has read-only access | Use the enrollment or issuance procedure above for your installation. |
 | No hosts listed | The list is kept in memory; it fills again within five minutes of a restart. |
 | The private key reads as revoked | It was revoked in **Settings > Secrets**. Reconnect with a new key. |
 | `operator-listener-required` | The request did not come through the browser path. Use the page on the Studio machine. |

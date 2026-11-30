@@ -115,7 +115,7 @@
                   [disabled]="!!stepBusy[step.id]"
                   (enabledChange)="onStepEnabledChange(step.id, $event)" />
                 <span class="pp__summary-caret" aria-hidden="true">▾</span>
-                @if (step.usesModel) { <app-pipeline-step-effective-route [stepId]="step.id" [route]="effectiveRoutes().get(step.id)" [configuredCli]="step.effectiveCliType" [configuredModel]="step.effectiveModel" /> }
+                @if (step.usesModel) { <app-pipeline-step-effective-route [stepId]="step.id" [route]="effectiveRoutes().get(step.id)" [configuredCli]="step.effectiveCliType" [configuredModel]="step.effectiveModel" [feedback]="routeFeedback.forStep(step.id)" /> }
               </summary>
               <div class="pp__details"><p class="pp__purpose">{{ stepPurpose(step) }}</p>
                 <app-pipeline-step-execution [projectName]="projectName()" [step]="step" />

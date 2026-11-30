@@ -994,20 +994,52 @@ and projections, and can use the short-step reserve. It switches only when its
 provider cannot accept work. Provider-native session ids never cross providers.
 A hard pin waits and names the pin in its receipt.
 
-The standalone Task Server calls the same installation routing authority through
-`POST /api/model-selection/plan`, using fresh accepted models and host health as
-facts. It reuses `TaskServer:QuotaAdmissionBaseUrl` and
-`TaskServer:ModelSelectionBearerToken`. A bounded background cache refreshes authority decisions outside claim transactions
-with one concurrent request, at most 32 pending reads and 256 cached entries.
-Decisions are fresh for 60 seconds and keyed by task version, step, route and
-host facts. The authority also supplies published equivalent models to the existing
-model-acceptance probe inventory, so a cold review host can prove the alternate
-model without an operator configuring a fallback profile. A pending read or three-second authority timeout returns a visible
-wait, without claiming work. An installation without that configured
-route retains the legacy standalone behavior. Review-library digests continue
-to bind the authored command: a separate claim-scoped `modelSelection` receipt
-names the execution route, original route and reason. Review evidence retains
-that receipt and actual provider/model.
+Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
+Server to require an installation routing decision for coding claims, work
+permits and agent review claims. The setting defaults to `false`. A quota-only installation can keep
+`TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
+and continue to claim through standalone routing. The Task Server can derive a
+routing credential from the installation's quota service or Studio proxy
+credential. If these credentials cannot authenticate, a split installation uses
+the Task Server's automatically provisioned key. Studio checks proof of that
+key through its existing `TaskServer:BaseUrl` connection to the Task Server,
+using its current Studio principal. The Task Server keeps the key in its
+private data directory. A loopback installation that shares a service-user
+state directory can use a shared local routing key. Keep the existing Studio
+origin in `TaskServer:QuotaAdmissionBaseUrl` and use HTTPS between hosts.
+Paired installations, including those upgrading from
+`TaskServer:ModelSelectionBearerToken`, need no configuration changes.
+
+Startup validates the configured URL. Once the Task Server is listening, it
+verifies the service identity through `GET /api/model-selection/plan`. A Studio backend that is still
+restarting or has yet to be upgraded produces a startup warning. Enabled
+claims wait for a fresh, authorized planning decision.
+
+The Task Server sends fresh accepted models, host health and account bindings to
+`POST /api/model-selection/plan`. A bounded background cache refreshes decisions
+outside claim transactions with one concurrent request, at most 32 pending
+reads and 256 cached entries. Decisions are fresh for 60 seconds and keyed by
+task version, step, route and host facts, including account binding revisions.
+Admission for a native provider route requires a fresh quota observation for
+the canonical account. The launch receipt expires at the original reading's
+deadline. An unscoped request with multiple fresh accounts waits when no
+permitted equivalent has usable quota evidence. The same planner applies class
+reserves, hard pins and equivalence floors. An account-scoped same-session
+continuation waits for its session route.
+
+The authority supplies published
+equivalent models to the existing model-acceptance probe inventory, so a cold
+review host can prove the alternate model without an operator configuring a
+fallback profile. A pending read or three-second authority timeout returns a
+visible wait without claiming work. Review-library digests bind the authored
+command. A separate claim-scoped `modelSelection` receipt names the execution
+route, original route and reason. Review evidence retains that receipt and
+actual provider/model. The Task Server also saves the selected route against the issued
+run or review attempt in the claim transaction. After fenced completion, it
+publishes that assignment to Studio. Pending execution receipts survive a Task
+Server restart and the ledger deduplicates delivery by selection ID. Studio
+rejections keep the receipt pending and defer its next delivery attempt by 15
+minutes. The publisher can deliver other receipts during that interval.
 
 Completed model calls emit idempotent `executed` receipts tied to their selection
 id. The usage view counts completed calls and switched calls per provider for

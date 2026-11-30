@@ -23,13 +23,27 @@ public static class StudioEndpoints
 
         MapAuthEndpoints(studio);
         MapOrchestratorEndpoints(studio);
-        studio.MapGet("/operator-log", (string? project, long? after, TaskServerStore store) =>
-            after is < 0 ? Results.BadRequest(new { error = "invalid-cursor" })
-                : Results.Ok(new { entries = store.ReadOperatorLog(project, after ?? 0) }));
+        studio.MapGet("/operator-log", async (HttpContext context, string? project, long? after, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (after is < 0) return Results.BadRequest(new { error = "invalid-cursor" });
+            IReadOnlySet<string>? allowedProjects = null;
+            if (StudioSessionToken(context) is { } token)
+            {
+                var user = (await store.GetStudioAuthStatusAsync(token, ct, touch: false)).User;
+                if (user is null) return Results.Unauthorized();
+                if (user.Role != StudioUserRoles.Owner)
+                    allowedProjects = user.ProjectIds.ToHashSet(StringComparer.Ordinal);
+            }
+            var principal = context.TaskServerPrincipal();
+            var includeCases = principal is null || principal.Kind == TaskServerPrincipalKinds.Studio;
+            var entries = await store.ReadOperatorLogAsync(project, after ?? 0, allowedProjects, includeCases, ct);
+            return Results.Ok(new { entries });
+        });
         studio.MapPost("/operator-log", (HttpContext context, TaskServerOperatorLogWrite write,
             TaskServerStore store, CancellationToken ct) => TaskServerEndpoints.InvokeAsync(
                 () => store.AppendOperatorLogAsync(write, TaskServerEndpoints.Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
+        studio.MapTaskServerOperatorCases();
         MapRunnerEndpoints(studio);
         studio.MapGet("/board", async (HttpContext context, TaskServerStore store, CancellationToken ct)
             => await TaskServerEndpoints.InvokeAsync(async () =>

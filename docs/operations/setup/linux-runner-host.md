@@ -601,7 +601,7 @@ Ubuntu LTS. Install the runtime the runner and the agent CLIs need:
 sudo apt-get update && sudo apt-get install -y git curl build-essential
 # dotnet 10 SDK (or runtime) and node 22 via the usual channels, then:
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -635,7 +635,7 @@ target after applying the file.
 ### CLI version policy and managed updates
 
 The Task Server release owns pinned targets for Codex CLI and Claude Code. The
-defaults for this release are Codex CLI `0.166.0` and Claude Code `2.1.305`.
+defaults for this release are Codex CLI `0.172.0` and Claude Code `2.1.332`.
 Each Coding and Review daemon reports the installed version, resolved path, and
 check timestamp through the same capability probe. Execution Hosts shows the
 age of that observation. A yellow **Update due** chip means the installed
@@ -652,7 +652,7 @@ versions. The helper installs into an immutable staging prefix and probes both
 CLIs for version, login status, and model visibility before switching the
 current symlink. A failed install or probe leaves the previous prefix active.
 The Task Server records request, terminal outcome, and a deduplicated drift
-alarm after 24 hours below target.
+alarm after more than one hour below target.
 
 Direct root SSH is an emergency fallback only. It was used during the
 2026-09-12 incident before the managed action existed. First drain the host in
@@ -660,7 +660,7 @@ Execution Hosts and verify that Coding and Review both show zero active slots.
 Then, from a root-owned SSH session, run exactly the release-pinned helper:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
 sudo systemctl status agent-runner.service agent-runner-review.service --no-pager
 sudo journalctl -t agent-runner-deploy -n 20 --no-pager
 ```
@@ -671,7 +671,7 @@ assets first. If that is impossible during an incident, the historical root-SSH
 fallback is the following pinned global install:
 
 ```bash
-sudo npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305
+sudo npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332
 sudo -u agent-runner codex --version
 sudo -u agent-runner claude --version
 sudo systemctl restart agent-runner.service agent-runner-review.service
@@ -1186,9 +1186,10 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_AUTH_TOKEN` | none | (none) | Compatibility environment input. Prefer the credential file so the secret is absent from process diagnostics. |
 | `RUNNER_TTL_SECONDS` | `--ttl` | `900` | Requested lease TTL; the server clamps it. The default grants a bounded 15-minute authority window so an already-claimed run can survive ten minutes of transport loss. |
 | `RUNNER_HEARTBEAT_SECONDS` | | `30` | Renew cadence, kept below the TTL. |
-| `RUNNER_RUN_TIMEOUT_SECONDS` | | `3600` | Hard cap on a single CLI run. |
+| `RUNNER_RUN_TIMEOUT_SECONDS` | none | `86400` (24 hours) | Host fallback for a normal coding CLI launch when the claim supplies no run timeout. See [Coding time limits](#coding-time-limits). |
+| `RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS` | env only | `120` | Deadline for each coding or review model acceptance probe, in seconds. Positive integers are capped at `600`. A timeout stops the probe tree and records an inconclusive result that expires after ten minutes. |
 | `RUNNER_MAX_PARALLELISM` | `--max-parallelism` | `2` | Bootstrap slot ceiling for both roles. Neither role uses it as the live control any more. Coding is bounded by the centrally managed Execution Hosts ceiling; since AGT-2820 Review adopts the review plane's own `RoleMaxParallelism` recommendation from the minutely capability advertisement and falls back to this value only until the first advertisement is answered. Managed hosts accept only values 1 through 6 through the sanctioned role-config command below. |
-| `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | A review command that produces no output at all for this long is killed and typed `ReviewInfra` / `CommandStalled` instead of holding its slot for the rest of its budget. Engaged only when it is strictly tighter than that command's budget. Set to `0` to disable the watchdog and rely on the command budget alone. Separate from `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` above: that one watches CPU, this one watches output. A tree blocked on a host-shared handle can trip both; whichever detector reaches its own threshold first claims the kill and the report names it (`detector=silence` or `detector=no-cpu-progress`), so raising this above the no-CPU-progress window no longer mislabels a CPU-progress kill as silence (AGT-2851). `ReviewPlanResourcePolicy` adds `--logger "console;verbosity=normal"` to every review `dotnet test` command so a healthy `ParallelizeTestCollections=false` suite keeps producing progress lines for this watchdog to reset against. |
+| `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | Review output silence window in seconds. `0` selects the 600-second fallback. The window applies only when it is shorter than the effective command budget. See [Review command watchdogs](#review-command-watchdogs). |
 | `RUNNER_POLL_SECONDS` | `--poll-seconds` | `5` | Delay after an empty claim poll. |
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
@@ -1214,6 +1215,52 @@ processor count and worker quota, overriding the inherited processor hint.
 Dispatch admission remains separate from `RUNNER_ROLE=gate` claim capacity. See the
 [remote gate capacity procedure](../remote-hosts.md#remote-buildtest-gate-capacity)
 before changing either value.
+
+### Coding time limits
+
+`RunnerOptions` accepts a positive integer for `RUNNER_RUN_TIMEOUT_SECONDS`.
+An unset, invalid, zero, or negative value uses the built-in
+`CodingEmergencyLimit` default of 86,400 seconds (24 hours).
+
+Studio puts the effective limit and its source in the claim's `RunSpec`. An
+applied operator limit for the card takes precedence, followed by the project
+setting, the workspace setting, and the 24-hour platform default. For a normal
+launch, the detached coding worker enforces `RunSpec.RunTimeoutSeconds` when
+supplied and uses the host setting when the field is absent. The runner logs
+the planned seconds and source in `coding-emergency-limit` before launch.
+
+A mechanical session resume uses the lower of the supplied `RunSpec` limit and
+300 seconds, or 300 seconds when the field is absent. The worker excludes CPU
+wait recorded as full stall in its cgroup when that measurement is available.
+If the worker falls back to a fresh session, it uses the normal launch limit.
+For example, a 7,200-second card limit on a host configured for 3,600 seconds
+gives a normal launch 7,200 seconds and a mechanical resume a 300-second budget.
+
+### Review command watchdogs
+
+`RunnerOptions` parses `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` as a positive
+integer. An unset, invalid, zero, or negative value uses 600 seconds. The
+detached review worker uses the parsed value saved in its worker spec. An older
+spec without the field uses the same environment parser and fallback.
+
+The silence detector tracks output on stdout and stderr. It runs only when
+its window is strictly shorter than the effective command budget, which the
+worker clamps to 1 through 7,200 seconds. A positive setting at or above that
+budget leaves the silence detector inactive for the command. For example,
+with a zero setting and a 7,200-second review command budget, the effective
+silence window is 600 seconds. If the command stays silent and the detector
+fires first, the worker stops it and reports `ReviewInfra` / `CommandStalled`
+with `detector=silence`. `ReviewPlanResourcePolicy` adds
+`--logger "console;verbosity=normal"` to review `dotnet test` commands so their
+progress output resets the silence timer.
+
+`RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` controls a separate detector that
+samples the process tree's CPU use on Linux. It accepts `0` to disable that
+detector. With a positive value, the window is the greater of the configured
+floor (900 seconds by default) and half the effective command budget, rounded
+down to a whole second. When both detectors are active, the first to record a
+stall claims the kill. A CPU-progress stall is reported as `ReviewInfra` /
+`NoCpuProgress` with `detector=no-cpu-progress`.
 
 ### Sanctioned role configuration changes
 
@@ -2745,6 +2792,22 @@ recovery. Review alone also loads `RefuseManualStop=true`, so direct
 stopped. Installing or changing the unit requires root, followed by
 `systemctl daemon-reload`.
 
+The coding and review daemons stop and await model acceptance probes on
+shutdown. The unit's post-stop hook also reaps probe processes after the main
+process exits, including after a forced stop. At startup each daemon sweeps
+the probe workspace and the legacy workspace in its own unit before contacting
+the Task Server. Cancellation checks the marker inherited from the current
+probe. The unit sweeps also recognise the dedicated probe directories. On Linux,
+cleanup verifies and signals each process through the same open `/proc` descriptor
+so a recycled PID cannot redirect the signal. Detached task workers remain eligible
+for reattachment.
+
+The runner consults `codex debug models` for the service sign-in before
+starting acceptance requests. The catalogue filters configured routes and
+built-in candidates. If model discovery is unsupported or returns no usable
+catalogue, the runner uses the configured candidates and installed CLI version
+checks. A listed model still needs acceptance evidence from a real request.
+
 ### Restart, drain, handoff
 
 #### Host-agent role migration
@@ -3647,8 +3710,11 @@ the outbox converge.
 This section applies only to the loopback or protected-tunnel `local` profile.
 For an internet-facing `networked` Task Server, open registration is disabled;
 use the owner-authorized enrollment and `RUNNER_AUTH_TOKEN_FILE` flow in
-[networked-task-server.md](./networked-task-server.md). In both profiles,
-`X-Client-Id` is attribution and never authentication.
+[networked-task-server.md](./networked-task-server.md#enroll-a-runner). In
+Studio, **Coding – read and push** grants repository write access and
+**Review only – read** grants repository read access. The connected GitHub App
+supplies the repository tokens. In both profiles, `X-Client-Id` is attribution
+and never authentication.
 
 The local-profile Task Server guards every mutation behind an `X-Client-Id` registration
 boundary (`ClientIdentityMiddleware`): a POST from an id the server has never
@@ -3851,10 +3917,10 @@ A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
 with its diagnostic. Codex routes that may inspect the delivery checkout
 require the proof. This includes concept-fit, which reads the full Dossier
-even when the prompt includes excerpts. A planned material-only aspect
-can declare `requiresCheckoutReads: false`. Existing plans default to
-requiring proof for their Codex aspects. Model fallback still observes the
-configured model and review correctness rules.
+even when the prompt includes excerpts, and any other aspect that explicitly
+declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
+when the probe fails. Checkout-reading aspects can fall back to an eligible
+provider such as Claude within the configured model and review correctness rules.
 
 If a review command reports a bubblewrap permission error, the executor
 repeats this probe before reporting the host as unable to read the checkout.
@@ -3863,27 +3929,91 @@ include the same error text.
 
 [OpenAI's sandbox guidance](https://learn.chatgpt.com/docs/agent-approvals-security)
 describes nested Linux sandbox requirements. Use the nested sandbox option.
-For Docker on AppArmor hosts, adapt the [review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
-to the service names in the host's review Compose project. The override
-uses a named, enforced AppArmor profile and a file-backed seccomp profile
-specific to those services. Derive these from the host runtime's existing
-profiles. Permit unprivileged user namespaces and the nested mount, namespace
-and loopback setup bubblewrap needs. On AppArmor systems where the probe
-reports `Failed RTM_NEWADDR`, check the kernel audit log for the capability
-denied in the child user namespace. Scope any allowance for `net_admin` to
-that namespace and the review sandbox profile. On native Linux review services
-apply the equivalent confined executable/profile policy for the Codex helper.
-Keep the engine's other syscall restrictions and the review container's
-existing non-root user, mounts, network restrictions and capability drops.
-Codex's inner sandbox continues to enforce read-only filesystem access and
-restricted command networking. Keep the host and other services on their
-existing profiles.
+For Docker on AppArmor hosts, derive a pair of profiles for the exact engine
+version and review image. Test with a disposable copy of the review service,
+using the same service UID, capability drops, mounts and network settings,
+with no task-server or provider credentials. Use the harmless probe above
+as its command. Record the base profile versions and the final diffs so they
+can be reviewed and regenerated on engine or image upgrades.
 
-Apply the override through the review host's Compose configuration after
-draining claims. Render the effective Compose configuration and rerun the
-probe in the recreated service before returning it to review duty. Restart
-the daemon to pick up a repaired sandbox. A failed probe keeps checkout-reading
-Codex review off the host while another eligible host or provider can serve it.
+1. **Copy the current profiles.** Record the engine version with
+   `docker version --format '{{.Server.Version}}'` and identify the service's
+   settings with `docker inspect --format '{{json .HostConfig.SecurityOpt}}' <container>`.
+   Start from those profile sources. For Docker defaults, use the AppArmor
+   template and seccomp JSON shipped with that engine release. For versions
+   that vendor [Moby profiles](https://github.com/moby/profiles), use the
+   revision pinned by the engine source. Render the AppArmor template with
+   the engine's host-specific substitutions. For AppArmor ABI 3.0 on
+   Ubuntu, the rendered header includes `abi <abi/3.0>,` and
+   `#include <tunables/global>`, with `#include <abstractions/base>` inside
+   the profile. Use the daemon's AppArmor label for its signal peer. Set
+   the profile name and self-peer references to `studio-review-codex`.
+   Keep the daemon's profile and defaults in place.
+   [Docker AppArmor documentation](https://docs.docker.com/engine/security/apparmor/).
+2. **Derive the AppArmor changes from the probe's audit records.** Start the
+   disposable service with the copied profiles in enforce mode. After each
+   probe, check `sudo journalctl -k --since '5 minutes ago' -g 'apparmor="DENIED"'`
+   for records naming the test profile and the probe process. Where the ABI
+   supports user namespace mediation and the denial is for namespace
+   creation, add `userns,` to the copied profile. The Docker default has
+   an explicit `deny mount,` rule. If it blocks bubblewrap, replace that
+   blanket deny in the copy with allow rules limited to the mount operations,
+   filesystem types, flags and paths in the probe's denials. Unlisted mounts
+   remain denied. For example, for an audited proc mount at `/newroot/proc/`,
+   use `mount fstype=proc -> /newroot/proc/,`. Use the actual path and
+   options from your audit records. Reload the copy after each edit with
+   `sudo apparmor_parser -r /etc/apparmor.d/studio-review-codex`.
+3. **Derive the seccomp changes from the failed syscalls.** In the disposable
+   service, trace the probe with
+   `strace -f -e trace=clone,clone3,unshare,setns,mount,umount2,pivot_root`
+   prefixed to the Codex command. Correlate failures with kernel audit
+   records and the baseline seccomp rules. An `EPERM` alone can also come
+   from AppArmor or a kernel capability check. For a confirmed seccomp
+   denial, add a `SCMP_ACT_ALLOW` entry for that syscall and the observed
+   scalar flags. For example, if `unshare(CLONE_NEWUSER)` is denied by the
+   baseline, append the entry below to its `syscalls` array. Preserve its
+   default action, other entries, architecture checks and the `clone3`
+   fallback to `clone` where present. Limit mount operations by path in
+   AppArmor, since seccomp cannot match pathname arguments.
+   [Docker seccomp documentation](https://docs.docker.com/engine/security/seccomp/).
+
+```json
+{
+  "names": ["unshare"],
+  "action": "SCMP_ACT_ALLOW",
+  "args": [{"index": 0, "value": 268435456, "op": "SCMP_CMP_EQ"}]
+}
+```
+
+For `Failed RTM_NEWADDR`, check whether the audit log shows a denial of
+`net_admin` during bubblewrap's loopback setup. Where the review profile
+itself denies that capability, check whether it has an explicit
+`deny capability net_admin,` rule. To allow the operation in the review
+profile, remove that deny and add `capability net_admin,` only if the
+profile has no existing capability allowance. AppArmor permits the use of
+the capability, while the kernel grants it in the child user namespace,
+which must own the new network namespace. Keep `NET_ADMIN` and `SYS_ADMIN`
+out of the outer container's capabilities. If an inherited
+filter or host policy still prohibits the nested sandbox, keep checkout-reading
+reviews routed to an eligible host or provider. For native Linux review
+services, apply the same audit-driven approach to the service's executable
+profile and keep the service's other isolation settings in place.
+
+Load the tested profile on the review host and have the operator merge the
+[review Compose override](../../../deploy/compose/review/codex-read-only.yaml)
+into the review service after draining claims. Use the actual service name
+as the key under `services` in the override. Replace any earlier AppArmor
+and seccomp entries for this service and retain its other security options. Set
+`REVIEW_CODEX_APPARMOR_PROFILE=studio-review-codex` and
+`REVIEW_CODEX_SECCOMP_PROFILE` to the absolute path of the derived JSON file
+on the machine running Compose. Render the effective config with
+`docker compose config` using both Compose files. Recreate the review service,
+verify the named profile is in enforce mode with `sudo aa-status`, and rerun
+the probe under the service UID before returning the host to review duty.
+The daemon advertises the repaired capability on startup. Codex continues to
+enforce read-only filesystem access and restricted command networking inside
+the container, which retains its outer AppArmor and seccomp profiles,
+non-root user, mounts, network restrictions and capability drops.
 
 ### Review image rollout retention
 

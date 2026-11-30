@@ -2477,6 +2477,37 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     }
 
     [Fact]
+    public async Task Result_push_events_bind_to_the_fenced_run_and_replay_through_project_cursor()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        var run = claim.Run!;
+        var lease = claim.Lease!;
+        var receipt = new ResultPushReceipt(run.RunId, "git.test/org/repo", "git.test/org/repo",
+            "refs/heads/runner/card", new string('a', 40), new DateTime(2026, 11, 29, 19, 27, 12, DateTimeKind.Utc),
+            ResultPushCustody.LocalWorktreeRetained, ResultPushRefusal.RemoteRejected, 1);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var request = new EventIngestRequest("event-push", ResultPushReceipt.EventKind,
+            JsonSerializer.Serialize(receipt, json), "push-receipt", lease.Fence,
+            receipt.AtUtc, "runner-a", "instance-a", lease.LeaseId, 1);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.IngestEventAsync(run.RunId,
+            request with { PayloadJson = JsonSerializer.Serialize(receipt with { AttemptId = "other" }, json) },
+            "runner-a", default));
+        var created = await store.IngestEventAsync(run.RunId, request, "runner-a", default);
+        var replay = await store.IngestEventAsync(run.RunId, request, "runner-a", default);
+        Assert.Equal(created.Cursor, replay.Cursor);
+        var entry = Assert.Single(await store.ListProjectResultPushEventsAsync(project.ProjectId, 0, default));
+        Assert.Equal(new ProjectResultPushEvent(created.Cursor, task.TaskKey, receipt), entry);
+        Assert.Empty(await store.ListProjectResultPushEventsAsync(project.Name, entry.Cursor, default));
+        Assert.Empty(await store.ListProjectResultPushEventsAsync("other-project", 0, default));
+    }
+
+    [Fact]
     public async Task Idempotency_keys_replay_the_same_ingest_and_reject_cross_run_aliases()
     {
         using var temp = _fixture.CreateDirectory();

@@ -6,6 +6,13 @@ Project and workspace model totals use the same `ModelUsageFold` bucket. `Pipeli
 
 The fixed receipts and bus fixture in [`TokenUsageCharacterizationTests`](../../../backend.Tests/TokenUsageCharacterizationTests.cs) locks project, workspace, pipeline, ad-hoc, and timeline numbers across the refactor. [`TokenPricingOwnershipTests`](../../../backend.Tests/Architecture/TokenPricingOwnershipTests.cs) guards the sole TokenEconomy owner and the injected pricing path.
 
+The runner token summary refresh publishes the shared cache from the complete
+watched project list for an unrestricted reader. Scoped readers receive a live
+total for their visible projects. The cached endpoint returns HTTP 204 to scoped
+readers and when a complete snapshot for the current watched project list is
+unavailable. An upgrade starts with a cache miss until the first complete
+refresh writes a snapshot with a recorded project scope.
+
 ## Model Calls
 
 Token Usage also contains a project-scoped Model Calls explorer for response
@@ -24,7 +31,16 @@ known token subtotals. Otherwise output already includes reasoning. A
 response's exact token total remains null until both prompt and output are
 known, and the query counts such responses as incomplete usage.
 
-A Task Server management principal can post a validated historical batch to
+Compose browser reads and imports require a signed-in Studio user. The Task
+Server resolves the project name or ID and checks the canonical project ID
+against the user's grants. Installation owners can access every project.
+Interactive imports require an operator or owner and a Studio management
+credential.
+
+For unattended imports, provision a separate Studio principal with explicit
+`management` and `model-calls:import` scopes. Existing management-only
+importers need the additional grant on a newly provisioned credential. The
+importer posts a validated historical batch directly to the Task Server at
 `POST /api/v1/management/model-calls/{project}/historical-import`. Use
 [`scripts/import-model-call-night.py`](../../../scripts/import-model-call-night.py)
 for the approved AGT-4375 reference with a project that already contains the
@@ -35,6 +51,89 @@ script with `--help` for preparation and upload options. Set
 `MODEL_CALL_IMPORT_TOKEN` through the existing credential handling path for
 upload. The project must be writable. An older batch can be replayed after
 a correction without rolling the correction back.
+
+Producers with exact process evidence can include a `waitEvidence` object
+on a completed `wait` or `status` response with a stable `responseAlias`.
+Its `operation` is `status` or `log`. The `observedStepDigest` identifies
+the observed job and step. The `evidenceRevisionDigest` identifies the
+unchanged state read by the response. Both digests are lowercase SHA-256
+hex strings derived from opaque identifiers. Supply this evidence only
+when the invocation performed no new work and produced no new evidence.
+
+The efficiency duty uses `waitCounts=true` on the window query to read
+observed response totals, classified waits, repeated waits and example
+response IDs. A repeat needs a strictly earlier response for the same task,
+operation, observed step and evidence revision. Legacy wait and status
+labels without these links stay unclassified for this goal. The separately
+recorded turn and session usage totals supply spend evidence. Complete
+installation invocation coverage needs a response capture source.
+When an exact response alias links an export to a live row, the wait query can
+use the export's exact evidence for that response. Live responses classified
+as work stay outside the exact wait count.
+
+In a Studio that owns its local task and persona APIs, set
+`InstallationPersonas:ModelCallLedgerUrl` to the trusted Task Server URL
+and use the existing `TaskServer:AuthToken` or `TaskServer:AuthTokenFile`
+settings for a credential with project read access. The ledger must use
+the same project IDs as Studio. This setting enables the model-call reads
+without changing task or authentication ownership.
+
+### Live Codex calls and coverage
+
+Task Server coding claims capture Codex response usage from the launch's
+confirmed session and journals with a verified parent. The detached launcher
+registers the fenced claim, host, CLI version and available cgroup reference
+before spawn. The host reader checkpoints a resumed session at launch and
+commits each batch of counters and its read position together. It scans during
+execution, at worker exit and after runner recovery. Incomplete JSON lines stay
+pending while the source is open. Capture retains only allowed counters,
+classification labels and opaque references.
+
+The coding runner sends up to 200 events per batch to
+`POST /api/v1/runners/{runnerId}/model-calls/codex` with its existing service
+credential. The Task Server verifies the principal, runner, project, lease,
+instance and fence against the recorded claim. Captures from a known closed
+claim can replay within its recorded time bounds. Acknowledging usage gives
+the caller no authority to renew or complete the run. The ledger acknowledges
+committed sequence positions only. The host retries from its pending outbox.
+Exact provider response aliases link overlapping live and historical records.
+When both copies match a query's project, card, run and time filters, totals
+and response pages count the live copy once. An explicit historical run filter
+keeps the original export rows and ordinals because the live copy belongs to a
+separate fenced run. A time window that includes only the historical copy also
+counts it. In a card breakdown, linked calls can move from a historical run's
+group to the live run's group. Adding totals from separate run-filtered queries
+can therefore count a linked response twice. Use the card or project query for
+deduplicated totals.
+Historical rows remain addressable by their original IDs, and uncorroborated
+export rows remain independently visible.
+
+`GET /api/v1/projects/{project}/model-calls/coverage?fromMs=&untilMs=` returns up
+to 500 recent streams intersecting a bounded UTC window. A row includes the
+host, launch, last server receipt, last observed response, accepted sequence,
+rejected frame and quarantine counts, and the bounds of any known gap.
+An open stream with an ageing server receipt indicates a missed capture
+heartbeat. If the exit drain fails or reaches its scan limit, coverage stays
+open while the daemon retries from the last committed cursor. A failed drain
+records a gap diagnostic when the outbox can still write it. The final
+coverage state is sent with the last batch only. An interrupted stream can
+contain valid billed responses. Compare the server receipt time with the
+observation time for delivery lag.
+
+The outbox lives at `RUNNER_STATE_DIR/model-call-outbox/codex.sqlite`, separate
+from disposable worker directories, and preserves unacknowledged rows at the
+2 GB host budget. Runner diagnostics report the 70% and 90% bands and record
+coverage gaps while capture is blocked. The Task Server stores the ledger in
+`model-calls.sqlite` on its data volume in WAL mode. A consistent SQLite
+backup includes the response rows, coverage and sequence checkpoints. Use
+SQLite's online backup API to take a snapshot. Copying only the active database
+file can omit rows already acknowledged in the WAL. Keep it with the related
+control-state backup so the restored server can validate outstanding captures
+against their original claims.
+
+Live pricing uses the existing dated price resolver. An unknown service tier
+or cache split leaves the call's price unresolved. The capture does not
+derive provider points from quota percentages or a list price.
 
 ## Source and precedence
 

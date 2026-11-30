@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>Evidence requirements for a code-quality verdict produced under the current prompt.</summary>
@@ -44,7 +46,7 @@ public static class CodeQualityReviewPolicy
         var independent = verdict.Classification == Independent
             && MatchesPreviousEvidence(verdict.PreviousEvidenceChecked, previous)
             && ReviewVerdictCitationPolicy.Meaningful(verdict.PreviousRecheck)
-            && !MatchesPreviousEvidence(verdict.EvidenceChecked, previous);
+            && !CitesPreviousEvidence(verdict.EvidenceChecked, previous);
         var hasEvidence = ReviewVerdictCitationPolicy.HasCitation(verdict)
             && ReviewVerdictCitationPolicy.Meaningful(verdict.Summary);
         if (isBlock)
@@ -92,6 +94,20 @@ public static class CodeQualityReviewPolicy
     private static bool MatchesPreviousEvidence(string? evidence, PreviousFinding? previous)
         => previous?.Evidence is { } previousEvidence
            && string.Equals(evidence?.Trim(), previousEvidence.Trim(), StringComparison.Ordinal);
+
+    private static bool CitesPreviousEvidence(string? evidence, PreviousFinding? previous)
+    {
+        if (evidence is null || previous?.Evidence is not { } previousEvidence) return false;
+
+        // Compare the citation terms separately so added prose cannot hide a repeated
+        // locator. Keep repository paths and qualified symbol names intact.
+        const string termPattern = @"[\w./\\-]*\w";
+        var previousTerms = Regex.Matches(previousEvidence, termPattern, RegexOptions.NonBacktracking);
+        var currentTerms = Regex.Matches(evidence, termPattern, RegexOptions.NonBacktracking)
+            .Select(match => match.Value)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return previousTerms.Count > 0 && previousTerms.All(term => currentTerms.Contains(term.Value));
+    }
 
     public static bool IsCodeQuality(string aspect)
         => string.Equals(aspect, "code-quality", StringComparison.OrdinalIgnoreCase);

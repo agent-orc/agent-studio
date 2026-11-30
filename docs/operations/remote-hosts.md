@@ -55,27 +55,26 @@ configuration available while testing.
 
 ### Upgrade an existing claimed gate worker
 
-After the Task Server upgrade, `POST /api/v1/gates/claims` returns HTTP 403
-with `runner-role-mismatch` for credentials bound to `coding` or `review`,
-even if the runner advertises `gate-executor`. This applies to standalone
-workers as well as host-agent adapters and to post-merge and batch claims as
-well as merge and promotion claims. A legacy credential whose effective role
-is unset can still claim for its own executor ID within its host's project
-policy, subject to the existing scope and admission checks.
+New gate leases require an explicit `gate` role. A runner with an unset,
+coding or review role receives HTTP 403 with `runner-role-mismatch` on
+`POST /api/v1/gates/claims`, even with both claim scopes, a fresh
+`gate-executor` advertisement and project access. This applies to every
+subject kind on standalone workers and host-agent adapters.
 
-Before upgrading Task Server, check the credential used by each existing
-claimed gate worker. If it is bound to coding or review, use the bridge
-switch below for new merge and promotion gates during the upgrade. A batch
-deployment using claimed execution has its own switch,
-`BatchGate__Execution=bridge`, for new batch gates. Let queued and active
-claimed work settle before upgrading if these workers are its only executors.
-Existing claimed subjects stay on the claim path.
+During cutover, keep the old credential, runner instance and state directory
+available until its fenced attempts finish. The worker can renew those leases,
+advance their phases, report and complete cleanup under their existing fences.
+Wait for the worker to drain before exchanging a join token for the same
+identity. Exchange revokes its old credential.
 
-After upgrading Task Server, the owner can enrol a dedicated gate identity
-using steps 1–4 below. For a standalone worker, set the new runner ID and
-credential in its service environment with `RUNNER_ROLE=gate`. For a
-host-agent adapter, follow step 5. Confirm readiness and a successful claim
-under the gate credential before restoring claimed routing for other work.
+The installation owner issues a one-time gate join token for the dedicated
+gate identity and grants the host its intended projects using steps 1–4
+below. For a standalone worker, configure the issued runner ID and credential
+with `RUNNER_ROLE=gate`. For a host-agent adapter, follow step 5. Queued
+subjects stay on the claim path until an eligible worker claims them. If the
+host is their only executor, use the bridge switch below for new merge and
+promotion gates during cutover and `BatchGate__Execution=bridge` for new
+batch gates. Confirm a successful claim before restoring claimed routing.
 
 ### Enrol and enable the role
 
@@ -408,7 +407,7 @@ On Ubuntu, install the base tools and the agent host dependencies:
 sudo apt-get update
 sudo apt-get install -y git curl build-essential
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -427,16 +426,16 @@ Coding daemon calls the fixed `agent-runner-deploy update-clis` allowlist entry.
 The helper can install only the pinned Codex and Claude packages, probes version,
 login status, and models in staging, switches atomically, and restores the old
 prefix if activation fails. Success and failure are host events. Drift produces
-one feed alarm after 24 hours.
+one feed alarm after more than one hour.
 
-For the Codex CLI `0.166.0` release, keep Claude Code at `2.1.305`:
+The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On `agent-runner-01`, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
-   `0.166.0` and restarting the units. Active attempts finish during the drain.
-2. On KORI, publish the new `runner/Dockerfile` image for each distributed
-   review container. Drain its review claims (`studio-op host drain
+   both CLIs and restarting the units. Active attempts finish during the drain.
+2. On KORI, build the pinned review image through the networked deploy for each
+   KORI review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports
    `drained` before replacing the container; resume it with `studio-op host
    resume <client-id>` once the new container is verified. A drained container
@@ -543,13 +542,13 @@ settlement moves the card first). The client re-reads in both cases, and review
 facts are never withheld with the card's Git facts after a lane move.
 
 Root SSH with
-`/usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305` is an emergency
+`/usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332` is an emergency
 fallback only. Drain first, verify both role rows have zero active slots, and
 retain the `agent-runner-deploy` journal entry as incident evidence. Do not run
 an unpinned global npm update on a managed host. If the helper is unavailable
 during an incident, the 2026-09-12 fallback is a root SSH session followed by
-the exact pinned `npm install --global @openai/codex@0.166.0
-@anthropic-ai/claude-code@2.1.305`, explicit version checks, and both service
+the exact pinned `npm install --global @openai/codex@0.172.0
+@anthropic-ai/claude-code@2.1.332`, explicit version checks, and both service
 restarts. That path has no staged rollback and must be recorded as an incident.
 
 Provision Claude authentication in the wizard, or afterward with **Sign in

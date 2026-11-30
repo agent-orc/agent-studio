@@ -231,6 +231,38 @@ public sealed class RunnerCapabilityProbeTests
         }
     }
 
+    [Fact]
+    public async Task Codex_catalogue_filters_configured_and_version_gated_acceptance_probes()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        await File.WriteAllTextAsync(codex,
+            """
+            #!/bin/sh
+            if [ "$1" = --version ]; then
+                echo 'codex-cli 0.166.0'
+            elif [ "$1 $2" = 'debug models' ]; then
+                echo '{"models":[{"slug":"gpt-6-sol","visibility":"list"},{"slug":"gpt-5.5","visibility":"hide"}]}'
+            else
+                exit 1
+            fi
+            """);
+        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        (string Provider, string Model)[] configured = [("codex", "gpt-5.5"), ("codex", "gpt-6-sol")];
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
+            RunnerName = "runner-test", Hostname = "host-test", BackendName = "test",
+            Role = "review", WorkDir = temp.Path, BaseBranch = "main", CodexCliBin = codex,
+            ClaudeCliBin = Path.Combine(temp.Path, "missing-claude"),
+        };
+
+        Assert.Equal(new[] { ("codex", "gpt-6-sol") }, RunnerCapabilityProbe.ModelCandidates(options, configured));
+        Assert.Contains(("codex", "gpt-5.5"),
+            RunnerCapabilityProbe.ModelCandidates(options, configured, includeUnlisted: true));
+    }
+
     [Theory]
     [InlineData("2.1.292", false)]
     [InlineData("2.1.293-beta.1", false)]
@@ -253,6 +285,8 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Equal(probeable, candidates.Contains(("claude", ClaudeCliRelease.Haiku55)));
         Assert.Contains(("claude", "claude-haiku-4-5"), candidates);
         Assert.Contains(("claude", "claude-fable-5-2"), candidates);
+        Assert.Contains(("claude", "claude-sonnet-4-5"), candidates);
+        Assert.Contains(("claude", "claude-opus-5"), candidates);
         var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: false),
             item => item.Key == CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55));
         Assert.Equal(probeable ? "unknown" : "unavailable", capability.Status);

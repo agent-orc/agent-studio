@@ -1,6 +1,6 @@
 import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
 import { studioProjectSlug } from '../../../services/studio-project-slug.util';
-import type { StudioTab } from '../studio-shell.types';
+import type { MagazineLocation, StudioTab } from '../studio-shell.types';
 
 export { studioProjectSlug } from '../../../services/studio-project-slug.util';
 
@@ -18,6 +18,8 @@ export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
   | { kind: 'feed' }
+  | { kind: 'decision-desk' }
+  | ({ kind: 'magazine' } & MagazineLocation)
   /** Retired Chat History tab; the app redirects it to the sidebar Chats panel. */
   | { kind: 'chat-history' }
   | { kind: 'hub'; projectSlug: string; section: string; page: string | null; folder: string | null }
@@ -42,10 +44,14 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   const queryIndex = raw.indexOf('?');
   const path = queryIndex >= 0 ? raw.slice(0, queryIndex) : raw;
   const query = new URLSearchParams(queryIndex >= 0 ? raw.slice(queryIndex + 1) : '');
+  if (path === '/magazine' || path.startsWith('/magazine/')) return parseMagazineRoute(path, query);
   const segments = path.split('/').filter(Boolean).map(safeDecode);
 
   if (segments.length === 1 && segments[0] === 'board') {
     return { kind: 'board', projectSlug: null };
+  }
+  if (segments.length === 1 && segments[0] === 'decision-desk') {
+    return { kind: 'decision-desk' };
   }
   if (segments.length === 1 && segments[0] === 'feed') {
     return { kind: 'feed' };
@@ -127,6 +133,10 @@ export function studioRouteForTab(
         : `/projects/${studioProjectSlug(tab.projectName)}/board`;
     case 'feed':
       return '/feed';
+    case 'decision-desk':
+      return '/decision-desk';
+    case 'magazine':
+      return magazinePath(tab);
     case 'hub': {
       const base = `/projects/${studioProjectSlug(tab.projectName)}`;
       return !tab.section || tab.section === 'overview' ? base : `${base}/${encodeURIComponent(tab.section)}`;
@@ -149,6 +159,38 @@ export function studioRouteForTab(
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     default:
       return null;
+  }
+}
+
+/** A Studio link for a scope list, the current article, or a cited revision. */
+export function magazineHref(location: MagazineLocation, currentHash = ''): string {
+  return withRouteSegment(currentHash, magazinePath(location));
+}
+
+function magazinePath({ scope, slug, revision, fromProjectHub }: MagazineLocation): string {
+  const base = `/magazine/${encodeURIComponent(scope)}`;
+  if (slug === undefined) return base;
+  const articlePath = `${base}/${encodeURIComponent(slug)}`;
+  const revisionPath = revision === undefined ? articlePath : `${articlePath}/${revision}`;
+  return fromProjectHub && scope.startsWith('project:') ? `${revisionPath}?from=project-hub` : revisionPath;
+}
+
+function parseMagazineRoute(path: string, query: URLSearchParams): StudioRoute | null {
+  try {
+    const [, , scope, slug, revision, ...rest] = path.split('/').map(decodeURIComponent);
+    if (!scope?.trim() || scope === '.' || scope === '..' || rest.length) return null;
+    if (slug === undefined) return { kind: 'magazine', scope };
+    if (!slug.trim() || slug === '.' || slug === '..') return null;
+    const article = {
+      kind: 'magazine' as const, scope, slug,
+      ...(scope.startsWith('project:') && query.get('from') === 'project-hub' ? { fromProjectHub: true as const } : {}),
+    };
+    if (revision === undefined) return article;
+    const value = Number(revision);
+    if (!/^[1-9][0-9]*$/.test(revision) || value > 2_147_483_647) return null;
+    return { ...article, revision: value };
+  } catch {
+    return null;
   }
 }
 

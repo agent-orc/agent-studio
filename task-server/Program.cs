@@ -31,8 +31,10 @@ if (command.Kind == TaskServerCommandKind.Retention)
 var builder = WebApplication.CreateBuilder(command.HostArguments);
 if (string.Equals(Environment.GetEnvironmentVariable("TASK_SERVER_PROFILE"), "local-compatibility", StringComparison.OrdinalIgnoreCase))
     builder.Configuration.AddJsonFile("appsettings.LocalCompatibility.json", optional: false, reloadOnChange: false);
-var taskServerRequestBodyLimit = builder.Configuration.GetValue<long?>(
-    $"{TaskServerOptions.SectionName}:MaxRequestBodyBytes") ?? ReviewReportLimits.MaxRequestBodyBytes;
+var taskServerSection = builder.Configuration.GetSection(TaskServerOptions.SectionName);
+var taskServerRequestBodyLimit = taskServerSection.GetValue<long?>(nameof(TaskServerOptions.MaxRequestBodyBytes))
+    ?? ReviewReportLimits.MaxRequestBodyBytes;
+var modelRouteAdmissionEnabled = taskServerSection.GetValue<bool>(nameof(TaskServerOptions.ModelRouteAdmissionEnabled));
 builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = taskServerRequestBodyLimit);
 builder.Services.AddSingleton(serviceProvider =>
@@ -41,7 +43,7 @@ builder.Services.AddSingleton(serviceProvider =>
 builder.Services.AddSingleton<TaskServerStartupExecutionAdmission>();
 builder.Services
     .AddOptions<TaskServerOptions>()
-    .Bind(builder.Configuration.GetSection(TaskServerOptions.SectionName))
+    .Bind(taskServerSection)
     .Configure<TaskServerBootstrapOptions>((options, bootstrap) =>
     {
         options.DataDirectory = bootstrap.StorePath;
@@ -60,14 +62,23 @@ builder.Services.AddSingleton(new HostQuotaCoordinator(
 builder.Services.AddHttpClient(nameof(HttpWorkspaceQuotaAdmission), client =>
     client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient(nameof(TaskServerModelSelectionPoster), client =>
-    client.Timeout = TimeSpan.FromSeconds(3));
+    client.Timeout = TimeSpan.FromSeconds(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<TaskServerModelRoutingClient>();
 builder.Services.AddSingleton<TaskServerModelSelectionPoster>();
+if (modelRouteAdmissionEnabled)
+{
+    builder.Services.AddHttpClient(nameof(HttpModelRouteAdmission), client => client.Timeout = TimeSpan.FromSeconds(3))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    builder.Services.AddSingleton<HttpModelRouteAdmission>();
+    builder.Services.AddSingleton<IModelRouteAdmission>(services => services.GetRequiredService<HttpModelRouteAdmission>());
+}
 // Without a meter URL quota admission is off: no admission object, no per-claim event, one startup log line.
-builder.Services.AddHttpClient(nameof(HttpModelRouteAdmission), client => client.Timeout = TimeSpan.FromSeconds(3));
-if (!string.IsNullOrWhiteSpace(builder.Configuration["TaskServer:QuotaAdmissionBaseUrl"]))
-    builder.Services.AddSingleton<IModelRouteAdmission, HttpModelRouteAdmission>();
-if (!string.IsNullOrWhiteSpace(builder.Configuration["TaskServer:QuotaAdmissionBaseUrl"]))
+if (!string.IsNullOrWhiteSpace(taskServerSection[nameof(TaskServerOptions.QuotaAdmissionBaseUrl)]))
+{
     builder.Services.AddSingleton<IWorkspaceQuotaAdmission, HttpWorkspaceQuotaAdmission>();
+    builder.Services.AddHostedService<ModelRouteExecutionPublisher>();
+}
 builder.Services.AddSignalR();
 // The contributor lane check reads the same single property the binder binds.
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.AllowDuplicateProperties = false);
@@ -123,7 +134,11 @@ builder.Services.AddStudioP2Services();
 builder.Services.AddHostedService<TaskServerInvariantReconciliationService>();
 builder.Services.AddHostedService<ResultRefGcHostedService>();
 builder.Services.AddHostedService<RetentionSchedulerHostedService>();
+builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
+    () => sp.GetRequiredService<TaskServerStore>().WritableOperatorCases,
+    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
+builder.Services.AddHostedService<ReviewCapabilityBlockerMonitor>();
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();
 builder.Services.AddHostedService<WorkspaceExportHostedService>();
@@ -135,7 +150,9 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
     && string.IsNullOrWhiteSpace(builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)))
     builder.WebHost.UseUrls(configuredUrl);
 
-var app = builder.Build();
+await using var app = builder.Build();
+if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
+    app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
 var store = app.Services.GetRequiredService<TaskServerStore>();
 // The broker lists the store's repositories, so the store reads GitHub's visibility through this hook.
 store.ReportedRepositoryPrivate = app.Services
@@ -338,6 +355,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();
 app.MapReleaseSuiteVerdictEndpoints();
 app.MapBoardReadModelEndpoints();
@@ -356,6 +374,7 @@ app.MapStudioTaskLifecycleExtrasEndpoints();
 app.MapStudioTaskArtifactsEndpoints();
 app.MapStudioTaskHistoryEndpoints();
 app.MapStudioTaskReviewEndpoints();
+app.MapReviewCapabilityBlockerEndpoints();
 app.MapStudioWorkspaceEndpoints();
 // Studio route-ownership P2 "operations and insight" bundle
 // (docs/studio-route-ownership/index.html).
@@ -402,7 +421,16 @@ static async Task BootstrapPrincipalAsync(
         Console.WriteLine($"Initial {kind} principal created with the configured credential file.");
 }
 
-await app.RunAsync();
+await app.StartAsync();
+if (modelRouteAdmissionEnabled)
+{
+    var routing = app.Services.GetRequiredService<HttpModelRouteAdmission>();
+    if (!await routing.VerifyCredentialAsync(app.Lifetime.ApplicationStopping)
+        && !app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        app.Logger.LogWarning(
+            "Studio has not verified the Task Server model routing identity. Claims still require a routing decision.");
+}
+await app.WaitForShutdownAsync();
 return 0;
 
 static void PrintInventoryTable(LegacyMigrationInventory inventory, TextWriter writer)

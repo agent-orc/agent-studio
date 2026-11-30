@@ -194,14 +194,15 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
     {
         var (repo, _, _) = SetupBareRemoteRepository();
         var configuration = Configuration(repo);
-        var git = GitFor(repo, configuration);
+        var git = GitFor(configuration, out var scanner);
         var registry = new AgentStudio.Registry.ProjectRegistry(
             configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance);
         var evidence = new BranchRetentionEvidenceWriter(
             configuration, NullLogger<BranchRetentionEvidenceWriter>.Instance);
         var retention = new GitBranchRetentionService(
             git, registry, configuration, NullLogger<GitBranchRetentionService>.Instance,
-            new MockTimeProvider(Now), evidence);
+            new MockTimeProvider(Now), evidence,
+            tasks: scanner, attempts: NewAuthority(configuration));
 
         var report = retention.RunRepository("Demo", repo, Now, retentionDays: 7);
 
@@ -292,7 +293,7 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
         RunGit(repo, "push", "-q", "-u", "origin", "agent-studio/quarantine/runner/task/attempt1/ghi789");
 
         var configuration = Configuration(repo);
-        var git = GitFor(repo, configuration);
+        var git = GitFor(configuration, out var scanner);
         var registry = new AgentStudio.Registry.ProjectRegistry(
             configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance);
         var retention = new GitBranchRetentionService(
@@ -300,7 +301,8 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
             registry,
             configuration,
             NullLogger<GitBranchRetentionService>.Instance,
-            new MockTimeProvider(Now));
+            new MockTimeProvider(Now),
+            tasks: scanner, attempts: NewAuthority(configuration));
         return (repo, bare, retention);
     }
 
@@ -314,12 +316,21 @@ public sealed class GitBranchRetentionBareRemoteTests : IDisposable
             ["WatchPaths:0:Path"] = Path.Combine(repo, ".orchestrator", "jobs"),
         }).Build();
 
-    private GitService GitFor(string repo, IConfiguration? configuration = null)
+    private GitService GitFor(string repo) => GitFor(Configuration(repo), out _);
+
+    private static AttemptAuthorityService NewAuthority(IConfiguration configuration)
     {
-        configuration ??= Configuration(repo);
+        Directory.CreateDirectory(configuration["TaskRepository"]!);
+        Directory.CreateDirectory(configuration["WatchPaths:0:Path"]!);
+        return new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
+    }
+
+    private static GitService GitFor(
+        IConfiguration configuration, out TaskScannerService scanner)
+    {
         var summary = new SummaryGenerationService(
             NullLogger<SummaryGenerationService>.Instance, configuration);
-        var scanner = new TaskScannerService(
+        scanner = new TaskScannerService(
             configuration, NullLogger<TaskScannerService>.Instance, summary);
         return new GitService(NullLogger<GitService>.Instance, scanner, configuration);
     }

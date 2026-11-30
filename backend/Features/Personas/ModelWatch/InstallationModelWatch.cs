@@ -42,6 +42,8 @@ public sealed class InstallationModelWatch(
     private static PersonaCatalogue InstallationCatalogue(PersonaCatalogue catalogue)
     {
         var role = catalogue.Find(RoleId)!.Descriptor;
+        var quality = catalogue.Find(InstallationMeasurements.QualityRole)!.Descriptor;
+        var warden = catalogue.Find(InstallationMeasurements.OperationsRole)!.Descriptor;
         return new PersonaCatalogue([role with
         {
             Revision = "2026.11.2",
@@ -50,19 +52,35 @@ public sealed class InstallationModelWatch(
             Attributes = role.Attributes with { Autonomy = PersonaAutonomy.Propose },
             Operations = [.. role.Operations, OperatorOperationIds.PersonaProposalDraft],
             Budget = role.Budget with { TokensPerWeek = 180_000 },
+        }, quality with
+        {
+            Revision = "2026.11.2",
+            Charter = "Observe installation integration tips, test reliability and guards. Draft diagnostic research.",
+            Scope = new PersonaScopeV1(["*"], ["integration.verification", "tests.flaky", "tests.guards"]),
+            Attributes = quality.Attributes with { Autonomy = PersonaAutonomy.Propose },
+            Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish,
+                OperatorOperationIds.PersonaProposalDraft],
+            Budget = quality.Budget with { TokensPerWeek = 100_000 },
+        }, warden with
+        {
+            Revision = "2026.11.2",
+            Charter = "Observe installation host, security and backup evidence. Hand off conditions to their owners.",
+            Scope = new PersonaScopeV1(["*"], ["operations.hosts", "operations.security", "operations.backups"]),
+            Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
+            Budget = warden.Budget with { TokensPerWeek = 100_000 },
         }]);
     }
 
-    internal PersonaActivationV1 Activate(HumanPrincipal owner)
+    internal PersonaActivationV1 Activate(HumanPrincipal owner, string role = RoleId)
     {
         if (string.IsNullOrWhiteSpace(configuration["TaskRepository"]) || workspaces.Find(ScopeId) is not null)
             throw new SecurityOperationException(409, "model-watch-scope-unavailable",
                 "The installation model watch needs an available installation state store.");
-        return _activation.Activate(ScopeId, RoleId, new PersonaActivateRequest(), owner);
+        return _activation.Activate(ScopeId, role, new PersonaActivateRequest(), owner);
     }
 
-    internal PersonaActivationV1 Stop(HumanPrincipal owner)
-        => _activation.Deactivate(ScopeId, RoleId, new PersonaChangeRequest(), owner);
+    internal PersonaActivationV1 Stop(HumanPrincipal owner, string role = RoleId)
+        => _activation.Deactivate(ScopeId, role, new PersonaChangeRequest(), owner);
 
     internal object TeamReceipt()
     {
@@ -283,8 +301,17 @@ public sealed class InstallationModelWatch(
         }
     }
 
-    private PersonaActivationV1? CurrentActivation()
-        => _activation.List(ScopeId).Personas.Single(entry => entry.Id == RoleId).Activation;
+    internal PersonaActivationV1? CurrentActivation(string role = RoleId)
+        => _activation.List(ScopeId).Personas.Single(entry => entry.Id == role).Activation;
+
+    internal T WithActiveDuty<T>(string role, int activationRevision, string principal, Func<PersonaActivationV1, T> use)
+        => _activation.WithSnapshot(ScopeId, snapshot =>
+        {
+            var current = snapshot.Personas.Single(entry => entry.Id == role).Activation;
+            return current is { State: PersonaStates.Active or PersonaStates.Shadow }
+                && current.ActivationRevision == activationRevision
+                && security.InstallationPersonaPrincipal(role) == principal ? use(current) : default!;
+        });
 
     private IReadOnlyList<PersonaOccurrenceReceipt> Receipts()
         => scheduling.Receipts(ScopeId).Where(row => row.ModelWatch is not null).ToArray();

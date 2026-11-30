@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Remote half of host_adapter.py. Sent over SSH, never installed on a host."""
 
+from contextlib import contextmanager
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -12,14 +14,19 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import uuid
+
+
+CODEX_CLI_VERSION = "0.172.0"
+CLAUDE_CLI_VERSION = "2.1.332"
 
 
 def fail(message):
     raise RuntimeError(message)
 
 
-def run(argv, cwd=None):
-    result = subprocess.run(argv, cwd=cwd, text=True, capture_output=True)
+def run(argv, cwd=None, timeout=None):
+    result = subprocess.run(argv, cwd=cwd, text=True, capture_output=True, timeout=timeout)
     if result.returncode:
         fail(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -72,6 +79,12 @@ def env_read(path):
 
 
 def env_set(path, changes):
+    with staged_env(path, changes) as staged:
+        os.replace(staged, path)
+
+
+@contextmanager
+def staged_env(path, changes):
     source = Path(path)
     lines = source.read_text().splitlines()
     for value in changes.values():
@@ -93,7 +106,7 @@ def env_set(path, changes):
         with os.fdopen(descriptor, "w") as stream:
             stream.write("\n".join(output) + "\n")
         os.chmod(temporary, source.stat().st_mode & 0o777)
-        os.replace(temporary, source)
+        yield temporary
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -105,6 +118,84 @@ def compose(directory, env_file, *args):
 
 def compose_ps(directory, env_file, service):
     return run(["docker", "compose", "--env-file", env_file, "ps", "-q", service], cwd=directory)
+
+
+def verify_serving_candidate(image, workspace, home):
+    if any(not path.is_absolute() or "," in str(path) for path in (workspace, home)):
+        fail("serving candidate requires absolute workspace and home mount paths without commas")
+    name = f"studio-serving-candidate-{uuid.uuid4().hex}"
+    argv = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
+            "--user", "10001:1654", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+            "--env", "DOTNET_EnableDiagnostics=0",
+            "--mount", f"type=bind,src={workspace},dst=/data/workspace,readonly",
+            "--mount", f"type=bind,src={home},dst=/data/home,readonly",
+            image, "--verify-serving-generation", "/data/workspace", "/data/home/.local/share"]
+    try:
+        probe = json.loads(run(argv, timeout=180))
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+        fail("serving candidate verification timed out")
+    except json.JSONDecodeError:
+        fail("image did not report serving candidate compatibility")
+
+    revision = run(["docker", "image", "inspect", "--format",
+                    '{{index .Config.Labels "org.opencontainers.image.revision"}}', image])
+    if (not isinstance(probe, dict) or probe.get("formatVersion") != 1
+            or type(probe.get("currentGeneration")) is not int or probe["currentGeneration"] < 0
+            or type(probe.get("nextGeneration")) is not int
+            or probe["nextGeneration"] != probe["currentGeneration"] + 1
+            or not re.fullmatch(r"[0-9a-f]{40}", revision) or probe.get("releaseSha") != revision):
+        fail("image did not verify the serving generation contract")
+    return probe["nextGeneration"]
+
+
+def switch_server(host, api_image, changes):
+    env_file = Path(host["envFile"]).resolve()
+    # Keep one lock inode across environment replacements and release changes.
+    with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("another server switch is in progress")
+        switch_server_locked(host, api_image, changes, str(env_file))
+
+
+def switch_server_locked(host, api_image, changes, env_file):
+    directory = host["composeDir"]
+    env = env_read(env_file)
+    data = Path(env.get("STUDIO_DATA_DIR", ""))
+    workspace = data / "workspace"
+    try:
+        (workspace / ".serving-authority").stat()
+        managed = True
+    except FileNotFoundError:
+        managed = False
+    managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
+    if managed:
+        generation = verify_serving_candidate(api_image, workspace, data / "home")
+        changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
+        # Render the same environment that will be installed before stopping the owner.
+        with staged_env(env_file, changes) as staged:
+            rendered = run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
+                           cwd=directory)
+            api_env = json.loads(rendered)["services"]["api"]["environment"]
+            if api_env.get("ServingGeneration__Requested") != str(generation):
+                fail("installed Compose file does not configure the verified serving generation")
+            os.replace(staged, env_file)
+        args = ["docker", "compose", "--env-file", env_file]
+        run([*args, "stop", "api"], cwd=directory)
+        compose(directory, env_file, "--wait", "--wait-timeout", "180", "api", "frontend")
+    else:
+        env_set(env_file, changes)
+        compose(directory, env_file, "api", "frontend")
+
+
+def check_serving_generation(container, generation):
+    headers = run(["docker", "exec", container, "sh", "-ec",
+                   'curl -fsS -o /dev/null -D - -H "Host: ${STUDIO_DOMAIN}" '
+                   'http://127.0.0.1:5031/healthz/container'])
+    if not any(line.lower() == f"x-agent-studio-serving-generation: {generation}" for line in headers.splitlines()):
+        fail(f"API has not confirmed serving generation {generation}")
 
 
 def running_compose_service(project, service):
@@ -173,8 +264,10 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
             "USER root\n"
-            "RUN npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305 "
-            "&& codex --version | grep -F 0.166.0 && claude --version | grep -F 2.1.305\n"
+            f"RUN npm install --global @openai/codex@{CODEX_CLI_VERSION} "
+            f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
+            f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
+            f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
@@ -300,19 +393,21 @@ def main(request):
             fail("server switch needs a gate SSH host and absolute worker path")
         run(["docker", "pull", api])
         run(["docker", "pull", web])
-        env_set(host["envFile"], {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
-                                   "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
-                                   "STUDIO_GATE_WORKER_PATH": worker})
-        compose(host["composeDir"], host["envFile"], "api", "frontend")
+        switch_server(host, api, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
+                                  "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
+                                  "STUDIO_GATE_WORKER_PATH": worker})
         return {"switched": True}
     if action == "server_health":
         expected = fields[0]
         run(["curl", "-fsS", host["healthUrl"]])
+        generation = env_read(host["envFile"]).get("STUDIO_SERVING_GENERATION")
         for service in ("api", "frontend"):
             container = compose_ps(host["composeDir"], host["envFile"], service)
             revision = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container])
             if revision != expected:
                 fail(f"{service} running revision {revision}, expected {expected}")
+            if service == "api" and generation:
+                check_serving_generation(container, generation)
         return {"healthy": True, "commit": expected}
     if action == "engine_switch":
         image = fields[0]
@@ -390,10 +485,9 @@ def main(request):
             fail("review base image must be pinned")
         built_at = review_built_at(rest[0] if rest else "")
         release_id = review_release_id(expected_commit, built_at)
-        recipe = ("review-copy-v3:FROM base;pin codex 0.166.0 claude 2.1.305;COPY publish /opt/agent-host;"
-                  "ENV release identity;labels revision and plan")
-        plan = hashlib.sha256(
-            f"{recipe}\n{base}\n{agent_sha}\n{expected_commit}\n{release_id}\n{built_at}\n".encode()).hexdigest()
+        # Hash the generated recipe before filling in its plan label.
+        recipe = review_dockerfile(base, expected_commit, "", release_id, built_at)
+        plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
         image = host["reviewImageRepository"]
         with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
             root = Path(scratch)
@@ -482,18 +576,21 @@ def main(request):
             web = previous["webDigest"]
             if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (api, web)):
                 fail("server rollback snapshot has invalid image digests")
-            run(["docker", "pull", f'{config["images"]["api"]}@sha256:{api}'])
+            api_image = f'{config["images"]["api"]}@sha256:{api}'
+            run(["docker", "pull", api_image])
             run(["docker", "pull", f'{config["images"]["web"]}@sha256:{web}'])
-            env_set(host["envFile"], {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
-                                       "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
-                                       "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
-            compose(host["composeDir"], host["envFile"], "api", "frontend")
+            switch_server(host, api_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+                                           "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
+                                           "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
             run(["curl", "-fsS", host["healthUrl"]])
+            generation = env_read(host["envFile"]).get("STUDIO_SERVING_GENERATION")
             for service, expected in (("api", previous["apiImageId"]),
                                       ("frontend", previous["webImageId"])):
                 container = compose_ps(host["composeDir"], host["envFile"], service)
                 if run(["docker", "inspect", "--format", "{{.Image}}", container]) != expected:
                     fail(f"{service} rollback image mismatch")
+                if service == "api" and generation:
+                    check_serving_generation(container, generation)
         elif role == "engine":
             env_set(host["engineEnvFile"], {"ORCHESTRATOR_ENGINE_IMAGE_REF": previous["engineVersion"]})
             compose(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")

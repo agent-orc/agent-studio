@@ -19,6 +19,8 @@ public sealed class DeliveryIntegrationQueueTests
     {
         var board = new DeliveryIntegrationQueueBoard();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowClear = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(30);
         var trains = new List<string[]>();
         var integrated = new List<string>();
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
@@ -29,6 +31,10 @@ public sealed class DeliveryIntegrationQueueTests
                 return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
             },
             NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            reclaimAfterIntegration: request =>
+            {
+                if (request.JobId == "AGT-6") allowClear.Task.GetAwaiter().GetResult();
+            },
             planTrain: queue =>
             {
                 lock (trains) trains.Add(queue.Select(request => request.JobId).ToArray());
@@ -40,23 +46,34 @@ public sealed class DeliveryIntegrationQueueTests
         var waiting = new[] { ("AGT-6", 6), ("AGT-3", 3), ("AGT-2", 2), ("AGT-5", 5), ("AGT-4", 4) }
             .Select(item => coordinator.EnqueueAsync(Request(item.Item1, item.Item2))).ToArray();
 
-        var third = board.PositionOf("project", "AGT-3");
-        Assert.NotNull(third);
-        Assert.Equal(3, third!.Position);
-        Assert.Equal(6, third.Total);
-        Assert.Equal(["AGT-1", "AGT-2"], third.Ahead.Select(row => row.JobId));
-        Assert.StartsWith("integration queue position 3 of 6; in front: AGT-1 (integrating since ", third.Describe());
-        Assert.EndsWith(", AGT-2", third.Describe());
-        Assert.Equal("integration queue position 1 of 6; integrating now",
-            board.PositionOf("project", "AGT-1")!.Describe());
+        try
+        {
+            var third = board.PositionOf("project", "AGT-3");
+            Assert.NotNull(third);
+            Assert.Equal(3, third!.Position);
+            Assert.Equal(6, third.Total);
+            Assert.Equal(["AGT-1", "AGT-2"], third.Ahead.Select(row => row.JobId));
+            Assert.StartsWith("integration queue position 3 of 6; in front: AGT-1 (integrating since ", third.Describe());
+            Assert.EndsWith(", AGT-2", third.Describe());
+            Assert.Equal("integration queue position 1 of 6; integrating now",
+                board.PositionOf("project", "AGT-1")!.Describe());
 
-        release.SetResult();
-        await head;
-        await Task.WhenAll(waiting);
+            release.SetResult();
+            var results = await Task.WhenAll(waiting.Append(head)).WaitAsync(timeout);
+            Assert.All(results, result => Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome));
 
-        Assert.Equal(["AGT-1", "AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], integrated);
-        Assert.Equal(["AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], trains[0]);
-        Assert.Null(board.PositionOf("project", "AGT-6"));
+            Assert.Equal(["AGT-1", "AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], integrated);
+            Assert.Equal(["AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], trains[0]);
+            // The last delivery has completed, but its reclaim still holds the drain.
+            Assert.Equal(1, board.PositionOf("project", "AGT-6")?.Position);
+        }
+        finally
+        {
+            release.TrySetResult();
+            allowClear.TrySetResult();
+            Assert.True(SpinWait.SpinUntil(() => board.ReadProject("project") is null, timeout),
+                "The drain did not clear the published project queue after reclaim.");
+        }
     }
 
     [Fact]
