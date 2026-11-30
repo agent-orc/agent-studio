@@ -763,14 +763,17 @@ hosts. Codex user subjects and Claude emails are aliases and require explicit
 Owner confirmation. An unresolved or legacy client uses the provider-wide
 probe group. If an observed identity is unchanged, refreshing the native
 credential updates the generation and retains the account window. If the native
-login still has a generation but exposes no digest, the Owner-confirmed account
-remains bound and the Credentials section reports that the account could not be
-re-checked. The binding follows successive registry generations for the role's
+login on the same runner instance still has a generation but exposes no digest,
+the Owner-confirmed account remains bound and the Credentials section reports
+that the account could not be re-checked. A replacement instance that exposes
+no digest needs registry evidence of the confirmed account for its claimed
+generation. The binding follows successive registry generations for the role's
 active native login, including refreshes without a digest. When the registry
 identifies another account, the same write clears the confirmation and advances
 the binding revision. The role uses the provider-wide probe group while the
-registry generation waits for the Owner's confirmation. A delayed quota claim
-does not replace that generation.
+registry generation waits for the Owner's confirmation. A generationless claim
+leaves a registry-matched pending binding in place. A delayed claim for a
+superseded generation without matching evidence uses the provider-wide probe group.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
