@@ -2196,24 +2196,24 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `task-server/TaskServerStore.cs`: inventory, orphan-count, result, and report
   wire shapes plus transactional import, exact post-import validation, orphan
   ledger persistence, and backup/restore inventory continuity.
-- `backend/Endpoints/Tasks/*`: task CRUD, runner, files, git, review evidence,
+- [`backend/Features/Tasks/`](../../../backend/Features/Tasks/): task CRUD, runner, files, git, review evidence,
   merge, pipeline, and query endpoints.
-- `backend/Services/TaskAccess/*`: typed read/list/mutate/transition/subscribe
+- [`backend/Features/TaskAccess/`](../../../backend/Features/TaskAccess/): typed read/list/mutate/transition/subscribe
   boundary for task state.
-- `backend/Services/Tasks/TaskScannerService.cs`: task scan and projection.
-- `backend/Services/Tasks/TaskMutationService.cs`: metadata edits.
-- `backend/Services/Tasks/TaskTransitionService.cs`: lane transition owner and
+- [`backend/Features/Tasks/TaskScannerService.cs`](../../../backend/Features/Tasks/TaskScannerService.cs): task scan and projection.
+- [`backend/Features/Tasks/TaskMutationService.cs`](../../../backend/Features/Tasks/TaskMutationService.cs): metadata edits.
+- [`backend/Features/Tasks/TaskTransitionService.cs`](../../../backend/Features/Tasks/TaskTransitionService.cs): lane transition owner and
   side effects.
-- `backend/Services/Tasks/TaskStateMachine.cs`: durable lane state handling.
-- `backend/Services/Tasks/TaskJsonFile.cs`: `job.json` persistence.
-- `backend/Services/Tasks/LaneMutexRegistry.cs`: per-project lane serialization.
-- `backend/Services/Tasks/CommitAttributionService.cs` and
+- [`backend/Features/Tasks/TaskStateMachine.cs`](../../../backend/Features/Tasks/TaskStateMachine.cs): durable lane state handling.
+- [`backend/Features/Tasks/TaskJsonFile.cs`](../../../backend/Features/Tasks/TaskJsonFile.cs): `job.json` persistence.
+- [`backend/Features/Tasks/LaneMutexRegistry.cs`](../../../backend/Features/Tasks/LaneMutexRegistry.cs): per-project lane serialization.
+- [`backend/Features/Tasks/CommitAttributionService.cs`](../../../backend/Features/Tasks/CommitAttributionService.cs) and
   `CommitAttributionRunner.cs`: deterministic commit-to-task binding.
 - `backend/Features/TestRuns/TestRunService.cs` and
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
-- `backend/Services/Tasks/ReviewEvidenceLog.cs` and
+- [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/Personas/`: persona descriptor, catalogue, workspace
   activation store and routes (PT-1); `backend/Policies/personas/` holds the
