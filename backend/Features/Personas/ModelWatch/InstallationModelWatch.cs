@@ -43,6 +43,7 @@ public sealed class InstallationModelWatch(
     {
         var role = catalogue.Find(RoleId)!.Descriptor;
         var quality = catalogue.Find(InstallationMeasurements.QualityRole)!.Descriptor;
+        var warden = catalogue.Find(InstallationMeasurements.OperationsRole)!.Descriptor;
         return new PersonaCatalogue([role with
         {
             Revision = "2026.11.2",
@@ -60,6 +61,13 @@ public sealed class InstallationModelWatch(
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish,
                 OperatorOperationIds.PersonaProposalDraft],
             Budget = quality.Budget with { TokensPerWeek = 100_000 },
+        }, warden with
+        {
+            Revision = "2026.11.2",
+            Charter = "Observe installation host, security and backup evidence. Hand off conditions to their owners.",
+            Scope = new PersonaScopeV1(["*"], ["operations.hosts", "operations.security", "operations.backups"]),
+            Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
+            Budget = warden.Budget with { TokensPerWeek = 100_000 },
         }]);
     }
 
