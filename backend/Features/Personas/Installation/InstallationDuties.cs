@@ -22,7 +22,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
     ProjectRegistry projects, TaskScannerService scanner, PersonaSchedulingService scheduling,
     InstallationSpendSources spend, InstallationQualitySources quality, InstallationResearchCards research,
     InstallationOperationsDuty operations,
-    TimeProvider clock, ILogger<InstallationDuties> logger)
+    TimeProvider clock, ILogger<InstallationDuties> logger, InstallationAssignments assignments)
 {
     private const string Daily = "daily";
     private readonly SemaphoreSlim _sweep = new(1, 1);
@@ -78,6 +78,9 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
             var cost = Active(InstallationMeasurements.CostRole);
             var tests = Active(InstallationMeasurements.QualityRole);
             research.RecoverStoppedReservations(cost?.Activation.ActivationRevision, tests?.Activation.ActivationRevision);
+            try { assignments.Sweep(now, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { logger.LogWarning(ex, "Installation assignment sweep failed"); }
             if (cost is null && tests is null) return;
 
             var cutoff = MeasurementPeriod.DailyCutoff(now);

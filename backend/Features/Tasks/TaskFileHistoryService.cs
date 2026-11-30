@@ -460,7 +460,13 @@ public sealed class TaskFileHistoryService
         return TaskFileLookupResult<IReadOnlyList<WorkspaceResultFileVersion>>.Ok(versions, TaskFileSources.Workspace);
     }
 
-    internal bool IsAcceptedMagazineResult(TaskInfo task, string version)
+    internal bool IsAcceptedMagazineResult(TaskInfo task, string version) =>
+        IsAcceptedResult(task, version, AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles);
+
+    internal bool IsAcceptedAssignmentResult(TaskInfo task, string version) =>
+        IsAcceptedResult(task, version, ["results/deliverables.md"]);
+
+    private bool IsAcceptedResult(TaskInfo task, string version, IReadOnlyList<string> files)
     {
         if (version.Length != 44 || !version.StartsWith("git-", StringComparison.Ordinal)
             || !IsSha(version[4..])) return false;
@@ -502,7 +508,7 @@ public sealed class TaskFileHistoryService
         if (reviewed is null || accepted is null) return false;
         var reviewedPrefix = reviewed[..(reviewed.LastIndexOf('/') + 1)];
         var acceptedPrefix = accepted[..(accepted.LastIndexOf('/') + 1)];
-        return AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles.All(file =>
+        return files.All(file =>
         {
             var reviewedBlob = ReadRegularBlob(parent, reviewedPrefix + file);
             return reviewedBlob is not null && reviewedBlob == ReadRegularBlob(sha, acceptedPrefix + file);

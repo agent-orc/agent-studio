@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string> } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -85,7 +85,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/auth/iam/operator-agents') return json([]);
-    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
+    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
     if (path.startsWith('/api/v1/management/') && !path.endsWith('/credential-inventory')) return json([]);
@@ -177,6 +177,55 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
+
+test('Owner previews exact installation research before it enters assignment history', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'cost-controller', title: 'Cost controller', areas: ['model.watch'], state: 'shadow' }];
+  let confirmationRequests = 0;
+  let preview: { id: string; revision: number; draft: Record<string, unknown> } | undefined;
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    if (path === base + '/preview') {
+      const request = route.request().postDataJSON();
+      preview = { id: 'exact-draft', revision: 1, draft: {
+        ...request, actionClass: 'research', costCapUsd: 1, dueAtUtc: request.dueAt, earliestAtUtc: request.dueAt,
+      } };
+      return route.fulfill({ json: preview });
+    }
+    expect(path).toBe(base + '/confirm/exact-draft');
+    confirmationRequests++;
+    return route.fulfill({ json: {
+      id: 'assignment-test', state: 'active', nextDueUtc: preview!.draft['dueAtUtc'],
+      revisions: [{ preview, requester: 'owner', confirmedAtUtc: stamp }], occurrences: [],
+    } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await panel.getByLabel('Persona', { exact: true }).selectOption('cost-controller');
+  await panel.getByLabel('Fact scope').selectOption('model.watch');
+  await panel.getByLabel('Deliverable', { exact: true }).fill('Compare the cost and quality of the Codex review fallback.');
+  await panel.getByLabel('Finish condition', { exact: true }).fill('Cite the effective route and list any evidence gaps.');
+  await panel.getByLabel('First due').fill('2027-01-12T15:00');
+  await panel.getByRole('button', { name: 'Preview assignment' }).click();
+  const review = page.getByTestId('assignment-preview');
+  await expect(review).toContainText('Cite the effective route and list any evidence gaps.');
+  await expect(review).toContainText('USD 1');
+  await expect(review).toContainText('once');
+  expect(confirmationRequests).toBe(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await review.screenshot({ path: join(resultDir, `assignment-preview-${theme}-${width}.png`) });
+    }
+  }
+  await review.getByRole('button', { name: 'Confirm assignment' }).click();
+  await expect(panel.getByText('Compare the cost and quality of the Codex review fallback. · active')).toBeVisible();
+  expect(confirmationRequests).toBe(1);
+});
 
 const openPersona = async (page: Page) => {
   await page.getByTestId('team-card-mira').getByRole('button', { name: 'Mira' }).click();

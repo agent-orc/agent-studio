@@ -1,0 +1,302 @@
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+using AgentStudio.Shared;
+using AgentStudio.Tasks;
+
+namespace AgentStudio.Personas;
+
+public sealed class InstallationAssignments(IConfiguration configuration, InstallationModelWatch installation,
+    AccessSecurityStore security, PersonaSchedulingService ledger, InstallationResearchCards research,
+    ProjectRegistry projects, TaskMutationService tasks, TaskFileHistoryService history, TimeProvider clock)
+{
+    internal const string Chief = "chief-of-staff";
+    internal const string ExecutionHold = "bounded-card-execution-unavailable";
+    internal static readonly string[] Roles = [InstallationMeasurements.CostRole, InstallationMeasurements.QualityRole,
+        InstallationMeasurements.OperationsRole, Chief];
+
+    internal static (long PersonaTokens, decimal PersonaUsd, long AssignmentTokens, decimal AssignmentUsd) Limits(string role)
+        => role switch
+        {
+            InstallationMeasurements.CostRole => (180_000, 6m, 30_000, 1m),
+            InstallationMeasurements.QualityRole => (100_000, 4m, 25_000, 1m),
+            InstallationMeasurements.OperationsRole => (100_000, 4m, 20_000, 1m),
+            Chief => (80_000, 3m, 20_000, 0.75m),
+            _ => throw new ArgumentOutOfRangeException(nameof(role)),
+        };
+
+    internal object Read()
+    {
+        var roles = installation.AssignmentRoster();
+        return ledger.AssignmentLedger(state => (state, new
+        {
+            roles,
+            assignments = state.Assignments.OrderByDescending(row => row.Current.ConfirmedAtUtc).ToArray(),
+            model = InstallationMeasurements.StandardModel,
+            thinking = InstallationMeasurements.StandardEffort,
+        }));
+    }
+
+    internal AssignmentPreview Preview(string requester, AssignmentRequest request, string? id, int? revision)
+    {
+        RequireStore();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var draft = AssignmentDraft.Resolve(request, now);
+        if (!installation.AssignmentRoster().Any(row => row.Id == draft.Persona && row.Areas.Contains(draft.Scope)))
+            throw AssignmentDraft.Invalid("Choose an approved fact area for this persona.");
+        return ledger.AssignmentLedger(state =>
+        {
+            var nextRevision = id is null ? 1 : Editable(state.Find(id), revision, draft.DueAtUtc).Current.Preview.Revision + 1;
+            var preview = AssignmentPreview.Create(requester, draft, id, nextRevision);
+            var drafts = state.Drafts.Where(row => row.ExpiresAtUtc > now && row.Preview.Id != preview.Id).ToArray();
+            if (drafts.Length >= 100) throw Conflict("Too many drafts are awaiting confirmation.");
+            return (state with { Drafts = [.. drafts, new PendingAssignment(preview, requester, now.AddMinutes(30))] }, preview);
+        });
+    }
+
+    internal InstallationAssignment Confirm(string requester, string previewId)
+    {
+        RequireStore();
+        var now = clock.GetUtcNow().UtcDateTime;
+        return ledger.AssignmentLedger(state =>
+        {
+            var replay = state.Assignments.FirstOrDefault(row => row.Revisions.Any(revision =>
+                revision.Preview.Id == previewId && revision.Requester == requester));
+            if (replay is not null) return (state, replay);
+            var pending = state.Drafts.FirstOrDefault(row => row.Preview.Id == previewId
+                && row.Requester == requester && row.ExpiresAtUtc > now)
+                ?? throw Conflict("Preview the exact assignment again before confirming.");
+            var preview = pending.Preview;
+            var current = preview.Revision == 1
+                ? new InstallationAssignment(preview.AssignmentId, "active", [], null, null, 0, [])
+                : Editable(state.Find(preview.AssignmentId), preview.Revision - 1, preview.Draft.DueAtUtc);
+            var updated = current.Schedule(new(preview, requester, now));
+            return (state.Put(updated) with { Drafts = state.Drafts.Where(row => row.Preview.Id != previewId).ToArray() }, updated);
+        });
+    }
+
+    internal InstallationAssignment Control(string id, string action, int revision, string? occurrence)
+    {
+        RequireStore();
+        var now = clock.GetUtcNow().UtcDateTime;
+        return ledger.AssignmentLedger(state =>
+        {
+            var row = state.Find(id);
+            if (row.Current.Preview.Revision != revision) throw Conflict("Reload the current assignment revision.");
+            var next = action switch
+            {
+                "pause" when row.State == "active" => row with { State = "paused" },
+                "resume" when row.State == "paused" => row with { State = "active" },
+                "cancel" when row.State is "active" or "paused" => row with
+                {
+                    State = "cancelled", NextDueUtc = null, EarliestAtUtc = null,
+                    Occurrences = row.Occurrences.Select(Cancel).ToArray(),
+                },
+                "run-next" when row.State == "active" && row.NextDueUtc is not null => row with { EarliestAtUtc = now },
+                "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
+                    item.Key == occurrence && item.State == "held") is { } held
+                    => row.Update(held with { State = "pending", Reason = null }),
+                _ => throw Conflict("That action is unavailable in the current assignment state."),
+            };
+            return (state.Put(next), next);
+        });
+    }
+
+    internal InstallationAssignment Accept(string requester, string id, string key, string? version, string? evidence)
+    {
+        RequireStore();
+        version = version?.Trim().ToLowerInvariant();
+        evidence = evidence?.Trim();
+        if (evidence is not { Length: > 0 and <= 1800 })
+            throw AssignmentDraft.Invalid("Describe how the accepted result satisfies the finish condition.");
+        var row = ledger.AssignmentLedger(state => (state, state.Find(id)));
+        var item = row.Occurrences.FirstOrDefault(candidate => candidate.Key == key)
+            ?? throw Conflict("The assignment occurrence is unavailable.");
+        if (item.Finish is { } prior && prior.ResultVersion == version && prior.Evidence == evidence)
+            return row;
+        if (version is null || item.State != "awaiting-evidence" || item.Reservation is not { Project: { } project, Card: not null } action
+            || projects.FindById(project) is not { } target || research.FindReservedCard(action, target) is not { } card
+            || card.CreationSource != AssignmentCardPolicy.SourcePrefix + key
+            || card.State is not (TaskStates.Completed or TaskStates.Archive)
+            || !history.IsAcceptedAssignmentResult(card, version))
+            throw Conflict("Select the exact accepted result from this occurrence's card.");
+        return ledger.AssignmentLedger(state =>
+        {
+            var current = state.Find(id);
+            var latest = current.Occurrences.Single(candidate => candidate.Key == key);
+            if (latest != item)
+            {
+                if (latest.Finish is { } finish && finish.ResultVersion == version && finish.Evidence == evidence)
+                    return (state, current);
+                throw Conflict("The occurrence changed while its evidence was checked.");
+            }
+            var updated = current.Update(item with
+            {
+                State = "accepted", Reason = null,
+                Finish = new(requester, clock.GetUtcNow().UtcDateTime, version, evidence),
+                Reservation = action with { Status = "released" },
+            });
+            if (updated.NextDueUtc is null && updated.Occurrences.All(candidate => candidate.State == "accepted"))
+                updated = updated with { State = "completed" };
+            return (state.Put(updated), updated);
+        });
+    }
+
+    internal void Sweep(DateTime now, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return;
+        var ids = ledger.AssignmentLedger(state => (state, state.Assignments
+            .Where(row => row.State == "active").Select(row => row.Id).ToArray()));
+        foreach (var id in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            var row = ledger.AssignmentLedger(state =>
+            {
+                var current = state.Find(id);
+                if (current.State != "active" || current.NextDueUtc is not { } due || current.EarliestAtUtc > now)
+                    return (state, current);
+                var preview = current.Current.Preview;
+                var key = PersonaSchedulingService.Key(InstallationModelWatch.ScopeId, preview.Draft.Persona, due,
+                    $"{id}/{preview.Revision}");
+                var updated = current.Advance(new(key, preview.Revision, due, "pending", null));
+                return (state.Put(updated), updated);
+            });
+            foreach (var occurrence in row.Occurrences.Where(item => item.State is "pending" or "reserved"))
+                Publish(id, occurrence.Key, now);
+        }
+    }
+
+    private void Publish(string id, string key, DateTime now)
+    {
+        // Activation's lock precedes the scheduling ledger lock, as it does for GP-2.
+        var revision = ledger.AssignmentLedger(state =>
+        {
+            var row = state.Find(id);
+            return (state, row.Revisions[row.Occurrences.Single(item => item.Key == key).Revision - 1]);
+        });
+        var role = revision.Preview.Draft.Persona;
+        var activation = installation.CurrentActivation(role);
+        var principal = security.InstallationPersonaPrincipal(role);
+        if (activation is null || principal is null ||
+            !installation.WithActiveDuty(role, activation.ActivationRevision, principal, active =>
+            {
+                var reserved = ledger.AssignmentLedger(state => Reserve(state, id, key, revision, active, principal, now));
+                if (reserved is not null)
+                    ledger.AssignmentLedger(state => CreateCard(state, id, key, revision, active));
+                return true;
+            }))
+            ledger.AssignmentLedger(state => Hold(state, id, key, "persona-authority-unavailable"));
+    }
+
+    private (AssignmentLedgerState, AssignmentOccurrence?) Reserve(AssignmentLedgerState state, string id, string key,
+        AssignmentRevision revision, PersonaActivationV1 activation, string principal, DateTime now)
+    {
+        var row = state.Find(id);
+        var item = row.Occurrences.Single(candidate => candidate.Key == key);
+        if (row.State != "active" || item.State is not ("pending" or "reserved")) return (state, null);
+        var draft = revision.Preview.Draft;
+        var project = item.Reservation is { Project: { } original }
+            ? projects.FindById(original)
+            : projects.FindByIdOrDisplayName(configuration["InstallationPersonas:MaintenanceProject"]);
+        if (project is not { Archived: false }) return Hold(state, id, key, "maintenance-project-unavailable");
+        if (item.ActivationRevision is { } previous && previous != activation.ActivationRevision
+            || !activation.Scope.Areas.Contains(draft.Scope)
+            || !security.CanDraftInstallationAssignment(revision.Requester, principal, project.Id))
+            return Hold(state, id, key, "persona-authority-unavailable");
+        if (item.Reservation is not null) return (state, item);
+        var (tokens, usd, hold) = research.AssignmentEnvelope(draft.Persona, activation, key, draft.CostCapUsd, now);
+        if (hold is not null) return Hold(state, id, key, hold);
+        var reserved = item with
+        {
+            State = "reserved",
+            Principal = principal,
+            ActivationRevision = activation.ActivationRevision,
+            Reservation = new("persona-assignment-" + InstallationResearchCards.Hash(key), key, "reserved",
+                null, project.Id, null, tokens, usd, now),
+        };
+        return (state.Put(row.Update(reserved)), reserved);
+    }
+
+    private (AssignmentLedgerState, bool) CreateCard(AssignmentLedgerState state, string id, string key,
+        AssignmentRevision revision, PersonaActivationV1 activation)
+    {
+        var row = state.Find(id);
+        var item = row.Occurrences.Single(candidate => candidate.Key == key);
+        if (row.State != "active" || item.State != "reserved" || item.Reservation is not { } action
+            || item.Principal is not { } principal || action.Project is not { } project
+            || projects.FindById(project) is not { Archived: false } target
+            || !security.CanDraftInstallationAssignment(revision.Requester, principal, project))
+            return (state, false);
+
+        var source = AssignmentCardPolicy.SourcePrefix + key;
+        var existing = research.FindReservedCard(action, target);
+        if (existing is not null && (existing.CreationSource != source || existing.OwnerClientId != revision.Requester
+            || existing.CreatedBy != TimelineActors.Persona(activation.PersonaId, key)
+            || !File.Exists(Path.Combine(existing.FolderPath, "prompt.md"))))
+            return (Hold(state, id, key, "card-reconciliation-required").Item1, false);
+
+        var draft = revision.Preview.Draft;
+        var card = existing?.Id ?? tasks.CreateInstallationResearch(new CreateTaskRequest
+        {
+            Id = action.Id, Project = project, Title = $"Research assignment for {draft.Persona}",
+            Agent = "codex", CliType = "codex", CreationSource = source,
+            CreatedBy = TimelineActors.Persona(activation.PersonaId, key), OwnerClientId = revision.Requester,
+            Mode = TaskModes.Research, TargetState = TaskStates.Backlog, NoBranchExpected = true,
+            RequiresIntegration = false, AllowWebAccess = false, Model = InstallationMeasurements.StandardModel,
+            ModelExplicit = true, ThinkingLevel = InstallationMeasurements.StandardEffort, ThinkingLevelExplicit = true,
+            PromptMarkdown = $"""
+                Prepare the confirmed research deliverable using approved facts in {draft.Scope}.
+                Deliverable: {draft.Deliverable}
+                Finish condition: {draft.FinishCondition}
+                Cite evidence and include coverage and gaps in the result.
+                Assignment occurrence: {key}
+                Budget reservation: {action.ReservedTokens} tokens, USD {action.ReservedUsd}.
+                """,
+        });
+        if (card is null)
+            return (Hold(state, id, key, "card-draft-unavailable").Item1, false);
+        return (state.Put(row.Update(item with
+        {
+            State = "awaiting-evidence", Reason = ExecutionHold,
+            Reservation = action with { Status = "drafted", Card = card },
+        })), true);
+    }
+
+    private static (AssignmentLedgerState, AssignmentOccurrence?) Hold(AssignmentLedgerState state,
+        string id, string key, string reason)
+    {
+        var row = state.Find(id);
+        var item = row.Occurrences.Single(candidate => candidate.Key == key);
+        if (row.State != "active" || item.State is not ("pending" or "reserved")) return (state, null);
+        return (state.Put(row.Update(item with { State = "held", Reason = reason })), null);
+    }
+
+    private AssignmentOccurrence Cancel(AssignmentOccurrence item)
+    {
+        if (item.State == "accepted") return item;
+        var action = item.Reservation;
+        if (action is { Card: null, Project: { } project } && projects.FindById(project) is { } target
+            && research.FindReservedCard(action, target) is { } card
+            && card.CreationSource == AssignmentCardPolicy.SourcePrefix + item.Key)
+            action = action with { Card = card.Id };
+        return item with
+        {
+            State = "cancelled", Reason = "owner-cancelled",
+            Reservation = action is null ? null : action with { Status = "released" },
+        };
+    }
+
+    private static InstallationAssignment Editable(InstallationAssignment row, int? revision, DateTime due)
+        => row.State is "active" or "paused" && row.NextDueUtc is not null
+            && row.Occurrences.All(item => item.DueAtUtc < due)
+            && row.Current.Preview.Revision == revision && row.Current.Preview.Draft.Cadence != "once"
+            ? row : throw Conflict("Reload the current recurring assignment before editing future work.");
+
+    private void RequireStore()
+    {
+        if (string.IsNullOrWhiteSpace(configuration["TaskRepository"]))
+            throw Conflict("Installation assignment storage is unavailable.");
+    }
+
+    private static SecurityOperationException Conflict(string message) => new(409, "assignment-conflict", message);
+}

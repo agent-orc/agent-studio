@@ -214,6 +214,100 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
+    {
+        using var factory = BuildFactory(maintenanceProject: "alpha");
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/activate", new { }));
+        var assignments = factory.Services.GetRequiredService<InstallationAssignments>();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        const string path = "/api/personas/installation/assignments";
+        const string proposal = "/api/personas/installation/assignments/preview";
+        var now = _clock.GetUtcNow();
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare the retry evidence.",
+            "List matched failures and cite their receipts.", 1m, now.AddMinutes(1), Cadence: "daily", Count: 2);
+        using var visitor = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        using (var unauthorized = await visitor.GetAsync(path))
+            Assert.Contains(unauthorized.StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
+        using (var ambiguous = await owner.PostAsJsonAsync(proposal, request with { FinishCondition = null }))
+            Assert.Equal(HttpStatusCode.BadRequest, ambiguous.StatusCode);
+        using (var unbounded = await owner.PostAsJsonAsync(proposal, request with { Count = null }))
+            Assert.Equal(HttpStatusCode.BadRequest, unbounded.StatusCode);
+        using (var outside = await owner.PostAsJsonAsync(proposal, request with { Scope = "production.credentials" }))
+            Assert.Equal(HttpStatusCode.BadRequest, outside.StatusCode);
+
+        var preview = await ReadOk(owner.PostAsJsonAsync(proposal, request));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        Assert.Empty((await ReadOk(owner.GetAsync(path))).GetProperty("assignments").EnumerateArray());
+
+        var confirm = path + "/confirm/" + preview.GetProperty("id").GetString();
+        var confirmed = await ReadOk(owner.PostAsJsonAsync(confirm, new { }));
+        var id = confirmed.GetProperty("id").GetString();
+        Assert.Equal(id, (await ReadOk(owner.PostAsJsonAsync(confirm, new { }))).GetProperty("id").GetString());
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var reopened = new PersonaSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+        var stored = reopened.AssignmentLedger(state => (state, Assert.Single(state.Assignments)));
+        var first = Assert.Single(stored.Occurrences);
+        Assert.Equal("awaiting-evidence", first.State);
+        var card = scanner.FindJob(first.Reservation!.Card!, project.StorageLocation);
+        Assert.NotNull(card);
+        Assert.Equal(TaskStates.Backlog, card.State);
+        Assert.Equal(stored.Current.Requester, card.OwnerClientId);
+        Assert.Equal(TimelineActors.Persona("quality-lead", first.Key), card.CreatedBy);
+        var lane = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(card.Id, TaskStates.Ready, project.StorageLocation);
+        Assert.Equal(MoveJobStatus.Failure, lane.Status);
+        using (var falseReceipt = await owner.PostAsJsonAsync(
+                   $"{path}/{id}/occurrences/{Uri.EscapeDataString(first.Key)}/accept",
+                   new { resultVersion = "git-" + new string('a', 40), evidence = "Accepted" }))
+            Assert.Equal(HttpStatusCode.Conflict, falseReceipt.StatusCode);
+
+        var control = $"{path}/{id}/control";
+        await ReadOk(owner.PostAsJsonAsync(control, new { action = "pause", revision = 1 }));
+        _clock.Advance(TimeSpan.FromDays(1));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        using var returningOwner = await OwnerClientAsync(factory);
+        var paused = Assert.Single((await ReadOk(returningOwner.GetAsync(path))).GetProperty("assignments").EnumerateArray());
+        Assert.Single(paused.GetProperty("occurrences").EnumerateArray());
+        var cancelled = await ReadOk(returningOwner.PostAsJsonAsync(control, new { action = "cancel", revision = 1 }));
+        Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
+        Assert.Equal(card.Id, Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray())
+            .GetProperty("reservation").GetProperty("card").GetString());
+    }
+
+    [Fact]
+    public async Task Installation_assignment_drafts_require_authority_and_budget_again_at_admission()
+    {
+        using var factory = BuildFactory(maintenanceProject: "alpha");
+        using var owner = await OwnerClientAsync(factory);
+        RegisterAlpha(factory);
+        var assignments = factory.Services.GetRequiredService<InstallationAssignments>();
+        var now = _clock.GetUtcNow();
+        const string path = "/api/personas/installation/assignments";
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare retry evidence.",
+            "Cite retry receipts.", 0.0001m, now.AddMinutes(1));
+        var draft = await ReadOk(owner.PostAsJsonAsync(path + "/preview", request));
+        var confirmed = await ReadOk(owner.PostAsJsonAsync(path + "/confirm/" + draft.GetProperty("id").GetString(), new { }));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var row = Assert.Single((await ReadOk(owner.GetAsync(path))).GetProperty("assignments").EnumerateArray());
+        var first = Assert.Single(row.GetProperty("occurrences").EnumerateArray());
+        Assert.Equal("persona-authority-unavailable", first.GetProperty("reason").GetString());
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/activate", new { }));
+        await ReadOk(owner.PostAsJsonAsync(path + "/" + confirmed.GetProperty("id").GetString() + "/control",
+            new { action = "retry", revision = 1, occurrence = first.GetProperty("key").GetString() }));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        row = Assert.Single((await ReadOk(owner.GetAsync(path))).GetProperty("assignments").EnumerateArray());
+        Assert.Equal("budget-exhausted", Assert.Single(row.GetProperty("occurrences").EnumerateArray())
+            .GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public async Task Installation_quality_has_its_own_grant_and_publishes_a_quiet_daily_receipt()
     {
         _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
@@ -789,7 +883,8 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
-        Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null)
+        Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
+        string? maintenanceProject = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -809,6 +904,7 @@ public sealed class PersonaEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
+                ["InstallationPersonas:MaintenanceProject"] = maintenanceProject,
                 ["InstallationPersonas:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",
                 ["TaskServer:BaseUrl"] = hostInventory is null ? null : "https://task-server.test",
                 ["Security:Profile"] = "networked",

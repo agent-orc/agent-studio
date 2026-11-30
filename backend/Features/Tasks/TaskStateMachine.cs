@@ -160,6 +160,8 @@ public class TaskStateMachine
             : _laneMutex.Acquire(watchPath);
         var info = FindJobForLaneMutation(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.AllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (DecisionGuardApplies(info, targetState)
             && DecisionLaneGuard.Refusal(info, targetState, _scanner.GetReferenceIndex(), decisionReopenPermit) is { } refusal)
             return new MoveJobOutcome(MoveJobStatus.Failure, refusal);
@@ -183,6 +185,8 @@ public class TaskStateMachine
             ? FindJobForLaneMutation(jobId, watchPath)
             : info;
         if (recheck == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.AllowsLane(recheck.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (DecisionGuardApplies(recheck, targetState)
             && DecisionLaneGuard.Refusal(recheck, targetState, _scanner.GetReferenceIndex(), decisionReopenPermit) is { } recheckRefusal)
             return new MoveJobOutcome(MoveJobStatus.Failure, recheckRefusal);
