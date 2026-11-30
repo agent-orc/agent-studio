@@ -3021,8 +3021,13 @@ retained delivery commit and `integrationSha` to the integration commit used
 in continuation preparation. Omit either SHA or use JSON `null` when that
 parent is absent. Each supplied SHA must be a full lowercase commit ID
 reachable from `exactSha`, including `exactSha` itself. The checkout fails if
-an ancestry check fails. An active conflicted continuation requires the
-original worktree and index.
+the Git seed and the approved source both fail to establish the required
+lineage. When the seed can check out the commit but lacks the required
+history, the container discards its private checkout and fetches the same
+`exactSha` from `repositorySource`. The receipt records a repository cache
+miss and identifies the rejected generation if the fresh checkout establishes
+the required lineage. An active conflicted continuation requires the original
+worktree and index.
 
 Older attempt files may omit `sourceLineage` for a detached checkout and
 `prepareProject` to run the command without project preparation. For this
@@ -3040,8 +3045,14 @@ agent-host work-container run --attempt "$ATTEMPT_JSON" --grant-half-cores "$GRA
   --broker-url "$BROKER_URL" --broker-bearer-file "$BROKER_BEARER_FILE" \
   --runner-id "$RUNNER_ID" --instance-id "$INSTANCE_ID" --subject-id "$SUBJECT_ID" |
   sed -n '/^{/,$p' |
-  jq '{outcome,exactSha,sourceLineage,shaVerified,seedVersion,cache,allocatedBytes,timings,cleanupVerified,rejectedMirrorGeneration}'
+  jq '{outcome,exitCode,exactSha,sourceLineage,shaVerified,seedVersion,cache,allocatedBytes,timings,cleanupVerified,rejectedMirrorGeneration}'
 ```
+
+Compare `exactSha` and `sourceLineage` with the attempt JSON, and check
+`shaVerified` and `cleanupVerified` on both successful attempts.
+A verification command that returns 88 produces `outcome: "failed"` with
+`exitCode: 88`. A `preparation-failed` outcome records a preparation failure
+before verification started.
 
 NuGet reads an exact-input seed as a fallback folder and writes missing
 packages to its private global-packages directory. npm and Playwright use

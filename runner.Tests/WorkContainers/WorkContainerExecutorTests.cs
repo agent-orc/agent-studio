@@ -138,6 +138,32 @@ public class WorkContainerExecutorTests : IDisposable
         Assert.True(receipt.CleanupVerified);
     }
 
+    [Theory]
+    [InlineData(88, true, true, "failed")]
+    [InlineData(86, true, true, "failed")]
+    [InlineData(88, true, false, "preparation-failed")]
+    [InlineData(88, false, false, "failed")]
+    public async Task Reserved_exit_codes_use_phase_evidence(
+        int exitCode, bool prepareFinished, bool commandStarted, string expected)
+    {
+        var log = new List<string> { "2026-10-28T10:00:00Z AGENT_PHASE prepare" };
+        if (prepareFinished) log.Add("2026-10-28T10:00:01Z AGENT_PHASE prepare-finished");
+        if (commandStarted)
+        {
+            log.Add("2026-10-28T10:00:02Z AGENT_PHASE first-command");
+            log.Add($"2026-10-28T10:00:03Z AGENT_PHASE exit {exitCode}");
+        }
+        var runtime = new FakeRuntime { ExitCode = exitCode, Log = string.Join('\n', log) };
+        var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
+
+        var receipt = await executor.RunAsync(WorkContainerPolicyTests.Attempt() with { PrepareProject = true },
+            WorkContainerPolicyTests.Digest, new WorkContainerGrant(1, 1, 2), CancellationToken.None);
+
+        Assert.Equal(expected, receipt.Outcome);
+        Assert.Equal(exitCode, receipt.ExitCode);
+        Assert.True(receipt.CleanupVerified);
+    }
+
     [Fact]
     public async Task Lease_loss_removes_the_running_container_after_flushing_its_log()
     {

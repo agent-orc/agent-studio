@@ -195,8 +195,7 @@ public sealed class WorkContainerExecutor(
         // 4. Run. Cancellation means lease loss or host stop: the container is
         //    removed, never left to finish unfenced.
         int? exitCode = null;
-        string outcome;
-        string reason;
+        (string Outcome, string Reason)? failure = null;
         WorkCredential? credential = null;
         var refreshCount = 0;
         string? revocationStatus = null;
@@ -218,8 +217,7 @@ public sealed class WorkContainerExecutor(
             }
             if (!start.Ok)
             {
-                outcome = "launch-failed";
-                reason = start.Output;
+                failure = ("launch-failed", start.Output);
             }
             else
             {
@@ -235,27 +233,16 @@ public sealed class WorkContainerExecutor(
                         }, renewalStop.Token);
                 }
                 exitCode = await runtime.WaitAsync(plan.ContainerName, ct);
-                (outcome, reason) = exitCode switch
-                {
-                    0 => ("succeeded", "work command exited 0."),
-                    WorkContainerLaunchPlanner.ShaMismatchExitCode => ("sha-mismatch", "HEAD did not match the exact SHA; no work command ran."),
-                    WorkContainerLaunchPlanner.PreparationFailedExitCode when attempt.PrepareProject =>
-                        ("preparation-failed", "Project preparation failed; no verification command ran."),
-                    null => ("runtime-lost", "the runtime did not report an exit code."),
-                    var code => ("failed", $"work command exited {code}."),
-                };
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            outcome = "stopped";
-            reason = "lease lost or host stopping; container removed.";
+            failure = ("stopped", "lease lost or host stopping; container removed.");
         }
         catch (Exception ex) when (credentials is not null
             && ex is InvalidOperationException or HttpRequestException or IOException or JsonException)
         {
-            outcome = "credential-unavailable";
-            reason = "Attempt credential exchange or injection failed.";
+            failure = ("credential-unavailable", "Attempt credential exchange or injection failed.");
         }
         finally
         {
@@ -285,6 +272,20 @@ public sealed class WorkContainerExecutor(
             }
         }
 
+        // The verification command can return the same numeric codes as the entry script.
+        var (outcome, reason) = failure ?? (exitCode switch
+        {
+            0 => ("succeeded", "work command exited 0."),
+            WorkContainerLaunchPlanner.ShaMismatchExitCode when markers.FirstCommand is null =>
+                ("sha-mismatch", "The exact SHA or required source lineage could not be verified before the work command."),
+            WorkContainerLaunchPlanner.PreparationFailedExitCode
+                when attempt.PrepareProject && markers.PrepareFinished is not null && markers.FirstCommand is null =>
+                ("preparation-failed", "Project preparation failed before verification."),
+            WorkContainerLaunchPlanner.PreparationFailedExitCode when attempt.PrepareProject && markers.FirstCommand is null =>
+                ("failed", "Container exited 88 without evidence that preparation finished."),
+            null => ("runtime-lost", "the runtime did not report an exit code."),
+            var code => ("failed", $"work command exited {code}."),
+        });
         var firstCommand = markers.FirstCommand is { } first ? (first - grantedAt).TotalMilliseconds : (double?)null;
         var materializeEnd = markers.Prepare ?? markers.FirstCommand;
         var materialize = markers.Materialize is { } m && materializeEnd is { } f ? (f - m).TotalMilliseconds : (double?)null;

@@ -266,19 +266,31 @@ public static class WorkContainerLaunchPlanner
             git -C "$repo" -c core.hooksPath=/dev/null checkout --quiet --detach "$AGENT_EXPECTED_SHA" &&
             [ "$(git -C "$repo" rev-parse HEAD)" = "$AGENT_EXPECTED_SHA" ]
         }
+        verify_lineage() {
+          for parent in "$AGENT_DELIVERY_SHA" "$AGENT_INTEGRATION_SHA"; do
+            if [ -n "$parent" ] && ! git -C "$repo" merge-base --is-ancestor "$parent" HEAD; then
+              return 1
+            fi
+          done
+        }
         init_repo
         # Resolve the active pointer once. A quarantined generation keeps its
         # original path until all borrowers have gone, including across restarts.
         generation="$(readlink -e /cache/repo/current || true)"
         borrowed=0
+        mirror_lineage_failed=0
         case "$generation" in
           /cache/repo/generations/*.git)
             if [ -d "$generation/objects" ]; then
               printf '%s\n' "$generation/objects" > "$repo/.git/objects/info/alternates"
               if git -C "$repo" cat-file -e "$AGENT_EXPECTED_SHA^{commit}" 2>/dev/null; then
                 if checkout_exact 2>/dev/null; then
-                  borrowed=1
-                  echo "AGENT_CACHE repo hit"
+                  if verify_lineage 2>/dev/null; then
+                    borrowed=1
+                    echo "AGENT_CACHE repo hit"
+                  else
+                    mirror_lineage_failed=1
+                  fi
                 else
                   echo "AGENT_MIRROR_REJECTED ${generation##*/}"
                 fi
@@ -297,13 +309,15 @@ public static class WorkContainerLaunchPlanner
             echo "AGENT_SHA_MISMATCH expected=$AGENT_EXPECTED_SHA actual=unavailable"
             exit 86
           fi
-        fi
-        for parent in "$AGENT_DELIVERY_SHA" "$AGENT_INTEGRATION_SHA"; do
-          if [ -n "$parent" ] && ! git -C "$repo" merge-base --is-ancestor "$parent" HEAD; then
+          if ! verify_lineage; then
             echo "AGENT_LINEAGE_MISMATCH"
             exit 86
           fi
-        done
+          # The source proves the claim's lineage, so the failure was specific to the mirror.
+          if [ "$mirror_lineage_failed" -eq 1 ]; then
+            echo "AGENT_MIRROR_REJECTED ${generation##*/}"
+          fi
+        fi
         if [ -n "$AGENT_WORK_BRANCH" ]; then
           git check-ref-format "refs/heads/$AGENT_WORK_BRANCH"
           git -C "$repo" update-ref "refs/heads/$AGENT_WORK_BRANCH" "$AGENT_EXPECTED_SHA"

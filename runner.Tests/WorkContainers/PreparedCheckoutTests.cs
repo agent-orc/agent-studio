@@ -20,6 +20,8 @@ public sealed class PreparedCheckoutTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(source, "input"), "pinned content");
         await Git(source, "add", "input");
         await Git(source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base");
+        var delivery = await Git(source, "rev-parse", "HEAD");
+        await Git(source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "continuation");
         var sha = await Git(source, "rev-parse", "HEAD");
         var seeds = Directory.CreateDirectory(Path.Combine(_root, "seeds")).FullName;
         var mirror = Directory.CreateDirectory(Path.Combine(seeds, "repo", "generations")).FullName;
@@ -89,6 +91,21 @@ public sealed class PreparedCheckoutTests : IDisposable
             foreach (var kind in new[] { "npm", "nuget", "playwright" })
                 Assert.Equal("known good", await File.ReadAllTextAsync(Path.Combine(seeds, kind, "seed", "content", "package")));
 
+            // This generation can check out the exact tree but lacks the required delivery commit.
+            await Git(source, "clone", "-q", "--bare", "--depth=1", new Uri(source).AbsoluteUri,
+                Path.Combine(mirror, "shallow.git"));
+            File.CreateSymbolicLink(pointer, "generations/shallow.git");
+            var restored = await Checkout("missing-ancestor", """
+                set -eu
+                test "$(git rev-parse HEAD)" = "$AGENT_EXPECTED_SHA"
+                git merge-base --is-ancestor "$AGENT_DELIVERY_SHA" HEAD
+                test ! -e .git/objects/info/alternates
+                """);
+            Assert.True(restored.Success, restored.StdOut + restored.StdErr);
+            Assert.Contains("AGENT_CACHE repo miss", restored.StdOut);
+            Assert.Contains("AGENT_MIRROR_REJECTED shallow.git", restored.StdOut);
+            File.Delete(pointer);
+
             var cold = await Checkout("no-cow", """
                 test ! -e "$npm_config_cache/package" &&
                 test ! -e "$NUGET_PACKAGES/package" &&
@@ -122,7 +139,7 @@ public sealed class PreparedCheckoutTests : IDisposable
             environment["HOME"] = Path.Combine(work, "home");
             environment["AGENT_EXPECTED_SHA"] = sha;
             environment["AGENT_REPOSITORY_SOURCE"] = source;
-            environment["AGENT_DELIVERY_SHA"] = sha;
+            environment["AGENT_DELIVERY_SHA"] = delivery;
             environment["AGENT_INTEGRATION_SHA"] = "";
             environment["AGENT_WORK_BRANCH"] = "task/fixture";
             environment["AGENT_PREPARE_PROJECT"] = "0";
@@ -174,6 +191,12 @@ public sealed class PreparedCheckoutTests : IDisposable
         Assert.Contains("verified", output.ToString());
         Assert.Contains("AGENT_ALLOCATED_BYTES dependency-cache ", output.ToString());
         Assert.True(File.Exists(Path.Combine(work, ProjectPreparationPaths.ManifestFileName)));
+
+        output.GetStringBuilder().Clear();
+        Assert.Equal(88, await WorkContainerCommand.PrepareAndRunAsync(
+            ["/bin/sh", "-c", "exit 88"], workspace, work, output, error, default));
+        Assert.Contains("AGENT_PHASE first-command", output.ToString());
+        Assert.Contains("AGENT_PHASE exit 88", output.ToString());
 
         await File.WriteAllTextAsync(script, "exit 3\n");
         output.GetStringBuilder().Clear();
