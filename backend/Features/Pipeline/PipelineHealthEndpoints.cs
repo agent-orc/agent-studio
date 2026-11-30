@@ -13,7 +13,9 @@ public static class PipelineHealthEndpoints
             app.MapGet("/api/operator/task-server-cpu", (HttpContext context, TaskServerCpuMonitor cpu) =>
             {
                 context.Response.Headers.CacheControl = "no-store";
-                return Results.Ok(cpu.Snapshot());
+                return cpu.Snapshot() is { } snapshot
+                    ? Results.Ok(snapshot)
+                    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             }).RequirePermission(IamPermissions.WorkspaceOperate);
         }
 

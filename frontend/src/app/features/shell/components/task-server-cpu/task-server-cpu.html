@@ -7,6 +7,9 @@
     @if (cpu.incident) {
       <app-status-indicator tone="warning" label="Sustained CPU warning" />
     }
+    @if (error()) {
+      <p role="status">Task Server CPU refresh failed. Showing the last successful sample.</p>
+    }
     @if (cpu.sampleState !== 'fresh') {
       <p role="status">{{ sampleLabels[cpu.sampleState] }}</p>
     }

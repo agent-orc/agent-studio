@@ -17,7 +17,7 @@ const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function openOperations(page: Page, posture: { status: number; body: unknown },
-  taskServerCpu?: () => unknown): Promise<void> {
+  taskServerCpu?: () => ReturnType<typeof json>): Promise<void> {
   page.setDefaultNavigationTimeout(90_000);
   page.setDefaultTimeout(45_000);
   await page.clock.setFixedTime(new Date(SECURITY_POSTURE_FIXTURE_NOW));
@@ -76,7 +76,7 @@ async function openOperations(page: Page, posture: { status: number; body: unkno
       changeFailureRate: null, medianRecoveryHours: null, recoveriesMeasured: 0 },
   })));
   await page.route('**/api/operator/task-server-cpu', route => route.fulfill(
-    taskServerCpu ? json(taskServerCpu()) : json({}, 404)));
+    taskServerCpu ? taskServerCpu() : json({}, 404)));
   await page.route('**/api/security/posture', route => route.fulfill(json(posture.body, posture.status)));
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('project-operations-area')).toBeVisible({ timeout: 60_000 });
@@ -133,7 +133,7 @@ test.describe('Operations security section', () => {
   });
 });
 
-test('Task Server CPU warning keeps its identity through stale samples and clears on recovery', async ({ page }) => {
+test('Task Server CPU warning survives stale samples and failed refreshes and clears on recovery', async ({ page }) => {
   fs.mkdirSync(results, { recursive: true });
   await page.clock.install({ time: new Date(SECURITY_POSTURE_FIXTURE_NOW) });
   const incident = { hostId: 'run-host', service: 'task-server', openedAt: SECURITY_POSTURE_FIXTURE_NOW };
@@ -143,7 +143,8 @@ test('Task Server CPU warning keeps its identity through stale samples and clear
     sampleState: 'fresh', git: { completedSpawns: 60, slowSpawns: 8 },
     incident: incident as typeof incident | null,
   };
-  await openOperations(page, { status: 403, body: {} }, () => cpu);
+  let status = 200;
+  await openOperations(page, { status: 403, body: {} }, () => json(status === 200 ? cpu : {}, status));
   const section = page.getByTestId('task-server-cpu');
   const warning = section.getByText('Sustained CPU warning');
   await expect(warning).toBeVisible();
@@ -168,8 +169,16 @@ test('Task Server CPU warning keeps its identity through stale samples and clear
   await expect(section).not.toContainText('3.66 cores');
   await expect(warning).toBeVisible();
 
+  status = 500;
+  await page.clock.fastForward(15_000);
+  await expect(section).toContainText('Task Server CPU refresh failed');
+  await expect(warning).toBeVisible();
+  await section.screenshot({ path: path.join(results, 'task-server-cpu-refresh-failed.png'), animations: 'disabled' });
+
+  status = 200;
   cpu = { ...cpu, coresUsed: 1, sampleAgeSeconds: 2, sampleState: 'fresh', incident: null };
   await page.clock.fastForward(15_000);
   await expect(section).toContainText('1.00 cores');
+  await expect(section).not.toContainText('Task Server CPU refresh failed');
   await expect(warning).toHaveCount(0);
 });

@@ -41,8 +41,9 @@ export class TaskServerCpuComponent {
     timer(0, 15_000).pipe(
       exhaustMap(() => this.http.get<TaskServerCpuStatus>('/api/operator/task-server-cpu').pipe(
         catchError((error: HttpErrorResponse) => {
-          this.status.set(null);
-          this.error.set(![401, 403, 404].includes(error.status));
+          const unavailable = [401, 403, 404].includes(error.status);
+          if (unavailable) this.status.set(null);
+          this.error.set(!unavailable);
           return EMPTY;
         }),
       )),

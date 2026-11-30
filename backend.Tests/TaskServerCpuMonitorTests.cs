@@ -1,6 +1,7 @@
 using AgentStudio.Git;
 using AgentStudio.Management;
 using AgentStudio.Pipeline;
+using AgentStudio.Persistence;
 using AgentStudio.Runner;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -9,22 +10,34 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class TaskServerCpuMonitorTests
+public sealed class TaskServerCpuMonitorTests : IDisposable
 {
     private static readonly TimeSpan Cadence = TimeSpan.FromSeconds(15);
     private readonly FakeTimeProvider _clock = new();
     private readonly IncidentLog _log = new();
-    private readonly TaskServerCpuMonitor _monitor;
+    private readonly string _stateRoot = Path.Combine(Path.GetTempPath(), $"task-server-cpu-tests-{Guid.NewGuid():N}");
+    private TaskServerCpuMonitor _monitor;
     private long _usage;
 
     public TaskServerCpuMonitorTests()
     {
+        _monitor = CreateMonitor();
+        Observe();
+    }
+
+    private TaskServerCpuMonitor CreateMonitor(IAtomicJsonFileWriter? writer = null, string host = "run-host")
+    {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [StudioSelfObserver.MachineIdKey] = "run-host",
+            [StudioSelfObserver.MachineIdKey] = host,
         }).Build();
-        _monitor = new(_clock, new StudioSelfObserver(configuration, _clock), _log);
-        Observe();
+        return new(_clock, new StudioSelfObserver(configuration, _clock), _log,
+            writer ?? new AtomicJsonFileWriter(), _stateRoot);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_stateRoot)) Directory.Delete(_stateRoot, recursive: true);
     }
 
     [Fact]
@@ -32,7 +45,7 @@ public sealed class TaskServerCpuMonitorTests
     {
         Next(12);
         Repeat(7, 0.1);
-        var snapshot = _monitor.Snapshot();
+        var snapshot = Snapshot();
         Assert.Equal(99, snapshot.HostCpuPercent);
         Assert.Equal(12, snapshot.HostCores);
         Assert.Equal(1.5875, snapshot.MeanCores!.Value, precision: 4);
@@ -46,9 +59,9 @@ public sealed class TaskServerCpuMonitorTests
         Next(4, 16);
         Next(2, 14);
         Repeat(6, 2);
-        Assert.Equal(272d / 120, _monitor.Snapshot().MeanCores!.Value, precision: 5);
+        Assert.Equal(272d / 120, Snapshot().MeanCores!.Value, precision: 5);
         Next(2);
-        Assert.Equal(242d / 120, _monitor.Snapshot().MeanCores!.Value, precision: 5);
+        Assert.Equal(242d / 120, Snapshot().MeanCores!.Value, precision: 5);
         Assert.Single(_log.Entries);
     }
 
@@ -56,9 +69,9 @@ public sealed class TaskServerCpuMonitorTests
     public void Opens_once_at_two_cores_and_recovers_only_after_a_full_minute_strictly_below_recovery_threshold()
     {
         Repeat(7, 2);
-        Assert.Null(_monitor.Snapshot().Incident);
+        Assert.Null(Snapshot().Incident);
         Next(2);
-        var opened = _monitor.Snapshot().Incident!;
+        var opened = Snapshot().Incident!;
         Assert.Equal("run-host", opened.HostId);
         Assert.Equal("task-server", opened.Service);
 
@@ -67,17 +80,17 @@ public sealed class TaskServerCpuMonitorTests
         Repeat(3, 1.49);
         Next(1.5);
         Repeat(3, 1.49);
-        Assert.Equal(opened, _monitor.Snapshot().Incident);
+        Assert.Equal(opened, Snapshot().Incident);
         Assert.Single(_log.Entries);
         Next(1.49);
-        Assert.Null(_monitor.Snapshot().Incident);
+        Assert.Null(Snapshot().Incident);
         Assert.Equal(2, _log.Entries.Count);
         Assert.Contains("pipeline_health_alarm_cleared kind=task-server-cpu", _log.Entries[1]);
 
         Next(1);
-        Assert.Null(_monitor.Snapshot().Incident);
+        Assert.Null(Snapshot().Incident);
         Repeat(8, 2);
-        Assert.NotEqual(opened, _monitor.Snapshot().Incident);
+        Assert.NotEqual(opened, Snapshot().Incident);
         Assert.Equal(3, _log.Entries.Count);
     }
 
@@ -89,12 +102,12 @@ public sealed class TaskServerCpuMonitorTests
     public void Interrupted_sampling_invalidates_both_windows_without_confirming_recovery(string interruption)
     {
         Repeat(8, 2.32);
-        var opened = _monitor.Snapshot().Incident;
+        var opened = Snapshot().Incident;
         Repeat(3, 1);
         _clock.Advance(interruption == "stale" ? Cadence * 2 : Cadence);
         if (interruption == "stale")
         {
-            var stale = _monitor.Snapshot();
+            var stale = Snapshot();
             Assert.Equal("stale", stale.SampleState);
             Assert.Null(stale.CoresUsed);
             Assert.Equal(30, stale.SampleAgeSeconds);
@@ -106,7 +119,7 @@ public sealed class TaskServerCpuMonitorTests
         else
             Observe(scope);
 
-        var gap = _monitor.Snapshot();
+        var gap = Snapshot();
         Assert.Equal(interruption == "missing" ? "missing" : "warming", gap.SampleState);
         Assert.Null(gap.CoresUsed);
         Assert.Null(gap.MeanCores);
@@ -118,9 +131,9 @@ public sealed class TaskServerCpuMonitorTests
             Observe();
         }
         for (var i = 0; i < 3; i++) Next(1, scope: scope);
-        Assert.Equal(opened, _monitor.Snapshot().Incident);
+        Assert.Equal(opened, Snapshot().Incident);
         Next(1, scope: scope);
-        Assert.Null(_monitor.Snapshot().Incident);
+        Assert.Null(Snapshot().Incident);
         Assert.Equal(2, _log.Entries.Count);
     }
 
@@ -129,7 +142,7 @@ public sealed class TaskServerCpuMonitorTests
     {
         Next(0);
         _clock.Advance(TimeSpan.FromSeconds(7));
-        var snapshot = _monitor.Snapshot();
+        var snapshot = Snapshot();
         Assert.Equal(0, snapshot.CoresUsed);
         Assert.Equal(7, snapshot.SampleAgeSeconds);
         Assert.Equal(new GitSpawnCounters(30, 2), snapshot.Git);
@@ -137,23 +150,108 @@ public sealed class TaskServerCpuMonitorTests
         Assert.Null(snapshot.Incident);
     }
 
-    [Theory]
-    [InlineData("0::/studio.slice/api.service", "/sys/fs/cgroup/studio.slice/api.service/cpu.stat", true, 123)]
-    [InlineData("0::/", "/sys/fs/cgroup/cpu.stat", true, 123)]
-    [InlineData("0::/", "/sys/fs/cgroup/cpu.stat", false, null)]
-    [InlineData("0::/../api.service", "/sys/fs/cgroup/../api.service/cpu.stat", true, null)]
-    [InlineData("2:cpu:/api.service", "/sys/fs/cgroup/api.service/cpu.stat", true, null)]
-    public void Reads_only_the_API_cgroup(string membership, string counterPath, bool scopedRoot, int? expected)
+    [Fact]
+    public void Restart_restores_the_same_host_incident_and_requires_a_new_minute_of_recovery()
     {
+        Repeat(8, 3);
+        var opened = Assert.IsType<TaskServerCpuIncident>(Snapshot().Incident);
+        Repeat(3, 1);
+
+        _monitor = CreateMonitor();
+        var restored = Snapshot();
+        Assert.Equal(opened, restored.Incident);
+        Assert.Equal("missing", restored.SampleState);
+        Assert.Null(restored.SampleAgeSeconds);
+        Assert.Null(CreateMonitor(host: "other-host").Snapshot()!.Incident);
+        Observe();
+        Repeat(3, 1);
+        Assert.Equal(opened, Snapshot().Incident);
+        Repeat(8, 3);
+        Assert.Equal(opened, Snapshot().Incident);
+        Assert.Single(_log.Entries);
+
+        Repeat(3, 1);
+        Assert.Equal(opened, Snapshot().Incident);
+        Next(1);
+        Assert.Null(Snapshot().Incident);
+        Assert.Equal(2, _log.Entries.Count);
+        Assert.Null(CreateMonitor().Snapshot()!.Incident);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_writes_leave_transitions_unpublished_until_the_same_write_is_durable(bool afterRename)
+    {
+        var writer = new InterruptibleWriter { FailNextWrite = true, AfterRename = afterRename };
+        _monitor = CreateMonitor(writer);
+        Observe();
+        Repeat(8, 3);
+        Assert.Null(Snapshot().Incident);
+        Assert.DoesNotContain(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm kind="));
+
+        Next(3);
+        var opened = Assert.IsType<TaskServerCpuIncident>(Snapshot().Incident);
+        Assert.Equal(_clock.GetUtcNow() - Cadence, opened.OpenedAt);
+        Assert.Equal(opened, CreateMonitor().Snapshot()!.Incident);
+        Assert.Single(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm kind="));
+
+        writer.FailNextWrite = true;
+        Repeat(4, 1);
+        Assert.Equal(opened, Snapshot().Incident);
+        Assert.DoesNotContain(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm_cleared"));
+
+        Next(1);
+        Assert.Null(Snapshot().Incident);
+        Assert.Null(CreateMonitor().Snapshot()!.Incident);
+        Assert.Single(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm_cleared"));
+    }
+
+    [Fact]
+    public void Unreadable_state_cannot_report_recovery_or_be_overwritten_by_new_observations()
+    {
+        Repeat(8, 3);
+        var statePath = Assert.Single(Directory.GetFiles(_stateRoot, "*.json", SearchOption.AllDirectories));
+        var saved = File.ReadAllText(statePath);
+        File.WriteAllText(statePath, "{");
+        _monitor = CreateMonitor();
+        Assert.Null(_monitor.Snapshot());
+        Observe();
+        Repeat(8, 3);
+        Assert.Equal("{", File.ReadAllText(statePath));
+
+        new AtomicJsonFileWriter().Write(statePath, saved);
+        Assert.NotNull(Snapshot().Incident);
+        Assert.Single(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm kind="));
+    }
+
+    [Theory]
+    [InlineData("/system.slice/agent-studio-api.service", false, false, true)]
+    [InlineData("/system.slice/other.service", false, true, false)]
+    [InlineData("/user.slice/user-1000.slice/user@1000.service/app.slice/session-42.scope", false, true, false)]
+    [InlineData("/user.slice/session-42.scope", true, true, false)]
+    [InlineData("/studio.slice/docker-{id}.scope", true, false, true)]
+    [InlineData("/studio.slice/docker-{id}.scope", false, false, false)]
+    [InlineData("/docker/{id}", true, false, true)]
+    [InlineData("/", true, true, true)]
+    [InlineData("/", false, true, false)]
+    [InlineData("/", true, false, false)]
+    [InlineData("/../agent-studio-api.service", false, true, false)]
+    public void Reads_only_the_API_cgroup(string scope, bool isDockerInit, bool scopedRoot, bool expected)
+    {
+        scope = scope.Replace("{id}", new string('a', 64), StringComparison.Ordinal);
+        var counterPath = "/sys/fs/cgroup" + scope.TrimEnd('/') + "/cpu.stat";
         var result = TaskServerCgroupCpu.Read(path => path switch
         {
-            "/proc/self/cgroup" => membership + "\n",
+            "/proc/self/cgroup" => $"2:cpu:/api.service\n0::{scope}\n",
             "/sys/fs/cgroup/cgroup.type" => scopedRoot ? "domain" : null,
             _ when path == counterPath => "user_usec 20\nusage_usec 123\n",
             _ => null,
-        });
-        Assert.Equal((long?)expected, result?.Reading.CpuUsageMicroseconds);
+        }, isDockerInit);
+        Assert.Equal(expected ? 123L : (long?)null, result?.Reading.CpuUsageMicroseconds);
     }
+
+    private TaskServerCpuStatus Snapshot() => Assert.IsType<TaskServerCpuStatus>(_monitor.Snapshot());
 
     private void Repeat(int intervals, double cores)
     {
@@ -169,6 +267,26 @@ public sealed class TaskServerCpuMonitorTests
 
     private void Observe(string scope = "/service")
         => _monitor.Observe((scope, new(_usage, null)), Cadence, 12, 99, new(30, 2));
+
+    private sealed class InterruptibleWriter : IAtomicJsonFileWriter
+    {
+        private readonly AtomicJsonFileWriter _writer = new();
+        public bool FailNextWrite { get; set; }
+        public bool AfterRename { get; init; }
+
+        public void Write(string path, string content)
+        {
+            if (!FailNextWrite)
+            {
+                _writer.Write(path, content);
+                return;
+            }
+            FailNextWrite = false;
+            if (!AfterRename) throw new IOException("Injected write failure.");
+            _writer.Write(path, content);
+            throw new DirectoryDurabilityException(path, Path.GetDirectoryName(path)!, "fsync", 5);
+        }
+    }
 
     private sealed class IncidentLog : ILogger<PipelineHealthService>
     {

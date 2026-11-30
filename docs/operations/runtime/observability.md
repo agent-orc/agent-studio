@@ -162,11 +162,15 @@ after one consecutive minute of samples below 1.5 cores. The sampler uses
 the host load throttle's 15-second default cadence and divides cgroup CPU
 time by actual elapsed time. A missing measurement, a gap of two sampling
 intervals, or a counter reset breaks the measurement window. An open warning
-survives these gaps until recovery is measured. The sampler starts a new
-window after confirmed recovery and when the API process starts. Pipeline
-health logs the opening and recovery for the installation host and service.
+survives these gaps and API restarts until recovery is measured. The API
+stores the open incident under its persistent local state directory and
+starts a new measurement window on startup and after confirmed recovery.
+Pipeline health logs the opening and recovery for the installation host and service.
 
 The read-only `GET /api/operator/task-server-cpu` endpoint requires
 installation-wide operate permission. It reads the latest in-memory
-snapshot. Linux cgroup v2 provides the scoped CPU counter. The standalone
-Task Server is outside this monolith sampler's scope.
+snapshot. Operations retains the latest successful snapshot during a
+transient refresh failure. On Linux cgroup v2 the sampler accepts the
+dedicated `agent-studio-api.service` unit or a Docker container that runs
+the API as PID 1 in its own cgroup. The standalone Task Server is outside
+this monolith sampler's scope.
