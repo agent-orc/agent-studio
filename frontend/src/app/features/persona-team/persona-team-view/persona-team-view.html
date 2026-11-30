@@ -1,3 +1,8 @@
+<ng-template #verification>
+  @if (showVerification()) {
+    <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
+  }
+</ng-template>
 <main class="team-view" [attr.data-testid]="personaId() === 'magazine' ? 'team-magazine-page' : personaId() ? 'persona-page' : 'team-page'">
   <header class="team-header">
     <div>
@@ -11,8 +16,8 @@
         <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="selectWorkspace($any($event.target).value)">
           @for (workspace of workspaces(); track workspace.id) { <option [value]="workspace.id">{{ workspace.displayName }}</option> }
         </select></label>
-        <label>Verification code <input type="text" autocomplete="one-time-code" [value]="stepUpCode()" (input)="stepUpCode.set($any($event.target).value)" /></label>
-        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants', undefined, true)">Renew team grants</button>
+        @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
+        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
         <button type="button" [appPendingButton]="busy() === 'Stop all personas'" [disabled]="!!busy()" (click)="stopAll()" data-testid="team-stop-all">Stop all personas</button>
         <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Activate persona</button>
       } @else if (current(); as person) {
@@ -28,7 +33,7 @@
     </div>
   </header>
   @if (loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
-  @if (error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Retry</button></p> }
+  @if (error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (personaId() === 'line-guardian') {
     <app-guardian-review [projects]="guardianProjects()" />
   } @else if (dispatchProject(); as project) {
@@ -50,7 +55,7 @@
       <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
     </section>
     @if (tab() === 'charter') {
-      <section class="team-catalogue"><h2>Activate a persona</h2><p>Activation requires an Owner step-up. Enter a verification code or use your passkey.</p><label>Verification code <input type="text" autocomplete="one-time-code" [value]="stepUpCode()" (input)="stepUpCode.set($any($event.target).value)" /></label>
+      <section class="team-catalogue"><h2>Activate a persona</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
         @for (entry of entries(); track entry.id) {
           @if (!entry.activation || entry.activation.state === 'inactive') {
             <div class="team-row"><div><strong>{{ entry.title }}</strong><small>{{ roleLabel(entry.aspect) }} · {{ entry.descriptor.charter }}</small></div>
@@ -127,7 +132,7 @@
                 <label>Thoroughness <small>Sets evidence depth and thinking level; 4 or 5 permits a weekly investigation.</small><input type="number" min="1" max="5" [value]="attributes.thoroughness" (input)="editAttribute('thoroughness', +$any($event.target).value)" /></label>
                 <label>Signal threshold <small>Minimum importance for reports; verified fact floors always pass.</small><input type="number" min="0" max="100" [value]="attributes.signalThreshold" (input)="editAttribute('signalThreshold', +$any($event.target).value)" /></label>
               </div>
-              <label>Verification code <input type="text" autocomplete="one-time-code" [value]="stepUpCode()" (input)="stepUpCode.set($any($event.target).value)" /></label>
+              <ng-container *ngTemplateOutlet="verification" />
               <button type="button" class="team-primary" [appPendingButton]="busy() === 'Save attributes'" [disabled]="!canSaveAttributes()" (click)="saveAttributes(person)">Save attributes</button>
             </div>
           }
@@ -173,7 +178,7 @@
         }
       }
       @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Role: {{ person.activation?.roleId || person.id }} · Revision: {{ person.activation?.descriptorRevision || person.revision }}</p>
-        @if (person.activation?.state !== 'retired' && person.adoptableRevision) { <label>Verification code <input type="text" autocomplete="one-time-code" [value]="stepUpCode()" (input)="stepUpCode.set($any($event.target).value)" /></label><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
+        @if (person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
         <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }

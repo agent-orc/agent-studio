@@ -89,8 +89,17 @@ Hosts present their service credential, so no key is needed.
   automatically. To fix an already enrolled runner, use **New credential**
   in its details and follow the [host installation steps](networked-task-server.md#enroll-a-runner).
 
-A Task Server needs `TaskServer:AttemptCredentialWrappingKeyFile`, because the
-connection lives in its encrypted root store.
+One-box Compose creates the Task Server's wrapping key on first start. The
+owner can choose **Connect GitHub** without supplying a secret. The key is
+`attempt_wrap_key` on the persistent `secrets` volume, readable by the Task
+Server at `/run/agent-studio-secrets/attempt_wrap_key`. Bootstrap reuses it.
+Keep a protected backup of that key separately from the encrypted `store` volume.
+
+For a separately configured Task Server, set `TaskServer:AttemptCredentialWrappingKeyFile`
+to a file containing a base64-encoded 32-byte key. On Linux, restrict the file
+to the service account (mode 0600). If registration reports that the store is
+unavailable, check that the service can read the key and write the root store.
+When recovering existing encrypted records, restore the matching key and store.
 
 Generated project onboarding checks the adopted App installation before
 registering the repository. Upgrade the Task Server first in a networked
