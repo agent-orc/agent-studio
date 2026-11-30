@@ -36,6 +36,7 @@ using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
 using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
 using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
 using RCliLine = Runner::AgentRunner.CliOutputLine;
 using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
 using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
@@ -2520,6 +2521,72 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             _watchPath, "cli-output.log", SearchOption.AllDirectories));
         var occurrences = File.ReadLines(logPath).Count(line => line.Contains("crash-window-line", StringComparison.Ordinal));
         Assert.Equal(1, occurrences);
+    }
+
+    [Fact]
+    public async Task Result_push_receipt_replays_after_blocked_settlement_and_lost_acknowledgement()
+    {
+        SeedTask(TaskStates.Progress, TaskKey, "Remote result push rejected", "Prompt.");
+        using var factory = BuildFactory();
+        using var http = factory.CreateDefaultClient(new DropResultPushAcknowledgement());
+        using var client = new RClient(http, RunnerId);
+        var ct = CancellationToken.None;
+        await client.RegisterAsync(ProjectName, "service", ct);
+        var acquired = await client.AcquireLeaseAsync(
+            new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
+        var lease = Assert.IsType<Runner::AgentRunner.RunLeaseInfoDto>(acquired.Lease);
+        var receipt = new Contract.ResultPushReceipt(lease.AttemptId!, "git.test/org/repo", "git.test/org/repo",
+            "refs/heads/runner/test/card", new string('a', 40), lease.AcquiredAt,
+            Contract.ResultPushCustody.LocalWorktreeRetained, Contract.ResultPushRefusal.RemoteRejected, 1);
+
+        var options = RunnerOptions("test");
+        var outbox = new RResultPushOutbox(options, client, _ => { });
+        await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() => outbox.RecordAsync(lease, receipt));
+        var journal = factory.Services.GetRequiredService<ResultPushJournal>();
+        Assert.Empty(journal.Project(_watchPath).Deliveries);
+        var completion = await client.CompleteRunAsync(new RRemoteComplete(
+            TaskKey, lease.LeaseId, lease.FencingToken, RunnerId, "Blocked", Reason: "salvage push failed",
+            AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: "push-blocked",
+            GateItems: ["worktree-blocked: retained after terminal refusal"]), ct);
+        Assert.Equal(TaskStates.Escalated, completion!.TargetState);
+
+        var directory = Path.Combine(options.StateDir, "result-push-outbox");
+        var path = Assert.Single(Directory.GetFiles(directory, "*.json"));
+        using var freshHttp = factory.CreateClient();
+        using var freshClient = new RClient(freshHttp, RunnerId);
+        await freshClient.RegisterAsync(ProjectName, "service", ct);
+        var request = JsonSerializer.Deserialize<RLogIngest>(
+            await File.ReadAllTextAsync(path, ct), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        using var mismatchedFence = await freshHttp.PostAsJsonAsync("/api/runner/logs",
+            request with { Fence = lease.FencingToken + 1, FencingToken = lease.FencingToken + 1 }, ct);
+        Assert.Equal(HttpStatusCode.Conflict, mismatchedFence.StatusCode);
+        Assert.Empty(journal.Project(_watchPath).Deliveries);
+
+        await new RResultPushOutbox(options, client, _ => { }).ReplayAsync(ct);
+        Assert.True(File.Exists(path));
+        Assert.Equal(receipt, Assert.Single(journal.Project(_watchPath).Deliveries).Receipt);
+
+        await new RResultPushOutbox(options, freshClient, _ => { }).ReplayAsync(ct);
+        Assert.False(File.Exists(path));
+        Assert.Equal(receipt, Assert.Single(journal.Project(_watchPath).Deliveries).Receipt);
+    }
+
+    private sealed class DropResultPushAcknowledgement : DelegatingHandler
+    {
+        private int _receiptPosts;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != "/api/runner/logs")
+                return await base.SendAsync(request, ct);
+
+            if (++_receiptPosts == 2)
+            {
+                using var persisted = await base.SendAsync(request, ct);
+                persisted.EnsureSuccessStatusCode();
+            }
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
     }
 
     [Fact]

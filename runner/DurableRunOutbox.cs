@@ -354,7 +354,7 @@ public sealed class DurableRunOutbox
         stream.Flush(flushToDisk: true);
     }
 
-    private static void WriteAtomic(string path, string text)
+    internal static void WriteAtomic(string path, string text)
     {
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);

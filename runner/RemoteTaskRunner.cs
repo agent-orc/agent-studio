@@ -32,6 +32,7 @@ public sealed class RemoteTaskRunner
     private readonly Action<string> _log;
     private readonly RunnerStateStore _state;
     private readonly RunnerProcessInventoryTracker _inventory;
+    private readonly MonolithResultPushOutbox _resultPushOutbox;
 
     public RemoteTaskRunner(
         RunnerOptions options,
@@ -45,6 +46,7 @@ public sealed class RemoteTaskRunner
         _log = log;
         _state = state ?? new RunnerStateStore(options.StateDir);
         _inventory = inventory ?? new RunnerProcessInventoryTracker();
+        _resultPushOutbox = new MonolithResultPushOutbox(options, client, log);
     }
 
     /// <returns>Process exit code: 0 on a clean handoff, non-zero when the run could not complete.</returns>
@@ -70,6 +72,7 @@ public sealed class RemoteTaskRunner
         var clientId = await _client.RegisterAsync(_options.RunnerName, "service", shutdown);
         _log($"registered runner identity '{_options.RunnerName}' as client '{clientId}'");
         await new DurableHandoffRecovery(_options, _client, _log).RecoverAllAsync(shutdown);
+        await _resultPushOutbox.ReplayAsync(shutdown);
 
         _log($"acquiring lease for task '{taskKey}' as runner '{_options.RunnerId}' ({_options.RunnerName})");
         var acquire = await _client.AcquireLeaseAsync(new RunLeaseAcquireRequest(
@@ -2800,14 +2803,8 @@ public sealed class RemoteTaskRunner
             return;
         }
 
-        if (_client.UsesDurableTaskServer || lease.AttemptId is null) return;
-        var identity = WireDigest.Hash(
-            $"{receipt.AttemptId}\n{receipt.Repository}\n{receipt.Remote}\n{receipt.Ref}\n{receipt.LocalSha}\n{receipt.Refusal is null}");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await _client.IngestLogsAsync(new LogIngestRequest(
-            lease.TaskKey, [], lease.RunnerId, lease.LeaseId, lease.FencingToken,
-            lease.AttemptId, lease.FencingToken, lease.AuthorityEpoch,
-            $"result-push:{identity}", receipt), timeout.Token);
+        if (!_client.UsesDurableTaskServer)
+            await _resultPushOutbox.RecordAsync(lease, receipt);
     }
 
     private async Task ReportUnsecuredWorktreeAsync(

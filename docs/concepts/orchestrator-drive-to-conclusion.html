@@ -605,7 +605,7 @@
           <td><code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4376</code><br><span class="small">result-push-rejections (fix <code>AGT-4593</code>)</span></td>
           <td>No CLI crashed. Three salvage pushes received terminal rejections at 19:27:12, 19:34:12, and 19:47:20 UTC. Seven other pushes succeeded. The three cards reached <code>worktree-blocked</code> with local work retained.</td>
           <td>The per-card gates carried the failure but Operations had no project-level view of the refused deliveries. Deploy 68 preceded the failures and is recorded as context.</td>
-          <td>Operations shows the first unsecured delivery. Two distinct attempts within ten minutes open one incident for the repository and push remote. The incident remains open until every affected ref is verified at its retained commit or receives an explicit disposition. Replayed receipts retain the same identities.</td>
+          <td>Operations shows the first unsecured delivery. Two distinct attempts within ten minutes open one incident for the repository and push remote. The incident remains open until every affected ref is verified on the push remote at its retained commit or receives an explicit disposition. The monolith runner persists receipts before sending and replays them under the original fenced identity after settlement or restart.</td>
         </tr>
         <tr id="case-github-transient-push-failures">
           <td>2026-11-04</td>

@@ -31,25 +31,39 @@ public static class LogIngestionEndpoints
             AttemptAuthorityService authority,
             AgentStudio.Docs.WikiAgentReadService wikiReads,
             AgentStudio.Secrets.SecretValueScrubber secretValues,
-            ResultPushJournal resultPushes) =>
+            ResultPushJournal resultPushes,
+            AgentStudio.Registry.ProjectRegistry projects) =>
         {
-            if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
-                return Results.Conflict(new LogIngestResponse(req.TaskKey, 0, "The authenticated Runner does not hold the current fenced lease."));
             if (req.ResultPush is { } receipt)
             {
-                if (req.AttemptId is not { } attemptId || req.Fence != req.FencingToken
-                    || !req.AuthorityEpoch.HasValue || string.IsNullOrWhiteSpace(req.IdempotencyKey)
+                if (req.AttemptId is not { Length: > 0 } attemptId || req.Fence != req.FencingToken
+                    || req.AuthorityEpoch is not > 0 || req.FencingToken <= 0
+                    || string.IsNullOrWhiteSpace(req.IdempotencyKey)
                     || !receipt.IsValidFor(attemptId))
                     return Results.BadRequest(new { error = "A result push receipt requires a matching fenced attempt." });
 
+                // A receipt is historical evidence. The card can settle while
+                // the runner still has an unacknowledged copy on disk.
+                var principal = RunnerProjectBinding.Runner(context);
+                var run = authority.GetRun(attemptId);
+                if (run?.Lease is not { } lease
+                    || (principal is not null && principal.RunnerId != req.RunnerId)
+                    || !string.Equals(run.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(lease.ExecutorId, req.RunnerId, StringComparison.Ordinal)
+                    || !string.Equals(lease.LeaseId, req.LeaseId, StringComparison.Ordinal)
+                    || lease.Fence != req.Fence || run.AuthorityEpoch != req.AuthorityEpoch)
+                    return Results.Conflict(new { error = "The receipt does not match the original fenced lease." });
+
                 var task = ResolveTask(scanner, req.TaskKey);
                 if (task is null) return Results.NotFound();
-                var result = Authorize(req, authority, () =>
-                    resultPushes.Record(task.WatchPath, task.Key ?? task.Id, receipt));
-                return result?.Status is AttemptWriteStatus.Accepted or AttemptWriteStatus.Duplicate
-                    ? Results.Ok(new LogIngestResponse(req.TaskKey, 0, "result push receipt"))
-                    : Results.Conflict(result);
+                if (!RunnerProjectBinding.Allows(principal, task.ProjectName, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+                resultPushes.Record(task.WatchPath, task.Key ?? task.Id, receipt);
+                return Results.Ok(new LogIngestResponse(req.TaskKey, 0, "result push receipt"));
             }
+            if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
+                return Results.Conflict(new LogIngestResponse(req.TaskKey, 0, "The authenticated Runner does not hold the current fenced lease."));
             if (req.Lines is null || req.Lines.Count == 0)
                 return Results.Ok(new LogIngestResponse(req.TaskKey, 0, "no lines"));
 
