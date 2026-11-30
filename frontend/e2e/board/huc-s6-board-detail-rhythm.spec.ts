@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '../helpers/touch-target';
+import { setTheme } from '../helpers/theme';
 import * as path from 'path';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
 
@@ -112,6 +114,9 @@ async function installRoutes(page: Page): Promise<void> {
     });
   }
   await page.route('**/api/**', (route) => route.fulfill(json([])).catch(() => undefined));
+  await page.route('**/healthz', route => route.fulfill({ body: 'Healthy' }));
+  await page.route('**/api/v1/management/credential-inventory', route =>
+    route.fulfill(json({ generatedAt: '2026-09-25T09:00:00Z', items: [] })));
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill(json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null })));
   await page.route('**/api/v1/studio/board**', (route) => route.fulfill(json(GROUPED)));
@@ -144,6 +149,9 @@ async function installRoutes(page: Page): Promise<void> {
     const task = ALL.find(t => t.id === id);
     return route.fulfill(task ? json(detailFor(task)) : { status: 404, contentType: 'application/json', body: '{}' });
   });
+  await page.route('**/api/tasks/acceptance-readiness', route =>
+    route.fulfill(json({ checkedAtUtc: '2026-09-25T09:00:00Z', items: [] })));
+  await page.route('**/api/tasks/archive?**', route => route.fulfill(json({ items: [], total: 0 })));
   await page.route('**/api/watch-paths**', (route) =>
     route.fulfill(json([{ name: PROJECT, path: WP, rootPath: WP, repositoryPath: WP }])));
   await page.route(/\/api\/(?:v1\/studio\/)?runner\/status(\?|$)/, (route) => route.fulfill(json({
@@ -333,4 +341,87 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
       await capture(page, 'detail', width);
     });
   }
+});
+
+test.describe('Phone touch targets', () => {
+  test.describe.configure({ timeout: 180_000 });
+  test.use({ viewport: { width: 390, height: 844 }, navigationTimeout: 60_000, actionTimeout: 30_000, hasTouch: true, serviceWorkers: 'block' });
+
+  test('lane help and collapse respond independently at all four edges', async ({ page }, testInfo) => {
+    await connectStudio(page);
+    await installRoutes(page);
+    await page.route('**/api/concept-docs/lane-2-ready', route =>
+      route.fulfill({ json: { title: 'Ready', body: 'Choose the next ready card.' } }));
+    await page.goto('/?includeFixtures=true', { waitUntil: 'domcontentloaded' });
+    const picker = page.getByRole('combobox', { name: 'Board lane' });
+    await expect(picker).toBeVisible({ timeout: 45_000 });
+    const lane = page.getByTestId('lane-2-ready');
+    const help = lane.getByTestId('info-button-lane-2-ready');
+    const collapse = lane.getByTestId('lane-collapse-2-ready');
+    const modal = page.getByTestId('info-button-modal-lane-2-ready');
+    const rail = page.getByTestId('lane-rail-2-ready');
+
+    await expect(lane.getByTestId('task-card').first()).toBeVisible({ timeout: 45_000 });
+
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `lane-controls-390-${theme}.png`) });
+      const info = await targetBox(help, 24, 24);
+      const toggle = await targetBox(collapse, 44, 44);
+      expect(info.x + info.width).toBeLessThanOrEqual(toggle.x);
+      await targetBox(picker, 44, 44);
+      const card = await lane.getByTestId('task-card').first().boundingBox();
+      expect(card!.width).toBeGreaterThanOrEqual((await lane.boundingBox())!.width - 2);
+      await expectKeyboardRing(collapse);
+      await expectKeyboardRing(help);
+      for (const edge of edges) {
+        await tapEdge(help, edge);
+        await expect(modal).toContainText('Choose the next ready card.');
+        await page.keyboard.press('Escape');
+        await expect(modal).toBeHidden();
+        await tapEdge(collapse, edge);
+        await expect(rail).toBeVisible();
+        await rail.tap();
+        await expect(help).toBeVisible();
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(picker).toBeHidden();
+    expect((await collapse.boundingBox())!.height).toBeLessThanOrEqual(22);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `lane-controls-1440-${theme}.png`) });
+    }
+  });
+
+  test('all three detail pane buttons switch at all four edges', async ({ page }, testInfo) => {
+    await connectStudio(page);
+    await installRoutes(page);
+    await page.goto(`/?job=${encodeURIComponent(DETAIL_ID)}&watchPath=${encodeURIComponent(WP)}`, { waitUntil: 'domcontentloaded' });
+    const panes = [['result', 'protocol'], ['git', 'git'], ['overview', 'prompt']] as const;
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const overview = page.getByTestId('detail-mobile-pane-overview');
+      await expect(overview).toBeVisible({ timeout: 45_000 });
+      await overview.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `pane-controls-390-${theme}.png`) });
+      await expectKeyboardRing(overview);
+      for (const edge of edges) {
+        for (const [option, pane] of panes) {
+          const button = page.getByTestId('detail-mobile-pane-' + option);
+          await targetBox(button, 44, 44);
+          await tapEdge(button, edge);
+          await expect(button).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.getByTestId('pane-' + pane)).toBeVisible();
+          await expect(page.getByTestId('detail-panes').locator('.pane:visible')).toHaveCount(1);
+        }
+      }
+    }
+    await page.setViewportSize({ width: 1024, height: 844 });
+    await expect(page.getByTestId('detail-mobile-pane-switcher')).toBeHidden();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(RESULTS_DIR || testInfo.outputDir, `pane-controls-1024-${theme}.png`) });
+    }
+  });
 });

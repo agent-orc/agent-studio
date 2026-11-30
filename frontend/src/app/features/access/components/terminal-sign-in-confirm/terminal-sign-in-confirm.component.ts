@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatAccessTime } from '../../models/access.model';
@@ -9,7 +10,6 @@ import {
   type TerminalSignInLookup,
 } from '../../models/terminal-sign-in.model';
 import { lifetimeLabel } from '../../services/operator-session-limits.service';
-import type { GrantStepUp } from '../../services/standing-grants.service';
 import { TerminalSignInRouteService } from '../../services/terminal-sign-in-route.service';
 import { TerminalSignInService } from '../../services/terminal-sign-in.service';
 
@@ -25,7 +25,7 @@ import { TerminalSignInService } from '../../services/terminal-sign-in.service';
   selector: 'app-terminal-sign-in-confirm',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
   templateUrl: './terminal-sign-in-confirm.component.html',
   styleUrl: './terminal-sign-in-confirm.component.scss',
 })
@@ -52,7 +52,6 @@ export class TerminalSignInConfirmComponent implements OnInit {
   readonly agentId = signal<string | null>(null);
   readonly removed = signal<ReadonlySet<string>>(new Set());
   readonly lifetime = signal(8);
-  readonly factor = signal('');
 
   readonly lookup = computed(() => this.signIn.lookup());
   readonly known = computed(() => {
@@ -118,8 +117,7 @@ export class TerminalSignInConfirmComponent implements OnInit {
     const code = this.checkedCode();
     const agent = this.agentId();
     if (!code || !agent || !this.canConfirm()) return;
-    await this.signIn.confirm({ code, operatorAgentId: agent, classes: this.keptClasses(), lifetimeHours: this.lifetime() }, this.stepUp());
-    this.factor.set('');
+    await this.signIn.confirm({ code, operatorAgentId: agent, classes: this.keptClasses(), lifetimeHours: this.lifetime() });
   }
 
   async deny(): Promise<void> {
@@ -150,9 +148,4 @@ export class TerminalSignInConfirmComponent implements OnInit {
     this.lifetime.set(found.defaultLifetimeHours);
   }
 
-  /** An entered authenticator or recovery code, otherwise a passkey. */
-  private stepUp(): GrantStepUp {
-    const code = this.factor().trim();
-    return code ? { code } : { passkey: true };
-  }
 }

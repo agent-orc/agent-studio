@@ -171,6 +171,14 @@ that is already allowed to edit that project's checkout.
   Disabling a person asks for confirmation and revokes open sessions immediately.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
+- On the networked monolith, `GET /api/auth/status` returns the signed-in
+  user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
+  Both are booleans. An enrolled authenticator or at least one registered
+  passkey sets `hasFactor` to true. Studio offers **Use passkey** only when
+  `hasPasskey` is true. If `POST /api/auth/step-up` receives an authenticator
+  code from an already accepted time step within the matching window, it
+  returns HTTP 401 with `error` set to `totp-already-used`. Retry with the
+  next authenticator code or an unused recovery code.
 - Adding or replacing an authenticator or passkey on an account with an existing
   factor requires a fresh, session-bound step-up. A recovery-code sign-in grants
   one factor enrollment within five minutes and Studio displays the number of
