@@ -3,21 +3,34 @@ import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/comp
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
+import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 
+interface PersonaStatsContext {
+  $implicit: PersonaStatsWindow;
+}
+
+@Directive({ selector: 'ng-template[appPersonaStats]', exportAs: 'appPersonaStats', standalone: true })
+export class PersonaStatsTemplateDirective {
+  readonly template = inject<TemplateRef<PersonaStatsContext>>(TemplateRef);
+
+  static ngTemplateContextGuard(_directive: PersonaStatsTemplateDirective, _context: unknown): _context is PersonaStatsContext {
+    return true;
+  }
+}
+
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [NgTemplateOutlet, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
