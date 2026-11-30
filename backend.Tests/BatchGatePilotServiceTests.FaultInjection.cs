@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -79,7 +80,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     }
 
     /// <summary>Two documentation members form, gate green, publish and release in one tick.</summary>
-    private Task<IReadOnlyList<string>> PublicationScenarioAsync(int? crashAt)
+    private Task<CrashEvidence> PublicationScenarioAsync(int? crashAt)
     {
         SeededMember[] members = [];
         return CrashAndRecoverAsync(crashAt,
@@ -106,7 +107,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     /// A formed batch meets a moved base before replay: it is abandoned, its
     /// members return to the queue and a successor forms on the new base.
     /// </summary>
-    private Task<IReadOnlyList<string>> BaseMoveScenarioAsync(int? crashAt)
+    private Task<CrashEvidence> BaseMoveScenarioAsync(int? crashAt)
     {
         SeededMember[] members = [];
         return CrashAndRecoverAsync(crashAt,
@@ -140,7 +141,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     /// A red pair isolates: the green member publishes from its child batch
     /// and the culprit is escalated, by its isolation finding or its per-task gate.
     /// </summary>
-    private Task<IReadOnlyList<string>> IsolationScenarioAsync(int? crashAt)
+    private Task<CrashEvidence> IsolationScenarioAsync(int? crashAt)
     {
         SeededMember[] members = [];
         return CrashAndRecoverAsync(crashAt,
@@ -300,73 +301,127 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     /// scenario completes; the outcome, the invariant check and the state
     /// history of every batch are then asserted.
     /// </summary>
-    private async Task<IReadOnlyList<string>> CrashAndRecoverAsync(int? crashAt,
+    private async Task<CrashEvidence> CrashAndRecoverAsync(int? crashAt,
         Action<WebApplicationFactory<Program>> configure,
         Func<WebApplicationFactory<Program>, SeededMember[]> arrange,
         Func<bool> completed, Action assertOutcome)
     {
-        const int Ticks = 4;
         var crash = new CrashAfterWrite(crashAt);
+        string interrupted;
         using (var factory = BuildFactory())
         {
             _ = factory.CreateClient();
             configure(factory);
             arrange(factory);
-            var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
-            BatchGateDurableWrites.ObserverForTesting = crash.Observe;
-            try
-            {
-                for (var tick = 0; tick < Ticks && !crash.Crashed && !completed(); tick++)
-                {
-                    try
-                    {
-                        await pilot.TickAsync(CancellationToken.None);
-                        await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
-                    }
-                    catch (Exception ex) when (crash.Crashed)
-                    {
-                        AgentStudio.Diagnostics.SilentCatch.Note(ex, "The modelled host died");
-                    }
-                }
-                try { await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None); }
-                catch (Exception ex) when (crash.Crashed)
-                {
-                    AgentStudio.Diagnostics.SilentCatch.Note(ex, "A flight of the modelled host died");
-                }
-            }
-            finally { BatchGateDurableWrites.ObserverForTesting = null; }
+            var pilot = ConfigureControlledFlightProgress(factory);
+            interrupted = await DriveToDurableOutcomeAsync(factory, pilot, crash, completed, "original host");
             if (crashAt is null)
             {
-                Assert.True(completed(), $"The uninterrupted scenario did not complete. Errors: {_errors}");
-                assertOutcome();
-                await AssertConsistentAuthorityAsync(factory);
-                return crash.Writes;
+                try
+                {
+                    assertOutcome();
+                    await AssertConsistentAuthorityAsync(factory);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException($"Uninterrupted scenario failed.\n{interrupted}", ex);
+                }
+                return new CrashEvidence(crash.Writes, interrupted);
             }
-            Assert.True(crash.Crashed, $"Crash point {crashAt} is beyond the scenario's {crash.Writes.Count} writes.");
+            Assert.True(crash.Crashed,
+                $"Crash point {crashAt} is beyond the scenario's {crash.Writes.Count} writes.\n{interrupted}");
         }
 
-        // A dead host renews nothing: its coordinator lease runs out.
-        _clock = _clock.AddMinutes(3);
+        // A dead host renews nothing. Both leases use the same frozen clock.
+        _clock += BatchGateLeaseService.Ttl.Add(TimeSpan.FromTicks(1));
         using var restarted = BuildFactory();
         _ = restarted.CreateClient();
         configure(restarted);
-        var recovered = restarted.Services.GetRequiredService<BatchGatePilotService>();
-        for (var tick = 0; tick < Ticks && !completed(); tick++)
+        var recovered = ConfigureControlledFlightProgress(restarted);
+        try
         {
-            await recovered.TickAsync(CancellationToken.None);
-            await recovered.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
-            _clock = _clock.AddMinutes(1);
+            await DriveToDurableOutcomeAsync(restarted, recovered, new CrashAfterWrite(crashAt: null),
+                completed, "restarted host");
+            assertOutcome();
+            await AssertConsistentAuthorityAsync(restarted);
         }
-        Assert.True(completed(),
-            $"Crash after write {crashAt} ({crash.Writes[^1]}) did not recover. Errors: {_errors}");
-        assertOutcome();
-        await AssertConsistentAuthorityAsync(restarted);
-        return crash.Writes;
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Recovery failed after crash {crashAt}.\n{interrupted}", ex);
+        }
+        return new CrashEvidence(crash.Writes, interrupted);
     }
 
-    /// <summary>No invariant finding, and each batch's history has every number up to its record's version.</summary>
-    private static async Task AssertConsistentAuthorityAsync(WebApplicationFactory<Program> factory)
+    private static BatchGatePilotService ConfigureControlledFlightProgress(WebApplicationFactory<Program> factory)
     {
+        var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+        // The matrix counts authority writes caused by the scenario. Real-time
+        // heartbeats and background ticks would make that sequence load-dependent.
+        pilot.HeartbeatInterval = Timeout.InfiniteTimeSpan;
+        pilot.WaitForFlightsInTick = false;
+        pilot.DriveFollowUpTicksManuallyForTesting = true;
+        return pilot;
+    }
+
+    private async Task<string> DriveToDurableOutcomeAsync(WebApplicationFactory<Program> factory,
+        BatchGatePilotService pilot, CrashAfterWrite writes, Func<bool> completed, string host)
+    {
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var previousObserver = BatchGateDurableWrites.ObserverForTesting;
+        using var deadline = new CancellationTokenSource(FlightProgressDeadline);
+        var pendingBeforeDrain = Array.Empty<string>();
+        BatchGateDurableWrites.ObserverForTesting = writes.Observe;
+        try
+        {
+            while (!completed() && !writes.Crashed)
+            {
+                var before = writes.Writes.Count;
+                try
+                {
+                    await pilot.TickAsync(deadline.Token);
+                    pendingBeforeDrain = pilot.PendingFlightsForTesting();
+                    await pilot.WaitForFlightsAsync(includeFallbacks: true, deadline.Token);
+                }
+                catch (Exception ex) when (writes.Crashed && IsSimulatedDeath(ex))
+                {
+                    AgentStudio.Diagnostics.SilentCatch.Note(ex, "The modelled host died");
+                }
+
+                // A faulted flight may return before its exit continuation does.
+                // Join it before reading authority or rebuilding the host.
+                if (writes.Crashed)
+                {
+                    var exits = pilot.WaitForFlightsAsync(includeFallbacks: true, deadline.Token);
+                    try { await exits; }
+                    catch (Exception ex) when (IsSimulatedDeath(ex))
+                    {
+                        AgentStudio.Diagnostics.SilentCatch.Note(ex, "A flight of the modelled host died");
+                    }
+                    break;
+                }
+
+                Assert.True(completed() || writes.Writes.Count > before,
+                    "Tick and flight drain completed without durable progress.\n" + Evidence());
+            }
+            return Evidence();
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException(Evidence(), ex);
+        }
+        finally { BatchGateDurableWrites.ObserverForTesting = previousObserver; }
+
+        string Evidence() => DescribeFlightProgress(host, pilot, store)
+            + $"\nWrite {writes.Writes.Count}: {writes.Writes.LastOrDefault()}"
+            + $"\nPending before drain: {string.Join(" | ", pendingBeforeDrain)}";
+    }
+
+    private static bool IsSimulatedDeath(Exception ex) => ex.GetBaseException() is SimulatedProcessDeath;
+
+    /// <summary>No invariant finding, and each batch's history has every number up to its record's version.</summary>
+    private async Task AssertConsistentAuthorityAsync(WebApplicationFactory<Program> factory)
+    {
+        Assert.Empty(_errors.IllegalBatchTransitions);
         var report = await factory.Services.GetRequiredService<BatchGatePilotService>()
             .CheckInvariantsAsync(ProjectName, CancellationToken.None);
         Assert.True(report.Findings.Count == 0, string.Join("; ", report.Findings));
@@ -378,14 +433,31 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 .Select(path => long.Parse(Path.GetFileNameWithoutExtension(path), System.Globalization.CultureInfo.InvariantCulture))
                 .Order().ToArray();
             Assert.Equal(Enumerable.Range(1, (int)record.Version).Select(number => (long)number), history);
+            var rows = store.StateHistory(manifest.BatchId);
+            Assert.Equal(record.Version, rows.Count);
+            BatchGateState? previous = null;
+            foreach (var row in rows)
+            {
+                Assert.True(BatchPhaseTransitionPolicy.IsLegal(previous?.Phase, row.Phase),
+                    $"Illegal journal transition for {manifest.BatchId}: {previous?.Phase} -> {row.Phase}");
+                Assert.True(previous is null || row.CoordinatorFence >= previous.CoordinatorFence,
+                    $"Coordinator fence regressed for {manifest.BatchId}: {previous?.CoordinatorFence} -> {row.CoordinatorFence}");
+                previous = row;
+            }
+            Assert.NotNull(previous);
+            Assert.Equal(record.State.Phase, previous.Phase);
+            Assert.Equal(record.State.CoordinatorFence, previous.CoordinatorFence);
         }
     }
 
-    private static void AssertWrites(int expected, IReadOnlyList<string> writes)
-        => Assert.True(writes.Count == expected,
-            $"The scenario made {writes.Count} durable writes, the crash theory covers {expected}. "
+    private sealed record CrashEvidence(IReadOnlyList<string> Writes, string Progress);
+
+    private static void AssertWrites(int expected, CrashEvidence evidence)
+        => Assert.True(evidence.Writes.Count == expected,
+            $"The scenario made {evidence.Writes.Count} durable writes, the crash theory covers {expected}. "
             + "Update the constant so every write keeps a crash point:\n  "
-            + string.Join("\n  ", writes.Select(Describe)));
+            + string.Join("\n  ", evidence.Writes.Select((path, index) => $"{index + 1}. {Describe(path)}"))
+            + "\n" + evidence.Progress);
 
     private static string Describe(string path)
     {
