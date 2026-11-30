@@ -16,7 +16,7 @@ public sealed record ProviderAccountObservation(string? Digest, string? Generati
 
 public sealed record ProviderAccountBindingDto(string HostId, string RunnerId, string Provider,
     string? ObservedAccountDigest, string? Generation, string Confidence, string SubscriptionKey,
-    bool RegistryMatched, string Revision, DateTime ObservedAt);
+    bool RegistryMatched, string Revision, DateTime ObservedAt, bool RequiresReconfirmation = false);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConfirmProviderAccountRequest(string Revision, string AccountDigest);

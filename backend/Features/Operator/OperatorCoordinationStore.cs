@@ -6,6 +6,7 @@ using AgentStudio.Host;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace AgentStudio.Operator;
 
@@ -70,6 +71,20 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             return Results.Json(new { error = "task-server-unavailable" }, statusCode: StatusCodes.Status502BadGateway);
         }
     }
+
+    internal async Task<T> ExecuteCaseAsync<T>(OperatorCaseRequest request, string workspace,
+        string actor, CancellationToken ct)
+    {
+        var result = await DispatchCaseAsync(request, workspace, request.Project, actor, owner: false, ct);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 400 } failed)
+            throw new OperatorCaseException(failed.StatusCode.Value, "operator-case-unavailable");
+        if (result is IValueHttpResult { Value: T value }) return value;
+        if (result is ContentHttpResult { ResponseContent: { } body } &&
+            JsonSerializer.Deserialize<T>(body, CaseJson) is { } remote) return remote;
+        throw new IOException("The case authority returned an empty result.");
+    }
+
+    private static readonly JsonSerializerOptions CaseJson = new(JsonSerializerDefaults.Web);
 
     private void ProjectOperatorCase(OperatorCaseSummary summary, OperatorCaseReceipt receipt)
     {

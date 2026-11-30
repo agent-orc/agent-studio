@@ -17,6 +17,9 @@
     "documentation-editor": {
       "2026.11.1": "sha256:761765453deb9b67a8bd535f34db923bb5bcbb8dccb89853432b26791b3cb107"
     },
+    "fleet-operator": {
+      "2026.11.1": "sha256:ac7986e7b95ab65758dfd3cb3eb01bf3dafdcef5ff4e953be00d217817e32f0d"
+    },
     "improvement-scout": {
       "2026.11.1": "sha256:846b887e29ecfde1a1f3d71e853730b5e9cf2a4dc43316642364b4636c69f64c"
     },

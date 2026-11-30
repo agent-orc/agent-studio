@@ -171,15 +171,17 @@ public sealed class PersonaOccurrenceTests : IDisposable
             for (var week = 0; week < 2; week++)
             {
                 var at = Now.AddDays(week * 7);
+                var project = FleetOperatorPolicy.Is(activation) ? "alpha" : null;
+                var area = FleetOperatorPolicy.Is(activation) ? FleetOperatorPolicy.Acceptance : null;
                 var source = new PersonaGroundsSourceV1("source:" + descriptor.Id + ":" + week,
-                    template.SourceKinds[0], null, 100, template.Anchors[0] + " observed", true);
+                    template.SourceKinds[0], project, 100, template.Anchors[0] + " observed", true) { Area = area };
                 var grounds = new PersonaGroundsV1(1, "occ:" + descriptor.Id + ":" + week,
                     activation.PersonaId, descriptor.Id, "main", descriptor.Revision,
                     activation.DescriptorDigest, [source], []);
                 var line = new PersonaItemDraftV1(PersonaItemKinds.ReportLine,
-                    "Shadow coverage", template.Anchors[0] + " observed", null,
+                    "Shadow coverage", template.Anchors[0] + " observed", project,
                     [new PersonaEvidenceV1(source.Ref, true)], 2, 2, 0.7,
-                    descriptor.Id + ":" + week);
+                    descriptor.Id + ":" + week, Area: area);
                 Assert.Null(PersonaOutputValidator.Validate(new([line]), grounds, activation,
                     [], [], [], at));
                 var receipt = new PersonaOccurrenceReceipt(grounds.OccurrenceKey, "main", activation.PersonaId,

@@ -164,7 +164,8 @@ public sealed record PostWorkClaimRequest(
     bool AcceptAuthorCheck = false,
     string? AuthorCheckImage = null,
     long? AuthorCheckDiskFreeBytes = null,
-    bool AcceptAuthorCheckPlans = false);
+    bool AcceptAuthorCheckPlans = false,
+    bool AcceptAuthorCheckTypedPlans = false);
 
 public sealed record PostWorkClaimResponse(
     string Status,
