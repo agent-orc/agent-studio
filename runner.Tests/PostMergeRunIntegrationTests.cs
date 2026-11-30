@@ -801,6 +801,31 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Theory]
+    [InlineData("post-merge-observed.lock", true)]
+    [InlineData("other-ref.lock", false)]
+    public async Task RestartIgnoresOnlyTheObservationRefLock(string lockName, bool reusable)
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet");
+
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart());
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+
+        // Leave the loose ref lock in place while recovery scans the workspace.
+        var refs = Directory.CreateDirectory(Path.Combine(checkout, ".git", "refs", "agent-studio"));
+        File.WriteAllText(Path.Combine(refs.FullName, lockName), new string('b', 40) + "\n");
+
+        Assert.Equal(reusable ? 0 : 1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(reusable ? "green" : "inconclusive", receipt.Status);
+        Assert.Equal(reusable ? new[] { "build", "suite" } : new[] { "build" }, executed);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RestartChecksSymbolicRefsThatResolveThroughTheObservationRef(bool aliasHead)

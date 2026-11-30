@@ -3760,6 +3760,13 @@
           <td>The digest walked Git metadata files. Git resolves symbolic refs and loads configuration includes beyond that walk. Fetch auto-follow writes tags into the covered refs tree.</td>
           <td>A simulated restart settles as <code>inconclusive</code> when covered refs resolve to different values or when effective linked-worktree configuration changes. Observation-only fetches keep the checkpoint reusable and the run reaches <code>green</code>.</td>
         </tr>
+        <tr id="case-post-merge-observation-ref-lock">
+          <td>2026-11-30</td>
+          <td><code>AGT-4426</code><br><span class="small">post-merge-observation-ref-lock</span></td>
+          <td>Review found that a concurrent observer fetch could make checkpoint recovery settle as <code>inconclusive</code>. No CLI crashed.</td>
+          <td>The digest could hash the observer's ref lock or fail to stat it after Git renamed it.</td>
+          <td>Recovery skips the exact observer lock before reading its metadata. A checkpoint with only that lock added can resume and reach <code>green</code>.</td>
+        </tr>
         <tr id="case-auto-tag-one-shot-integration-recovery">
           <td>2026-11-28</td>
           <td><code>AGT-4445</code><br><span class="small">auto-tag-one-shot-integration-recovery</span></td>

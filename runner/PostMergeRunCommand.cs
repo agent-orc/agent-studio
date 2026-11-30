@@ -584,6 +584,7 @@ public sealed class PostMergeRunCommand
         var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var checkoutGit = Path.Combine(checkout, ".git");
         var observationRef = Path.Combine(checkoutGit, ObservationRef.Replace('/', Path.DirectorySeparatorChar));
+        var observationLock = observationRef + ".lock";
         var observationDirectory = Path.GetDirectoryName(observationRef);
         var linkedWorktrees = new List<string>();
         var pinnedGitDirectory = false;
@@ -654,6 +655,8 @@ public sealed class PostMergeRunCommand
                 // object and reflog writes while hashing the rest of the Git metadata.
                 if (directory.Equals(checkoutGit, pathComparison)
                     && (name.Equals("objects", pathComparison) || name.Equals("logs", pathComparison))) continue;
+                // Git can rename the observer's lock to the ref before we stat it.
+                if (path.Equals(observationLock, pathComparison)) continue;
                 var attributes = File.GetAttributes(path);
                 var isLink = (attributes & FileAttributes.ReparsePoint) != 0;
                 var isDirectory = (attributes & FileAttributes.Directory) != 0;
