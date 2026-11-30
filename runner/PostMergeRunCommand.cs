@@ -71,6 +71,7 @@ public sealed class PostMergeRunCommand
     private readonly HttpClient _http;
     private readonly Func<CoverageHostLoad> _probeHost;
     private readonly RunnerOptions? _hostOptions;
+    internal string? ReservedCgroup { get; init; }
     internal Func<CancellationToken, Task>? BeforeTests { get; init; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string NoTestDefinition = "no valid test definition at the fetched tip";
@@ -1182,7 +1183,7 @@ public sealed class PostMergeRunCommand
         _output.WriteLine($"post-merge {command}");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromHours(2));
-        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line), _testHome, _testTemp, shape);
+        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line), _testHome, _testTemp, shape, ReservedCgroup);
         if (CommandExecutor is null) await envelope.ProbeSdkAsync(_options.Checkout, ct);
         _lastEnvelope = envelope.Fingerprint(environment, "command=1");
         _sdkVersion ??= _lastEnvelope.SdkVersion;

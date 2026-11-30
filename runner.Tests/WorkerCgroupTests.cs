@@ -73,6 +73,49 @@ public sealed class WorkerCgroupTests : IDisposable
     }
 
     [Fact]
+    public async Task Physical_worker_applies_all_limits_and_refuses_an_unattached_launch()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var delegated = Path.Combine(_root, "service");
+        Directory.CreateDirectory(delegated);
+        var directory = Path.Combine(_root, "attempt");
+        var budget = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var grant = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+
+        var group = WorkerCgroup.TryCreate(delegated, directory, "physical", budget, Ignore, grant, required: true,
+            createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var knob in new[] { "cpu.max", "memory.max", "memory.swap.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, knob), "max");
+                File.WriteAllText(Path.Combine(path, "cpu.stat"), "nr_throttled 8\nthrottled_usec 950\n");
+            });
+        Assert.NotNull(group);
+        File.WriteAllText(Path.Combine(delegated, "cpu.max"), "100000 100000");
+        var observed = WorkerCgroup.ObservePhysicalFor(directory);
+        Assert.Equal(new PhysicalCgroupObservation("100000 100000", 128L << 20, 360, 8, 950), observed);
+        Assert.Equal("0", File.ReadAllText(Path.Combine(group.CgroupDirectory, "memory.swap.max")));
+        Assert.Null(WorkerCgroup.TryCreate(delegated, directory, "physical", budget, Ignore, grant, required: true));
+
+        var marker = Path.Combine(_root, "executed");
+        var attachment = Path.Combine(_root, "attached");
+        var launch = WorkerCgroup.LaunchDetached("/usr/bin/touch", [marker], group, attachment);
+        var applied = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments);
+        Assert.True(applied.Success);
+        Assert.True(File.Exists(attachment));
+        Assert.True(File.Exists(marker));
+
+        File.Delete(group.ProcsPath);
+        File.Delete(attachment);
+        File.Delete(marker);
+        Directory.CreateDirectory(group.ProcsPath);
+        var refused = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments);
+        Assert.Equal(125, refused.ExitCode);
+        Assert.False(File.Exists(attachment));
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
     public void Caps_written_to_the_cgroup_follow_the_slot_counts()
     {
         var delegated = FakeDelegatedRoot("two-slots", "eight-slots");

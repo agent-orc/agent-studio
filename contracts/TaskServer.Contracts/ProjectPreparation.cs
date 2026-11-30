@@ -1290,7 +1290,8 @@ public static partial class ProjectPreparationExecutor
         Action<string>? log,
         TimeSpan timeout,
         CancellationToken cancellationToken,
-        Guid? attemptCopyId = null)
+        Guid? attemptCopyId = null,
+        Action<ProcessStartInfo>? configureLaunch = null)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
@@ -1358,6 +1359,7 @@ public static partial class ProjectPreparationExecutor
             CreateNoWindow = true,
         };
         foreach (var argument in entryPoint.Arguments) processStart.ArgumentList.Add(argument);
+        configureLaunch?.Invoke(processStart);
         processStart.Environment.Clear();
         CopySafeHostEnvironment(processStart.Environment);
         if (selectedNodeBin is not null)

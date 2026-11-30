@@ -240,6 +240,7 @@ public sealed class RemoteGateDaemon
         if (previous is null || (GateStates.IsTerminal(previous.State)
             && previous.CleanedAt is not null))
         {
+            ReleasePhysicalGate(lease);
             File.Delete(path);
             return;
         }
@@ -253,12 +254,13 @@ public sealed class RemoteGateDaemon
             lease.Fence, lease.AcquiredAt, lease.ExpiresAt, "active",
             lease.ResourceNamespace, lease.PortBase, lease.AuthorityEpoch);
         var workspace = new RemoteReviewWorkspace(_options, syntheticSubject, syntheticLease, _log);
+        ReleasePhysicalGate(lease);
         await CliProcessReaper.ReapWorkspaceAsync(workspace.AttemptRoot,
             attempt.AttemptId, _log, ct);
         if (!await workspace.CleanupAsync(attempt.AttemptId))
             throw new IOException("Previous gate namespace could not be removed.");
-        if (GateStates.IsTerminal(previous.State)
-            || status!.Attempts.Any(item => item.AttemptNumber > previous.AttemptNumber))
+        if (lease.PhysicalGrant is null && (GateStates.IsTerminal(previous.State)
+            || status!.Attempts.Any(item => item.AttemptNumber > previous.AttemptNumber)))
         {
             File.Delete(path);
             return;
@@ -268,6 +270,18 @@ public sealed class RemoteGateDaemon
                 lease.HostId, lease.Fence, lease.ResourceNamespace,
                 NoProcesses: true, WorkspaceRemoved: true), ct);
         File.Delete(path);
+    }
+
+    internal static string PhysicalWorkerDirectory(string stateDir, GateLease lease)
+        => Path.Combine(stateDir, "gate-workers", WorkerCgroup.Sanitize(lease.AttemptId) + "-" + lease.Fence);
+
+    private void ReleasePhysicalGate(GateLease lease)
+    {
+        if (lease.PhysicalGrant is not { } grant) return;
+        var directory = PhysicalWorkerDirectory(_options.StateDir, lease);
+        WorkerCgroup.LogPhysical(directory, grant, _log);
+        WorkerCgroup.ReleasePhysical(directory, grant, _log);
+        if (Directory.Exists(directory)) Directory.Delete(directory);
     }
 
     internal async Task<bool> ExecuteAsync(GateSubject subject, GateAttempt attempt, GateLease lease, CancellationToken shutdown,
@@ -308,6 +322,7 @@ public sealed class RemoteGateDaemon
         var dirtyAfter = false;
         var failure = (string?)null;
         var cleanup = "clean";
+        WorkerCgroup? cgroup = null;
         var interruptedByShutdown = false;
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         overall.CancelAfter(TimeSpan.FromSeconds(subject.Plan.OverallTimeoutSeconds));
@@ -317,6 +332,8 @@ public sealed class RemoteGateDaemon
         try
         {
             if (beforeMaterialize is not null) await beforeMaterialize(leaseLoss.Token);
+            if (lease.PhysicalGrant is { } grant)
+                cgroup = WorkerCgroup.PreparePhysical(_options, PhysicalWorkerDirectory(_options.StateDir, lease), grant, _log);
             await _client.AdvanceGateAsync(attempt.AttemptId,
                 new GatePhaseRequest(authority, GateStates.Materializing), leaseLoss.Token);
             // The frozen commands must still hash to the subject digest before
@@ -365,15 +382,22 @@ public sealed class RemoteGateDaemon
                         using var gateOutput = new PostMergeOutput();
                         var worker = new PostMergeRunCommand(options, gateOutput, TimeProvider.System, http, hostOptions: _options)
                         {
+                            ReservedCgroup = cgroup?.CgroupDirectory,
                             BeforeTests = async token => { await _client.AdvanceGateAsync(attempt.AttemptId,
                                 new GatePhaseRequest(authority, GateStates.Running), token); },
                         };
                         var exit = await worker.ExecuteAsync(commandDeadline.Token);
                         result = new ProcessResult(exit, gateOutput.ToString(), "");
                     }
-                    else result = await ProcessRunner.RunAsync(command.FileName, command.Arguments,
-                        workDir, environment: workspace.ProcessEnvironment(), clearEnvironment: true,
-                        isolateProcessGroup: true, ct: commandDeadline.Token);
+                    else
+                    {
+                        var launch = WorkerCgroup.Launch(command.FileName, command.Arguments, cgroup);
+                        result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments,
+                            workDir, environment: workspace.ProcessEnvironment(), clearEnvironment: true,
+                            isolateProcessGroup: true, ct: commandDeadline.Token);
+                    }
+                    if (lease.PhysicalGrant is { } appliedGrant && WorkerCgroup.AttachFailed(result.StdErr + result.StdOut))
+                        throw new PhysicalLaunchException(appliedGrant, "Gate command could not attach to its cgroup.");
                 }
                 catch (OperationCanceledException) when (!leaseLoss.IsCancellationRequested)
                 {
@@ -414,6 +438,11 @@ public sealed class RemoteGateDaemon
                 failure = GateFailureClasses.ToolFailure;
                 _log($"gate subject changed during execution attempt={attempt.AttemptId}");
             }
+        }
+        catch (PhysicalLaunchException exception)
+        {
+            _client.HoldPhysicalLaunch(exception.Grant.AllocationVersion, exception.Message);
+            failure = GateFailureClasses.ToolFailure;
         }
         catch (ReviewInfrastructureException exception)
         {
@@ -471,11 +500,14 @@ public sealed class RemoteGateDaemon
             {
                 try
                 {
+                    ReleasePhysicalGate(lease);
                     if (!await _cleanup(workspace, attempt.AttemptId))
                         cleanup = "failed";
                 }
                 catch (Exception exception)
                 {
+                    if (exception is PhysicalLaunchException launchFailure)
+                        _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
                     cleanup = "failed";
                     _log($"gate cleanup failed attempt={attempt.AttemptId}: {exception.Message}");
                 }

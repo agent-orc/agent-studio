@@ -32,8 +32,21 @@ public sealed record HostAttemptInventoryEntry(
     long Fence,
     long AuthorityEpoch,
     string Phase,
-    int? ProcessId);
-public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts);
+    int? ProcessId,
+    PhysicalHostGrant? PhysicalGrant = null,
+    PhysicalCgroupObservation? EffectiveLimits = null,
+    bool ProcessUnknown = false);
+public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts)
+{
+    public IReadOnlyList<HostReservationTotals> Reservations => Attempts
+        .Select(attempt => attempt.PhysicalGrant).OfType<PhysicalHostGrant>()
+        .GroupBy(grant => grant.HostId, StringComparer.Ordinal)
+        .Select(host => new HostReservationTotals(host.Key, host.Sum(grant => (long)grant.HalfCores),
+            host.Sum(grant => grant.Limits?.MemoryBytes ?? 0),
+            host.Sum(grant => (long)(grant.Limits?.TasksMax ?? 0)))).ToArray();
+}
+
+public sealed record HostReservationTotals(string PhysicalHostId, long HalfCores, long MemoryBytes, long TasksMax);
 
 /// <summary>
 /// One OS-supervised host service owns the coding and review adapters and
@@ -494,32 +507,38 @@ public static class HostAgentSupervisor
             return RemoteGateDaemon.ClaimPaths(options.StateDir)
                 .Select(RemoteGateDaemon.ReadPersistedClaim).OfType<GateClaimResponse>()
                 .Select(claim => new HostAttemptInventoryEntry(role, claim.Attempt!.AttemptId,
-                    claim.Lease!.LeaseId, claim.Lease.Fence, claim.Lease.AuthorityEpoch, claim.Attempt.State, null))
+                    claim.Lease!.LeaseId, claim.Lease.Fence, claim.Lease.AuthorityEpoch, claim.Attempt.State, null,
+                    claim.Lease.PhysicalGrant, WorkerCgroup.ObservePhysicalFor(
+                        RemoteGateDaemon.PhysicalWorkerDirectory(options.StateDir, claim.Lease)), ProcessUnknown: true))
                 .ToArray();
         if (role == "post")
             return PostWorkDaemon.ReadPersistedClaim(options.StateDir) is { } post
                 ? [new HostAttemptInventoryEntry(role, post.AttemptId, post.LeaseId, post.Fence,
-                    post.AuthorityEpoch, "claimed", null)]
+                    post.AuthorityEpoch, "claimed", null, post.PhysicalGrant, ProcessUnknown: true)]
                 : [];
         if (role == "coding")
         {
             var slots = new RunnerStateStore(options.StateDir).LoadAll()
                 .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                     slot.Lease.LeaseId, slot.Lease.FencingToken, slot.Lease.AuthorityEpoch,
-                    slot.Phase, slot.ProcessId)).ToArray();
+                    slot.Phase, slot.ProcessId, slot.PhysicalGrant,
+                    WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                    ProcessUnknown: !DurableAgentProcess.VerifyLive(slot, out _))).ToArray();
             var activeIds = slots.Select(slot => slot.AttemptId).ToHashSet(StringComparer.Ordinal);
             var accepted = new HostOrchestratorJournal(
                     Path.Combine(options.StateDir, "host-orchestrator.json"))
                 .RecoverAcceptedWork()
                 .Where(work => !activeIds.Contains(work.Run.RunId))
                 .Select(work => new HostAttemptInventoryEntry(role, work.Run.RunId,
-                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null));
+                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null, work.PhysicalGrant, ProcessUnknown: true));
             return slots.Concat(accepted).ToArray();
         }
         return new ReviewStateStore(options.StateDir).LoadAll()
             .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                 slot.Claim.Lease!.LeaseId, slot.Claim.Lease.Fence, slot.Claim.Lease.AuthorityEpoch,
-                slot.Phase, slot.ProcessId)).ToArray();
+                slot.Phase, slot.ProcessId, slot.Claim.PhysicalGrant,
+                WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                ProcessUnknown: !DurableReviewProcess.VerifyLive(slot, out _))).ToArray();
     }
 
     private static void ValidateRoleState(string role, HostAgentRoleState state, RunnerOptions options)

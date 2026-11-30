@@ -95,7 +95,8 @@ public sealed record WorkPermitAcceptRequest(
     long PolicyVersion,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record PostStepPlanDto(
     string StepExecutionId,

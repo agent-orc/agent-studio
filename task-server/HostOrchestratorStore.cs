@@ -263,7 +263,8 @@ public sealed partial class TaskServerStore
             {
                 var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, true, ct);
                 var reservation = await EvaluateHostReservationAsync(connection, transaction, request.HostId,
-                    request.RunnerId, ReservationRole.Coding, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+                    request.RunnerId, ReservationRole.Coding, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                    physicalLaunchReady: request.PhysicalLaunchReady);
                 if (!reservation.Admission.Admitted)
                     throw new TaskServerConflictException(reservation.Admission.Reason!, reservation.Admission.Message!);
                 grant = reservation.Grant;
@@ -273,6 +274,7 @@ public sealed partial class TaskServerStore
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", taskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
             var createdRunId = $"run_{Guid.NewGuid():N}";
+            await SavePhysicalLaunchGrantAsync(connection, transaction, createdRunId, grant, ct);
             var leaseId = $"lse_{Guid.NewGuid():N}";
             var now = UtcNow;
             var authorityDeadline = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
@@ -706,6 +708,7 @@ public sealed partial class TaskServerStore
             statusCommandInterval = reader.IsDBNull(20) ? null : reader.GetInt32(20);
         }
 
+        grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, runId, ct) ?? grant;
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
         SessionContinuationLedgerEntry? previousSession = null;
         var previousJson = Convert.ToString(await ScalarAsync(connection, """

@@ -1207,8 +1207,19 @@ handoff. The fixed bridge reserve covers bridge activity outside the claim
 authority. Set it to zero only after verifying that no such activity can run
 on the machine. Hosts without a profile retain legacy slot admission.
 
-This contract covers authority-side CPU accounting. Host launch enforcement,
-memory limits and use of the new acknowledgement by role daemons belong to H8.
+H8 (AGT-4404) implements recorded D2 A and D6 A. A physical profile with
+`resources` adds aggregate memory bytes and task count ceilings, fixed bridge
+reserves, and memory bytes and tasks per granted half-core. The authority pins
+all three launch limits in the claim transaction. New claims on that profile
+require both the exact applied allocation version and verified host launch
+readiness. Unsettled attempts without pinned limits hold admission during
+the first switch to enforcement. Lowering a limit preserves pinned grants.
+
+A profiled review holds its grant through report acceptance until the fenced
+workspace cleanup is acknowledged. A claimed gate can confirm containment
+after terminal settlement. A restarted post adapter can confirm container
+cleanup for its exact old attempt and fence from its current registered host
+instance. Containment has no outcome or publication authority.
 
 ## Author-check admission and lifecycle (AGT-4458)
 
