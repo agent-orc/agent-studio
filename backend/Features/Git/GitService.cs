@@ -3776,6 +3776,7 @@ public partial class GitService
         string branch,
         CancellationToken ct = default,
         string? approvedSha = null,
+        string? expectedOrigin = null,
         string? candidateParent = null)
     {
         if (ct.IsCancellationRequested)
@@ -3844,11 +3845,11 @@ public partial class GitService
             return Task.FromResult(new GitPushResult(true, sha, "no-remote", null));
 
         using var remoteGate = EnterIntegrationRemoteGate(repoRoot, ct);
-        var (_, fetchErr, fetchCode) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
+        var fetchRef = expectedOrigin is null ? branch : $"+refs/heads/{branch}:refs/remotes/origin/{branch}";
+        var (_, fetchErr, fetchCode) = RunGitArgs(repoRoot, ct, "fetch", "origin", fetchRef);
         if (fetchCode != 0 && ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", fetchErr.Trim()));
-
-        if (candidateParent is not null && fetchCode != 0)
+        if (fetchCode != 0 && (expectedOrigin is not null || candidateParent is not null))
             return Task.FromResult(new GitPushResult(false, sha, "failed", fetchErr.Trim()));
 
         var refName = $"refs/heads/{branch}";
@@ -3859,6 +3860,11 @@ public partial class GitService
         var target = string.IsNullOrWhiteSpace(remote) ? null : remote.Split('\t')[0].Trim();
         if (target is not null && IsAncestor(repoRoot, sha, target))
             return ConfirmPublication("already-remote");
+        if (expectedOrigin is not null
+            && !string.Equals(target, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The integration branch changed on origin after the gate was dispatched."));
+
         if (target is not null && !IsAncestor(repoRoot, target, sha))
             return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
                 "The candidate does not descend from the remote integration tip."));

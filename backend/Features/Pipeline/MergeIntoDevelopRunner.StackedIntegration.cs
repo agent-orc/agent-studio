@@ -76,7 +76,7 @@ public sealed partial class MergeIntoDevelopRunner
 
         await WaitForHostGitCredentialsAsync(head.Project, head.JobId, CancellationToken.None).ConfigureAwait(false);
         await WaitForStartupAdmissionAsync(StartupAdmission.Integration, head.Project, head.JobId,
-            head.JobFolderPath, root, CancellationToken.None).ConfigureAwait(false);
+            head.JobFolderPath, root, "develop", CancellationToken.None).ConfigureAwait(false);
 
         var limit = queue.TakeWhile(item => CanStack(item.Request)
                 && item.Request.IntegrationBranch == head.IntegrationBranch
@@ -166,7 +166,8 @@ public sealed partial class MergeIntoDevelopRunner
 
     private static bool CanStack(RemoteDeliveryIntegrationRequest request)
         => request.ReviewAttemptId is not null && ReviewSubjectStore.IsValidResultSha(request.ReviewedResultSha)
-            && IntegrationStrategies.Normalize(request.IntegrationStrategy) == IntegrationStrategies.DirectMerge;
+            && IntegrationStrategies.Normalize(request.IntegrationStrategy) == IntegrationStrategies.DirectMerge
+            && IntegrationGateJournal.Read(request.JobFolderPath)?.Handoff is null;
 
     private MergeIntoIntegrationResult PrepareStackedMerge(string root, string parent, DeliveryRefResolution delivery,
         RemoteDeliveryIntegrationRequest request, ProjectRecord? keyProject)
