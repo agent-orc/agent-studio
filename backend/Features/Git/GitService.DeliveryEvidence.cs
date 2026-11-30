@@ -16,8 +16,9 @@ public partial class GitService
     {
         if (!ReviewSubjectStore.IsValidResultSha(before) || !ReviewSubjectStore.IsValidResultSha(after))
             return null;
-        var (delta, _, code) = RunGitArgs(root, "diff-tree", "--no-commit-id", "--raw", "--no-abbrev",
-            "--no-renames", "-r", "-z", before, after, "--");
+        // Git's quoted format escapes non-ASCII path bytes before stdout is decoded.
+        var (delta, _, code) = RunGitArgs(root, "-c", "core.quotePath=true", "diff-tree",
+            "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "-r", before, after, "--");
         return code == 0 ? delta : null;
     }
 }

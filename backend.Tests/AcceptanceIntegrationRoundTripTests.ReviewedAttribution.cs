@@ -154,6 +154,46 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     }
 
     [Fact]
+    public async Task ReviewedAttribution_LinkedRepairWithDifferentNonUtf8PathStaysPending()
+    {
+        const string repairKey = "AGT-4227";
+        const string repairId = "repair-delivery";
+        RunGit(_repo, "config", "core.quotePath", "false");
+        var parent = Git(_repo, "rev-parse", "main").Out.Trim();
+        var baseEntries = Git(_repo, "ls-tree", parent).Out;
+        var blob = Git(_repo, "rev-parse", $"{parent}:shared.txt").Out.Trim();
+
+        // Build commits directly so the fixture never checks out the raw names.
+        string CommitWithPath(string path)
+        {
+            var tree = GitWithInput(_repo, $"{baseEntries}100644 blob {blob}\t{path}\n", "mktree");
+            Assert.True(tree.Code == 0, tree.Err);
+            var commit = Git(_repo, "commit-tree", tree.Out.Trim(), "-p", parent, "-m", "Add fixture path");
+            Assert.True(commit.Code == 0, commit.Err);
+            return commit.Out.Trim();
+        }
+
+        var sha = CommitWithPath("\"path-\\200.txt\"");
+        var repairSha = CommitWithPath("\"path-\\201.txt\"");
+        RunGit(_repo, "push", "-q", "origin", $"{sha}:refs/heads/{DeliveryRef}",
+            $"{repairSha}:refs/heads/runner/agent-runner-01/{repairKey}", $"{repairSha}:refs/heads/develop");
+        var gate = new CountingBuildTestGateRunner();
+        var deps = Build(sha, gateRunner: gate, canonicalRepository: true);
+        var card = EmptyReviewedChain(deps);
+        var repairDeps = Build(repairSha, taskKey: repairKey, slug: repairId, canonicalRepository: true);
+        var repair = repairDeps.Scanner.FindJob(repairId, _watchPath)!;
+        Assert.True(TaskJsonFile.UpdateField(repair.FolderPath, "references",
+            new TaskReferences { Supersedes = [TaskKey] }, NullLogger.Instance));
+        Assert.True(PublishedGateEvidenceStore.Append(_watchPath, PassedPublishedGate(repairSha, repairId)));
+
+        var result = await RunAttributionAsync(deps, card, gate, sha);
+
+        Assert.Equal(AcceptedIntegrationFailureCodes.ReviewedAttributionPending, result.FailureCode);
+        Assert.Empty(deps.Scanner.FindJob(card.Id, _watchPath)!.IntegrationRecords);
+        Assert.Equal(0, gate.Invocations);
+    }
+
+    [Fact]
     public async Task ReviewedAttribution_NewerReviewedGenerationRejectsOldReplay()
     {
         var sha = PublishDelivery("old-attribution.txt", "old generation\n");
