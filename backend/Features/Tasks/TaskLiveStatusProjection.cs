@@ -310,8 +310,7 @@ public sealed class TaskLiveStatusProjection(
         if (review.LeaseExpiryRecovery is { Held: true } held)
             return Stalled(ReviewAttemptChainSummary.DescribeLeaseRecovery(held), OutcomeToken(review));
 
-        if (review.State == AttemptLifecycleState.Pending && review.LeaseExpiryRecovery is { } recovery
-            && recovery.NextEligibleAt > nowUtc)
+        if (review.State == AttemptLifecycleState.Pending && review.LeaseExpiryRecovery is { } recovery)
             return new TaskLiveQueue
             {
                 Kind = "review",
