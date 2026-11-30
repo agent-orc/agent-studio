@@ -690,16 +690,26 @@ public static class V1ReviewPlaneEndpoints
                     out var subjectTask,
                     out var baseline,
                     authority);
-                bool Defer(string reason) => authority.DeferReviewClaim(review.AttemptId, runnerId,
-                    request.InstanceId, review.LastFence, () => subjectTask is not null && timeline.Append(
-                        subjectTask.FolderPath, new TimelineEvent
+                bool Defer(string reason)
+                {
+                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId, review.LastFence))
+                        return false;
+
+                    if (subjectTask is null || !timeline.Append(subjectTask.FolderPath, new TimelineEvent
                         {
                             Kind = TimelineEventKinds.ReviewClaimDeferred,
                             Ts = DateTime.UtcNow,
                             Actor = $"remote-review:{runnerId}",
                             RunId = review.AttemptId,
                             Summary = reason,
-                        }, entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == review.AttemptId));
+                        }, entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == review.AttemptId))
+                    {
+                        loggerFactory.CreateLogger(LoggerName).LogWarning(
+                            "Could not record the deferred review claim on the card timeline. Attempt={AttemptId} Executor={ExecutorId} Reason={Reason}",
+                            review.AttemptId, runnerId, reason);
+                    }
+                    return true;
+                }
 
                 // AGT-3077: the queue filter judged this attempt from the same
                 // project facts. Only a visibility or URL change between that

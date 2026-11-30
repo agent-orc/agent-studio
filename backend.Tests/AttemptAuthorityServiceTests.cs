@@ -611,6 +611,41 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
     }
 
     [Fact]
+    public void Refusing_executors_yield_to_a_capable_peer_after_the_shared_cooldown()
+    {
+        var now = DateTime.UnixEpoch;
+        var service = NewService(() => now);
+        var sha = new string('a', 40);
+        var run = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "coding-host", 60, "run").RunAttempt!;
+        SettleRunWithEnvelope(service, run, sha, "complete");
+        var review = service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            run.TaskKey, "PROJ-1", sha, run.AttemptId, "requirements", "policy", [], "review")).ReviewAttempt!;
+        AttemptWriteResult Poll(string executor, string instance) =>
+            service.ClaimNextReview(executor, "shared-host", instance, 120);
+
+        foreach (var executor in new[] { "first", "second" })
+        {
+            var claim = Poll(executor, "original");
+            Assert.Equal(AttemptWriteStatus.Accepted, claim.Status);
+            Assert.True(service.DeferReviewClaim(review.AttemptId, executor, "original",
+                claim.ReviewAttempt!.LastFence));
+            Assert.Equal(AttemptWriteStatus.NotFound, Poll("capable", "ready").Status);
+            now = now.AddSeconds(5);
+        }
+
+        service = NewService(() => now);
+        foreach (var executor in new[] { "first", "second" })
+        {
+            Assert.Equal(AttemptWriteStatus.NotFound, Poll(executor, "restarted").Status);
+            Assert.Equal(AttemptWriteStatus.InvalidState,
+                service.ClaimReview(review.AttemptId, executor, "shared-host", 120, "direct").Status);
+        }
+        var accepted = Poll("capable", "ready");
+        Assert.Equal(AttemptWriteStatus.Accepted, accepted.Status);
+        Assert.Equal(review.AttemptId, accepted.ReviewAttempt!.AttemptId);
+    }
+
+    [Fact]
     public void Restart_preserves_attempt_lease_expiry_fence_epoch_and_review_subject()
     {
         var now = new DateTime(2026, 7, 20, 10, 0, 0, DateTimeKind.Utc);

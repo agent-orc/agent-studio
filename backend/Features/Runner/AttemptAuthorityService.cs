@@ -1080,9 +1080,10 @@ public sealed partial class AttemptAuthorityService
         if (!IsCurrentReview(review) || Terminal(review.State))
             return new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId, ReviewAttempt: ToDto(review));
         var now = _utcNow();
-        if (review.ClaimDeferredUntil > now)
+        var deferredUntil = review.DeferredUntilFor(executorId);
+        if (deferredUntil > now)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
-                $"Review claim deferred until {review.ClaimDeferredUntil:O}.", ReviewAttempt: ToDto(review));
+                $"Review claim deferred until {deferredUntil:O}.", ReviewAttempt: ToDto(review));
         if (review.Lease is { } live && live.ExpiresAt > now)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId, $"ReviewAttempt is leased by '{live.ExecutorId}'.", ReviewAttempt: ToDto(review));
 
@@ -1273,7 +1274,7 @@ public sealed partial class AttemptAuthorityService
                 var candidate = _state.ReviewAttempts
                     .Where(review => IsCurrentReview(review) && !Terminal(review.State))
                     .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
-                    .Where(review => review.ClaimDeferredUntil == null || review.ClaimDeferredUntil <= now)
+                    .Where(review => review.DeferredUntilFor(executorId).GetValueOrDefault() <= now)
                     // A subject whose source run carries no Result-Envelope cannot be
                     // materialized by any executor. Inside the terminalization grace it
                     // is not yet evidence of a pre-plane completion either (the
@@ -1509,7 +1510,7 @@ public sealed partial class AttemptAuthorityService
     /// so the same executor instance can claim the attempt after recovery.
     /// </summary>
     public bool DeferReviewClaim(string attemptId, string executorId, string instanceId,
-        long? fence = null, Func<bool>? recordRefusal = null)
+        long? fence = null)
     {
         lock (_gate)
         {
@@ -1519,20 +1520,23 @@ public sealed partial class AttemptAuthorityService
                 || review.Lease is null
                 || !Same(review.Lease.ExecutorId, executorId)
                 || !Same(review.Lease.ClientId, instanceId)
-                || (fence.HasValue && review.Lease.Fence != fence)
-                || recordRefusal?.Invoke() == false)
+                || (fence.HasValue && review.Lease.Fence != fence))
             {
                 return false;
             }
 
             if (!Blank(review.CurrentClaimDeliveryKey))
                 review.IdempotencyKeys.Remove(review.CurrentClaimDeliveryKey!);
-            _deferrableReviewClaims.Remove((review.AttemptId, review.Lease.Fence));
+            var now = _utcNow();
+            var claim = (review.AttemptId, review.Lease.Fence);
+            review.ExecutorDeferrals.RemoveAll(entry => entry.Until <= now);
+            review.ExecutorDeferrals.Add(new(review.Lease.ExecutorId, now.AddMinutes(1)));
+            review.ClaimDeferredUntil = now.AddSeconds(5);
             review.CurrentClaimDeliveryKey = null;
             review.Lease = null;
             review.State = AttemptLifecycleState.Pending;
-            review.ClaimDeferredUntil = _utcNow().AddMinutes(1);
             PersistLocked();
+            _deferrableReviewClaims.Remove(claim);
             return true;
         }
     }
@@ -4454,6 +4458,9 @@ public sealed partial class AttemptAuthorityService
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
         public DateTime? ClaimDeferredUntil { get; set; }
+        public List<ReviewExecutorDeferral> ExecutorDeferrals { get; set; } = [];
+        public DateTime? DeferredUntilFor(string executorId) =>
+            Later(ClaimDeferredUntil, ExecutorDeferrals.Find(entry => Same(entry.ExecutorId, executorId.Trim()))?.Until);
         public string? CurrentClaimDeliveryKey { get; set; }
         public string? ResourceNamespace { get; set; }
         public int PortBase { get; set; }
@@ -4467,6 +4474,8 @@ public sealed partial class AttemptAuthorityService
         public int? PendingInfrastructureRetryNumber { get; set; }
         public string? PendingInfrastructureRetryReason { get; set; }
     }
+
+    private sealed record ReviewExecutorDeferral(string ExecutorId, DateTime Until);
 
     private sealed class ReviewReClaimDeliveryRecord
     {

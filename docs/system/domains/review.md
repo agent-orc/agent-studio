@@ -413,9 +413,11 @@ raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
 quota. Ordinary quota fallback defers to the frozen route. An explicit operator
 fallback switch follows the existing admission policy.
-When admission refuses a selected lease, the card timeline records the first
-refusal for that attempt. The attempt becomes eligible for all hosts again after
-one minute. The deadline survives restart and other queued reviews can run.
+When admission refuses a selected lease, the attempt returns to pending. Other
+executors can claim it after five seconds. Each refusing executor waits one
+minute from its own refusal, including after restart. Other reviews can still run.
+The card timeline records the first refusal it can append for the attempt.
+If that append fails, the server logs the reason and the lease stays released.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
 `review.delivered-rounds` facts. A matching `prepare` rule selects review;

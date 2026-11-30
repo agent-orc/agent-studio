@@ -284,13 +284,15 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     // equivalence rule; the coding claim above still uses the catalogue's high.
     [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high")]
     [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt6Sol, "medium")]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", true)]
     public async Task Review_claim_re_resolves_a_pinned_aspect_without_mutating_the_frozen_plan(
         string configuredCli,
         string configuredModel,
         string configuredThinking,
         string expectedCli,
         string expectedModel,
-        string expectedThinking)
+        string expectedThinking,
+        bool timelineUnavailable = false)
     {
         var taskKey = $"AGT-QUOTA-REVIEW-{configuredCli.ToUpperInvariant()}";
         const string reviewRunnerId = "quota-fallback-review-runner";
@@ -390,9 +392,23 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                  new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         reviewCapabilities.EnsureSuccessStatusCode();
 
+        var taskFolder = Path.Combine(_watchPath, TaskStates.AutoReview, taskKey);
+        var timelinePath = TaskPaths.TimelineLog(taskFolder);
+        if (timelineUnavailable)
+            Directory.CreateDirectory(timelinePath);
+
         var unverified = await client.ClaimReviewAsync(
             new Contract.ReviewClaimRequest(reviewRunnerId, instanceId, 120, AvailableSlots: 1),
             CancellationToken.None);
+        var pending = authority.GetReview(attemptId)!;
+        Assert.Equal(AttemptLifecycleState.Pending, pending.State);
+        Assert.Null(pending.Lease);
+        if (timelineUnavailable)
+            Directory.Delete(timelinePath);
+        else
+            Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(taskFolder),
+                entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == attemptId);
+
         var expectedKey = Contract.CapabilityProtocol.ModelAcceptance(expectedCli, expectedModel);
         Assert.Equal("empty", unverified.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.HostCapabilityMissing, unverified.Reason);
@@ -449,7 +465,6 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(configuredModel, storedAspect.Model);
         Assert.Equal(configuredThinking, storedAspect.ThinkingLevel);
 
-        var taskFolder = Path.Combine(_watchPath, TaskStates.AutoReview, taskKey);
         var marker = QuotaFallbackMarker.TryRead(taskFolder);
         Assert.NotNull(marker);
         Assert.Equal(expectedCli, marker!.CliType);
