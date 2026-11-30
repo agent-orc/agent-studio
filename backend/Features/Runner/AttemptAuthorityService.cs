@@ -2319,6 +2319,8 @@ public sealed partial class AttemptAuthorityService
                 review.Subject.Plan = SealReviewPlan(plan, review.Subject.ExpectedResultSha);
                 review.Subject.Digest = null;
                 review.PlanFailure = null;
+                review.CapabilityBlockedSince = null;
+                review.MissingCapabilities = null;
                 if (_state.CurrentSubjectByTask.ContainsKey(review.TaskKey))
                     _state.CurrentSubjectByTask[review.TaskKey] = review.Subject;
             }
@@ -4665,6 +4667,10 @@ public sealed partial class AttemptAuthorityService
         /// <summary>UTC time the bounded-backoff infrastructure retry becomes due, or
         /// null while none is scheduled. See <see cref="ScheduleReviewInfrastructureRetry"/>.</summary>
         public DateTime? PendingInfrastructureRetryAt { get; set; }
+
+        public DateTime? CapabilityBlockedSince { get; set; }
+        public IReadOnlyList<string>? MissingCapabilities { get; set; }
+
         public int? PendingInfrastructureRetryNumber { get; set; }
         public string? PendingInfrastructureRetryReason { get; set; }
     }
