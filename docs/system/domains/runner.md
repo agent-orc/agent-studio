@@ -1401,6 +1401,14 @@ unreported claim expires with its lease and is queued again.
   is evaluated first and always describes the already claimed run. Capability
   matching never rewrites the card's model or thinking selection; those remain
   governed by [the model-routing policy](model-routing-policy.md).
+- Task Server's `POST /api/v1/runners/{runnerId}/claims` includes the saved CLI,
+  model, and thinking level in `primaryRoute` when the card has a saved CLI
+  and the response has no `modelSelection`. The runner uses `primaryRoute`
+  after any mechanical fresh route, explicit continuation selection, or
+  provider-rejection fallback. For a CLI-only pin, the claim requires fresh,
+  ready CLI execution and provider authentication from the claiming runner
+  instance. A runner missing either capability skips the card before lease
+  acquisition. Named models follow the model acceptance rules.
 - Remote provider credentials use one protected host file,
   `/etc/agent-runner/provider-auth.env`, for every provider. It is installed as
   `root:agent` mode `640`, loaded by both Coding and Review units after their

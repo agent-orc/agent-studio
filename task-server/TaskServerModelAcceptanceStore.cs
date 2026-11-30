@@ -194,7 +194,7 @@ public sealed partial class TaskServerStore
         await foreach (var task in tasks.WithCancellation(ct))
         {
             var refusal = await ModelAcceptanceRefusalAsync(
-                connection, transaction, task.TaskId, runnerId, ct);
+                connection, transaction, task.TaskId, runnerId, ct, requirePrimaryProvider: true);
             if (refusal is null)
                 yield return task;
             else onRefusal(refusal);
@@ -203,22 +203,35 @@ public sealed partial class TaskServerStore
 
     /// <summary>
     /// Null when the runner may launch the task's effective route now; otherwise
-    /// the refusal. A blank model is the CLI's implicit default route, which the
-    /// provider-auth real request already proves.
+    /// the refusal. For the CLI's implicit default model, a saved CLI pin on a
+    /// coding claim requires fresh provider capabilities.
     /// </summary>
     private async Task<string?> ModelAcceptanceRefusalAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string taskId,
         string runnerId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requirePrimaryProvider = false)
     {
-        var (provider, model, isPrimary) = await ReadEffectiveModelRouteAsync(
+        var (provider, model, isPrimary, usesSavedCli) = await ReadEffectiveModelRouteAsync(
             connection, transaction, taskId, runnerId, ct);
         var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model, null, ct);
         if (selected is { ShouldLaunch: false }) return selected.Reason;
         if (selected is not null) { provider = selected.Route.CliType; model = selected.Route.Model; isPrimary = !selected.IsFallback; }
-        if (string.IsNullOrWhiteSpace(model)) return null;
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            if (selected is not null || !requirePrimaryProvider || !usesSavedCli)
+                return null;
+            var execution = CapabilityProtocol.CliExecution(provider);
+            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, execution, ct))
+                return $"Required capability '{execution}' is not ready on runner '{runnerId}'.";
+            var auth = CapabilityProtocol.ProviderAuthentication(provider);
+            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, auth, ct)
+                || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, provider, ct))
+                return $"Required capability '{auth}' is not ready on runner '{runnerId}'.";
+            return null;
+        }
         if (provider == "codex" && CodexCliRelease.MinimumVersionForModel(model) is { } minimum)
         {
             var installed = Convert.ToString(await ScalarAsync(connection, """
@@ -286,29 +299,30 @@ public sealed partial class TaskServerStore
     /// fresh route, an explicitly selected continuation, a provider-rejection
     /// fallback, then the card's primary fields.
     /// </summary>
-    private async Task<(string Provider, string? Model, bool IsPrimary)> ReadEffectiveModelRouteAsync(
+    private async Task<(string Provider, string? Model, bool IsPrimary, bool UsesSavedCli)> ReadEffectiveModelRouteAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string taskId,
         string runnerId,
         CancellationToken ct)
     {
-        string primaryCli;
+        string? savedCli;
         string? primaryModel;
         await using (var command = Command(connection, """
-            SELECT COALESCE(NULLIF(lower(trim(cli_type)), ''), 'claude'), NULLIF(trim(model), '')
+            SELECT NULLIF(lower(trim(cli_type)), ''), NULLIF(trim(model), '')
               FROM task_studio_fields WHERE task_id = $task;
             """, transaction, ("$task", taskId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             var found = await reader.ReadAsync(ct);
-            primaryCli = found ? reader.GetString(0) : "claude";
+            savedCli = found && !reader.IsDBNull(0) ? reader.GetString(0) : null;
             primaryModel = found && !reader.IsDBNull(1) ? reader.GetString(1) : null;
         }
-        (string Provider, string? Model, bool IsPrimary) Route(string provider, string? model)
+        var primaryCli = savedCli ?? "claude";
+        (string Provider, string? Model, bool IsPrimary, bool UsesSavedCli) Route(string provider, string? model)
             => (provider, model,
                 string.Equals(provider, primaryCli, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(model, primaryModel, StringComparison.OrdinalIgnoreCase));
+                && string.Equals(model, primaryModel, StringComparison.OrdinalIgnoreCase), false);
 
         var delta = await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct);
         var previousJson = Convert.ToString(await ScalarAsync(connection, """
@@ -338,7 +352,7 @@ public sealed partial class TaskServerStore
 
         if (await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) is { } continuation)
             return Route(continuation.Fallback.CliType, continuation.Fallback.To);
-        return Route(primaryCli, primaryModel);
+        return (primaryCli, primaryModel, true, savedCli is not null);
     }
 
     /// <summary>

@@ -51,8 +51,11 @@ public sealed class ProjectPlacementTests
         Assert.Equal(ProjectRepositoryPolicy.ProbeDenied, deniedAgain.PlacementReason);
     }
 
-    [Fact]
-    public async Task Ready_sample_keeps_its_selected_provider_and_requires_fresh_write_proof()
+    [Theory]
+    [InlineData("claude", true, "cli-execution:codex")]
+    [InlineData("codex", false, "provider-auth:codex")]
+    public async Task Ready_sample_requires_its_selected_provider_and_fresh_write_proof(
+        string otherProvider, bool otherAuthenticated, string missingCapability)
     {
         using var temp = new TempDirectory();
         var clock = new ManualTimeProvider(Start);
@@ -67,13 +70,22 @@ public sealed class ProjectPlacementTests
         var write = new ProjectRepositoryProbeRequest(origin, origin, true, true, false);
         await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
         clock.Advance(TimeSpan.FromMinutes(10));
-        await HostAsync(store, clock, "coder", "box", "platform:linux");
+        await HostAsync(store, clock, "coder", "box", "platform:linux", provider: "codex");
         Assert.Equal(ProjectRepositoryPolicy.ProbeRequired,
             (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
         await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default, readOnly: true);
         Assert.Equal(ProjectRepositoryPolicy.ProbeDenied,
             (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
         await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
+        await HostAsync(store, clock, "other-coder", "other-box", "platform:linux",
+            provider: otherProvider, providerAuthenticated: otherAuthenticated);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "other-coder", write, default);
+        var refused = await store.ClaimAsync(AcknowledgedClaim("other-coder"), "other-coder", default);
+        Assert.Equal("empty", refused.Status);
+        Assert.Null(refused.Lease);
+        Assert.Equal("host-capability-missing", refused.PlacementReason);
+        Assert.Contains(missingCapability, refused.Message);
+
         var claim = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
         Assert.Equal("claimed", claim.Status);
         Assert.Equal("codex", ModelSelectionPlanner.ClaimRoute(claim.MechanicalFreshRoute, claim.ContinuationIntent,
@@ -322,19 +334,27 @@ public sealed class ProjectPlacementTests
 
     private static async Task HostAsync(
         TaskServerStore store, ManualTimeProvider clock, string runner, string host, string platform,
-        double? cpuPercent = null)
+        double? cpuPercent = null, string? provider = null, bool providerAuthenticated = true)
     {
         await store.RegisterRunnerAsync(runner,
             new RegisterRunnerRequest(runner, host, runner + ":1", "1.0",
                 TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]),
             runner, default);
+        var capabilities = new List<AdvertisedCapabilityDto>
+        {
+            new(CapabilityProtocol.CodingExecutor, "executor"),
+            new(platform, "platform"),
+        };
+        if (provider is not null)
+        {
+            capabilities.Add(new(CapabilityProtocol.CliExecution(provider), "cli-execution"));
+            if (providerAuthenticated)
+                capabilities.Add(new(CapabilityProtocol.ProviderAuthentication(provider), "provider-auth"));
+        }
         await store.AdvertiseCapabilitiesAsync(
             new CapabilityAdvertisementRequest(runner, runner + ":1",
                 CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 1,
-                [
-                    new AdvertisedCapabilityDto(CapabilityProtocol.CodingExecutor, "executor"),
-                    new AdvertisedCapabilityDto(platform, "platform"),
-                ],
+                capabilities,
                 cpuPercent is null ? null : new HostTelemetrySnapshotDto(
                     clock.GetUtcNow().UtcDateTime, cpuPercent, 0, 0, 0,
                     1, 2, 0, 0, 0, 0, 4, 0)),
