@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import signal
 import subprocess
@@ -138,11 +139,64 @@ def join_flight(active):
         fcntl.flock(flight, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return flight
+    with command_process(flight.fileno()) as (poll, _):
+        if poll is not None and not poll.poll(0):
+            return flight
     # No process is still running this flight. Followers that already opened
     # the file can still read its result after unlink.
     flight.close()
     active.unlink()
     return None
+
+
+def flight_record(fd):
+    contents = os.pread(fd, os.fstat(fd).st_size, 0)
+    try:
+        return json.loads(contents.splitlines()[-1])
+    except (IndexError, ValueError):
+        return None
+
+
+def process_start(pid):
+    # The comm field may contain spaces and parentheses. Field 22 is the
+    # process start time in clock ticks.
+    stat = Path(f"/proc/{pid}/stat").read_bytes()
+    return int(stat.rsplit(b")", 1)[1].split()[19])
+
+
+@contextmanager
+def command_process(fd):
+    record = flight_record(fd)
+    if not isinstance(record, dict) or not hasattr(os, "pidfd_open"):
+        yield None, None
+        return
+    pid = record["pid"]
+    with ExitStack() as stack:
+        poll = None
+        try:
+            process = os.pidfd_open(pid)
+            stack.callback(os.close, process)
+            if process_start(pid) == record["start"]:
+                poll = select.poll()
+                poll.register(process, select.POLLIN)
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        yield poll, record
+
+
+def wait_for_interrupted_command(fd):
+    with command_process(fd) as (poll, record):
+        if poll is None:
+            return False
+        remaining = max(0, record["deadline"] - time.monotonic())
+        if poll.poll(math.ceil(remaining * 1000)):
+            return False
+        try:
+            os.killpg(record["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        poll.poll()
+        return True
 
 
 def stop_if_running(process):
@@ -153,24 +207,27 @@ def stop_if_running(process):
 
 def run_command(command, log, deadline, flight):
     # The supervisor keeps the flight locked and enforces the timeout if the
-    # worker is killed. Build servers and other descendants never inherit it.
+    # worker is killed. The command records its identity before exec so a
+    # surviving caller can wait for it if the supervisor is killed.
     log_fd = log.fileno()
-    request = json.dumps([command, log_fd, deadline])
+    flight_fd = flight.fileno()
+    request = json.dumps([command, log_fd, deadline, flight_fd])
     supervisor = subprocess.Popen(
         [sys.executable, "-B", __file__, "--command", request],
-        pass_fds=(flight.fileno(), log_fd), stdout=subprocess.PIPE, start_new_session=True,
+        pass_fds=(flight_fd, log_fd), stdout=subprocess.PIPE, start_new_session=True,
     )
     try:
         output, _ = supervisor.communicate()
     finally:
         stop_if_running(supervisor)
     if supervisor.returncode:
+        timed_out = wait_for_interrupted_command(flight_fd)
         log.write(b"Error: check command supervisor was interrupted\n")
-        return 1, False
+        return (124, True) if timed_out else (1, False)
     return json.loads(output)
 
 
-def wait_for_command(command, log, deadline):
+def wait_for_command(command, log, deadline, flight_fd):
     child = None
     shutdown_signal = None
 
@@ -186,20 +243,21 @@ def wait_for_command(command, log, deadline):
         return 124, True
     log.write(f"$ {shlex.join(command)}\n".encode())
     try:
-        try:
-            child = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True, env={**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"},
-            )
-        except OSError as error:
-            log.write(f"Error: {error}\n".encode())
-            return 1, False
+        request = json.dumps([command, log.fileno(), deadline, flight_fd])
+        child = subprocess.Popen(
+            [sys.executable, "-B", __file__, "--exec-command", request],
+            stdin=subprocess.DEVNULL, stderr=log,
+            start_new_session=True, pass_fds=(flight_fd, log.fileno()),
+        )
         if shutdown_signal is not None:
             interrupted(shutdown_signal, None)
         code = child.wait(timeout=max(0, deadline - time.monotonic()))
         return code if code >= 0 else 128 - code, False
     except subprocess.TimeoutExpired:
         return 124, True
+    except OSError as error:
+        log.write(f"Error: {error}\n".encode())
+        return 1, False
     finally:
         if child is not None and child.returncode is None:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -317,13 +375,13 @@ def worker_main(fd, request):
     signal.signal(signal.SIGTERM, interrupted)
     with os.fdopen(int(fd), "wb") as flight:
         code, summary = run_check(commands, seconds, Path(results), label, check, flight)
-        flight.write(json.dumps([code, summary]).encode())
+        flight.write(json.dumps([code, summary]).encode() + b"\n")
 
 
 def command_main(request):
-    command, log_fd, deadline = json.loads(request)
+    command, log_fd, deadline, flight_fd = json.loads(request)
     with os.fdopen(log_fd, "wb", buffering=0) as log:
-        result = wait_for_command(command, log, deadline)
+        result = wait_for_command(command, log, deadline, flight_fd)
     try:
         os.write(sys.stdout.fileno(), json.dumps(result).encode())
     except BrokenPipeError:
@@ -331,15 +389,36 @@ def command_main(request):
         pass
 
 
+def exec_command(request):
+    command, log_fd, deadline, flight_fd = json.loads(request)
+    try:
+        # Keep the flight lock and the supervisor's status pipe until the
+        # record is visible. The check and its descendants get only the log.
+        if hasattr(os, "pidfd_open"):
+            pid = os.getpid()
+            record = {"pid": pid, "start": process_start(pid), "deadline": deadline}
+            encoded = json.dumps(record).encode() + b"\n"
+            if os.write(flight_fd, encoded) != len(encoded):
+                raise OSError("Incomplete check command registration")
+        os.close(flight_fd)
+        os.dup2(log_fd, sys.stdout.fileno())
+        os.close(log_fd)
+        os.execvpe(command[0], command, {**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"})
+    except OSError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
 def shared_result(key, commands, seconds, results, label, check):
     with check_flight(key) as (writer, flight):
         if writer is not None:
             run_worker(writer, commands, seconds, results, label, check)
         fcntl.flock(flight, fcntl.LOCK_SH)
-        try:
-            return json.load(flight)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return 1, f"{label} | FAIL | interrupted"
+        record = flight_record(flight.fileno())
+        if isinstance(record, list):
+            return record
+        wait_for_interrupted_command(flight.fileno())
+        return 1, f"{label} | FAIL | interrupted"
 
 
 def main():
@@ -366,5 +445,7 @@ if __name__ == "__main__":
         worker_main(*sys.argv[2:])
     elif sys.argv[1:2] == ["--command"]:
         command_main(*sys.argv[2:])
+    elif sys.argv[1:2] == ["--exec-command"]:
+        raise SystemExit(exec_command(*sys.argv[2:]))
     else:
         raise SystemExit(main())
