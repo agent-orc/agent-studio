@@ -1071,7 +1071,22 @@ public sealed class RemoteRunnerDaemon
             var unlaunched = (item.Phase == "queued" && slot is null) || pending;
             if (!attached)
             {
-                if (slot is not null && !pending) continue;
+                if (slot is not null && !pending)
+                {
+                    // A startup release that failed leaves the exact slot held;
+                    // retry it here so a transient failure does not strand the
+                    // capacity until the next restart.
+                    if (item.HoldReason != HostPermitReleaseFailed) continue;
+                    var observed = DurableAgentProcess.InspectForReattach(slot);
+                    if (observed.Result is not null || observed.IsLive) continue;
+                    if (!await new RemoteTaskRunner(_options, _client, _log, state, inventory, journal)
+                            .ReleaseDeadAsync(slot, observed.Detail))
+                        continue;
+                    _log($"coding-slot-reconciliation scope=periodic task={slot.TaskKey} " +
+                         $"attempt={slot.AttemptId} outcome=purged reason={observed.Detail}");
+                    journal.Complete(accepted);
+                    continue;
+                }
                 var workerDirectory = Path.Combine(state.Root, GitWorkspace.SafeSegment(accepted.Lease.LeaseId));
                 var hasWorkerEvidence = Directory.Exists(workerDirectory)
                                         && Directory.EnumerateFileSystemEntries(workerDirectory).Any();

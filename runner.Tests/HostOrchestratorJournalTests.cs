@@ -221,6 +221,31 @@ public sealed class HostOrchestratorJournalTests
             Assert.Contains(host.State.LoadAll(), slot => slot.RunId == "older-run");
     }
 
+    [Fact]
+    public async Task Release_failed_hold_is_retried_by_recovery_and_frees_the_capacity()
+    {
+        using var host = new RecoveryHost();
+        var stranded = Acceptance("TS-1", "task-1", "permit-1", "run-1", "lease-1", 7);
+        var next = Acceptance("TS-2", "task-2", "permit-2", "run-2", "lease-2", 3);
+        host.Journal.Enqueue(stranded);
+        host.Journal.Enqueue(next);
+        host.Journal.TryStartNext();
+        host.WriteLegacyJournal();
+        host.CreateSlot(stranded);
+        host.AllowRelease = stranded;
+        // Startup's bounded release retries all fail; the permit is held.
+        host.ReleaseFailuresRemaining = 3;
+        host.AllowReconciliation = next;
+
+        await host.RunUntilExecutionAsync();
+
+        Assert.Equal(0, host.ReleaseFailuresRemaining);
+        Assert.Equal(next.Run.RunId, Assert.Single(host.ExecutionStarts).RunId);
+        Assert.DoesNotContain(host.State.LoadAll(), slot => slot.RunId == stranded.Run.RunId);
+        Assert.DoesNotContain(new HostOrchestratorJournal(host.JournalPath).Snapshot(),
+            item => item.Acceptance.PermitId == stranded.PermitId);
+    }
+
     private sealed class RecoveryHost(int capacity = 2) : HttpMessageHandler
     {
         private readonly JournalDirectory _directory = new();
@@ -253,6 +278,7 @@ public sealed class HostOrchestratorJournalTests
         public ExecutionAttemptTimelineDto[]? Attempts { get; set; }
         public WorkPermitAcceptanceDto? AllowReconciliation { get; set; }
         public WorkPermitAcceptanceDto? AllowRelease { get; set; }
+        public int ReleaseFailuresRemaining { get; set; }
         public ConcurrentQueue<HostReportRequest> Reports { get; } = new();
         public ConcurrentQueue<RunReconcileRequest> Reconciliations { get; } = new();
         public ConcurrentQueue<PersistedRunnerSlot> ExecutionStarts { get; } = new();
@@ -330,6 +356,11 @@ public sealed class HostOrchestratorJournalTests
                 return Json(new LeaseResponse("renewed", running.Lease with { ExpiresAt = running.Lease.ExpiresAt.AddMinutes(1) }));
             if (AllowRelease is { } released && path == $"/api/v1/runs/{released.Run.RunId}/lease/release")
             {
+                if (ReleaseFailuresRemaining > 0)
+                {
+                    ReleaseFailuresRemaining--;
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                }
                 var release = (await request.Content!.ReadFromJsonAsync<LeaseReleaseRequest>(ct))!;
                 Assert.Equal((released.Lease.LeaseId, released.Lease.Fence, released.Lease.InstanceId),
                     (release.LeaseId, release.Fence, release.InstanceId));
