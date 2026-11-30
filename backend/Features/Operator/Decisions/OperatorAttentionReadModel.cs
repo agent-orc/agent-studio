@@ -7,7 +7,7 @@ using AgentStudio.Tasks;
 namespace AgentStudio.Operator;
 
 public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
-    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals)
+    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals, AccessSecurityStore access)
 {
     public async Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
     {
@@ -25,8 +25,20 @@ public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publish
         var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
-        var items = open.Items.Where(item => !hidden.Contains(item.Id))
-            .Select(item => item with { CanDismiss = CanDismiss(context, item.Project) }).ToArray();
+        var visible = open.Items.Where(item => !hidden.Contains(item.Id))
+            .Select(item => item with { CanDismiss = CanDismiss(context, item.Project) });
+        // Device requests contain machine facts and belong only to the Owner's attention list.
+        var enrollments = AccessSecurityEndpoints.FindHuman(context, access, touch: false) is
+            { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false }
+            ? access.PendingRunnerEnrollmentRequests().Select(request => new OperatorAttentionItem(
+                $"runner-enrollment|{request.Id}", OperatorAttentionItem.RunnerEnrollmentPending, null, null, [],
+                "Compare the request code with the code shown on the host.", request.RequestedAt, [],
+                [new("Host enrollment request", $"/workspace/settings/access?enrollmentRequest={request.Id}")], request.Name)
+            {
+                EnrollmentRequest = request,
+            })
+            : [];
+        var items = enrollments.Concat(visible).ToArray();
         return new(items, items.Length);
     }
 

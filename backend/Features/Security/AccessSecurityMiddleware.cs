@@ -1586,6 +1586,7 @@ public sealed class AccessSecurityMiddleware
            || path.Equals("/api/v1/studio/auth/invite/accept", StringComparison.OrdinalIgnoreCase)
            || path.Equals("/api/v1/studio/auth/invite/preview", StringComparison.OrdinalIgnoreCase)
            || path.Equals("/api/auth/runner-enroll", StringComparison.OrdinalIgnoreCase)
+           || AgentStudio.TaskServer.Contracts.RunnerEnrollmentRequestProtocol.IsHostPath(path)
            // ES-3: the terminal has no credential yet; the routes throttle and bound themselves.
            || path.Equals(OperatorSignInEndpoints.StartPath, StringComparison.OrdinalIgnoreCase)
            || path.Equals(OperatorSignInEndpoints.PollPath, StringComparison.OrdinalIgnoreCase);

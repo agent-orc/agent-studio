@@ -18,7 +18,7 @@
 }
 .run-host__projects legend { padding: 0 var(--studio-spacing-1); color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
 .run-host__choice { display: flex; align-items: center; gap: var(--studio-spacing-1); color: var(--studio-fg); }
-.run-host__issued { display: flex; flex-direction: column; gap: var(--studio-spacing-2); padding: var(--studio-spacing-3); border-radius: var(--studio-compat-radius-6); background: var(--studio-card-attention-bg); }
+.run-host__issued { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
 .run-host__issued p { margin: 0; }
 .run-host__command {
   margin: 0;

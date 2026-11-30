@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -194,6 +195,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.Anonymous, "/api/auth/status", "/api/auth/invite/preview", "/recovery");
         Add("POST", IamPermissions.Anonymous,
             "/api/auth/bootstrap", "/api/auth/login", "/api/auth/invite/accept", "/api/auth/runner-enroll",
+            RunnerEnrollmentRequestProtocol.StartPath, RunnerEnrollmentRequestProtocol.StatusPath, RunnerEnrollmentRequestProtocol.RedeemPath,
             "/api/auth/passkeys/assertion-options", "/api/auth/operator-sign-in", "/api/auth/operator-sign-in/poll", OperatorSessionEndpoints.RenewPath);
         Add("GET", IamPermissions.Anonymous, OperatorSessionEndpoints.StatusPath);
         Add("R", IamPermissions.SelfSession, "/api/auth/session");
@@ -206,10 +208,10 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.RunnerService, "/api/auth/runner");
         Add("POST", IamPermissions.RunnerService, AgentStudio.TaskServer.Contracts.RunnerCredentialRenewalProtocol.Path);
         Add("R", IamPermissions.AccessRead,
-            "/api/auth/users/**", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/api-tokens/**",
+            "/api/auth/users/**", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/runner-enrollment-requests/**", "/api/auth/api-tokens/**",
             "/api/auth/iam/**", "/api/auth/audit/**");
         Add("W", IamPermissions.AccessManage,
-            "/api/auth/users/**", "/api/auth/invitations", "/api/auth/runners/**", "/api/auth/runner-enrollments/**",
+            "/api/auth/users/**", "/api/auth/invitations", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/runner-enrollment-requests/**",
             "/api/auth/api-tokens/**", "/api/auth/iam/**", "/api/auth/audit/**");
         Add("POST", IamPermissions.AccessManage, "/api/auth/restore-notice/acknowledge");
         // First-run setup writes Git credentials and probes repositories for

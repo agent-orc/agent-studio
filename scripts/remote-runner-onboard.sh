@@ -12,6 +12,7 @@ topology=""
 client_id=""
 runner_id=""
 auth_token_file=""
+requested_projects=()
 runner_name=""
 role="coding"
 git_remote=""
@@ -37,7 +38,7 @@ Usage: remote-runner-onboard.sh \
   --server <task-server-url-visible-from-host> \
   --topology <central|tunnel|lan> \
   --client-id <optional-attribution-label> \
-  --runner-id <owner-enrolled-runner-id> \
+  [--runner-id <already-enrolled-runner-id>] \
   --runner-name <runner-name> \
   --role <coding|review|deploy> \
   --git-remote <fetch-origin-url> \
@@ -48,7 +49,8 @@ Options:
   --package-id <id>       NuGet DotnetTool package (default: CodingAgentRunner)
   --runner-command <cmd>  Installed tool command (default: agent-host)
   --minimum-version <v>   Minimum accepted package version (default: 0.5.0)
-  --auth-token-file <p>   Protected Runner credential file already on the host
+  --project <id>         Project to request for a new networked host (repeatable)
+  --auth-token-file <p>  Protected file on the host for an already enrolled Runner
   --skip-auth             Do not launch login flows; status checks still run
   --host-record <path>    Owned host record (host.json, AGT-W63 I03). Supplies the
                           host id, role principal, token file, origins and the
@@ -61,6 +63,8 @@ Options:
 The Task Server URL is tested from the remote host before installation. A
 workstation loopback URL is valid only when --topology tunnel is selected and
 the URL names the tunnel listener on the remote host (normally port 15031).
+For a networked Studio, omit --runner-id to request Owner approval on the host.
+Compare the printed code in Studio Access within 15 minutes. The credential stays on the host.
 EOF
 }
 
@@ -76,6 +80,7 @@ while (($#)); do
     --topology) topology="${2:-}"; shift 2 ;;
     --client-id) client_id="${2:-}"; shift 2 ;;
     --runner-id) runner_id="${2:-}"; shift 2 ;;
+    --project) requested_projects+=("${2:-}"); shift 2 ;;
     --auth-token-file) auth_token_file="${2:-}"; shift 2 ;;
     --runner-name) runner_name="${2:-}"; shift 2 ;;
     --role) role="${2:-}"; shift 2 ;;
@@ -160,14 +165,25 @@ fi
 [[ -n "$runner_name" ]] || die "--runner-name is required."
 [[ -n "$git_remote" ]] || die "--git-remote is required."
 [[ "$role" =~ ^(coding|review|deploy)$ ]] || die "--role must be coding, review, or deploy."
-if [[ "$role" == "deploy" ]]; then
+if [[ "$role" == "deploy" && ( -n "$runner_id" || "$topology" == "tunnel" ) ]]; then
   [[ -n "$host_id" ]] || die "--host-id is required for the deploy role."
   [[ "$runner_id" == "$host_id" ]] || die "the deploy runner id must equal the host id."
 fi
 if [[ "$role" == "coding" ]]; then
   [[ -n "$git_push_remote" ]] || die "--git-push-remote is required for the coding role."
 fi
-if [[ -z "$auth_token_file" ]]; then
+request_enrollment=0
+if [[ "$topology" != "tunnel" && -z "$runner_id" ]]; then
+  [[ -z "$auth_token_file" && -z "$host_record" ]] || die "An existing credential file or host record requires its enrolled runner id."
+  [[ "$role" != "deploy" || -z "$host_id" ]] || die "A new deploy role uses the runner id returned by enrollment as its host id."
+  request_enrollment=1
+elif (( ${#requested_projects[@]} )); then
+  die "--project applies to new networked host enrollment."
+fi
+for requested_project in "${requested_projects[@]}"; do
+  [[ "$requested_project" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]] || die "--project must be an explicit project ID."
+done
+if [[ -z "$auth_token_file" && "$request_enrollment" == 0 ]]; then
   if [[ "$role" == "coding" ]]; then
     auth_token_file="/etc/agent-runner/runner-auth-token"
   elif [[ "$role" == "review" ]]; then
@@ -188,7 +204,7 @@ scp_git_pattern='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9.-]+:[A-Za-z0-9._~/%+@:-]
 [[ "$server_url" =~ $server_url_pattern ]] || die "--server must be an http(s) URL without embedded credentials, fragments, whitespace, or shell characters."
 [[ -z "$client_id" || "$client_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--client-id contains unsupported characters."
 [[ -z "$runner_id" || "$runner_id" =~ ^runner_[A-Za-z0-9_-]+$ ]] || die "--runner-id must be the runner_<id> returned by enrollment."
-[[ "$auth_token_file" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--auth-token-file must be an absolute path without shell characters."
+[[ "$request_enrollment" == 1 || "$auth_token_file" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--auth-token-file must be an absolute path without shell characters."
 [[ "$runner_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--runner-name contains unsupported characters."
 [[ "$package_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--package-id contains unsupported characters."
 [[ "$runner_command" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--runner-command contains unsupported characters."
@@ -215,7 +231,6 @@ esac
 service_auth=0
 if [[ "$topology" != "tunnel" ]]; then
   [[ "$server_url" == https://* ]] || die "Central and LAN Task Server URLs must use HTTPS."
-  [[ -n "$runner_id" ]] || die "--runner-id is required for a networked Task Server. Enroll the Runner as an owner first."
   service_auth=1
 else
   runner_id="${runner_id:-$runner_name}"
@@ -227,8 +242,16 @@ printf '[onboarding] host=%s runner=%s role=%s client=%s topology=%s server=%s\n
 
 ssh_base=(ssh -o BatchMode=yes -o ConnectTimeout=10)
 
-printf '[onboarding] phase=preflight Checking SSH, sudo, .NET, and Task Server reachability from the host.\n'
-"${ssh_base[@]}" -T "$host" bash -s -- "$server_url" "$client_id" "$runner_id" "$auth_token_file" "$service_auth" <<'REMOTE_PREFLIGHT'
+# OpenSSH joins arguments into a remote shell command. Preserve empty fields.
+ssh_script() {
+  local remote_command
+  printf -v remote_command '%q ' bash -s -- "$@"
+  "${ssh_base[@]}" -T "$host" "$remote_command"
+}
+
+remote_preflight() {
+  local auth_mode="$1"
+  ssh_script "$server_url" "$client_id" "$runner_id" "$auth_token_file" "$auth_mode" <<'REMOTE_PREFLIGHT'
 set -euo pipefail
 server_url="$1"
 client_id="$2"
@@ -266,13 +289,21 @@ if [[ "$service_auth" == 1 ]]; then
     printf '[remote] Credential identity does not match requested Runner id %s.\n' "$runner_id" >&2; exit 29;
   }
   printf '[remote] Runner service identity verified: %s\n' "$runner_id"
-else
+elif [[ "$service_auth" == 0 ]]; then
   identity_url="${server_url%/}/api/clients/${client_id}"
   curl --fail --show-error --silent --max-time 10 -H "X-Client-Id: $client_id" "$identity_url" >/dev/null || {
     printf '[remote] Local-profile client attribution %s was not found.\n' "$client_id" >&2; exit 26;
   }
 fi
 REMOTE_PREFLIGHT
+}
+
+printf '[onboarding] phase=preflight Checking SSH, sudo, .NET, and Task Server reachability from the host.\n'
+if [[ "$request_enrollment" == 1 ]]; then
+  remote_preflight 2
+else
+  remote_preflight "$service_auth"
+fi
 
 printf '[onboarding] phase=sshd-liveness Installing SSH server client liveness policy.\n'
 "${ssh_base[@]}" -T "$host" bash -s <<'REMOTE_SSHD_LIVENESS'
@@ -361,6 +392,40 @@ fi
 REMOTE_INSTALL
 then
   die "Runner installation failed. Verify that '$package_id' version $minimum_version or newer is published as a NuGet package with package type DotnetTool and exposes '$runner_command'. The CodingAgentRunner 0.5.0 library reference alone is not installable with 'dotnet tool'."
+fi
+
+if [[ "$request_enrollment" == 1 ]]; then
+  printf '[onboarding] phase=enrollment Preparing the host request. Compare its code in Studio Access.\n'
+  enrolled="$(ssh_script "$server_url" "$runner_name" "$role" "$runner_command" "${requested_projects[@]}" <<'REMOTE_ENROLLMENT'
+set -euo pipefail
+server_url="$1"
+runner_name="$2"
+role="$3"
+runner_bin="$HOME/.local/share/agent-host-tools/candidate/$4"
+shift 4
+config_dir="$HOME/.config/agent-host/enrollment-$role"
+elevate=()
+if [[ "$role" == deploy ]]; then
+  config_dir=/etc/agent-runner/enrollment-deploy
+  elevate=(sudo -n)
+fi
+projects=()
+for project in "$@"; do projects+=(--project "$project"); done
+if ! "${elevate[@]}" test -f "$config_dir/installation.env"; then
+  "${elevate[@]}" env RUNNER_ENROLLMENT_CONFIG_DIR="$config_dir" "$runner_bin" \
+    --request-enrollment "$server_url" --name "$runner_name" --purpose "$role" "${projects[@]}" >&2
+fi
+runner_id="$("${elevate[@]}" sed -n 's/^RUNNER_ID=//p' "$config_dir/installation.env")"
+printf '%s\n' "$runner_id" "$config_dir/runner.token"
+REMOTE_ENROLLMENT
+  )" || die "Host enrollment did not finish. Review the host's message and rerun the controller."
+  mapfile -t enrolled_fields <<<"$enrolled"
+  runner_id="${enrolled_fields[0]:-}"
+  auth_token_file="${enrolled_fields[1]:-}"
+  [[ "$runner_id" =~ ^runner_[A-Za-z0-9_-]+$ && "$auth_token_file" =~ ^/[A-Za-z0-9._/-]+$ ]] \
+    || die "The host returned invalid enrollment file metadata."
+  if [[ "$role" == deploy ]]; then host_id="$runner_id"; fi
+  remote_preflight "$service_auth"
 fi
 
 if [[ "$role" != "deploy" ]]; then
@@ -491,7 +556,7 @@ if [[ "$role" == "deploy" ]]; then
   "${ssh_base[@]}" -T "$host" \
     'unit_tmp="$(mktemp)"; trap '"'"'rm -f "$unit_tmp"'"'"' EXIT; cat >"$unit_tmp"; sudo install -m 0644 "$unit_tmp" /etc/systemd/system/agent-runner-deploy.service' \
     <"$deploy_unit"
-  "${ssh_base[@]}" -T "$host" bash -s -- \
+  ssh_script \
     "$server_url" "$runner_id" "$host_id" "$auth_token_file" "$record_owned" "$runner_command" <<'REMOTE_DEPLOY_SYSTEMD'
 set -euo pipefail
 server_url="$1"
@@ -527,7 +592,7 @@ REMOTE_DEPLOY_SYSTEMD
   printf '[onboarding] deploy role installed and active on %s\n' "$host"
   exit 0
 fi
-"${ssh_base[@]}" -T "$host" bash -s -- \
+ssh_script \
   "$server_url" "$client_id" "$runner_id" "$runner_name" "$role" "$git_remote" "$git_push_remote" "$runner_command" "$auth_token_file" "$service_auth" "$provider_auth_file" \
   "$host_id" "$coding_slots" "$review_slots" "$record_owned" <<'REMOTE_SYSTEMD'
 set -euo pipefail

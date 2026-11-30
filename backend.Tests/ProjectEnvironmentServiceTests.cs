@@ -50,6 +50,17 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
     }
 
     [Fact]
+    public void Host_claim_skips_installation_wide_deployment_ledgers()
+    {
+        var (service, _, _) = Build();
+        var deployments = Directory.CreateDirectory(Path.Combine(_root, "workspace", "deployments")).FullName;
+        File.WriteAllText(Path.Combine(deployments, DeployRecordStore.FileName), "[]");
+        File.WriteAllText(Path.Combine(deployments, StudioReleasesService.ObservationFileName), "[]");
+
+        Assert.Null(service.Claim("stage-host"));
+    }
+
+    [Fact]
     public void Read_does_not_create_or_rewrite_deployment_state()
     {
         var (service, _, _) = Build();

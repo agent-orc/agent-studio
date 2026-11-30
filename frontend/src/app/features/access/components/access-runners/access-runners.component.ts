@@ -11,6 +11,7 @@ import {
   accessColumns, enrollmentIdentity, enrollmentOpen, enrollmentStatus, enrollmentTone, identityLabel, projectNames, runnerExpiry, runnerIdentity, runnerRepositoryAccess,
   type EnrollmentStatus, type RunnerExpiry,
 } from '../../models/access-view.model';
+import { AccessRunnerRequestsComponent } from '../access-runner-requests/access-runner-requests';
 import { ACCESS_CLOCK } from '../../services/access-clock';
 import { AccessSelectionService } from '../../services/access-selection.service';
 import { AccessService } from '../../services/access.service';
@@ -54,7 +55,7 @@ const OPEN: MenuItem = { kind: 'row', id: 'open', label: 'Open details' };
 @Component({
   selector: 'app-access-runners',
   standalone: true,
-  imports: [ChipComponent, DataGridComponent, EmptyStateComponent, GridCellDirective, OverflowMenuComponent, PageSectionComponent, StatusIndicatorComponent],
+  imports: [AccessRunnerRequestsComponent, ChipComponent, DataGridComponent, EmptyStateComponent, GridCellDirective, OverflowMenuComponent, PageSectionComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-runners.component.html',
   styleUrl: './access-runners.component.scss',

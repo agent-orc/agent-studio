@@ -10,6 +10,7 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
     AgentStudio.Projects.ProjectSettingsService settings, BuildIdentity identity,
     IConfiguration configuration, TimeProvider clock, ProjectRegistry projects, AgentStudio.Areas.AreaRegistryService? areas = null)
 {
+    internal const string ObservationFileName = "studio-release-observations.json";
     private StudioReleasesView? _view;
     private const int ReachabilityLimit = 100000;
     private readonly Dictionary<string, HashSet<string>> _reachable = new(StringComparer.OrdinalIgnoreCase);
@@ -58,7 +59,7 @@ public sealed class StudioReleasesService(InstanceDeployService instance, Instan
         // Deploy reports may be absent or retain only the first deployment of a SHA.
         // Observe transitions, including returns to old revisions, rather than restarts.
         var path = Path.Combine(configuration["TaskRepository"]
-            ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", "studio-release-observations.json");
+            ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", ObservationFileName);
         var observed = File.Exists(path)
             ? JsonSerializer.Deserialize<List<StudioRevision>>(File.ReadAllText(path)) ?? [] : [];
         observed = observed.Select((revision, index) => revision with {

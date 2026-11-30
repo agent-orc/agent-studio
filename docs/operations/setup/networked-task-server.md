@@ -119,41 +119,35 @@ and session storage contain no password, session token, or Runner bearer.
 
 ## Enroll a Runner
 
-As an Owner, open **Settings > Access > Runners > New enrollment code**.
-Choose **Coding – read and push** for a coding service or **Review only – read**
-for a separate review service. Coding can read and push to its projects'
-repositories. Review only can read them. The connected GitHub App supplies
-short-lived repository tokens automatically. There is no repository token to
-create by hand. Run host (deploy) and Orchestration engine codes carry no
-repository access.
-
-An authenticated same-origin administration client can call
-`POST /api/auth/runner-enrollments` with its CSRF header. Omitting `scopes`
-returns `repositoryAccess: "none"` and grants the following runner scopes:
-
-```text
-runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion
-```
-
-Name the projects the runner may work on in `projects` (project ids or names;
-`*` for all). A runner enrolled without a project claims, reads and reviews
-nothing and receives no repository token. The enrolled credential expires 30
-days after enrollment unless `credentialExpiresAt` names another end
-(`Security:RunnerCredentialLifetimeDays` changes the default). A test
-installation can set `Security:RunnerCredentialLifetimeMinutes` to override the
-days setting. Change a
-runner's projects later with `PUT /api/auth/runners/{id}/projects` or
-**Edit projects** in Settings > Access. A runner enrolled before project
-binding keeps all projects, and its credentials keep no expiry, until you
-choose its projects and rotate; Settings > Access shows both notices. See
-[Runner credential binding](../security/overview.md#runner-credential-binding-sm-9).
-
-Transfer the returned `enr.*` code over the SSH administration channel. On each
-Runner, Review, or Gate host, run the enrollment command as that service user:
+Start enrollment on the host using the account that will run the service. Set
+`--purpose` to `coding`, `review`, or `deploy` and repeat `--project` for
+each requested project ID:
 
 ```bash
-sudo -u agent-runner -H /opt/agent-host/current/agent-host --enroll https://tasks.example.com 'enr.<one-time-code>'
+sudo -u agent-runner -H /opt/agent-host/current/agent-host \
+  --request-enrollment https://tasks.example.com --name build-02 \
+  --purpose coding --project PROJ-001
 ```
+
+Leave the command waiting. The Owner opens **Needs you > Host enrollment** or
+**Settings > Access > Runners > Host enrollment requests**, compares the
+request code with the host display, and checks the purpose, reported machine
+facts, and projects. The Owner can deselect projects before approving with a
+passkey or authenticator. A recovery code can also verify the approval.
+Requests expire 15 minutes after they start. A rejected, expired, or used
+request cannot issue a credential. The short comparison code identifies the
+request. The host keeps the credential and enrollment proof in its own channel.
+
+| Purpose | Credential scope |
+|---|---|
+| Coding | Standard runner scopes and `repository.write` |
+| Review | Standard runner scopes and `repository.read` |
+| Deploy | `runner.deploy` |
+
+A request with no approved projects binds the service to none. The connected
+GitHub App supplies short-lived repository tokens for approved coding and
+review projects automatically. For deploy setup, **Execution Hosts > Add host
+> Run host (deploy)** prepares a command with the requested projects.
 
 The command validates HTTPS with the host system trust store, then writes a
 private `~/.config/agent-host/runner.token` and `installation.env` (mode 0600,
@@ -167,6 +161,28 @@ project's execution location to the enrolled id before expecting claims.
 Set `RUNNER_ENROLLMENT_CONFIG_DIR` to an absolute path before enrollment when
 the service uses a different private configuration directory; both files are
 written there.
+
+### Enroll with a one-time code
+
+For an older host binary, the Owner can still use
+**Settings > Access > Runners > New enrollment code**. Choose the service
+purpose and project binding before creating the code. Keep the code in the
+Owner's protected administration channel and run:
+
+```bash
+sudo -u agent-runner -H /opt/agent-host/current/agent-host \
+  --enroll https://tasks.example.com '<one-time-code>'
+```
+
+The compatibility endpoint is `POST /api/auth/runner-enrollments` in a
+signed-in Owner session with CSRF protection. Omitting `scopes` requests
+`runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion`.
+`projects` accepts project IDs or names and `*` for all. The credential
+expires in 30 days by default (`Security:RunnerCredentialLifetimeDays`);
+a manual code can specify `credentialExpiresAt`. Use **Edit projects** in
+Access to change an existing runner's binding. For credentials issued before
+binding and expiration were introduced, Access shows the existing grants and
+expiry. See [Runner credential binding](../security/overview.md#runner-credential-binding-sm-9).
 
 ### Issue a credential manually
 

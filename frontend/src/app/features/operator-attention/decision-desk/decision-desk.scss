@@ -224,6 +224,20 @@ select {
 
 .choice-list li + li { margin-block-start: var(--studio-spacing-2); }
 .choice-tag { margin-inline-start: var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+.desk-sheet--enrollment { align-self: start; }
+
+.enrollment-facts {
+  display: grid;
+  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  margin: var(--studio-spacing-4) 0 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.enrollment-facts dt { color: var(--studio-fg-dim); }
+.enrollment-facts dd { margin: 0; }
+.enrollment-facts code { font-family: var(--font-mono); font-weight: 600; }
+
 .sheet-actions { margin-block-start: var(--studio-spacing-3); }
 
 .disclosure {

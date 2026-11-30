@@ -74,6 +74,9 @@ public static class OperatorListener
     /// <summary>What hosts and the agents on them legitimately change. A read-level POST changes nothing.</summary>
     internal static bool HostMayWrite(string method, string? path, string? permission)
     {
+        if (HttpMethods.IsPost(method)
+            && AgentStudio.TaskServer.Contracts.RunnerEnrollmentRequestProtocol.IsHostPath(path?.TrimEnd('/') ?? ""))
+            return true;
         var segments = (path ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length >= 3 && Is(segments[0], "api"))
         {

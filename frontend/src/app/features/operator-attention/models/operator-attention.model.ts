@@ -1,3 +1,4 @@
+import type { RunnerEnrollmentRequest } from '../../access';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskState } from '../../../models/task.model';
 
@@ -16,6 +17,7 @@ export interface OperatorAttentionItem {
   reason: string;
   observedAt: string;
   suggestedOperations: string[];
+  enrollmentRequest?: RunnerEnrollmentRequest | null;
   ownerOptions?: { id: string; label: string; recommended: boolean }[] | null;
   evidence?: { label: string; href: string }[];
 }
@@ -31,14 +33,14 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
+    'runner-enrollment.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
   ].includes(item.type));
 }
 
 /** The decision-event classes of the operator stream, in the order the list shows them. */
 export type AttentionClass =
   | 'incident' | 'decision' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
-  | 'approval' | 'red-develop' | 'overlap' | 'elevation'
+  | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation'
   | 'batch' | 'batch-record' | 'push'
   | 'capacity' | 'quota'
   | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
@@ -54,6 +56,7 @@ export interface AttentionClassSpec {
 }
 
 const CLASSES: readonly AttentionClassSpec[] = [
+  { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
   { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
@@ -82,6 +85,7 @@ const CLASSES: readonly AttentionClassSpec[] = [
 ];
 
 const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
+  'runner-enrollment.pending': 'host-enrollment',
   'operator-approval.pending': 'approval',
   'elevation.rate-ended': 'elevation',
   'dispatch.overlap-starved': 'overlap',

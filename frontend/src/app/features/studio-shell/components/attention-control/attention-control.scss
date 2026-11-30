@@ -247,3 +247,11 @@
   overflow: visible;
   -webkit-line-clamp: unset;
 }
+
+.attention-list__enrollment {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

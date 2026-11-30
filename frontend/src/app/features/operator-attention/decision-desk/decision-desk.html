@@ -86,7 +86,7 @@
 
       @if (selected(); as row) {
         @let data = detail();
-        <article class="desk-sheet" aria-labelledby="desk-question">
+        <article class="desk-sheet" [class.desk-sheet--enrollment]="!!row.item.enrollmentRequest" aria-labelledby="desk-question">
           <div class="question-meta">
             <span>{{ row.spec.label }} @if (card(row.item); as key) { · {{ key }} }</span>
             @if (row.item.project) { <span>{{ row.item.project }}</span> }
@@ -102,7 +102,21 @@
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
 
-          @if (data) {
+          @if (row.item.enrollmentRequest; as request) {
+            <div data-testid="decision-enrollment-request">
+              <p class="question-context">{{ row.item.reason }}</p>
+              <dl class="enrollment-facts">
+                <dt>Request code</dt><dd><code>{{ request.comparisonCode }}</code></dd>
+                <dt>Purpose</dt><dd>{{ enrollmentPurpose[request.purpose] }}</dd>
+                <dt>Reported host</dt><dd>{{ request.cores }} cores · {{ enrollmentMemory(request.memoryBytes) }} · {{ request.operatingSystem }}</dd>
+                <dt>Requested projects</dt><dd>{{ request.projects.join(', ') || 'None requested' }}</dd>
+                <dt>Expires</dt><dd><time [attr.datetime]="request.expiresAt">{{ enrollmentTime(request.expiresAt) }}</time></dd>
+              </dl>
+              <div class="sheet-actions">
+                <button type="button" class="btn btn--primary" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button>
+              </div>
+            </div>
+          } @else if (data) {
             <p class="question-context">{{ data.whyNow }}</p>
             <section class="desk-recommendation" aria-labelledby="desk-recommendation">
               <sui-studio-icon name="bot" [size]="18" />

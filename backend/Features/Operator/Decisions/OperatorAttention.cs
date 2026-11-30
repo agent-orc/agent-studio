@@ -1,3 +1,5 @@
+using AgentStudio.Security;
+
 namespace AgentStudio.Operator;
 
 /// <summary>
@@ -18,7 +20,10 @@ public sealed record OperatorAttentionItem(
     string? Title = null,
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
-    public bool IsDecision => Type is OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+    public const string RunnerEnrollmentPending = "runner-enrollment.pending";
+    public RunnerEnrollmentRequestView? EnrollmentRequest { get; init; }
+
+    public bool IsDecision => Type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
         or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable || OwnerOptions is { Count: > 0 };
     public bool CanDismiss { get; init; }

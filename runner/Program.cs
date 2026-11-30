@@ -37,6 +37,13 @@ if (args is ["host-agent", ..])
         message => Console.Error.WriteLine($"[host-agent] {message}"), hostStop.Token);
 }
 
+if (args is ["--request-enrollment", .. var enrollmentOptions])
+{
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; stop.Cancel(); };
+    return await RunnerEnrollmentCommand.RequestAsync(enrollmentOptions, Console.Out, Console.Error, stop.Token);
+}
+
 if (args is ["--enroll", var installationUrl, var enrollmentCode])
     return await RunnerEnrollmentCommand.RunAsync(
         installationUrl, enrollmentCode, Console.Out, Console.Error, CancellationToken.None);
@@ -539,6 +546,7 @@ static void PrintUsage()
           agent-host <TASK-KEY> [options]
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
+          agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
           agent-host --enroll <installation-url> <one-time-code>
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]

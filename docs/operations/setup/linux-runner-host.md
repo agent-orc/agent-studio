@@ -373,14 +373,17 @@ selected host.
 Before the task can start, the dialog requires an SSH target, a credential-free
 fallback git origin, provider authentication, and one of these Task Server
 topologies. The local profile also needs a registered attribution id. The
-networked profile instead needs the owner-enrolled `runner_<id>` and a protected
-`rnr.*` credential file already on the host:
+networked Studio accepts a host enrollment request. Enter explicit project
+IDs in the setup dialog. The controller prints the host's comparison code
+and waits for the Owner to approve in Studio Access with a second factor.
+The waiting host receives its own credential. See
+[Enroll a Runner](networked-task-server.md#enroll-a-runner).
 
 | Topology | URL entered in setup | Required proof |
 |---|---|---|
 | Central | Authenticated TLS URL, for example `https://tasks.example.com` | Remote `curl --max-time 10 <url>/healthz` succeeds. Do not expose the workstation with only `X-Client-Id`; it is attribution, not authentication. |
 | Tunnel | Remote listener, normally `http://127.0.0.1:15031` | The supervised reverse-tunnel unit from [remote-runner-persistent-connection.md](./remote-runner-persistent-connection.md) is active and the remote health probe succeeds. |
-| LAN | Protected workstation LAN address and bound Task Server port | Firewall and access controls are explicit, and the remote health probe succeeds. |
+| LAN | Protected HTTPS workstation LAN address and bound Task Server port | Firewall and access controls are explicit, and the remote health probe succeeds. |
 
 `http://localhost:5031` and `http://127.0.0.1:5031` name the remote host itself
 when evaluated there. Setup rejects them for central and LAN modes. Tunnel mode
@@ -2749,15 +2752,17 @@ bash scripts/remote-runner-onboard.sh \
   --host <ssh-target> \
   --server <task-server-url> \
   --topology central \
-  --runner-id <enrolled-runner-id> \
   --runner-name agent-runner-01 \
   --role coding \
+  --project PROJ-001 \
   --git-remote <fetch-url> \
   --git-push-remote <push-url>
 ```
 
-Use `--role review`, a separate enrolled identity, and a separate credential
-file to install or update `agent-runner-review.service`. The controller derives
+Compare the host's code in Access and approve within 15 minutes. The controller
+reuses the saved role identity when run again. For a role enrolled separately,
+pass its `--runner-id` and protected `--auth-token-file`. Use `--role review`
+to install or update `agent-runner-review.service` with a separate identity. The controller derives
 role resource policy, writes it into the main unit, migrates legacy resource
 drop-ins, runs `daemon-reload`, and replaces the selected service process.
 Review installation writes the versioned `RefuseManualStop=true` and

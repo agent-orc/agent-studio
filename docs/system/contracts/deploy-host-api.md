@@ -40,18 +40,19 @@ whose inspect output cannot be read is reported as `failed`.
 
 ## Run host identity and liveness
 
-An Owner issues a run host identity from Settings > Access > Runner
-enrollments or Hosts > Add host, both with the identity "Run host (deploy)".
-The enrollment code carries only `runner.deploy` and the projects the Owner
-chooses; the claim route skips jobs of other projects, so a code without a
-project deploys nothing. The page prints the host commands: `agent-host
---enroll` saves the runner id (`runner_...`) in `installation.env`, the second
-command copies it into `/etc/agent-runner/deploy.env` as `RUNNER_HOSTNAME`,
-and `agent-runner-deploy.service` claims with that id as its `hostId`. The
-same id, or the host's unique enrollment name, is the `targetHostId` of every
-environment the host serves. The Task
-Server host join token stays coding and review only: it mints a Task Server
-principal, which these routes do not accept.
+On the run host, start `agent-host --request-enrollment <installation-url>
+--name <name> --purpose deploy` with one `--project <id>` for each project.
+Hosts > Add host > Run host prepares the same command. The Owner compares the
+host's code in Studio Access, can narrow the project list, and approves with
+a second factor. The credential carries only `runner.deploy` and the approved
+projects. The claim route skips jobs outside that list. The host writes its
+runner ID (`runner_...`) to `installation.env`. The prepared script copies it
+to `/etc/agent-runner/deploy.env` as `RUNNER_HOSTNAME`, which
+`agent-runner-deploy.service` sends as its `hostId`. Use that ID or the host's
+unique enrollment name as the environment's `targetHostId`. See
+[Enroll a Runner](../../operations/setup/networked-task-server.md#enroll-a-runner).
+Standalone Task Server join tokens create a different principal for coding
+and review. The deploy API authenticates a Studio run host principal.
 
 A run host sends no claim heartbeat. Its contact is its claims, renewals,
 reports and run-target polls: each one stamps the identity's `lastSeenAt`, a

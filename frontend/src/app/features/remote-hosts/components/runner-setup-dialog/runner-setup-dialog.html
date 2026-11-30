@@ -84,6 +84,14 @@
                    (ngModelChange)="gitPushRemote.set($event)" />
             <small>Use the SSH URL backed by this host's write deploy key, or a fine-grained token credential helper fallback.</small>
           </label>
+          @if (connectionMode() === 'central' || connectionMode() === 'lan') {
+            <label class="setup__field">
+              <span>Project IDs for enrollment</span>
+              <input data-testid="runner-setup-projects" [value]="requestedProjects()"
+                (input)="requestedProjects.set($any($event.target).value)" />
+              <small>Separate IDs with commas. With no project IDs, the host receives no project access.</small>
+            </label>
+          }
         </div>
 
         @if (loopbackBlocked()) {

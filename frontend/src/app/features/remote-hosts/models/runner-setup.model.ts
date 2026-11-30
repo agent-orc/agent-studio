@@ -11,6 +11,7 @@ export interface RunnerSetupConfig {
   clientId: string;
   gitRemote: string;
   gitPushRemote: string;
+  requestedProjects?: string;
 }
 
 /** Validate the operator-owned values before a provisioning task can be queued. */
@@ -21,6 +22,14 @@ export function runnerSetupIssues(config: RunnerSetupConfig): string[] {
     issues.push('Task Server URL is required.');
   } else if (!isHttpUrl(config.taskServerUrl)) {
     issues.push('Task Server URL must be an absolute HTTP or HTTPS URL.');
+  }
+  if (config.connectionMode && config.connectionMode !== 'tunnel' && isHttpUrl(config.taskServerUrl)
+      && new URL(config.taskServerUrl).protocol !== 'https:') {
+    issues.push('A central or LAN Task Server URL must use HTTPS.');
+  }
+  const projects = projectIds(config);
+  if (projects.length > 64 || projects.some(project => !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(project))) {
+    issues.push('Enter up to 64 explicit project IDs separated by commas or spaces.');
   }
   if (!config.connectionMode) issues.push('Choose how the remote host reaches the Task Server.');
   if (!config.clientId.trim()) issues.push('Client identity is required.');
@@ -40,6 +49,8 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
   const gitRemote = config.gitRemote.trim();
   const gitPushRemote = config.gitPushRemote.trim();
   const connectionMode = config.connectionMode || 'not selected';
+  const projects = projectIds(config);
+  const networked = config.connectionMode === 'central' || config.connectionMode === 'lan';
   const healthUrl = `${taskServerUrl}/healthz`;
   const controllerCommand = [
     'bash scripts/remote-runner-onboard.sh',
@@ -50,6 +61,7 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
     `--runner-name ${shellArg(host.name)}`,
     `--git-remote ${shellArg(gitRemote)}`,
     `--git-push-remote ${shellArg(gitPushRemote)}`,
+    ...projects.map(project => `--project ${shellArg(project)}`),
   ].join(' ');
 
   return {
@@ -67,6 +79,7 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
       clientId,
       gitRemote,
       gitPushRemote,
+      projects: projects.join(', '),
       executionBoundary: 'Run the controller agent locally; perform every host operation through SSH.',
     },
     prompt: [
@@ -85,7 +98,9 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
       '- Install or update the NuGet global tool `CodingAgentRunner` with a version range of `[0.5.0,)`; verify the resolved version is at least 0.5.0.',
       '- The controller intentionally fails if the published NuGet package is not a DotnetTool. Report that packaging failure; do not bypass it with a session process or copied binary.',
       `- Configure agent-host with Task Server URL \`${taskServerUrl}\` and client identity \`${clientId}\` so every request sends that exact X-Client-Id.`,
-      `- Preserve the existing runner identity \`${host.name}\`; do not rename historical runner ids during the daemon migration.`,
+      networked
+        ? '- For fresh networked enrollment, the controller prints the host’s comparison code and waits for the Owner to approve in Studio Access. Leave the command running and keep credentials on the host.'
+        : `- Preserve the existing runner identity \`${host.name}\`; do not rename historical runner ids during the daemon migration.`,
       `- Configure fetches from \`${gitRemote}\` and pushes through the host-owned write identity at \`${gitPushRemote}\`; do not transfer workstation credentials.`,
       '- Create or update `agent-host.service`, keep the `agent-runner.service` compatibility alias, run daemon-reload, enable it, and start it through systemd. Never leave agent-host as a shell, tmux, nohup, or user-session process.',
       '',
@@ -104,6 +119,11 @@ export function buildRunnerSetupRequest(host: RemoteHost, config: RunnerSetupCon
       '- Finish with the installed agent-host version, service state, Task Server reachability result, provider-auth probe results, refreshed LastSeen, and smoke-task key/result.',
     ].join('\n'),
   };
+}
+
+function projectIds(config: RunnerSetupConfig): string[] {
+  if (config.connectionMode === 'tunnel') return [];
+  return (config.requestedProjects ?? '').split(/[,\s]+/).filter(Boolean);
 }
 
 function isHttpUrl(value: string): boolean {

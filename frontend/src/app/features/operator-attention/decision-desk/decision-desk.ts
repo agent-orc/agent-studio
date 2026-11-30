@@ -9,6 +9,7 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../access';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
@@ -147,6 +148,9 @@ export class DecisionDeskComponent {
   readonly href = evidenceHref;
   readonly card = attentionCard;
   readonly actionLabel = attentionActionLabel;
+  readonly enrollmentMemory = enrollmentMemory;
+  readonly enrollmentTime = formatAccessTime;
+  readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   private manuallySelected: string | null = null;
 
   constructor() {
@@ -176,7 +180,7 @@ export class DecisionDeskComponent {
       const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
-      if (!row || !key || this.view() !== 'open') return;
+      if (!row || row.item.enrollmentRequest || !key || this.view() !== 'open') return;
       const index = row.item.dossierId ? this.dossier() : null;
       if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
       const dossier = index?.read;
