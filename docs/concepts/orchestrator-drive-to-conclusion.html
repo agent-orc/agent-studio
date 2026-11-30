@@ -3772,7 +3772,7 @@
           <td><code>AGT-4510</code><br><span class="small">review-base-reader</span></td>
           <td>Review claims, run completion and pipeline settings returned HTTP 500 after the project checkout acquired a new fixed-check selector. Executors went idle until the operator restored the previous inventory.</td>
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
-          <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error.</td>
+          <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

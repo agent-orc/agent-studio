@@ -472,6 +472,50 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Fact]
+    public async Task Claim_polls_reuse_the_recorded_plan_failure_until_preparation_is_due()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var attempt = SeedReviewAttempt(factory.Services);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var logs = TaskPaths.LogsDir(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey));
+        Directory.CreateDirectory(logs);
+        var ledger = Path.Combine(logs, "review-plan-skew-allowance.json");
+        File.WriteAllText(ledger, "{");
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+        async Task<Contract.ReviewClaimResponse> PollClaim()
+        {
+            using var response = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
+                new Contract.ReviewClaimRequest(RunnerId, Instance));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+        }
+
+        var first = await PollClaim();
+        Assert.Equal("review-plan-unavailable", first.Reason);
+        var failure = authority.DeferredPlanFailure(attempt)!;
+        Assert.Equal(_time.GetUtcNow().AddMinutes(1).UtcDateTime, failure.RetryAtUtc);
+        Assert.Contains(failure.Reason, first.Message);
+
+        // This produces a different read error, which must remain unobserved until the retry.
+        File.WriteAllText(ledger, "null");
+        var deferred = await PollClaim();
+        Assert.Equal(first.Reason, deferred.Reason);
+        Assert.Equal(first.Message, deferred.Message);
+        Assert.Equal(failure, authority.PlanFailure(attempt));
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var retried = await PollClaim();
+        Assert.Equal("review-plan-unavailable", retried.Reason);
+        Assert.Contains("Review plan skew allowance is unreadable.", retried.Message);
+        Assert.Equal(_time.GetUtcNow().AddMinutes(3).UtcDateTime, authority.PlanFailure(attempt)?.RetryAtUtc);
+        Assert.Null(authority.GetReview(attempt)!.Lease);
+    }
+
+    [Fact]
     public async Task Deterministic_successor_plan_failure_backs_off_then_parks_once()
     {
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);

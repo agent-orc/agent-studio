@@ -539,6 +539,12 @@ public static class V1ReviewPlaneEndpoints
                 if (!AllowsProject(pending.TaskKey)) continue;
                 var recoveryTask = FindTask(scanner, pending.TaskKey);
                 if (recoveryTask is null || recoveryTask.State != TaskStates.AutoReview) continue;
+                if (authority.DeferredPlanFailure(pending.AttemptId) is { } failure)
+                {
+                    deferredAttempts.Add(pending.AttemptId);
+                    deferredResponse ??= PlanUnavailable(pending, failure.Reason);
+                    continue;
+                }
                 try
                 {
                     if (PreparePlanSkewReview(recoveryTask, pending, authority, projects, settings,
@@ -553,7 +559,7 @@ public static class V1ReviewPlaneEndpoints
                     authority.RecordPlanFailure(pending.AttemptId, ex.Message);
                     loggerFactory.CreateLogger(LoggerName).LogWarning(ex,
                         "review-plan-preparation-failed attempt={AttemptId}", pending.AttemptId);
-                    deferredResponse ??= PlanUnavailable(pending, ex);
+                    deferredResponse ??= PlanUnavailable(pending, ex.Message);
                 }
                 deferredAttempts.Add(pending.AttemptId);
             }
@@ -703,7 +709,7 @@ public static class V1ReviewPlaneEndpoints
                     loggerFactory.CreateLogger(LoggerName).LogWarning(ex,
                         "review-plan-handout-failed attempt={AttemptId} fence={Fence}", review.AttemptId, review.LastFence);
                     deferredAttempts.Add(review.AttemptId);
-                    deferredResponse ??= PlanUnavailable(review, ex);
+                    deferredResponse ??= PlanUnavailable(review, ex.Message);
                     continue;
                 }
                 if (!deferredAttempts.Contains(claimed.ReviewAttempt.AttemptId))
@@ -711,9 +717,9 @@ public static class V1ReviewPlaneEndpoints
                 deferredResponse ??= response;
             }
 
-            static IResult PlanUnavailable(ReviewAttemptDto review, Exception error)
+            static IResult PlanUnavailable(ReviewAttemptDto review, string reason)
                 => Results.Ok(Contract.ReviewClaimEmptyResponses.Empty("review-plan-unavailable",
-                    $"Review plan unavailable for {review.AttemptId}: {error.Message}"));
+                    $"Review plan unavailable for {review.AttemptId}: {reason}"));
 
             IResult HandOut(ReviewAttemptDto review)
             {
@@ -2895,7 +2901,6 @@ public static class V1ReviewPlaneEndpoints
         RemoteReviewPlanBuilder plans, TimelineLog timeline)
     {
         if (ReviewPlanSkewAllowance.ReadPlan(task.FolderPath) is null) return true;
-        if (authority.DeferredPlanFailure(pending.AttemptId) is not null) return false;
         var project = projects.FindByStorageLocation(task.WatchPath)
             ?? projects.FindByIdOrDisplayName(task.ProjectName);
         if (project?.RepositoryPath is not { } repository) return false;
