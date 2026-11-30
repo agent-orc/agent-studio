@@ -473,14 +473,19 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         Directory.CreateDirectory(local);
         try
         {
+            var transferBudget = TimeSpan.FromMinutes(2);
+            var remaining = flight.Deadline - _time.GetUtcNow();
+            // A late coordinator can still retrieve a verdict the worker already wrote.
+            if (remaining > TimeSpan.Zero && remaining < transferBudget)
+                transferBudget = remaining;
             await Scp(options, local, options.Host + ":" + remote + "/response.json", "response.json",
-                TimeSpan.FromMinutes(2), ct).ConfigureAwait(false);
+                transferBudget, ct).ConfigureAwait(false);
             var path = Path.Combine(local, "response.json");
             if (new FileInfo(path).Length > 16 * 1024 * 1024)
                 throw new InvalidDataException("Remote gate response exceeds the evidence limit.");
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), RemoteBuildTestGateRunner.Json);
-            if (response is null || response.InvocationSha256 != flight.InvocationDigest
+            if (response?.Result is null || response.InvocationSha256 != flight.InvocationDigest
                 || response.Result.GateId != flight.GateId
                 || !string.Equals(response.Result.ExpectedSha, expectedSha, StringComparison.OrdinalIgnoreCase)
                 || (PreDevelopBuildGate.IsGreen(response.Result)
@@ -489,6 +494,14 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             return AcceptResponse(response, flight.RunId, flight.BundleDigest, options.Host,
                 flight.Executor, flight.BundleBytes, TimeSpan.FromMilliseconds(flight.TransferMs))
                 with { GateRunId = flight.RunId };
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("The detached verdict contains invalid JSON.", ex);
+        }
+        catch (Exception ex) when ((ex is IOException or TimeoutException) && _time.GetUtcNow() >= flight.Deadline)
+        {
+            throw new InvalidDataException("The detached verdict could not be retrieved by its run deadline.", ex);
         }
         finally { DeleteLocalRunFolder(local, Path.GetFileName(local)); }
     }
