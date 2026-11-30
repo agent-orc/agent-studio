@@ -604,6 +604,7 @@ public sealed partial class TaskServerStore
                     executor.HostId,
                     fence,
                     resourceNamespace,
+                    QueueMs = (long)(acquired - attempt.CreatedAt).TotalMilliseconds,
                 }), ct);
             var quotaCardNotice = selectedQuotaProject is null ? null : ConsumeQuotaCardNotice(selectedQuotaProject);
             if (quotaCardNotice is not null)

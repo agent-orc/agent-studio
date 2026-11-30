@@ -6,6 +6,10 @@ namespace AgentRunner;
 
 public sealed partial class TaskServerClient
 {
+    internal async Task<AuthorCheckRoute> RouteAuthorCheckAsync(AuthorCheckRouteRequest request, CancellationToken ct)
+        => await PostJsonAsync<AuthorCheckRouteRequest, AuthorCheckRoute>("/api/v1/author-checks/route", request, ct)
+           ?? throw new InvalidOperationException("Author-check route is missing.");
+
     internal async Task<AuthorCheckProfile> AuthorCheckProfileAsync(AuthorCheckParent parent, CancellationToken ct)
         => await PostJsonAsync<AuthorCheckParent, AuthorCheckProfile>("/api/v1/author-checks/profile", parent, ct)
            ?? throw new InvalidOperationException("Author-check profile is missing.");

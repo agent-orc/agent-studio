@@ -284,7 +284,8 @@ public sealed partial class TaskServerStore
     {
         RequireAdmission();
         if (!boundExecutor) request = request with { AcceptAuthorCheck = false };
-        if (PostWorkMode != PostWorkModes.Canary && !request.AcceptAuthorCheck)
+        if (PostWorkMode != PostWorkModes.Canary && !request.AcceptAuthorCheck
+            && !(boundExecutor && Pilot.MeasuredRoutingEnabled && request.ExecutorId == Pilot.ExecutorId))
             return new PostWorkClaimResponse("empty", Message: "Post-work claims run in shadow mode.",
                 RejectedReasons: ["post-work-shadow"]);
         PostWorkClaimResponse? response = null;
@@ -368,12 +369,16 @@ public sealed partial class TaskServerStore
                     "host-claimed", hostId, ct);
                 await AuditAsync(connection, transaction, actorId, "post-work.claimed", "post-work-attempt",
                     lease.AttemptId, JsonSerializer.Serialize(new { lease.Fence, hostId, capacity.AllocationVersion }), ct);
+                if (boundExecutor)
+                    await RecordAuthorCheckPollAsync(connection, transaction, request, hostId, available: false, ct);
                 response = new PostWorkClaimResponse("claimed",
                     await ReadPostWorkSubjectAsync(connection, transaction, "id", subject.SubjectId, ct), lease);
                 return;
             }
             if (request.AcceptAuthorCheck)
                 response = await ClaimAuthorCheckAsync(connection, transaction, request, hostId, host, capacity, ct);
+            if (boundExecutor)
+                await RecordAuthorCheckPollAsync(connection, transaction, request, hostId, available: response is null, ct);
             response ??= new PostWorkClaimResponse("empty", Message: "No eligible post-work subject.",
                 RejectedReasons: rejected.ToArray());
         }, ct);

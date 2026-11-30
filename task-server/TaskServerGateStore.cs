@@ -512,6 +512,7 @@ public sealed partial class TaskServerStore
                         candidate.AttemptId, JsonSerializer.Serialize(new
                         {
                             fence, hostId, admission = physical ? "physical-host-grant" : gateAdmission.Reason, grantHalfCores, allocationVersion,
+                            QueueMs = (long)(now - Parse(candidate.CreatedAt)).TotalMilliseconds,
                         }), ct);
                     var quotaCardNotice = ConsumeQuotaCardNotice(projectName);
                     if (quotaCardNotice is not null)

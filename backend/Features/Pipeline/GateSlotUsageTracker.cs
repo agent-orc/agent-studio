@@ -26,6 +26,8 @@ public sealed class GateSlotUsageTracker
     private bool _restartFenced;
     private readonly TimeProvider _clock;
     private readonly GateCapacitySettings? _capacity;
+    private readonly ILogger<GateSlotUsageTracker>? _logger;
+    private readonly string? _authorCheckHost;
     private readonly object _reachabilityLock = new();
     private int _total;
     private DateTimeOffset? _lastReachedAt;
@@ -39,10 +41,12 @@ public sealed class GateSlotUsageTracker
         DateTimeOffset? WaitingSince = null);
 
     public GateSlotUsageTracker(IConfiguration? configuration = null, TimeProvider? clock = null,
-        GateCapacitySettings? capacity = null)
+        GateCapacitySettings? capacity = null, ILogger<GateSlotUsageTracker>? logger = null)
     {
         _clock = clock ?? TimeProvider.System;
         _capacity = capacity;
+        _logger = logger;
+        _authorCheckHost = configuration?["RemoteAuthorCheck:ExecutorHostId"];
         var configured = configuration?.GetValue("RemoteGate:GateSlots", 1) ?? 1;
         _total = configured is >= 1 and <= 64 ? configured : 1;
     }
@@ -177,8 +181,12 @@ public sealed class GateSlotUsageTracker
     {
         Configure(total);
         _active[runId] = 0;
-        if (_runs.TryGetValue(runId, out var run))
-            _runs.TryUpdate(runId, run with { Slot = slot, AcquiredAt = _clock.GetUtcNow() }, run);
+        var acquired = _clock.GetUtcNow();
+        if (_runs.TryGetValue(runId, out var run)
+            && _runs.TryUpdate(runId, run with { Slot = slot, AcquiredAt = acquired }, run)
+            && run.AcquiredAt is null && _authorCheckHost is { Length: > 0 })
+            _logger?.LogInformation("Bridge gate {RunId} acquired a slot on {HostId} after {QueueMs} ms",
+                runId, _authorCheckHost, (long)(acquired - run.QueuedAt).TotalMilliseconds);
     }
 
     public void Released(string runId)

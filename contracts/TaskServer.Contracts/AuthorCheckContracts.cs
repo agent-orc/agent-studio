@@ -108,15 +108,29 @@ public sealed record AuthorCheckReceipt(
     IReadOnlyList<string>? Diagnostics = null, string? Reason = null, bool LogRedacted = false,
     string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
     AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
-    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null)
+    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null)
 {
     public string Purpose => "advisory";
 }
 
 public sealed record AuthorCheckSettlement(
     PostWorkAuthority Authority, string Status, int? ExitCode, long ElapsedMs,
-    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null);
+    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null);
+
+public sealed record AuthorCheckWorkerTiming(long? DownloadMs, long? MaterializationMs, long? WorkloadCpuMicroseconds = null);
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 
 public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued, int? BridgeSlots = null);
+
+public sealed record AuthorCheckRouteRequest(AuthorCheckParent Parent, string Name, Guid RequestId, string DefinitionDigest,
+    string? CacheBand, bool LocalOnly, Guid? RetryRequestId = null);
+
+public sealed record AuthorCheckRoute(string Reason, AuthorCheckProfile? Profile = null, AuthorCheckPlan? LocalPlan = null);
+
+public sealed record AuthorCheckTimingPair(
+    DateTime ObservedAt, string PlanDigest, string ProfileDigest, string SourceLoadBand, string DestinationLoadBand,
+    string CacheBand, string Tree, long LocalMs, long RemoteMs, double LocalCpuSeconds, double RemoteCpuSeconds);

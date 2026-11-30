@@ -17,6 +17,12 @@ internal static class AuthorCheckEndpoints
                 : Denied()).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
 
+        checks.MapPost("/route", async (HttpContext context, AuthorCheckRouteRequest request, TaskServerStore store,
+            CancellationToken ct) => request.Parent is not null && Runner(context, request.Parent.RunnerId) is { } principal
+                ? await TaskServerEndpoints.InvokeAsync(() => store.RouteAuthorCheckAsync(request, principal, ct))
+                : Denied()).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
+            .RequireTaskServerScope(TaskServerScopes.RunsWrite);
+
         checks.MapPost("/submit", async (HttpContext context, TaskServerStore store, CancellationToken ct) =>
         {
             var header = context.Request.Headers["X-Author-Check"].ToString();

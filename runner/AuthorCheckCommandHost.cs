@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.TaskServer.Contracts;
@@ -10,7 +12,7 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
 {
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Command(Guid RequestId, string Name, string[] Additions, bool Reconnect,
-        AuthorCheckTestClass? TestClass, int? TimeoutSeconds);
+        AuthorCheckTestClass? TestClass, int? TimeoutSeconds, string? Mode, string? CacheBand, Guid? RetryRequestId);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DirectoryInfo _directory;
     private readonly Socket _listener;
@@ -109,7 +111,27 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             wait.CancelAfter(TimeSpan.FromMinutes(35));
             var ct = wait.Token;
-            var receipt = await SubmitOrReconnectAsync(client, parent, command, worktree, ct);
+            var watch = Stopwatch.StartNew();
+            AuthorCheckProfile? routedProfile = null;
+            if (command.Mode is not null)
+            {
+                if (command.Mode is not ("auto" or "local") || command.Reconnect || command.TestClass is not null
+                    || command.Additions.Length != 0 || command.TimeoutSeconds is not null
+                    || (command.RetryRequestId is not null && command.Mode != "local"))
+                    throw new InvalidDataException("Measured routing accepts a complete named build or test only.");
+                var route = await RouteAsync(client, parent, command, worktree, ct);
+                routedProfile = route.Profile;
+                if (routedProfile is null)
+                {
+                    if (command.RetryRequestId is not null && route.LocalPlan is null)
+                        await JsonSerializer.SerializeAsync(stream, new { error = "The original check has no confirmed, contained infrastructure outcome for this plan." }, Json, _stop.Token);
+                    else
+                        await JsonSerializer.SerializeAsync(stream, new { local = route.Reason, plan = route.LocalPlan }, Json, _stop.Token);
+                    return;
+                }
+            }
+            var (receipt, captureMs, uploadMs) = await SubmitOrReconnectAsync(client, parent, command, worktree, routedProfile, ct);
+            var submission = receipt.SubmissionDisposition;
             while (receipt.Status is "queued" or "running")
             {
                 await Task.Delay(TimeSpan.FromSeconds(2), ct);
@@ -117,7 +139,7 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
                 catch (HttpRequestException) when (!ct.IsCancellationRequested) { }
                 catch (TaskCanceledException) when (!ct.IsCancellationRequested) { }
             }
-            await JsonSerializer.SerializeAsync(stream, new { receipt }, Json, _stop.Token);
+            await JsonSerializer.SerializeAsync(stream, new { receipt = receipt with { SubmissionDisposition = null }, submission, timing = new { EndToEndMs = watch.ElapsedMilliseconds, CaptureMs = captureMs, UploadRequestMs = uploadMs } }, Json, _stop.Token);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or SocketException or JsonException or OperationCanceledException
                                    or TaskServerException or HttpRequestException or InvalidOperationException
@@ -133,16 +155,40 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
         }
     }
 
-    private async Task<AuthorCheckReceipt> SubmitOrReconnectAsync(
-        TaskServerClient client, AuthorCheckParent parent, Command command, string worktree, CancellationToken ct)
+    private static async Task<AuthorCheckRoute> RouteAsync(TaskServerClient client, AuthorCheckParent parent,
+        Command command, string worktree, CancellationToken ct)
+    {
+        try
+        {
+            await using var file = File.OpenRead(Path.Combine(worktree, ".agent-studio", "project.yml"));
+            if (file.Length > 256 * 1024) return new("plan-unavailable");
+            var bytes = new byte[file.Length];
+            await file.ReadExactlyAsync(bytes, ct);
+            if (file.ReadByte() != -1) return new("plan-unavailable");
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(5));
+            return await client.RouteAuthorCheckAsync(new(parent, command.Name, command.RequestId,
+                Convert.ToHexStringLower(SHA256.HashData(bytes)), command.CacheBand, command.Mode == "local",
+                command.RetryRequestId), deadline.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or UnauthorizedAccessException
+            or HttpRequestException or TaskServerException or OperationCanceledException or JsonException)
+        {
+            // This endpoint cannot submit a check. Local selection is safe before upload starts.
+            return new("route-unavailable");
+        }
+    }
+
+    private async Task<(AuthorCheckReceipt Receipt, long? CaptureMs, long? UploadMs)> SubmitOrReconnectAsync(
+        TaskServerClient client, AuthorCheckParent parent, Command command, string worktree, AuthorCheckProfile? routedProfile, CancellationToken ct)
     {
         var requestKey = command.RequestId.ToString("N");
         await _captures.WaitAsync(ct);
         try
         {
             if (command.Reconnect)
-                return await client.AuthorCheckReceiptAsync(parent, requestKey, ct);
-            var profile = await client.AuthorCheckProfileAsync(parent, ct);
+                return (await client.AuthorCheckReceiptAsync(parent, requestKey, ct), null, null);
+            var profile = routedProfile ?? await client.AuthorCheckProfileAsync(parent, ct);
             AuthorCheckSelection? selection = null;
             if (profile.PlanRevision is { } revision)
             {
@@ -157,14 +203,17 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             var capture = Directory.CreateDirectory(Path.Combine(_directory.FullName, command.RequestId.ToString("N")));
             try
             {
+                var watch = Stopwatch.StartNew();
                 var snapshot = await AuthorCheckGit.CaptureAsync(worktree, capture.FullName, profile.Base, command.Additions, ct);
                 var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot, selection);
                 var bundle = Path.Combine(capture.FullName, "source.bundle");
-                try { return await client.SubmitAuthorCheckAsync(submission, bundle, ct); }
+                var captureMs = watch.ElapsedMilliseconds;
+                watch.Restart();
+                try { return (await client.SubmitAuthorCheckAsync(submission, bundle, ct), captureMs, watch.ElapsedMilliseconds); }
                 catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or TaskCanceledException))
                 {
                     // The first upload may already have committed. Replay the same immutable submission.
-                    return await client.SubmitAuthorCheckAsync(submission, bundle, ct);
+                    return (await client.SubmitAuthorCheckAsync(submission, bundle, ct), captureMs, watch.ElapsedMilliseconds);
                 }
             }
             finally { capture.Delete(recursive: true); }

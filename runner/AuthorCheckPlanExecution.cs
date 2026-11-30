@@ -20,13 +20,19 @@ internal static class AuthorCheckPlanExecution
         }
     }
 
-    internal static async Task ReadStepsAsync(StreamReader stream, AuthorCheckPlan plan,
+    internal static async Task<long?> ReadStepsAsync(StreamReader stream, AuthorCheckPlan plan,
         List<AuthorCheckStepResult> steps, CancellationToken ct)
     {
+        long? cpuMicroseconds = null;
         while (await stream.ReadLineAsync(ct) is { } line)
         {
             var fields = line.Split(' ');
-            if (fields is ["start", var started] && steps.Count < plan.Steps.Count
+            if (cpuMicroseconds is not null)
+                throw new InvalidDataException("The named check returned step evidence after CPU accounting.");
+            if (fields is ["cpu", var usage] && long.TryParse(usage, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var measured))
+                cpuMicroseconds = measured;
+            else if (fields is ["start", var started] && steps.Count < plan.Steps.Count
                 && plan.Steps[steps.Count].Id == started && (steps.Count == 0 || steps[^1].ExitCode is not null))
                 steps.Add(new(started, null));
             else if (fields is ["exit", var finished, var code, "yes" or "no" or "-"] && steps.Count > 0
@@ -36,12 +42,25 @@ internal static class AuthorCheckPlanExecution
             else
                 throw new InvalidDataException("The named check returned invalid step evidence.");
         }
+        return cpuMicroseconds;
     }
 
     // Only the supervisor writes step records to stdout. Approved commands and
     // the test adapter send their output to stderr for the card log.
     private const string Script = """
         set -eu
+        report_cpu() {
+            # The private cgroup namespace exposes this workload's CPU counter.
+            if [ -r /sys/fs/cgroup/cpu.stat ] && [ "$(cat /proc/self/cgroup)" = '0::/' ]; then
+                while read -r field value; do
+                    if [ "$field" = usage_usec ]; then
+                        printf 'cpu %s\n' "$value"
+                        break
+                    fi
+                done < /sys/fs/cgroup/cpu.stat
+            fi
+        }
+        trap report_cpu EXIT
         work=$1 snapshot=$2 test_class=$3
         shift 3
         mkdir "$work" >&2

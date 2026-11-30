@@ -165,7 +165,8 @@ class AgentCheckTests(unittest.TestCase):
 
                     response = thread.submit(respond)
                     result = subprocess.run([SCRIPT, name, "--remote", *options], capture_output=True, text=True,
-                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
+                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address),
+                                                 "JOB_RESULTS_DIR": str(self.results)}, timeout=10)
                     request = response.result()
                     self.assertEqual(request["name"], name)
                     self.assertEqual(request["testClass"], receipt.get("testClass"))
@@ -181,6 +182,49 @@ class AgentCheckTests(unittest.TestCase):
                         self.assertIn("test-1=interrupted", result.stdout)
                     self.assertEqual(len(result.stdout.splitlines()), 20)
                     self.assertLessEqual(max(map(len, result.stdout.splitlines())), 300)
+
+    def test_auto_launches_local_only_after_a_pre_submission_decision(self):
+        address = self.results / "route.sock"
+        calls = self.results / "calls"
+        plan = {"timeoutSeconds": 30, "steps": [{"command": f"touch {calls}"}]}
+
+        def respond(server, reply):
+            with server.accept()[0] as conn, conn.makefile("rb") as body:
+                size, = struct.unpack(">I", body.read(4))
+                request = json.loads(body.read(size))
+                if reply is not None:
+                    conn.sendall(json.dumps(reply).encode())
+                return request
+
+        receipt = {"checkId": "ac_fixture", "status": "passed", "tree": "e" * 40, "inputBytes": 42}
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as executor:
+            server.bind(str(address))
+            server.listen()
+            server.settimeout(10)
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address), "JOB_RESULTS_DIR": str(self.results)}
+            cases = [
+                (["--auto"], None, 2, False),
+                (["--auto"], {"error": "capacity lost after submission"}, 2, False),
+                (["--remote"], {"local": "capacity-unavailable", "plan": plan, "error": "unavailable"}, 2, False),
+                (["--local", "--retry-request-id", str(uuid.uuid4())], {"error": "retry-unconfirmed"}, 2, False),
+                (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "enqueued"}, 0, False),
+                (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "deduplicated"}, 0, False),
+                (["--auto", "--replaces-local"], {"local": "insufficient-timing", "plan": plan}, 0, True),
+            ]
+            for options, reply, code, launched in cases:
+                with self.subTest(options=options, reply=reply):
+                    future = executor.submit(respond, server, reply)
+                    result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                            text=True, timeout=10)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    request = future.result(10)
+                    if "--retry-request-id" in options:
+                        self.assertEqual(request["retryRequestId"], options[-1])
+                    self.assertEqual(calls.exists(), launched)
+        records = [json.loads(line) for line in (self.results / "agent-check" / "routing.jsonl").read_text().splitlines()]
+        self.assertEqual([record["route"] for record in records], ["unavailable"] * 4 + ["remote", "remote", "local"])
+        self.assertTrue(records[-1]["executionOwner"])
+        self.assertEqual(sum(record.get("replacedLocal", False) for record in records), 1)
 
     def test_remote_rejects_commands_expressions_and_environment_options(self):
         for args in [

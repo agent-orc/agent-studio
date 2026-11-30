@@ -62,6 +62,7 @@ internal sealed class AuthorCheckWorker(
         var steps = new List<AuthorCheckStepResult>();
         string status;
         int? exit = null;
+        long? downloadMs = null, materializationMs = null, workloadCpuMicroseconds = null;
         FileStream? recovery = null;
         try
         {
@@ -85,8 +86,12 @@ internal sealed class AuthorCheckWorker(
                     throw new InvalidDataException("The source prerequisite does not match the approved repository profile.");
                 execution.Token.ThrowIfCancellationRequested();
                 var bundle = Path.Combine(directory, "source.bundle");
+                var stage = Stopwatch.StartNew();
                 await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, execution.Token);
+                downloadMs = stage.ElapsedMilliseconds;
+                stage.Restart();
                 await AuthorCheckGit.VerifyAndMaterializeAsync(baseRepository, directory, work.Snapshot, execution.Token);
+                materializationMs = stage.ElapsedMilliseconds;
                 // Reserve an independent checkpoint before starting a build we must be able to report.
                 recovery = new FileStream(SettlementPath(directory) + ".reserve", SettlementOptions(
                     FileMode.CreateNew, SettlementReservationBytes));
@@ -94,7 +99,7 @@ internal sealed class AuthorCheckWorker(
                 // Refresh authority after import, immediately before a command can start.
                 var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), execution.Token);
                 ConfirmRenewal(renewed);
-                exit = await ExecuteAsync(work, lease, directory, executionDeadline, output, steps, execution.Token);
+                (exit, workloadCpuMicroseconds) = await ExecuteAsync(work, lease, directory, executionDeadline, output, steps, execution.Token);
                 status = exit switch
                 {
                     0 => "passed",
@@ -131,7 +136,7 @@ internal sealed class AuthorCheckWorker(
                 output.Add("Execution deadline reached. The retained log may be partial.\n"u8);
             var (log, omitted, redacted) = output.Complete();
             var report = new AuthorCheckSettlement(authority, status, exit, watch.ElapsedMilliseconds, log, omitted, redacted,
-                work.Plan is null ? null : steps);
+                work.Plan is null ? null : steps, new(downloadMs, materializationMs, workloadCpuMicroseconds));
             var saved = await TrySaveSettlementAsync(directory, report, recovery);
             while (!await CleanupAsync(lease, directory, CancellationToken.None))
                 await Task.Delay(TimeSpan.FromSeconds(1), lost.Token);
@@ -367,7 +372,7 @@ internal sealed class AuthorCheckWorker(
             done
         """;
 
-    private async Task<int> ExecuteAsync(AuthorCheckWork work, PostWorkLease lease, string directory, DateTime deadline,
+    private async Task<(int ExitCode, long? CpuMicroseconds)> ExecuteAsync(AuthorCheckWork work, PostWorkLease lease, string directory, DateTime deadline,
         AuthorCheckOutput output, List<AuthorCheckStepResult> steps, CancellationToken ct)
     {
         var profile = work.Profile;
@@ -399,7 +404,7 @@ internal sealed class AuthorCheckWorker(
         if (work.Plan is not null)
             foreach (var arg in new[]
             {
-                "--env", "RestoreSources=/opt/author-check/feed", "--env", "NuGetAudit=false",
+                "--cgroupns=private", "--env", "RestoreSources=/opt/author-check/feed", "--env", "NuGetAudit=false",
                 "--env", "DOTNET_CLI_UI_LANGUAGE=en-US", "--env", "NPM_CONFIG_OFFLINE=true",
                 "--env", "NPM_CONFIG_CACHE=/tmp/npm", "--env", "COREPACK_HOME=/opt/author-check/corepack",
                 "--env", "COREPACK_ENABLE_NETWORK=0", "--env", "COREPACK_DEFAULT_TO_LATEST=0",
@@ -437,12 +442,12 @@ internal sealed class AuthorCheckWorker(
         using var kill = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
         // Drain step evidence through EOF even when the budget kills the process.
         // The step that was interrupted can then be reported without an exit.
-        var stdout = work.Plan is { } stepPlan
+        var evidence = work.Plan is { } stepPlan
             ? AuthorCheckPlanExecution.ReadStepsAsync(process.StandardOutput, stepPlan, steps, CancellationToken.None)
-            : CopyAsync(process.StandardOutput.BaseStream);
-        await Task.WhenAll(stdout, CopyAsync(process.StandardError.BaseStream),
-            process.WaitForExitAsync(ct));
-        return process.ExitCode;
+            : null;
+        await Task.WhenAll((Task?)evidence ?? CopyAsync(process.StandardOutput.BaseStream),
+            CopyAsync(process.StandardError.BaseStream), process.WaitForExitAsync(ct));
+        return (process.ExitCode, evidence is null ? null : await evidence);
 
         async Task CopyAsync(Stream stream)
         {

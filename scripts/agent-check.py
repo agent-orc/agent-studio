@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import resource
 import shlex
 import signal
 import subprocess
@@ -47,13 +48,13 @@ TEST_ERROR = re.compile(r"(?:\w*Error|expect)\b")
 MAX_SUMMARY_LINES = 20
 
 
-def parse_check(argv=None):
+def parse_check(argv=None, named=False):
     parser = argparse.ArgumentParser(description=__doc__)
     checks = parser.add_subparsers(dest="check", required=True)
     for name in (*CHECKS, "guards", "docs"):
         checks.add_parser(name)
     test = checks.add_parser("test", help="run a .NET test class or VSTest filter")
-    test.add_argument("filter")
+    test.add_argument("filter", nargs="?" if named else None)
     test.add_argument("--project", choices=PROJECTS)
     specs = checks.add_parser("frontend-specs", help="run selected Angular unit specs")
     specs.add_argument("paths", nargs="+")
@@ -86,10 +87,11 @@ def check_commands(args):
         if args.project:
             projects = [PROJECTS[args.project]]
         test_filter = args.filter
-        if re.fullmatch(r"[\w.]+", test_filter):
+        if test_filter and re.fullmatch(r"[\w.]+", test_filter):
             test_filter = f"FullyQualifiedName~{test_filter}"
+    selection = f"({TEST_FILTER})&({test_filter})" if test_filter else TEST_FILTER
     return 300 * len(projects), [
-        ["dotnet", "test", project, "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
+        ["dotnet", "test", project, "--no-build", "--filter", selection]
         for project in projects
     ]
 
@@ -296,12 +298,12 @@ def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def run_worker(flight, commands, seconds, results, label, check):
+def run_worker(flight, commands, seconds, results, label, check, measured=False):
     # Share the locked descriptor with the worker. If this invocation is
     # killed, the worker still enforces the deadline and publishes the result.
     with flight:
         fd = flight.fileno()
-        request = json.dumps([commands, seconds, str(results), label, check])
+        request = json.dumps([commands, seconds, str(results), label, check, measured])
         worker = subprocess.Popen(
             [sys.executable, "-B", __file__, "--worker", str(fd), request],
             pass_fds=(fd,), start_new_session=True,
@@ -313,11 +315,17 @@ def run_worker(flight, commands, seconds, results, label, check):
 
 
 def worker_main(fd, request):
-    commands, seconds, results, label, check = json.loads(request)
+    commands, seconds, results, label, check, *options = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
     with os.fdopen(int(fd), "wb") as flight:
+        started = time.monotonic()
         code, summary = run_check(commands, seconds, Path(results), label, check, flight)
-        flight.write(json.dumps([code, summary]).encode())
+        result = [code, summary]
+        if options and options[0]:
+            usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+            result.append({"elapsedMs": round((time.monotonic() - started) * 1000),
+                           "cpuSeconds": usage.ru_utime + usage.ru_stime})
+        flight.write(json.dumps(result).encode())
 
 
 def command_main(request):
@@ -331,32 +339,46 @@ def command_main(request):
         pass
 
 
-def shared_result(key, commands, seconds, results, label, check):
+def shared_result(key, commands, seconds, results, label, check, measure=None):
     with check_flight(key) as (writer, flight):
         if writer is not None:
-            run_worker(writer, commands, seconds, results, label, check)
+            run_worker(writer, commands, seconds, results, label, check, measure is not None)
         fcntl.flock(flight, fcntl.LOCK_SH)
         try:
-            return json.load(flight)
+            code, summary, *metrics = json.load(flight)
+            if measure is not None and metrics:
+                measure({**metrics[0], "executionOwner": writer is not None})
+            return code, summary
         except (json.JSONDecodeError, UnicodeDecodeError):
             return 1, f"{label} | FAIL | interrupted"
 
 
-def main():
-    args = parse_check()
+def main(argv=None, plan=None, measure=None, named=False):
+    argv = sys.argv[1:] if argv is None else argv
+    args = parse_check(argv, named=named)
     seconds, commands = check_commands(args)
+    check = args.check
+    if plan is not None:
+        seconds = plan["timeoutSeconds"]
+        commands = [
+            ["env", "DOTNET_CLI_USE_MSBUILD_SERVER=0", "MSBUILDDISABLENODEREUSE=1",
+             "/bin/sh", "-ec", step["command"]]
+            for step in plan["steps"]
+        ]
+        # Approved suite commands carry their own test and exit validation.
+        check = args.check + "-named"
     # The managed attempt supplies its own results directory. The fallback is
     # useful for local contributors and stays scoped to the current checkout.
     result_root = Path(os.environ.get("JOB_RESULTS_DIR") or ROOT / "results").resolve()
     results = result_root / "agent-check"
     results.mkdir(parents=True, exist_ok=True)
     os.chdir(ROOT)
-    identity = [str(ROOT), str(result_root), args.check, commands, os.environ.get("SKIP_BILLABLE")]
+    identity = [str(ROOT), str(result_root), check, commands, seconds, os.environ.get("SKIP_BILLABLE")]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    label = shlex.join(["agent-check", *sys.argv[1:]]).replace("\n", "\\n").replace("\r", "\\r")
+    label = shlex.join(["agent-check", *argv]).replace("\n", "\\n").replace("\r", "\\r")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, interrupted)
-    code, summary = shared_result(key, commands, seconds, results, label, args.check)
+    code, summary = shared_result(key, commands, seconds, results, label, check, measure)
     print(summary)
     return code
 
