@@ -49,10 +49,17 @@ public sealed record DotNetSourceOverlay(
 /// </summary>
 public sealed class DotNetTestIndex
 {
+    private readonly Lazy<IReadOnlyList<DotNetReviewCase>> _reviewCases;
+
     internal DotNetTestIndex(IEnumerable<DotNetIndexedFile> files)
-        => Files = files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+    {
+        Files = files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+        _reviewCases = new(() => DotNetReviewCase.ReadProject(Files.Values.SelectMany(file => file.ReviewSource.CaseDeclarations)));
+    }
 
     internal IReadOnlyDictionary<string, DotNetIndexedFile> Files { get; }
+
+    internal IReadOnlyList<DotNetReviewCase> ReviewCases => _reviewCases.Value;
 
     internal bool HasCompleteReviewSources { get; init; }
 

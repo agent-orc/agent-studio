@@ -164,6 +164,104 @@ public sealed partial class PerCardReviewPlanTests
         }
     }
 
+    [Theory]
+    [InlineData("\"MachineBound\"", false)]
+    [InlineData("nameof(MachineBound)", true)]
+    public void Reference_measurement_reads_traits_from_another_partial_declaration(string value, bool uncertain)
+    {
+        ReviewBaseInventory(mapped: true);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": [
+                "Example.ContractTests", "Other.ContractTests"
+            ] }]
+            """);
+        Write("backend.Tests/ContractTests.cs", """
+            namespace Example;
+            public sealed partial class ContractTests
+            {
+                [Fact]
+                public void Runs() { }
+            }
+            """);
+        Write("backend.Tests/OtherContractTests.cs", """
+            namespace Other;
+            public sealed partial class ContractTests
+            {
+                [Fact]
+                public void Runs() { }
+            }
+            """);
+        const string path = "backend.Tests/ContractTraits.cs";
+        Write(path, "namespace Example; public sealed partial class ContractTests { }");
+        Git("add", ".");
+        Git("commit", "-qm", "partial test inventory");
+        Git("switch", "-qc", "agent-studio/results/task");
+        Write(path, $$"""
+            namespace Example
+            {
+                [Trait("Category", {{value}})]
+                public sealed partial class ContractTests
+                {
+                    private const string MachineBound = "MachineBound";
+                }
+            }
+            """);
+        Git("add", path);
+        Git("commit", "-qm", "change trait on another partial declaration");
+        var sha = Git("rev-parse", "HEAD").Trim();
+        Git("switch", "-q", "develop");
+
+        AssertMeasuredCategoryExclusion(sha, path, uncertain, "Other.ContractTests.Runs", "Example.ContractTests.Runs");
+    }
+
+    [Theory]
+    [InlineData("value: \"MachineBound\", name: \"Category\"")]
+    [InlineData("name: \"Category\", \"MachineBound\"")]
+    [InlineData("\"Category\", value: \"MachineBound\"")]
+    public void Reference_measurement_reads_named_trait_constructor_arguments(string arguments)
+    {
+        ReviewBaseInventory(mapped: true);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
+            """);
+        Write("backend.Tests/ContractTests.cs", $$"""
+            namespace Example;
+            public sealed class ContractTests
+            {
+                [Fact, Trait({{arguments}})]
+                public void Excluded() { }
+
+                [Fact, Trait(value: "MachineBound", name: "Owner")]
+                public void Ordinary() { }
+            }
+            """);
+        Git("add", ".");
+        Git("commit", "-qm", "named trait test inventory");
+        const string path = "backend/FooService.cs";
+
+        AssertMeasuredCategoryExclusion(Commit(path), path, false, "Example.ContractTests.Ordinary", "Example.ContractTests.Excluded");
+    }
+
+    private void AssertMeasuredCategoryExclusion(string sha, string path, bool uncertain, string included, string excluded)
+    {
+        var capture = new PilotLogger();
+        Build(Settings(TestingStrategies.Fast), sha, path, measurement: capture);
+
+        using var document = JsonDocument.Parse(Assert.Single(capture.Payloads));
+        foreach (var plan in new[] { "Current", "Pilot" })
+        {
+            var estimate = document.RootElement.GetProperty(plan);
+            var limitations = estimate.GetProperty("Limitations").EnumerateArray().Select(entry => entry.GetString());
+            Assert.Equal(uncertain, limitations.Contains(
+                "category membership could not be determined for some cases in backend.Tests/OrchestratorApi.Tests.csproj"));
+            var inventory = Assert.Single(estimate.GetProperty("Projects").EnumerateArray(), entry =>
+                entry.GetProperty("Project").GetString() == "backend.Tests/OrchestratorApi.Tests.csproj");
+            var methods = inventory.GetProperty("RequiredMethods");
+            Assert.Equal(1, methods.GetProperty(included).GetInt32());
+            Assert.False(methods.TryGetProperty(excluded, out _));
+        }
+    }
+
     private sealed class PilotLogger : ILogger<RemoteReviewPlanBuilder>
     {
         internal List<string> Payloads { get; } = [];

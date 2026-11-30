@@ -85,7 +85,7 @@ internal static class DotNetReviewPilot
             var dynamicSources = 0;
             var optionalRows = 0;
             var unknownCategory = false;
-            foreach (var test in index.Files.Values.SelectMany(file => file.ReviewSource.Cases))
+            foreach (var test in index.ReviewCases)
             {
                 var included = false;
                 var required = false;

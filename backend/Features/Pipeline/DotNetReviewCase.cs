@@ -10,30 +10,73 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
 {
     internal string Name { get; } = Class + "." + Method;
 
-    internal static IReadOnlyList<DotNetReviewCase> Read(string source)
+    internal sealed record ClassCases(string? PartialType, string?[] Categories, List<DotNetReviewCase> Cases);
+
+    internal static IReadOnlyList<DotNetReviewCase> ReadProject(IEnumerable<ClassCases> declarations)
+    {
+        var classes = declarations.ToArray();
+        var partialCategories = classes.Where(type => type.PartialType is not null && type.Categories.Length > 0)
+            .ToLookup(type => type.PartialType!, StringComparer.Ordinal);
+        var cases = new List<DotNetReviewCase>();
+        foreach (var type in classes)
+        {
+            if (type.Cases.Count == 0) continue;
+            var categories = type.PartialType is { } key
+                ? partialCategories[key].SelectMany(part => part.Categories).Distinct().ToArray()
+                : type.Categories;
+            cases.AddRange(categories.Length == 0 ? type.Cases
+                : type.Cases.Select(test => test with { Categories = [.. categories, .. test.Categories] }));
+        }
+        return cases;
+    }
+
+    internal static IReadOnlyList<ClassCases> Read(string source)
     {
         var root = CSharpSyntaxTree.ParseText(source).GetCompilationUnitRoot();
-        var cases = new List<DotNetReviewCase>();
-        foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
+        var declarations = new List<ClassCases>();
+        foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>())
         {
-            if (method.Parent is not ClassDeclarationSyntax type
-                || type.Modifiers.Any(SyntaxKind.AbstractKeyword) || !method.Modifiers.Any(SyntaxKind.PublicKeyword))
-                continue;
-            var attributes = method.AttributeLists.SelectMany(list => list.Attributes).ToArray();
-            if (!attributes.Any(attribute => AttributeName(attribute) is "Fact" or "SkippableFact" or "Theory" or "SkippableTheory"))
-                continue;
-            var owners = type.AncestorsAndSelf().Reverse().Select(node => node switch
+            var categories = ReadCategories(type.AttributeLists).ToArray();
+            var partial = type.Modifiers.Any(SyntaxKind.PartialKeyword);
+            var methods = type.Modifiers.Any(SyntaxKind.AbstractKeyword) ? [] : type.Members.OfType<MethodDeclarationSyntax>()
+                .Where(method => method.Modifiers.Any(SyntaxKind.PublicKeyword) && method.AttributeLists.Count > 0)
+                .ToArray();
+            if (methods.Length == 0 && (!partial || categories.Length == 0)) continue;
+
+            var owners = type.AncestorsAndSelf().Reverse().ToArray();
+            var className = string.Join('.', owners.Select(node => node switch
             {
                 BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
                 TypeDeclarationSyntax owner => owner.Identifier.ValueText,
                 _ => null,
-            }).OfType<string>();
-            var inline = attributes.Count(attribute => AttributeName(attribute) == "InlineData");
-            var dynamic = attributes.Count(attribute => AttributeName(attribute) is "MemberData" or "ClassData");
-            cases.Add(new(string.Join('.', owners), method.Identifier.ValueText, Math.Max(1, inline + dynamic),
-                dynamic, ReadCategories(type.AttributeLists).Concat(ReadCategories(method.AttributeLists)).ToArray()));
+            }).OfType<string>());
+            var cases = new List<DotNetReviewCase>();
+            foreach (var method in methods)
+            {
+                var attributes = method.AttributeLists.SelectMany(list => list.Attributes).ToArray();
+                if (!attributes.Any(attribute => AttributeName(attribute) is "Fact" or "SkippableFact" or "Theory" or "SkippableTheory"))
+                    continue;
+                var inline = attributes.Count(attribute => AttributeName(attribute) == "InlineData");
+                var dynamic = attributes.Count(attribute => AttributeName(attribute) is "MemberData" or "ClassData");
+                cases.Add(new(className, method.Identifier.ValueText, Math.Max(1, inline + dynamic),
+                    dynamic, ReadCategories(method.AttributeLists).ToArray()));
+            }
+            // A partial declaration can supply traits without declaring any tests.
+            if (cases.Count > 0 || partial && categories.Length > 0)
+                declarations.Add(new(partial ? PartialTypeKey(owners) : null, categories, cases));
         }
-        return cases;
+        return declarations;
+    }
+
+    // Keep namespace segments distinct from nested types and include generic arity.
+    private static string PartialTypeKey(SyntaxNode[] owners)
+    {
+        var namespaces = owners.OfType<BaseNamespaceDeclarationSyntax>()
+            .Select(ns => string.Concat(ns.Name.DescendantTokens().Select(token => token.ValueText)));
+        var types = owners.OfType<TypeDeclarationSyntax>()
+            .Select(type => type.TypeParameterList is { } parameters
+                ? $"{type.Identifier.ValueText}`{parameters.Parameters.Count}" : type.Identifier.ValueText);
+        return string.Join('.', namespaces.Append(string.Join('+', types)));
     }
 
     private static string AttributeName(AttributeSyntax attribute)
@@ -48,6 +91,8 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
         {
             if (AttributeName(attribute) != "Trait" || attribute.ArgumentList?.Arguments is not [var key, var value])
                 continue;
+            if (key.NameColon?.Name.Identifier.ValueText == "value" || value.NameColon?.Name.Identifier.ValueText == "name")
+                (key, value) = (value, key);
             if (key.Expression is LiteralExpressionSyntax { Token.Value: string name } && name != "Category")
                 continue;
             // A nonliteral key or Category value needs semantic binding against the project.
