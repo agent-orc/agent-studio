@@ -241,7 +241,8 @@ public sealed record ReviewClaimRequest(
     string InstanceId,
     int RequestedTtlSeconds = 120,
     int AvailableSlots = 1,
-    IReadOnlyList<string>? RequiredCapabilities = null);
+    IReadOnlyList<string>? RequiredCapabilities = null,
+    long? RuntimeCapacityAppliedVersion = null);
 
 /// <summary>
 /// An empty review claim always carries <see cref="Reason"/> (AGT-2987). When
@@ -262,7 +263,8 @@ public sealed record ReviewClaimResponse(
     IReadOnlyList<ReviewUnclaimableAttemptDto>? UnclaimableAttempts = null,
     string? AdmissionReason = null,
     // AGT-3840: capability keys the operator asked this executor to re-probe.
-    IReadOnlyList<string>? ReprobeCapabilities = null);
+    IReadOnlyList<string>? ReprobeCapabilities = null,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 /// <summary>Typed cause of an empty review claim (AGT-2987).</summary>
 public static class ReviewClaimEmptyReasons
@@ -702,6 +704,7 @@ public sealed record ReviewVerdictDto(
     DeliveryFailureDiagnosisResult? Diagnosis = null,
     string? CarriedOverFrom = null)
 {
+    /// <summary>On a settled block, null permits aspect-level fallback and an empty list records that no structured claim qualified.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -856,6 +859,22 @@ public sealed record ReviewReportRequest(
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingRound? FindingRound { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
+}
+
+public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)
+{
+    public string Summary() => $"The delivery conflicts with the integration branch in these files: {string.Join(", ", Files)}. Integration tip {IntegrationTipSha}.";
+
+    public static bool IsValid(ReviewReportRequest report, ReviewPlanDto? plan)
+        => !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
+           && string.Equals(plan.IntegrationRef, report.Workspace.IntegrationRef, StringComparison.Ordinal)
+           && report.TargetMergeConflict is { IntegrationTipSha: { Length: 40 or 64 } tip, Files.Count: > 0 } conflict
+           && tip.All(Uri.IsHexDigit)
+           && string.Equals(tip, report.Workspace.IntegrationTipSha, StringComparison.OrdinalIgnoreCase)
+           && conflict.Files.All(file => !string.IsNullOrEmpty(file) && !file.Contains('\0'))
+           && report.Commands.Count == 0 && report.Verdicts.Count == 0;
 }
 
 /// <summary>

@@ -130,7 +130,7 @@
       </button>
       @if (headerCockpit.shellAccess.operator()) {
         @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                       (deskRequested)="openDecisionDesk()" /> }
+                                                       (deskOpened)="decisionDesk()?.focusSelection()" /> }
       }
       @if (headerCockpit.shellAccess.operator()) { <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-settings"
               aria-label="Settings" cacTooltip="Workspace settings" (click)="toggleSettings.emit()">
@@ -530,7 +530,7 @@
           <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
                              (openShortcuts)="attentionControl()?.toggle()"
                              (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
-                             (openLinkedTask)="followDecisionTask($event.task, $event.event)"
+                             (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
                              (openStandingGrants)="attentionControl()?.openStandingGrants()" />
         }
         @if (activeTab()?.kind === 'deployment-dashboard') {

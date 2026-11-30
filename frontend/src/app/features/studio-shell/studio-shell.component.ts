@@ -75,7 +75,7 @@ import { GlobalSearchComponent } from './components/global-search/global-search.
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
-import { DecisionDeskComponent, OperatorAttentionService, type DecisionTaskLink } from '../operator-attention';
+import { DecisionDeskComponent, OperatorAttentionService } from '../operator-attention';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell/components/account-control/account-control';
@@ -154,17 +154,6 @@ export class StudioShellComponent {
   private readonly operatorAttention = inject(OperatorAttentionService);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
-
-  followDecisionTask(task: DecisionTaskLink, event: MouseEvent): void {
-    if (this.attentionControl()?.openLinkedTask(task)) event.preventDefault();
-  }
-
-  openDecisionDesk(): void {
-    this.operatorAttention.refresh();
-    this.tabState.open({ kind: 'decision-desk' });
-    this.panelState.noteEditorActivation();
-    this.decisionDesk()?.focusSelection();
-  }
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);

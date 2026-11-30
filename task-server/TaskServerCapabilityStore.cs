@@ -604,11 +604,8 @@ public sealed partial class TaskServerStore
         foreach (var runner in runners)
         {
             var hostAdmission = await ReadHostAdmissionAsync(connection, null, runner.HostId, ct);
-            var runtimeCapacity = await ReadRuntimeCapacitySettingsAsync(
-                connection,
-                null,
-                runner.HostId,
-                ct);
+            var runtimeCapacity = CapacityForRoleHost(
+                await ReadPhysicalCapacityAsync(connection, null, runner.HostId, ct), runner.HostId);
             var projectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 null,

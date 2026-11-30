@@ -71,12 +71,13 @@ describe('AttentionControlComponent', () => {
     });
   }
 
-  it('requests the Decision Desk from the header', async () => {
-    const { fixture } = await setup();
-    const requested = vi.fn();
-    fixture.componentInstance.deskRequested.subscribe(requested);
+  it('opens the Decision Desk from the header', async () => {
+    const { fixture, openTab } = await setup();
+    const opened = vi.fn();
+    fixture.componentInstance.deskOpened.subscribe(opened);
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="studio-attention-trigger"]')!.click();
-    expect(requested).toHaveBeenCalledOnce();
+    expect(openTab).toHaveBeenCalledWith({ kind: 'decision-desk' });
+    expect(opened).toHaveBeenCalledOnce();
     expect(fixture.componentInstance.open()).toBe(false);
   });
 

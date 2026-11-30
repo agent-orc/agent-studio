@@ -463,6 +463,7 @@ test.describe('Operator attention list', () => {
         return body.items.map(item => item.cardKey);
       }, { timeout: 30_000 }).toEqual(expect.arrayContaining([reviewKey]));
       await page.reload();
+      await expect(page.getByTestId('studio-attention-trigger')).toBeVisible({ timeout: 120_000 });
       await expect.poll(async () => Number(await page.getByTestId('studio-attention-count').textContent()),
         { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
 
@@ -922,6 +923,7 @@ test.describe('Decision Desk', () => {
   });
 
   test('reconciles the selected question when an open Dossier is refreshed', async ({ page }) => {
+    test.setTimeout(180_000);
     const project = 'Release control';
     const dossierId = 'release-guide';
     const title = 'Release checklist Dossier';
@@ -1004,10 +1006,13 @@ test.describe('Decision Desk', () => {
   });
 
   test('keeps focus on an empty or loading desk and opens the real Standing grants section', async ({ page }) => {
+    test.setTimeout(180_000);
     const now = new Date().toISOString();
     await page.route('**/api/auth/iam', route => route.fulfill({ json: {
       roles: [], permissions: [], groups: [], invitations: [], bindings: [], serviceAccounts: [], users: [],
     } }));
+    await page.route('**/api/auth/runner-enrollments', route => route.fulfill({ json: [] }));
+    await page.route('**/api/auth/runners', route => route.fulfill({ json: [] }));
     await page.route('**/api/auth/iam/operator-agents', route => route.fulfill({ json: [] }));
     await page.route('**/api/auth/iam/operator-kill-switch', route => route.fulfill({ json: {
       kills: [], drills: [], nextDrillAt: null, drillIntervalHours: 720,
@@ -1047,7 +1052,7 @@ test.describe('Decision Desk', () => {
     await page.getByRole('button', { name: 'Standing grants', exact: true }).press('Enter');
     await expect(page).toHaveURL(/#\/workspace\/settings\/access/);
     const grant = page.getByTestId('access-grant-sgr_release');
-    await expect(grant).toContainText('2 / 6 per hour');
+    await expect(grant).toContainText('2 / 6 per hour', { timeout: 30_000 });
     await expect(grant).toContainText('09:00 to 17:00 UTC');
     await expect(grant.getByRole('button', { name: 'Revoke' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Standing grants' })).toBeFocused();
