@@ -4810,6 +4810,8 @@ public sealed partial class TaskServerStore
             CREATE INDEX IF NOT EXISTS ix_orchestrator_context_turns_context_sequence
                 ON orchestrator_context_turns(context_key, sequence);
             CREATE INDEX IF NOT EXISTS ix_leases_task_status ON leases(task_id, status);
+            CREATE INDEX IF NOT EXISTS ix_leases_execution_observation ON leases(expires_at)
+                WHERE status = 'active';
             CREATE INDEX IF NOT EXISTS ix_events_run_cursor ON events(run_id, cursor);
             CREATE TABLE IF NOT EXISTS runner_model_rejections(
                 runner_id TEXT NOT NULL,

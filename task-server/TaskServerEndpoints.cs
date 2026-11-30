@@ -1391,6 +1391,8 @@ public static class TaskServerEndpoints
             => await InvokeAsync(() => store.ListAuditAsync(after ?? 0, ct)));
         management.MapGet("/invariants", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.GetInvariantRegistryAsync(ct)));
+        management.MapGet(ExecutionLeaseObservation.TaskServerSegment, async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadExecutionLeasesAsync(ct)));
         management.MapGet("/remote-hosts", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListRunnerCapabilitySnapshotsAsync(ct)));
         management.MapGet("/credentials", async (TaskServerStore store, CancellationToken ct)
