@@ -645,12 +645,14 @@ under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
 (`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
 Git metadata in nested repositories. For a linked worktree, both the per-worktree
-and common Git directories must be covered by the digest, including their Git
-configuration files. The digest also covers the pinned checkout's Git refs and
-configuration. The pinned checkout's object store, reflogs, and dedicated
-post-merge observation ref are excluded from the walk so an observer can fetch
-without invalidating the checkpoint. Each symlink hop must target a covered
-path outside the pinned checkout's Git directory. Recovery settles as
+and common Git directories must be covered by the digest. The digest includes
+the linked worktree's effective Git configuration, including active includes.
+The pinned checkout's digest covers Git configuration, refs, and the resolved
+values of HEAD and covered refs. The object store, reflogs, and dedicated
+post-merge observation ref are excluded from the walk. Observer fetches
+disable tag auto-follow, submodule recursion, and automatic maintenance.
+Each symlink hop must target a covered path outside the pinned checkout's
+Git directory. Recovery settles as
 `inconclusive` when the covered inputs change or a link points into an excluded
 or external directory.
 Accepted delivery removes both writable roots. Older journals retain their

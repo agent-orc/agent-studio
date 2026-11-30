@@ -3753,6 +3753,13 @@
           <td>The digest read the pinned checkout's HEAD and skipped the remaining Git metadata.</td>
           <td>Recovery validates the pinned checkout's refs and applies symlink checks. A retargeted ref or an uncovered target settles as <code>inconclusive</code> with finished command evidence. A change to a covered linked-worktree configuration file reaches the same terminal.</td>
         </tr>
+        <tr id="case-post-merge-effective-git-metadata">
+          <td>2026-11-30</td>
+          <td><code>AGT-4426</code><br><span class="small">post-merge-effective-git-metadata</span></td>
+          <td>Review found that a checkpoint could survive a change to a resolved ref or an included configuration file. An observer fetch could also import a tag and invalidate an otherwise reusable checkpoint.</td>
+          <td>The digest walked Git metadata files. Git resolves symbolic refs and loads configuration includes beyond that walk. Fetch auto-follow writes tags into the covered refs tree.</td>
+          <td>A simulated restart settles as <code>inconclusive</code> when covered refs resolve to different values or when effective linked-worktree configuration changes. Observation-only fetches keep the checkpoint reusable and the run reaches <code>green</code>.</td>
+        </tr>
         <tr id="case-auto-tag-one-shot-integration-recovery">
           <td>2026-11-28</td>
           <td><code>AGT-4445</code><br><span class="small">auto-tag-one-shot-integration-recovery</span></td>

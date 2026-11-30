@@ -198,11 +198,12 @@ public sealed class PostMergeRunCommand
         var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
-        // update this separate ref and Git's object database, never its worktree.
+        // update this separate ref and Git's object database.
         var fetchedRef = readOnlyObservation ? ObservationRef : "FETCH_HEAD";
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
-            ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", _options.RepositoryUrl!,
+            ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", "--no-tags",
+                "--no-auto-maintenance", "--no-recurse-submodules", _options.RepositoryUrl!,
                 $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
@@ -584,6 +585,8 @@ public sealed class PostMergeRunCommand
         var checkoutGit = Path.Combine(checkout, ".git");
         var observationRef = Path.Combine(checkoutGit, ObservationRef.Replace('/', Path.DirectorySeparatorChar));
         var observationDirectory = Path.GetDirectoryName(observationRef);
+        var linkedWorktrees = new List<string>();
+        var pinnedGitDirectory = false;
 
         bool IsCheckoutBookkeeping(string name) => name.StartsWith(".post-merge-", pathComparison)
             && !name.Equals(".post-merge-work", pathComparison);
@@ -666,7 +669,10 @@ public sealed class PostMergeRunCommand
                     if (isLink)
                         throw new IOException("A linked .git entry prevents post-merge checkpoint reuse.");
                     if (isDirectory)
+                    {
                         ValidateCommonDirectory(path, checkoutGitDir: directory == checkout);
+                        if (directory == checkout) pinnedGitDirectory = true;
+                    }
                     else
                     {
                         const string prefix = "gitdir: ";
@@ -676,6 +682,7 @@ public sealed class PostMergeRunCommand
                         var gitDir = CoveredPath(directory, gitFile[prefix.Length..]);
                         RequireRealDirectory(gitDir);
                         ValidateCommonDirectory(gitDir);
+                        linkedWorktrees.Add(directory);
                     }
                 }
                 Add(Path.GetRelativePath(root, path));
@@ -702,6 +709,59 @@ public sealed class PostMergeRunCommand
         {
             Add(shortTemp);
             Walk(shortTemp, shortTemp);
+        }
+        var home = _journal is null ? checkout : Path.Combine(CommandWorkspace, "home");
+        var temp = shortTemp is not null ? Path.Combine(shortTemp, "t")
+            : _journal is null ? checkout : Path.Combine(CommandWorkspace, "temp");
+        var environment = TestEnvelope.BuildEnvironment(_journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
+            home, temp);
+
+        ProcessResult ReadGit(string directory, string[] arguments, Action<string>? onLine = null, Stream? stdout = null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                // The command-completion checkpoint also runs under the journal lock.
+                return Task.Run(() => ProcessRunner.RunAsync("git", arguments, directory, onStdOut: onLine,
+                    environment: environment, clearEnvironment: true, ct: timeout.Token,
+                    stdoutDestination: stdout)).GetAwaiter().GetResult();
+            }
+            catch (Exception exception) when (exception is OperationCanceledException or System.ComponentModel.Win32Exception)
+            {
+                throw new IOException("Git metadata could not be read for post-merge checkpoint reuse.", exception);
+            }
+        }
+
+        if (pinnedGitDirectory)
+        {
+            // A covered symbolic ref can resolve through the excluded observation ref.
+            Add("resolved refs");
+            var refs = ReadGit(checkout, ["for-each-ref", "--sort=refname", "--format=%(refname)%09%(objectname)"],
+                line =>
+                {
+                    if (!line.StartsWith(ObservationRef + "\t", StringComparison.Ordinal)) Add(line);
+                });
+            if (!refs.Success)
+                throw new IOException("Git refs could not be resolved for post-merge checkpoint reuse.");
+
+            var head = ReadGit(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+            if (!head.Success && (head.ExitCode != 1 || head.StdErr.Length != 0))
+                throw new IOException("Git HEAD could not be resolved for post-merge checkpoint reuse.");
+            Add(head.StdOut);
+        }
+        foreach (var worktree in linkedWorktrees)
+        {
+            // Git applies include and includeIf in the context of this worktree.
+            // Hash its exact output without retaining configuration values in the journal.
+            using var configHash = SHA256.Create();
+            using var config = new CryptoStream(Stream.Null, configHash, CryptoStreamMode.Write);
+            var result = ReadGit(worktree, ["config", "--includes", "--null", "--list"], stdout: config);
+            if (!result.Success)
+                throw new IOException("Linked worktree configuration could not be read for post-merge checkpoint reuse.");
+            config.FlushFinalBlock();
+            Add("linked worktree config");
+            Add(worktree);
+            digest.AppendData(configHash.Hash!);
         }
         return Convert.ToHexString(digest.GetHashAndReset());
     }

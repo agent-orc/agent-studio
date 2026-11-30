@@ -766,6 +766,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         using var http = fixture.Http;
         var checkout = Path.Combine(_root, "durable");
         var git = Path.Combine(checkout, ".git");
+        await Git(checkout, "init", "--quiet");
         var refs = Directory.CreateDirectory(Path.Combine(git, "refs", "heads"));
         var branch = Path.Combine(refs.FullName, "branch");
         var initial = Path.Combine(scenario == "external-ref-link" ? _root : checkout, "initial-ref");
@@ -797,6 +798,120 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(invalidated ? new[] { "build" } : new[] { "build", "suite" }, executed);
         Assert.Equal("build", receipt.Verdicts[0].Command);
         Assert.Equal(0, receipt.Verdicts[0].ExitCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartChecksSymbolicRefsThatResolveThroughTheObservationRef(bool aliasHead)
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet", "-b", "develop");
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "first");
+        var first = (await Git(checkout, "rev-parse", "HEAD")).Trim();
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "second");
+        var second = (await Git(checkout, "rev-parse", "HEAD")).Trim();
+        const string observation = "refs/agent-studio/post-merge-observed";
+        var alias = aliasHead ? "HEAD" : "refs/heads/observed";
+        await Git(checkout, "update-ref", observation, first);
+        await Git(checkout, "symbolic-ref", alias, observation);
+
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart());
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        await Git(checkout, "update-ref", observation, second);
+        Assert.Equal(second, (await Git(checkout, "rev-parse", alias)).Trim());
+
+        Assert.Equal(1, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal("inconclusive", receipt.Status);
+        Assert.Equal(["build"], executed);
+        Assert.Equal("build", Assert.Single(receipt.Verdicts).Command);
+    }
+
+    [Fact]
+    public async Task ObserverFetchLeavesTaggedTipOutOfCheckpointedRefs()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        var remote = Path.Combine(_root, "remote");
+        await Git(_root, "init", "--quiet", "-b", "develop", remote);
+        await Git(remote, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "first");
+        await Git(_root, "clone", "--quiet", remote, checkout);
+        await Git(remote, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "second");
+        await Git(remote, "tag", "new-release");
+        var tip = (await Git(remote, "rev-parse", "HEAD")).Trim();
+
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart());
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        using var observationHttp = new HttpClient(new Handler(request => Task.FromResult(
+            request.Method == HttpMethod.Get
+                ? Json(PostMergeProjectState.Empty("demo") with { LastGreenSha = tip })
+                : new HttpResponseMessage(HttpStatusCode.NoContent))))
+        { BaseAddress = new Uri("http://test/") };
+        var options = new PostMergeRunOptions("demo", checkout, "http://test/", "develop", "origin", "unused",
+            "window", 1, TimeSpan.Zero, 1, [], false) { RepositoryUrl = remote };
+        using (File.Open(Path.Combine(checkout, ".post-merge-claim"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(0, await new PostMergeRunCommand(options, TextWriter.Null, new FixedClock(), observationHttp,
+                () => new(0, 0)).ExecuteAsync(default, observeOnly: true));
+        }
+        Assert.Equal(tip, (await Git(checkout, "rev-parse", "refs/agent-studio/post-merge-observed")).Trim());
+        Assert.Empty(await Git(checkout, "tag", "--list"));
+        Assert.Equal(0, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        Assert.Equal(["build", "suite"], executed);
+        Assert.Equal("green", Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs).Status);
+    }
+
+    [Theory]
+    [InlineData("common", false)]
+    [InlineData("common", true)]
+    [InlineData("worktree", true)]
+    [InlineData("conditional", true)]
+    public async Task RestartChecksExternalConfigurationIncludedByLinkedWorktree(string scope, bool changeConfig)
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        var checkout = Path.Combine(_root, "durable");
+        var main = Path.Combine(checkout, "main");
+        var worktree = Path.Combine(checkout, "linked");
+        var externalConfig = Path.Combine(_root, "included.gitconfig");
+        File.WriteAllText(externalConfig, "[fixture]\n\tvalue = before\n");
+        await Git(checkout, "init", "--quiet", "-b", "develop", main);
+        await Git(main, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "first");
+        await Git(main, "worktree", "add", "--quiet", "-b", "linked", worktree);
+        if (scope == "worktree")
+            await Git(main, "config", "extensions.worktreeConfig", "true");
+        await Git(worktree, "config", scope == "worktree" ? "--worktree" : "--local",
+            scope == "conditional" ? "includeIf.onbranch:linked.path" : "include.path", externalConfig);
+        Assert.Equal("before", (await Git(worktree, "config", "--get", "fixture.value")).Trim());
+
+        var executed = new List<string>();
+        var worker = DurableWorker(http, executed, afterCheckpoint: _ => throw new InjectedRestart());
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.NotNull(worker.ReadJournal().WorkspaceDigest);
+        if (changeConfig)
+        {
+            File.WriteAllText(externalConfig, "[fixture]\n\tvalue = after\n");
+            Assert.Equal("after", (await Git(worktree, "config", "--get", "fixture.value")).Trim());
+        }
+
+        Assert.Equal(changeConfig ? 1 : 0, await DurableWorker(http, executed).ExecuteJournalAsync(null, default));
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(changeConfig ? "inconclusive" : "green", receipt.Status);
+        Assert.Equal(changeConfig ? new[] { "build" } : new[] { "build", "suite" }, executed);
+        Assert.Equal("build", receipt.Verdicts[0].Command);
     }
 
     [SkippableTheory]
@@ -846,6 +961,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 executed.Add(command);
                 Directory.CreateDirectory(worktree);
                 Directory.CreateDirectory(gitDir);
+                Directory.CreateDirectory(Path.Combine(common, "objects"));
+                Directory.CreateDirectory(Path.Combine(common, "refs"));
                 Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
                 var pointer = location == "external-gitdir" ? gitDir : Path.GetRelativePath(worktree, gitDir);
                 File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {pointer}\n");

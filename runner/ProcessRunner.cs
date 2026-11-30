@@ -40,7 +40,8 @@ public static class ProcessRunner
         bool clearEnvironment = false,
         bool isolateProcessGroup = false,
         Action<int>? onStarted = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Stream? stdoutDestination = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -89,7 +90,11 @@ public static class ProcessRunner
         if (!process.Start())
             throw new InvalidOperationException($"Failed to start process '{fileName}'.");
 
-        process.BeginOutputReadLine();
+        Task? copyStdout = null;
+        if (stdoutDestination is null)
+            process.BeginOutputReadLine();
+        else
+            copyStdout = process.StandardOutput.BaseStream.CopyToAsync(stdoutDestination, ct);
         process.BeginErrorReadLine();
         // Handed out before the first await so a caller-owned watchdog can watch
         // the whole tree from the moment it exists.
@@ -117,10 +122,12 @@ public static class ProcessRunner
         try
         {
             await process.WaitForExitAsync(ct);
+            if (copyStdout is not null) await copyStdout;
         }
         catch (OperationCanceledException)
         {
             TryKill(process, isolateProcessGroup);
+            if (copyStdout is not null) await copyStdout;
             throw;
         }
 
