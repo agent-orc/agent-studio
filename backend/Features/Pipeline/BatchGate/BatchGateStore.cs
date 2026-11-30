@@ -199,14 +199,7 @@ public sealed partial class BatchGateStore
     };
     private readonly string _root;
     private readonly HashSet<string> _missingStateWarnings = new(StringComparer.Ordinal);
-    private readonly object _failureRankingLock = new();
-    private sealed class FailureRankingProjection
-    {
-        public List<BatchTestFailure> Failures { get; } = [];
-        public List<BatchGateExecutionFact> UnreadableFacts { get; } = [];
-    }
-    private readonly Dictionary<string, FailureRankingProjection> _failureRanking = new(StringComparer.Ordinal);
-    private readonly Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> _readFailureEvidence;
+    private readonly BatchGateFailureProjection _failureProjection;
 
     public void RecordFirstCandidate(BatchFirstCandidateFact fact)
     {
@@ -291,15 +284,15 @@ public sealed partial class BatchGateStore
     }
 
     public BatchGateStore(string? root = null)
+        : this(root, BatchGateFailureRanking.ReadEvidence)
     {
-        _root = root ?? LocalStateRoot.Combine("agentstudio", "batch-gates");
-        _readFailureEvidence = BatchGateFailureRanking.ReadEvidence;
     }
 
-    internal BatchGateStore(string root,
-        Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> readFailureEvidence) : this(root)
+    internal BatchGateStore(string? root,
+        Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> readFailureEvidence)
     {
-        _readFailureEvidence = readFailureEvidence;
+        _root = root ?? LocalStateRoot.Combine("agentstudio", "batch-gates");
+        _failureProjection = new(ListExecutions, fact => readFailureEvidence(WithMembers(fact)), ListFlakySuspects);
     }
 
     internal string StorageRoot => _root;
@@ -748,38 +741,18 @@ public sealed partial class BatchGateStore
     }
 
     public void RecordExecution(BatchGateExecutionFact fact)
+        => _failureProjection.RecordExecution(fact, PersistExecution);
+
+    private void PersistExecution(BatchGateExecutionFact fact)
     {
-        lock (_failureRankingLock)
-        {
-            // Initialization scans persisted executions under this lock. Keep the
-            // write and projection update together so that scan cannot include
-            // this fact before the writer adds its evidence to the projection.
-            var folder = Path.Combine(_root, "executions");
-            Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
-            WriteOnce(path, fact);
-            if (_failureRanking.TryGetValue(fact.Project, out var projection))
-                AppendFailureEvidence(projection, fact);
-        }
+        var folder = Path.Combine(_root, "executions");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
+        WriteOnce(path, fact);
     }
 
     public BatchTestFailureReport FailedTestRanking(string project, DateTimeOffset now, int windowDays = 7)
-    {
-        if (windowDays is < 1 or > 90) throw new ArgumentOutOfRangeException(nameof(windowDays));
-        lock (_failureRankingLock)
-        {
-            var projection = FailureProjection(project, now: now);
-            projection.Failures.RemoveAll(failure => failure.AtUtc < now.AddDays(-90));
-            projection.UnreadableFacts.RemoveAll(fact => fact.CompletedAtUtc < now.AddDays(-90));
-            var suspects = ListFlakySuspects(project).Where(view => view.Active)
-                .Select(view => view.Mark.BatchId + "/" + view.Mark.RedRunId)
-                .ToHashSet(StringComparer.Ordinal);
-            return new BatchTestFailureReport(project, windowDays,
-                BatchGateFailureRanking.Rank(projection.Failures, now, windowDays, suspects),
-                projection.UnreadableFacts.Count(fact => fact.CompletedAtUtc >= now.AddDays(-windowDays)
-                    && fact.CompletedAtUtc <= now));
-        }
-    }
+        => _failureProjection.Rank(project, now, windowDays);
 
     /// <summary>
     /// AGT-3577: the failed tests of one batch run, read from the same cached
@@ -788,46 +761,7 @@ public sealed partial class BatchGateStore
     /// once the projection exists.
     /// </summary>
     public IReadOnlyList<BatchTestFailure> RunFailures(string project, string batchId, string batchRunId)
-    {
-        lock (_failureRankingLock)
-            return FailureProjection(project, retryUnreadable: false).Failures
-                .Where(failure => failure.BatchId == batchId && failure.RunId == batchRunId).ToArray();
-    }
-
-    // Callers hold _failureRankingLock.
-    private FailureRankingProjection FailureProjection(string project, bool retryUnreadable = true,
-        DateTimeOffset? now = null)
-    {
-        if (!_failureRanking.TryGetValue(project, out var projection))
-        {
-            projection = new FailureRankingProjection();
-            foreach (var fact in ListExecutions(project).Where(fact => fact.BatchId is not null
-                         && (now is null || fact.CompletedAtUtc >= now.Value.AddDays(-90))))
-                AppendFailureEvidence(projection, fact);
-            _failureRanking[project] = projection;
-        }
-        else if (retryUnreadable && projection.UnreadableFacts.Count > 0)
-        {
-            var retry = projection.UnreadableFacts.ToArray();
-            projection.UnreadableFacts.Clear();
-            foreach (var fact in retry.Where(fact => now is null
-                         || fact.CompletedAtUtc >= now.Value.AddDays(-90)))
-                AppendFailureEvidence(projection, fact);
-        }
-        return projection;
-    }
-
-    private void AppendFailureEvidence(FailureRankingProjection projection, BatchGateExecutionFact fact)
-    {
-        // The default reader returns no failures, without throwing, for facts
-        // that lack the gate's own ID, so they stay out of UnreadableFacts.
-        try { projection.Failures.AddRange(_readFailureEvidence(WithMembers(fact))); }
-        catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
-        {
-            projection.UnreadableFacts.Add(fact);
-            SilentCatch.Note(exception, "Batch gate failure ranking will retry unreadable evidence");
-        }
-    }
+        => _failureProjection.RunFailures(project, batchId, batchRunId);
 
     private BatchGateExecutionFact WithMembers(BatchGateExecutionFact fact)
     {
