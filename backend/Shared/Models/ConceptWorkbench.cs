@@ -28,6 +28,8 @@ public sealed record ConceptImplementationTask
     /// the implementation cards; the concept card stays a related link.
     /// </summary>
     public List<string> DependsOn { get; init; } = [];
+    /// <summary>Stable keys of existing producer cards required for this slice.</summary>
+    public List<string> ExternalDependsOn { get; init; } = [];
     public string PromptMarkdown { get; init; } = "";
     /// <summary>Optional source section and decision identifiers shown on the card.</summary>
     public string? Section { get; init; }

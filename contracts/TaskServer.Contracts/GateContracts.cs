@@ -214,14 +214,16 @@ public sealed record GateClaimRequest(
     string InstanceId,
     int AvailableGateSlots = 1,
     int RequestedTtlSeconds = 120,
-    bool ExcludePostMerge = false);
+    bool ExcludePostMerge = false,
+    long? RuntimeCapacityAppliedVersion = null);
 
 public sealed record GateClaimResponse(
     string Status,
     GateSubject? Subject = null,
     GateAttempt? Attempt = null,
     GateLease? Lease = null,
-    string? Message = null);
+    string? Message = null,
+    string? AdmissionReason = null);
 
 public sealed record GateAuthority(
     string ExecutorId,

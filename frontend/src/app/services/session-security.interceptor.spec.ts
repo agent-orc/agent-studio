@@ -44,6 +44,17 @@ describe('sessionSecurityInterceptor', () => {
     expect(auth.studioAllowed()).toBe(false);
   });
 
+  it.each([
+    ['/api/auth/step-up', { error: 'invalid-second-factor' }],
+    ['/api/v1/studio/auth/step-up', { code: 'totp-already-used' }],
+  ])('keeps the session when %s rejects the factor', (url, body) => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    http.post(String(url), {}).subscribe({ error: () => undefined });
+    requests.expectOne(String(url)).flush(body, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.status()?.authenticated).toBe(true);
+  });
+
   it('does not reinterpret a local-profile 401 as a server-session expiry', () => {
     const { http, requests, auth } = configure();
     auth.status.set({ profile: 'local', bootstrapRequired: false, authenticated: false });

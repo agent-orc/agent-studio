@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -1038,6 +1040,101 @@ public sealed class IdentityBootstrapTests
         string prefix = "ALPHA")
         => new(projectId, workspaceId, projectId, prefix, url, integrationRef, "main");
 
+    [Fact]
+    public async Task Owner_manifest_registration_checks_the_key_and_survives_a_task_server_restart()
+    {
+        const string route = "/api/v1/management/github-app";
+        const string origin = "http://127.0.0.1:4011";
+        using var temp = new TempDirectory();
+        var keyFile = Path.Combine(Directory.CreateDirectory(temp.Path).FullName, "attempt_wrap_key");
+        var request = new StartGitHubAppRegistrationRequest(origin, null);
+        await using var host = new IdentityFactory(Path.Combine(temp.Path, "store"), OwnerCode);
+        WebApplicationFactory<Program> StartServer() => host.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskServer:AttemptCredentialWrappingKeyFile"] = keyFile }));
+            builder.ConfigureTestServices(services => services.AddHttpClient("github-app")
+                .ConfigurePrimaryHttpMessageHandler(() => new ManifestConversionHandler()));
+        });
+
+        string session;
+        await using (var server = StartServer())
+        {
+            using var edge = Client(server, StudioToken);
+            session = (await BootstrapOwnerAsync(edge, host)).SessionToken;
+            using var owner = Client(server, StudioToken, session);
+            await AssertStoreRefusalAsync(owner, "secret-store-unavailable");
+
+            await File.WriteAllTextAsync(keyFile, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            if (!OperatingSystem.IsWindows())
+            {
+                var records = Directory.CreateDirectory(Path.Combine(temp.Path, "store", "attempt-root-secrets"));
+                foreach (var (name, code, guidance) in new[]
+                {
+                    ("github-app-connection", "root-store-unavailable", "Check Task Server access"),
+                    ("github-app-secrets", "secret-store-unavailable", "Restore the missing target"),
+                })
+                {
+                    var link = File.CreateSymbolicLink(Path.Combine(records.FullName, name + ".enc"), "missing-target");
+                    await AssertStoreRefusalAsync(owner, code, guidance);
+                    link.Delete();
+                }
+            }
+            using var registration = await owner.PostAsJsonAsync(route + "/registration", request);
+            registration.EnsureSuccessStatusCode();
+            var form = (await registration.Content.ReadFromJsonAsync<GitHubAppRegistrationForm>())!;
+            Assert.StartsWith("https://github.com/settings/apps/new?state=", form.ActionUrl);
+            using var flow = await owner.PostAsJsonAsync(route + "/flow",
+                new AdvanceGitHubAppFlowRequest(origin, form.State, "local-code", null, null));
+            flow.EnsureSuccessStatusCode();
+            var step = (await flow.Content.ReadFromJsonAsync<GitHubAppFlowStep>())!;
+            Assert.True(step.Status.Connected);
+            Assert.StartsWith("https://github.com/apps/local-app/installations/new?", step.NextUrl);
+        }
+
+        await using var restarted = StartServer();
+        using var returningOwner = Client(restarted, StudioToken, session);
+        var status = await returningOwner.GetFromJsonAsync<GitHubAppStatus>(route);
+        Assert.Equal("local-app", status!.Slug);
+        Assert.Null(status.Problem); // Both the connection and its secrets decrypted.
+        using var duplicate = await returningOwner.PostAsJsonAsync(route + "/registration", request);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        await File.WriteAllTextAsync(keyFile, "invalid base64");
+        await AssertStoreRefusalAsync(returningOwner, "root-store-unavailable");
+
+        async Task AssertStoreRefusalAsync(HttpClient owner, string code, string guidance = "TaskServer:AttemptCredentialWrappingKeyFile")
+        {
+            using var response = await owner.PostAsJsonAsync(route + "/registration", request);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            var error = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(code, error.GetProperty("error").GetString());
+            Assert.Contains(guidance, error.GetProperty("message").GetString());
+            Assert.False(error.TryGetProperty("actionUrl", out _));
+            Assert.Null(response.Headers.Location);
+        }
+    }
+
+    private sealed class ManifestConversionHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://api.github.com/app-manifests/local-code/conversions", request.RequestUri!.AbsoluteUri);
+            using var key = RSA.Create(2048);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    id = 1, slug = "local-app", name = "Local App", client_id = "local-client",
+                    owner = new { login = "owner" }, html_url = "https://github.com/apps/local-app",
+                    pem = key.ExportRSAPrivateKeyPem(), client_secret = Guid.NewGuid().ToString("N"),
+                }),
+            });
+        }
+    }
+
     private static async Task<StudioOwnerBootstrapSessionDto> BootstrapOwnerAsync(HttpClient edge, IdentityFactory factory)
     {
         var response = await edge.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
@@ -1124,7 +1221,7 @@ public sealed class IdentityBootstrapTests
         return (await response.Content.ReadFromJsonAsync<ApiError>())!.Code;
     }
 
-    private static HttpClient Client(IdentityFactory factory, string? credential, string? session = null)
+    private static HttpClient Client(WebApplicationFactory<Program> factory, string? credential, string? session = null)
     {
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());

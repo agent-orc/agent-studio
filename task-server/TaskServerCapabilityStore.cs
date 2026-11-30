@@ -604,11 +604,8 @@ public sealed partial class TaskServerStore
         foreach (var runner in runners)
         {
             var hostAdmission = await ReadHostAdmissionAsync(connection, null, runner.HostId, ct);
-            var runtimeCapacity = await ReadRuntimeCapacitySettingsAsync(
-                connection,
-                null,
-                runner.HostId,
-                ct);
+            var runtimeCapacity = CapacityForRoleHost(
+                await ReadPhysicalCapacityAsync(connection, null, runner.HostId, ct), runner.HostId);
             var projectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 null,
@@ -628,8 +625,9 @@ public sealed partial class TaskServerStore
                        failure_since, http_status, request
                   FROM runner_capabilities
                  WHERE runner_id = $runner
+                   AND (capability_key NOT LIKE 'model-acceptance:%' OR advertised_instance_id = $instance)
                  ORDER BY category, capability_key;
-                """, ("$runner", runner.Id)))
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))

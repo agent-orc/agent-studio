@@ -4,7 +4,7 @@ The [model-selection Dossier](../../model-selection-and-fallback/index.html) def
 
 ## Access
 
-Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quota pace inventory and changing policy settings require `workspace.settings.write`. Other model selection reads require `workspace.operate`. Both `POST /api/model-selection/events` and `POST /api/model-selection/plan` require a runner service principal with the `Events` runner scope; a normal user session cannot call them. The Task Server uses the plan route as the installation's routing authority and remote execution hosts report completion through the events route.
+Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quota pace inventory and changing policy settings require `workspace.settings.write`. The ledger, active routes, effective settings and routing drill require `workspace.operate`. The Task Server uses the installation service identity for `GET /api/model-selection/plan` (identity check), `POST /api/model-selection/plan` (admission), and `POST /api/model-selection/executions` (completed assignments). Runner credentials with the Events scope can use `POST /api/model-selection/events` to submit waiting and health events within their host and project binding.
 
 ## Read routes
 
@@ -43,8 +43,8 @@ be read, the API returns HTTP 200 with the relevant registry entries marked
 `available: false`. `isDefault` identifies the policy default independently
 of `available`. Pickers use both fields when preselecting a model. The create
 form also reevaluates its automatic selection when a refreshed catalogue
-marks the selected model unavailable. If no available policy default is
-listed, the form delegates the selection to the server and omits the model
+omits the selected model or marks it unavailable. If no available policy
+default is listed, the form delegates the selection to the server and omits the model
 and thinking level from the create request. Explicit selections remain
 visible with their availability status.
 
@@ -74,7 +74,9 @@ Steady is the default for existing policies. Use by moves the end of the allowan
     "pipelineType": "task",
     "stepId": "aspect-code-quality",
     "taskKey": "EXAMPLE-1",
-    "attemptId": "attempt-1",
+    "attemptId": "planning-decision-1",
+    "executorId": "review-executor",
+    "host": { "hostId": "review-host" },
     "pins": {
       "cliType": "claude",
       "model": "configured-model-id",
@@ -131,7 +133,16 @@ Execution tracking adds `selected` and `executed` kinds and these fields:
 | `nearbyResetWait` | Boolean, default false; marks opted-in reset waits for attention filtering. |
 | `collapsedIds` | IDs absorbed into a collapsed waiting event, when present. |
 
-To report completion, post an event with nonempty `id`, `consumer`, `kind: "executed"`, `executionId` set to the selection's `ledgerId`, and optional `executionProvider` and `providerFailure`. The service derives the stored receipt from the original `selected`, `switched` or `returned` event, retaining the actual `to` route and switch reason. The supplied `executionProvider` feeds health observation; the stored provider comes from the original selection. Its stored ID is `executed:<selectionId>`; a retry returns `added: false`. An unknown selection ID also returns `added: false`. The response `id` echoes the submitted ID. An `executed` event without `executionId` follows normal append behavior rather than this completion path. Ordinary selection IDs are ULIDs; execution receipt IDs use the prefix above.
+The Task Server publishes `{ assignment, providerFailure }` after accepting completion
+under the run or review lease. The assignment comes from the committed claim
+and identifies the selection, planning decision, issued attempt, executor,
+host, project, card, step, and selected route. Studio validates the assignment
+against the stored planning receipt and records the issued attempt ID on the
+execution row. Both the row and the provider circuit use the selected route.
+The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
+and a mismatched assignment returns HTTP 422. The Task Server keeps a rejected
+receipt pending for retry. The general event ingestion route refuses completed
+execution events.
 
 The usage cockpit response (`GET /api/usage/cockpit`) adds `shortStepReservePoints` and `routingUsage`, an array of `{ "provider": string, "executions": number, "switchExecutions": number }`. It counts `executed` receipts for the current usage-calendar week in visible projects; unscoped receipts require permission to see unattributed usage. A switched execution has different `from.cliType` and `to.cliType`. Return receipts use the returned route as `from`, so they do not count as switches. Historical calls without execution receipts are not inferred.
 

@@ -304,8 +304,10 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal(TaskServerStore.HostProjectPolicyMissingReason, claim.PlacementReason);
     }
 
-    [Fact]
-    public async Task A_coding_claim_stays_inside_the_projects_of_the_bound_host()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(RunnerCredentialRoles.Coding)]
+    public async Task A_coding_claim_stays_inside_the_projects_of_the_bound_host(string? role)
     {
         using var temp = new TempDirectory();
         await using var server = new BoundServer(temp.Path);
@@ -313,7 +315,7 @@ public sealed class RunnerCredentialBindingTests
         await server.CreateTaskAsync(beta.ProjectId, "Beta card");
         var alphaTask = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        var coder = await server.CreateRunnerAsync("coder", role, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
 
@@ -472,8 +474,10 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal(HttpStatusCode.OK, (await claimant.GetAsync(run + "/events")).StatusCode);
     }
 
-    [Fact]
-    public async Task A_review_claim_stays_inside_the_bound_projects_and_reports_stay_with_the_claimant()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(RunnerCredentialRoles.Review)]
+    public async Task A_review_claim_stays_inside_the_bound_projects_and_reports_stay_with_the_claimant(string? role)
     {
         using var temp = new TempDirectory();
         await using var server = new BoundServer(temp.Path);
@@ -483,7 +487,7 @@ public sealed class RunnerCredentialBindingTests
         var betaSubject = await server.SeedReviewSubjectAsync(beta.ProjectId, "Beta review");
         await server.SetPolicyAsync("review-host-b", beta.ProjectId);
         await server.SetPolicyAsync("review-host-a", alpha.ProjectId);
-        var betaReviewer = await server.EnrolRunnerAsync("reviewer-b", RunnerCredentialRoles.Review);
+        var betaReviewer = await server.CreateRunnerAsync("reviewer-b", role, role is null ? "review-host-b" : null);
         var alphaReviewer = await server.EnrolRunnerAsync("reviewer-a", RunnerCredentialRoles.Review);
         using var betaClient = server.Client(betaReviewer.Credential);
         using var alphaClient = server.Client(alphaReviewer.Credential);
@@ -629,6 +633,57 @@ public sealed class RunnerCredentialBindingTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(RunnerCredentialRoles.Coding)]
+    [InlineData(RunnerCredentialRoles.Review)]
+    public async Task A_runner_without_a_gate_binding_cannot_discover_or_lease_queued_work(string? role)
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        await server.SetPolicyAsync("gate-host", alpha.ProjectId);
+        var queued = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
+        var credential = await server.CreateRunnerAsync("worker", role, role == RunnerCredentialRoles.Review ? null : "gate-host");
+        Assert.Contains(TaskServerScopes.RunsClaim, credential.Principal.Scopes);
+        Assert.Contains(TaskServerScopes.ReviewsClaim, credential.Principal.Scopes);
+        using var runner = server.Client(credential.Credential);
+        await RegisterGateAsync(server, runner, "worker", "gate-host");
+
+        await AssertGateClaimDeniedAsync(server, runner, queued, "runner-role-mismatch");
+    }
+
+    [Fact]
+    public async Task A_gate_binding_still_requires_the_claim_scope()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        await server.SetPolicyAsync("gate-host", alpha.ProjectId);
+        var queued = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
+        await server.CreateRunnerAsync("worker", role: null, hostId: "gate-host",
+            scopes: [TaskServerScopes.RunsClaim, TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead]);
+        var credential = await server.EnrolRunnerAsync("worker", RunnerCredentialRoles.Gate);
+        using var runner = server.Client(credential.Credential);
+        await RegisterGateAsync(server, runner, "worker", "gate-host");
+
+        await AssertGateClaimDeniedAsync(server, runner, queued, "insufficient-scope");
+    }
+
+    private static async Task AssertGateClaimDeniedAsync(BoundServer server, HttpClient runner, GateStatus queued, string code)
+    {
+        using var response = await runner.PostAsJsonAsync("/api/v1/gates/claims", new GateClaimRequest("worker", "worker:1"));
+        await AssertRefusedAsync(response, code);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(queued.Subject.SubjectId, body);
+        var error = JsonNode.Parse(body)!.AsObject();
+        Assert.False(error.ContainsKey("subject"));
+        Assert.False(error.ContainsKey("attempt"));
+        Assert.False(error.ContainsKey("lease"));
+        var after = await server.Store.GetGateStatusAsync(queued.Subject.SubjectId, default);
+        Assert.Equal(queued.Attempts, after!.Attempts);
+    }
+
+    [Theory]
     [InlineData(GateSubjectKinds.Run, false)]
     [InlineData(GateSubjectKinds.Batch, false)]
     [InlineData(GateSubjectKinds.Merge, false)]
@@ -648,7 +703,7 @@ public sealed class RunnerCredentialBindingTests
         var betaSubject = await server.SeedGateSubjectAsync(beta, kind, "beta");
         var alphaSubject = await server.SeedGateSubjectAsync(alpha, kind, "alpha");
         if (!missingPolicy) await server.SetPolicyAsync("gate-host", alpha.ProjectId);
-        var credential = await server.CreateRunnerAsync("gate", role: null, hostId: "gate-host");
+        var credential = await server.EnrolRunnerAsync("gate", RunnerCredentialRoles.Gate);
         using var runner = server.Client(credential.Credential);
         await RegisterGateAsync(server, runner, "gate", "gate-host");
 
@@ -659,32 +714,25 @@ public sealed class RunnerCredentialBindingTests
             Assert.Null(claim.Subject);
             Assert.Null(claim.Attempt);
             Assert.Null(claim.Lease);
+            Assert.Equal(alphaSubject.Attempts,
+                (await server.Store.GetGateStatusAsync(alphaSubject.Subject.SubjectId, default))!.Attempts);
             await server.SetPolicyAsync("gate-host", alpha.ProjectId);
             claim = await GateClaimAsync(runner, "gate");
         }
         Assert.Equal("claimed", claim.Status);
         Assert.Equal(alphaSubject.Subject.SubjectId, claim.Subject!.SubjectId);
         Assert.Equal(alpha.ProjectId, claim.Subject.ProjectId);
-        Assert.Equal(GateStates.Queued,
-            (await server.Store.GetGateStatusAsync(betaSubject.Subject.SubjectId, default))!.Phase);
+        Assert.Equal(betaSubject.Attempts,
+            (await server.Store.GetGateStatusAsync(betaSubject.Subject.SubjectId, default))!.Attempts);
         await AssertRefusedAsync(await runner.GetAsync($"/api/v1/gates/subjects/{betaSubject.Subject.SubjectId}"),
             "runner-not-claimant");
 
-        var lease = claim.Lease!;
-        var authority = new GateAuthority("gate", "gate:1", lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
-        var path = $"/api/v1/gates/attempts/{claim.Attempt!.AttemptId}";
-        foreach (var phase in new[] { GateStates.Materializing, GateStates.Running, GateStates.Reporting, GateStates.Cleaning })
-            (await runner.PostAsJsonAsync(path + "/phase", new GatePhaseRequest(authority, phase))).EnsureSuccessStatusCode();
-        var report = new GateReport(GateStates.Passed, null, ResultSha, new string('b', 40), false, false,
-            [new GateCommandEvidence("verify", 0, false, new string('c', 64), "ok", Start.UtcDateTime, Start.UtcDateTime)],
-            "host", "toolchain", [], [], "clean",
-            GateSubjectKinds.IsVerification(kind) ? new(claim.Subject.PlanHash, claim.Subject.PolicyHash, ResultSha) : null);
-        var request = new SubmitGateReportRequest(authority, report);
+        var (path, request) = await PrepareGateReportAsync(runner, claim);
         var intruderCredential = await server.CreateRunnerAsync("intruder", role: null);
         using var intruder = server.Client(intruderCredential.Credential);
         await AssertRefusedAsync(await intruder.PostAsJsonAsync(path + "/report", request), "runner-identity-mismatch");
         Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
-            request with { Authority = authority with { Fence = authority.Fence + 1 } })).StatusCode);
+            request with { Authority = request.Authority with { Fence = request.Authority.Fence + 1 } })).StatusCode);
         var otherPath = $"/api/v1/gates/attempts/{betaSubject.Attempts.Single().AttemptId}/report";
         Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(otherPath, request)).StatusCode);
         var accepted = await runner.PostAsJsonAsync(path + "/report", request);
@@ -692,11 +740,60 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal(GateStates.Passed, (await accepted.Content.ReadFromJsonAsync<GateStatus>())!.Phase);
         (await runner.PostAsJsonAsync(path + "/report", request)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Conflict, (await runner.PostAsJsonAsync(path + "/report",
-            request with { Report = report with { EnvironmentIdentity = "changed" } })).StatusCode);
+            request with { Report = request.Report with { EnvironmentIdentity = "changed" } })).StatusCode);
         Assert.Equal("empty", (await GateClaimAsync(runner, "gate")).Status);
         // Trusted orchestration retains its direct global queue API.
         var trusted = await server.Store.ClaimGateAsync(new("gate", "gate:1"), "orchestrator", default);
         Assert.Equal(betaSubject.Subject.SubjectId, trusted.Subject!.SubjectId);
+    }
+
+    [Fact]
+    public async Task A_legacy_gate_worker_finishes_its_fenced_attempt_before_owner_reenrolment()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        const string host = "build-host";
+        const string id = "build-host-gate";
+        var (alpha, beta) = await server.SeedProjectsAsync();
+        await server.SetPolicyAsync(host, alpha.ProjectId, beta.ProjectId);
+        var active = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
+        var queued = await server.SeedGateSubjectAsync(beta, GateSubjectKinds.Merge, "beta");
+        var legacy = await server.CreateRunnerAsync(id, role: null, hostId: host);
+        using var worker = server.Client(legacy.Credential);
+        await RegisterGateAsync(server, worker, id, host);
+
+        // The trusted claim supplies the same durable fence as a lease issued before upgrade.
+        var fenced = await server.Store.ClaimGateAsync(new(id, id + ":1"), "orchestrator", default);
+        Assert.Equal(active.Subject.SubjectId, fenced.Subject!.SubjectId);
+        var (path, report) = await PrepareGateReportAsync(worker, fenced);
+        using var completed = await worker.PostAsJsonAsync(path + "/report", report);
+        completed.EnsureSuccessStatusCode();
+        Assert.Equal(GateStates.Passed, (await completed.Content.ReadFromJsonAsync<GateStatus>())!.Phase);
+        await AssertRefusedAsync(await worker.PostAsJsonAsync("/api/v1/gates/claims",
+            new GateClaimRequest(id, id + ":1")), "runner-role-mismatch");
+
+        var (issued, exchange) = await server.IssueGateJoinTokenAsync(host);
+        Assert.Equal(id, issued.RunnerId);
+        var replacement = await server.ExchangeJoinTokenAsync(exchange);
+        using var gate = server.Client(replacement.Credential);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await worker.GetAsync("/api/v1/artifact-limits")).StatusCode);
+        Assert.Equal(queued.Subject.SubjectId, (await GateClaimAsync(gate, id)).Subject!.SubjectId);
+    }
+
+    private static async Task<(string Path, SubmitGateReportRequest Request)> PrepareGateReportAsync(
+        HttpClient runner, GateClaimResponse claim)
+    {
+        var lease = claim.Lease!;
+        var authority = new GateAuthority(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch);
+        var path = $"/api/v1/gates/attempts/{claim.Attempt!.AttemptId}";
+        (await runner.PostAsJsonAsync(path + "/renew", new GateRenewRequest(authority))).EnsureSuccessStatusCode();
+        foreach (var phase in new[] { GateStates.Materializing, GateStates.Running, GateStates.Reporting, GateStates.Cleaning })
+            (await runner.PostAsJsonAsync(path + "/phase", new GatePhaseRequest(authority, phase))).EnsureSuccessStatusCode();
+        var report = new GateReport(GateStates.Passed, null, ResultSha, new string('b', 40), false, false,
+            [new GateCommandEvidence("verify", 0, false, new string('c', 64), "ok", Start.UtcDateTime, Start.UtcDateTime)],
+            "host", "toolchain", [], [], "clean",
+            GateSubjectKinds.IsVerification(claim.Subject!.Kind) ? new(claim.Subject.PlanHash, claim.Subject.PolicyHash, ResultSha) : null);
+        return (path, new SubmitGateReportRequest(authority, report));
     }
 
     [Fact]
@@ -836,13 +933,14 @@ public sealed class RunnerCredentialBindingTests
             return (await response.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
         }
 
-        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role, string? hostId = null)
+        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role, string? hostId = null,
+            IReadOnlyList<string>? scopes = null)
         {
             if (role is not null) return await EnrolRunnerAsync(runnerId, role, hostId);
             using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/principals")
             {
                 Content = JsonContent.Create(new CreatePrincipalRequest(
-                    "runner:" + runnerId, TaskServerPrincipalKinds.Runner, null, runnerId, hostId)),
+                    "runner:" + runnerId, TaskServerPrincipalKinds.Runner, scopes, runnerId, hostId)),
             };
             request.Headers.Add("X-Studio-Session-Token", await VerifyOwnerAsync());
             using var response = await _manager.SendAsync(request);
