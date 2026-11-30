@@ -1,3 +1,4 @@
+using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Review;
 using AgentStudio.Tasks;
@@ -24,7 +25,12 @@ internal sealed record DeskOption(string Id, string Label, string? Consequences 
     string? Effort = null, string? Risk = null);
 internal sealed record DeskDecisionPoint(string Id, string OccurrenceId, string? Question);
 internal sealed record DeskRecommendation(string OptionId, DeskEvidence<string> Reason, OperatorEvidenceLink Provenance);
-internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<string> Reason, string? Actor, DateTimeOffset? At);
+internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<string> Reason, string? Actor, DateTimeOffset? At)
+{
+    public string? Effect { get; init; }
+    public string? EffectReason { get; init; }
+    public IReadOnlyList<DeskWait>? AffectedCards { get; init; }
+}
 internal sealed record DeskAction(string Id, OperatorEvidenceLink Owner, bool RequiresReason = false);
 internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link);
 internal sealed record DeskFollowUp(string FindingId, string Title, string Key, OperatorEvidenceLink? Link);
@@ -56,6 +62,11 @@ internal sealed record DecisionDeskDetail(
 {
     public string? DecisionId { get; init; }
     public string? DecisionKind { get; init; }
+    public string? RequiredDecider { get; init; }
+    public string? CardRevision { get; init; }
+    public string? DossierRevision { get; init; }
+    public string? DossierFingerprint { get; init; }
+    public IReadOnlyList<WorkbenchDecisionResponse>? DossierResponses { get; init; }
     public string? DueState { get; init; }
     public DateTimeOffset? DueAt { get; init; }
     public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }

@@ -1520,7 +1520,7 @@ public static class TaskCrudEndpoints
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             return DecisionResult(await decisions.DecideAsync(jobId, watchPath, req, DecisionActor(ctx), ct,
-                ProjectAccessAuthorization.DecisionRole(ctx)));
+                ProjectAccessAuthorization.DecisionRole(ctx), ctx.Request.Headers.IfMatch.FirstOrDefault()));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         group.MapPost("/{jobId}/decision/reopen", async (HttpContext ctx, string jobId, string? project, string? watchPath,

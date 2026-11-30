@@ -26,6 +26,7 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public string? Operation { get; init; }
     public long? AuditSequence { get; init; }
     public string? Timeline { get; init; }
+    public IReadOnlyList<OperatorEvidenceLink> Evidence { get; init; } = [];
     public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
     public string? SourceTaskId { get; init; }
     public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }

@@ -145,11 +145,14 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
 
         if (scanner.FindJob(intent.SubjectKey, project.StorageLocation) is not { } card)
             return Finish(receipt, StaleEvidence());
-        if (await CheckEvidence(context, receipt, card, ct) is { } refusal)
+        IReadOnlyList<OperatorEvidenceLink> evidence = [];
+        if (await CheckEvidence(context, receipt, card, ct, detail => evidence = detail.Evidence.Take(12).ToArray())
+            is { } refusal)
             return Finish(receipt, refusal);
         submission.Receipt = receipt with
         {
             SourceLane = card.State,
+            Evidence = evidence,
             Timeline = "/api/tasks/" + Uri.EscapeDataString(card.Id) + "/timeline?project=" + Uri.EscapeDataString(project.Id),
         };
         return null;
@@ -254,15 +257,18 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         return null;
     }
 
-    private async Task<IResult?> CheckEvidence(HttpContext context, DecisionDeskReceipt receipt, TaskInfo card, CancellationToken ct)
+    private async Task<IResult?> CheckEvidence(HttpContext context, DecisionDeskReceipt receipt, TaskInfo card,
+        CancellationToken ct, Action<DecisionDeskDetail>? onVerified = null)
     {
         var intent = receipt.Intent;
         if (card.State != TaskStates.HumanReview || card.Fixture) return StaleEvidence();
         if (TaskCrudEndpoints.CheckCardWriteCoordination(context, card, attention, requireRevision: true) is { } refusal)
             return refusal;
         var detail = await desk.Read(context, new DecisionDeskQuery(intent.OccurrenceId, "card", intent.SubjectKey, intent.Project), ct);
-        return detail?.Delivery is { } delivery && detail.Revision == intent.SourceRevision
-            && delivery.CardRevision == intent.CardRevision ? null : StaleEvidence();
+        if (detail?.Delivery is not { } delivery || detail.Revision != intent.SourceRevision
+            || delivery.CardRevision != intent.CardRevision) return StaleEvidence();
+        onVerified?.Invoke(detail);
+        return null;
     }
 
     internal async Task<IResult> Read(HttpContext context, string project, string receiptId, CancellationToken ct)
