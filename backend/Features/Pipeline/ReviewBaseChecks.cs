@@ -186,12 +186,8 @@ internal static class ReviewBaseChecks
         var filter = ExistingFilter.Match(command.Command).Groups["value"];
         var slice = ClassSlice.Match(filter.Value.Trim('"', '\''));
         if (!slice.Success) return command;
-        var projects = ProjectArgument.Matches(ExistingFilter.Replace(command.Command, string.Empty));
-        if (projects.Count != 1) return command;
-        var project = projects[0].Value.Trim().Trim('"', '\'').Replace('\\', '/');
-        var root = Path.GetFullPath(repositoryPath);
-        var path = Path.GetRelativePath(root, Path.Combine(root, command.WorkingSubdir, project)).Replace('\\', '/');
-        if (!inventories.TryGetValue(path, out var sources) || sources.Count == 0) return command;
+        var path = TestProject(repositoryPath, command);
+        if (path is null || !inventories.TryGetValue(path, out var sources) || sources.Count == 0) return command;
 
         var baseline = slice.Groups["baseline"].Value;
         // Only conjunctive exclusions are sufficient to prove a class is absent.
@@ -219,6 +215,18 @@ internal static class ReviewBaseChecks
             + command.Command[(filter.Index + filter.Length)..] };
     }
 
+    internal static string? TestProject(string repositoryPath, VerifyCommand command)
+    {
+        var projects = ProjectArgument.Matches(ExistingFilter.Replace(command.Command, string.Empty));
+        if (projects.Count != 1) return null;
+        var project = projects[0].Value.Trim().Trim('"', '\'').Replace('\\', '/');
+        var root = Path.GetFullPath(repositoryPath);
+        return Path.GetRelativePath(root, Path.Combine(root, command.WorkingSubdir, project)).Replace('\\', '/');
+    }
+
+    internal static string? ExplicitFilter(string command)
+        => ExistingFilter.Match(command) is { Success: true } match ? match.Groups["value"].Value.Trim('"', '\'') : null;
+
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
         => (command.WorkingSubdir, ExistingFilter.Replace(command.Command, string.Empty).Trim(), command.Shell);
 
@@ -240,8 +248,7 @@ internal static class ReviewBaseChecks
 
     private static string FilterExpression(string command)
     {
-        var match = ExistingFilter.Match(command);
-        return match.Success ? match.Groups["value"].Value.Trim('"', '\'') : "Category!=MachineBound";
+        return ExplicitFilter(command) ?? "Category!=MachineBound";
     }
 
     private static bool FilterIsCovered(string command, string replacementFilter)

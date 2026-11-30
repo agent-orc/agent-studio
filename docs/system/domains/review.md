@@ -70,6 +70,33 @@ show the same row failing on the candidate and passing on the base. Inherited
 failures retain the integration-branch decision. The integration and deployment
 verification settings continue to govern their existing checks.
 
+## .NET reference selection measurement (AGT-4485)
+
+Set `RemoteReview:MeasureDotNetReferenceSelection=true` to emit a
+`remote-review-dotnet-pilot` information event for fast coding review. The
+event records the pinned base and result, candidate classes and matched
+identifiers, omitted selectors and reasons, proposed commands, planning
+time and source-based case estimates for both plans. The frozen review
+continues to use its configured commands.
+
+The proposal uses the existing 32-source budget across projects and a
+16,384-character VSTest filter budget per optional command. A file-budget
+overflow drops the optional set. A filter-budget overflow drops the
+affected optional command. Changed test classes, companion and process
+checks, and the fixed review inventory remain eligible. An unavailable
+selection input suppresses optional commands. The proposal uses explicit
+class filters for optional work and leaves routine verification to the
+existing post-merge checks.
+
+The estimate evaluates the planned category and fully qualified name
+filters against the pinned test sources and counts overlapping selections
+once per project. It counts `InlineData` rows and uses one row per dynamic
+data source. Custom or inherited tests, generated or linked sources and
+conditional compilation can differ from runtime discovery. An unavailable
+inventory or unsupported filter is visible in the estimate. These events
+are planning evidence. Review and release continue to require their
+existing execution receipts.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed

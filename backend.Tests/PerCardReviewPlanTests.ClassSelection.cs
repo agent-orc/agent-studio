@@ -1,10 +1,82 @@
+using System.Text.Json;
+using AgentStudio.Pipeline;
+using AgentStudio.Runner;
 using AgentStudio.Shared;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace AgentStudio.Tests;
 
 public sealed partial class PerCardReviewPlanTests
 {
+    [Theory]
+    [InlineData(1, 15, null)]
+    [InlineData(33, 15, "file budget")]
+    [InlineData(16, 1100, "filter budget")]
+    public void Reference_measurement_leaves_the_frozen_plan_alone_and_retains_named_checks(
+        int optionalCount, int classNameLength, string? overflow)
+    {
+        ReviewBaseInventory(mapped: true);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "requiredClasses": ["Example.ContractTests"] }]
+            """);
+        Write("backend.Tests/ContractTests.cs", """
+            namespace Example;
+            public sealed class ContractTests
+            {
+                [Theory, InlineData(1), InlineData(2)]
+                public void Runs(int value) { }
+            }
+            """);
+        for (var index = 0; index < optionalCount; index++)
+            Write($"backend.Tests/Probe{index}.cs", TestSource($"Probe{index}_{new string('X', classNameLength)}", "FooService"));
+        Git("add", ".");
+        Git("commit", "-qm", "pilot test inventory");
+        const string path = "backend/FooService.cs";
+        var sha = Commit(path);
+        var capture = new PilotLogger();
+
+        var current = Build(Settings(TestingStrategies.Fast), sha, path);
+        var measured = Build(Settings(TestingStrategies.Fast), sha, path, measurement: capture);
+
+        Assert.Equal(Json(current), Json(measured));
+        using var document = JsonDocument.Parse(Assert.Single(capture.Payloads));
+        var evidence = document.RootElement;
+        var matches = evidence.GetProperty("Matches").EnumerateArray().ToArray();
+        Assert.Equal(optionalCount, matches.Length);
+        Assert.All(matches, match =>
+        {
+            Assert.Equal("FooService", Assert.Single(match.GetProperty("Tokens").EnumerateArray()).GetString());
+            var omission = match.GetProperty("Omission").GetString();
+            if (overflow is null) Assert.Null(omission);
+            else Assert.StartsWith(overflow, omission);
+        });
+        var tests = evidence.GetProperty("Tests").EnumerateArray().ToArray();
+        Assert.DoesNotContain(tests, test => ReviewBaseChecks.HasWholeProjectFilter(test.GetProperty("Command").GetString()!));
+        Assert.Single(tests, test => test.GetProperty("RequiredTests").ValueKind != JsonValueKind.Null);
+        var estimate = evidence.GetProperty("Pilot");
+        Assert.Equal(overflow is null ? optionalCount : 0, estimate.GetProperty("OptionalCases").GetInt32());
+        Assert.Equal((overflow is null ? optionalCount : 0) + 3, estimate.GetProperty("Cases").GetInt32());
+        var backend = Assert.Single(estimate.GetProperty("Projects").EnumerateArray(), project =>
+            project.GetProperty("Project").GetString() == "backend.Tests/OrchestratorApi.Tests.csproj");
+        Assert.Equal(2, backend.GetProperty("RequiredMethods").GetProperty("Example.ContractTests.Runs").GetInt32());
+    }
+
+    private sealed class PilotLogger : ILogger<RemoteReviewPlanBuilder>
+    {
+        internal List<string> Payloads { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            const string prefix = "remote-review-dotnet-pilot ";
+            var message = formatter(state, exception);
+            if (message.StartsWith(prefix, StringComparison.Ordinal))
+                Payloads.Add(message[prefix.Length..]);
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

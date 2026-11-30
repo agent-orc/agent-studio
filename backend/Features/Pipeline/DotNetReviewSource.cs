@@ -12,6 +12,9 @@ internal sealed class DotNetReviewSource(string source)
 {
     // Parse only pinned sources that a selected name could match. Keep the small
     // proof in the index so subsequent plans need not retain whole syntax trees.
+    private readonly Lazy<IReadOnlyList<DotNetReviewCase>> _cases = new(() => DotNetReviewCase.Read(source));
+    internal IReadOnlyList<DotNetReviewCase> Cases => _cases.Value;
+
     private readonly Lazy<ExclusionProof?> _proof = new(() => ReadProof(source));
     private readonly string _searchText = source.Contains("\\u", StringComparison.OrdinalIgnoreCase)
         ? IdentifierEscape.Replace(source, match => int.TryParse(match.Value.AsSpan(2),

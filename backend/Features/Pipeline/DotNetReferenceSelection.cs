@@ -113,7 +113,8 @@ internal sealed record DotNetFastReviewCandidates(
     string TestProject,
     IReadOnlyList<string> MandatoryClasses,
     IReadOnlyDictionary<string, string[]> OptionalClassFiles,
-    IReadOnlyList<DotNetReviewSource> ReviewSources);
+    IReadOnlyList<DotNetReviewSource> ReviewSources,
+    IReadOnlyDictionary<string, string[]>? OptionalMatchedTokens);
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -620,7 +621,7 @@ internal sealed class DotNetReferenceSelectionPlanner
         => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !IsGeneratedPath(path);
 
     internal IReadOnlyList<DotNetFastReviewCandidates> FastReviewCandidates(
-        GeneratedTestProjectMap map, List<string> reasons)
+        GeneratedTestProjectMap map, List<string> reasons, bool recordMatches = false)
     {
         if (_overlayFailure is not null)
             reasons.Add($"fast .NET review: delivery overlay unavailable ({_overlayFailure}); post-merge verification required");
@@ -681,6 +682,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                 .ToHashSet(StringComparer.Ordinal);
             var mandatory = new List<string>();
             var optional = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            var matches = recordMatches ? new Dictionary<string, string[]>(StringComparer.Ordinal) : null;
             var mandatoryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var groups = files.SelectMany(file => file.DeclaredTypes.Select(name => (Name: name, File: file)))
                 .GroupBy(entry => entry.Name, entry => entry.File, StringComparer.Ordinal);
@@ -714,12 +716,15 @@ internal sealed class DotNetReferenceSelectionPlanner
                     // matches, charge the test sources it selected.
                     var directTestFiles = testFiles.Where(matchingParts.Contains).ToArray();
                     optional[name] = directTestFiles.Length > 0 ? directTestFiles : testFiles;
+                    if (matches is not null)
+                        matches[name] = group.SelectMany(file => file.Tokens.Where(tokens.Contains))
+                            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 }
             }
             result.Add(new(project, mandatory, optional.ToDictionary(pair => pair.Key,
                 pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal),
                 index.HasCompleteReviewSources && _overlayFailure is null && missing.Length == 0
-                    ? files.Select(file => file.ReviewSource).ToArray() : []));
+                    ? files.Select(file => file.ReviewSource).ToArray() : [], matches));
         }
         return result;
     }

@@ -1294,8 +1294,8 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     }
 
     private Contract.ReviewPlanDto Build(ProjectSettings? settings, string resultSha, string? changed, string? mode = null,
-        bool pilot = false)
-        => Builder(pilot).Build(new TaskInfo
+        bool pilot = false, Microsoft.Extensions.Logging.ILogger<RemoteReviewPlanBuilder>? measurement = null)
+        => Builder(pilot, measurement).Build(new TaskInfo
         {
             Id = "task", TaskKey = "task", ProjectName = "project",
             WatchPath = _repo, FolderPath = _folder, State = TaskStates.AutoReview,
@@ -1310,18 +1310,20 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
     private static string Json(Contract.ReviewPlanDto plan)
         => JsonSerializer.Serialize(plan with { DeepReviewDecision = null });
 
-    private static RemoteReviewPlanBuilder Builder(bool pilot = false)
+    private static RemoteReviewPlanBuilder Builder(bool pilot = false,
+        Microsoft.Extensions.Logging.ILogger<RemoteReviewPlanBuilder>? measurement = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["RemoteReview:UseBudgetedDotNetScope"] = pilot.ToString(),
+            ["RemoteReview:MeasureDotNetReferenceSelection"] = (measurement is not null).ToString(),
         }).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
-        return new RemoteReviewPlanBuilder(aspects, config, git, new FakeTimeProvider());
+        return new RemoteReviewPlanBuilder(aspects, config, git, new FakeTimeProvider(), measurement);
     }
 
     private void Repository()
