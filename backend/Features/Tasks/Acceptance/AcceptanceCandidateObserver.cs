@@ -50,11 +50,16 @@ internal sealed class AcceptanceCandidateObserver(
                 try
                 {
                     Reconcile(all, stoppingToken);
-                    if (all) reconcileAt = now + ReconciliationInterval;
+                    if (all)
+                    {
+                        events.AcceptanceReconciled = true;
+                        reconcileAt = now + ReconciliationInterval;
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     logger.LogWarning(ex, "Acceptance candidate reconciliation failed.");
+                    events.AcceptanceReconciled = false;
                     reconcileAt = now + TimeSpan.FromSeconds(5);
                 }
 

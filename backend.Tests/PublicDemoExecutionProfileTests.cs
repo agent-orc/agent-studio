@@ -241,8 +241,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // H5 of the playthrough adds the deploy host's container supervision: the
         // container target read on Claim and the observed Docker state on PostStep.
         // Like the run-target routes they serve host work, so public demo denies both.
+        // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
+        // and send-back on Continue.
         // AGT-4499 adds replanning of a queued review attempt on Review.
-        Assert.Equal(172, routes.Count);
+        Assert.Equal(175, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -313,6 +315,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/tasks/{jobId}/older-brief-delivery/decision", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/review-results", ExecutionAdmissionPath.PostStep),
             ("/api/tasks/{jobId}/review/retry", ExecutionAdmissionPath.Continue),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-with-reason", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/send-back", ExecutionAdmissionPath.Continue),
             ("/api/orchestration/decision-receipts/{receiptId}/operator-intent", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/preview-feedback", ExecutionAdmissionPath.Continue),
             ("/api/workspaces/{workspaceId}/decision-rules/versions", ExecutionAdmissionPath.Continue),
@@ -373,8 +378,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 40,
-                [ExecutionAdmissionPath.Continue] = 39,
+                [ExecutionAdmissionPath.Start] = 42,
+                [ExecutionAdmissionPath.Continue] = 40,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,

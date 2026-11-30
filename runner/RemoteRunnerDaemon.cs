@@ -137,6 +137,7 @@ public sealed class RemoteRunnerDaemon
             "detached workers",
             _log);
         var handoffRecovery = new DurableHandoffRecovery(_options, _client, _log);
+        var resultPushOutbox = new MonolithResultPushOutbox(_options, _client, _log);
 
         var inventory = new RunnerProcessInventoryTracker();
         var active = new List<ActiveSlot>();
@@ -291,6 +292,7 @@ public sealed class RemoteRunnerDaemon
             hostReconciliationRequired = false;
         }
         await handoffRecovery.RecoverAllAsync(shutdown);
+        await resultPushOutbox.ReplayAsync(shutdown);
 
         // Recover heartbeats before the potentially slow fallback-remote probe.
         // This startup result is host diagnostics only. Delivery admission is
@@ -368,25 +370,7 @@ public sealed class RemoteRunnerDaemon
             }
         }
         SweepBuildNodesIfDue();
-        void StartModelAcceptanceProbe()
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunnerModelAcceptanceProbe.Shared.RefreshAsync(
-                        RunnerCapabilityProbe.ModelCandidates(_options), shutdown);
-                }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    _log("model acceptance probe stopped with the daemon");
-                }
-                catch (Exception exception)
-                {
-                    _log($"model acceptance probe failed: {exception.Message}");
-                }
-            }, shutdown);
-        }
+        await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
         await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
@@ -419,6 +403,10 @@ public sealed class RemoteRunnerDaemon
                 worktreeSweep: worktreeRetention.SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var modelCalls = _client.CanDeliverCodexCalls
+            ? new CodexCallDelivery(_options.StateDir, _options.RunnerId, _client.SendCodexCallBatchAsync, _log)
+                .RunAsync(auxiliaryStop.Token)
+            : Task.CompletedTask;
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
         HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
@@ -448,7 +436,8 @@ public sealed class RemoteRunnerDaemon
                         gitCapability.CanPush,
                         gitCapability.CanPushWorkflows,
                         gitCapability.Detail,
-                        connectivity: connectivity.Snapshot),
+                        connectivity: connectivity.Snapshot,
+                        repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                     RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                         claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                     capabilityGeneration,
@@ -464,7 +453,7 @@ public sealed class RemoteRunnerDaemon
             TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
             _log,
             shutdown);
-        if (_options.Role == "coding") StartModelAcceptanceProbe();
+        if (_options.Role == "coding") modelProbes.Start();
         if (!gitCapability.CanPush)
         {
             // Diagnosis only: read-only admission is already decided above, so a
@@ -546,6 +535,7 @@ public sealed class RemoteRunnerDaemon
             try
             {
                 await handoffRecovery.RecoverAllAsync(shutdown);
+                await resultPushOutbox.ReplayAsync(shutdown);
                 // AGT-2869: re-drive a finalization the Task Server was too busy
                 // restarting to accept. This runs before the claim path so a
                 // stranded delivery is always ahead of new work.
@@ -657,7 +647,8 @@ public sealed class RemoteRunnerDaemon
                                 gitCapability.CanPush,
                                 gitCapability.CanPushWorkflows,
                                 gitCapability.Detail,
-                                connectivity: connectivity.Snapshot),
+                                connectivity: connectivity.Snapshot,
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                             RunnerCapabilityProbe.Telemetry(capabilityTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation,
@@ -672,7 +663,7 @@ public sealed class RemoteRunnerDaemon
                         TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
                         _log,
                         shutdown);
-                    if (_options.Role == "coding") StartModelAcceptanceProbe();
+                    if (_options.Role == "coding") modelProbes.Start();
                     nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
                 }
                 // Record the attempt before entering any claim-path HTTP call.
@@ -695,7 +686,8 @@ public sealed class RemoteRunnerDaemon
                         ct => _client.AdvertiseCapabilitiesAsync(
                             RunnerCapabilityProbe.Advertise(
                                 _options, gitCapability.CanPush, gitCapability.CanPushWorkflows,
-                                gitCapability.Detail, connectivity: connectivity.Snapshot),
+                                gitCapability.Detail, connectivity: connectivity.Snapshot,
+                                repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                             RunnerCapabilityProbe.Telemetry(latestTelemetry, salvageStore: salvage?.Current,
                                 claimLoadGate: ClaimLoadGateSnapshot(), oneShotClaimRoute: _oneShotClaimRoute.Current),
                             generation, ct),
@@ -1069,6 +1061,7 @@ public sealed class RemoteRunnerDaemon
         await gitSetupPoll;
         await sourceFactsPoll;
         await quotaPoll;
+        await modelCalls;
         await preparationSweep;
         await salvageSweep;
         await postMergePoll;

@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+
 namespace AgentStudio.Diagnostics;
 
 /// <summary>
@@ -28,8 +30,38 @@ public static class LogIngestionEndpoints
             RunLeaseService leases,
             AttemptAuthorityService authority,
             AgentStudio.Docs.WikiAgentReadService wikiReads,
-            AgentStudio.Secrets.SecretValueScrubber secretValues) =>
+            AgentStudio.Secrets.SecretValueScrubber secretValues,
+            ResultPushJournal resultPushes,
+            AgentStudio.Registry.ProjectRegistry projects) =>
         {
+            if (req.ResultPush is { } receipt)
+            {
+                if (req.AttemptId is not { Length: > 0 } attemptId || req.Fence != req.FencingToken
+                    || req.AuthorityEpoch is not > 0 || req.FencingToken <= 0
+                    || string.IsNullOrWhiteSpace(req.IdempotencyKey)
+                    || !receipt.IsValidFor(attemptId))
+                    return Results.BadRequest(new { error = "A result push receipt requires a matching fenced attempt." });
+
+                // A receipt is historical evidence. The card can settle while
+                // the runner still has an unacknowledged copy on disk.
+                var principal = RunnerProjectBinding.Runner(context);
+                var run = authority.GetRun(attemptId);
+                if (run?.Lease is not { } lease
+                    || (principal is not null && principal.RunnerId != req.RunnerId)
+                    || !string.Equals(run.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(lease.ExecutorId, req.RunnerId, StringComparison.Ordinal)
+                    || !string.Equals(lease.LeaseId, req.LeaseId, StringComparison.Ordinal)
+                    || lease.Fence != req.Fence || run.AuthorityEpoch != req.AuthorityEpoch)
+                    return Results.Conflict(new { error = "The receipt does not match the original fenced lease." });
+
+                var task = ResolveTask(scanner, req.TaskKey);
+                if (task is null) return Results.NotFound();
+                if (!RunnerProjectBinding.Allows(principal, task.ProjectName, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+                resultPushes.Record(task.WatchPath, task.Key ?? task.Id, receipt);
+                return Results.Ok(new LogIngestResponse(req.TaskKey, 0, "result push receipt"));
+            }
             if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
                 return Results.Conflict(new LogIngestResponse(req.TaskKey, 0, "The authenticated Runner does not hold the current fenced lease."));
             if (req.Lines is null || req.Lines.Count == 0)
@@ -154,10 +186,13 @@ public static class LogIngestionEndpoints
     private static string? ResolveFolder(ITaskScanner scanner, string taskKey)
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
-        var task = scanner.ScanAllJobs().FirstOrDefault(t =>
+        var task = ResolveTask(scanner, taskKey);
+        return string.IsNullOrWhiteSpace(task?.FolderPath) ? null : task!.FolderPath;
+    }
+
+    private static TaskInfo? ResolveTask(ITaskScanner scanner, string taskKey) =>
+        scanner.ScanAllJobs().FirstOrDefault(t =>
             string.Equals(t.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
             || string.Equals(t.Id, taskKey, StringComparison.OrdinalIgnoreCase)
             || string.Equals(t.Key, taskKey, StringComparison.OrdinalIgnoreCase));
-        return string.IsNullOrWhiteSpace(task?.FolderPath) ? null : task!.FolderPath;
-    }
 }

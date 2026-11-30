@@ -43,7 +43,8 @@ public sealed record PersonaAllowanceOverrideV1(
 public sealed record PersonaScopeNarrowingV1(
     IReadOnlyList<string>? Projects = null,
     IReadOnlyList<string>? Areas = null,
-    IReadOnlyList<string>? ExcludedPaths = null);
+    IReadOnlyList<string>? ExcludedPaths = null,
+    IReadOnlyList<string>? Hosts = null);
 
 public sealed record PersonaActivateRequest(
     PersonaAttributesOverrideV1? Attributes = null,
@@ -592,14 +593,20 @@ public sealed partial class PersonaActivationStore
 
     private static PersonaScopeV1 Narrow(PersonaScopeV1 basis, PersonaScopeNarrowingV1? narrowing, string code)
     {
-        if (narrowing is null) return basis;
+        if (narrowing is null && basis.Hosts is null) return basis;
+        narrowing ??= new();
         var projects = narrowing.Projects?.Select(project => project?.Trim() ?? "").ToList();
         if (projects is not null && !basis.Projects.Contains("*") && projects.Any(project => !basis.Projects.Contains(project)))
             throw new SecurityOperationException(400, code, "Scope may only narrow the descriptor's projects.");
         if (narrowing.Areas is not null && narrowing.Areas.Any(area => !basis.Areas.Contains(area)))
             throw new SecurityOperationException(400, code, "Scope may only narrow the descriptor's areas.");
         var excluded = (basis.ExcludedPaths ?? []).Concat(narrowing.ExcludedPaths ?? []).Distinct(StringComparer.Ordinal).ToList();
-        return new PersonaScopeV1(projects ?? basis.Projects, narrowing.Areas ?? basis.Areas, excluded.Count == 0 ? null : excluded);
+        var hosts = narrowing.Hosts?.Select(host => host?.Trim() ?? "").ToArray();
+        if (hosts is not null && (basis.Hosts is null || !basis.Hosts.Contains("*") &&
+            hosts.Any(host => !basis.Hosts.Contains(host, StringComparer.OrdinalIgnoreCase))))
+            throw new SecurityOperationException(400, code, "Scope may only narrow the descriptor's hosts.");
+        return new PersonaScopeV1(projects ?? basis.Projects, narrowing.Areas ?? basis.Areas,
+            excluded.Count == 0 ? null : excluded, hosts ?? (basis.Hosts is null ? null : []));
     }
 
     private static PersonaDescriptorV1 ForkDescriptor(PersonaDescriptorV1 basis, string id, string revision,

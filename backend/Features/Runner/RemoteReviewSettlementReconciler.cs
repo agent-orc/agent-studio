@@ -21,6 +21,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     private readonly TaskTransitionService? _transitions;
     private readonly TimelineLog? _timeline;
     private readonly IConfiguration? _configuration;
+    private readonly ReviewTargetMergeConflictHandoff? _targetMergeConflicts;
 
     // Keyed by task key; the value is the review generation it was observed for.
     // An archived card has no lane continuation: once its current review settled
@@ -44,7 +45,8 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         TaskMutationService? mutations = null,
         TaskTransitionService? transitions = null,
         TimelineLog? timeline = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        ReviewTargetMergeConflictHandoff? targetMergeConflicts = null)
     {
         _scanner = scanner;
         _authority = authority;
@@ -55,6 +57,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         _transitions = transitions;
         _timeline = timeline;
         _configuration = configuration;
+        _targetMergeConflicts = targetMergeConflicts;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -200,6 +203,14 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
                 budgetDecision.DegradedAspects, CardRoundBudgetAction.DegradeToFollowUp);
 
         DeliveryFailureEvidence.RecordReview(task.FolderPath, entry.Report);
+
+        if (review.Outcome == ReviewTerminalOutcome.DeliveryMergeConflict && task.State == TaskStates.AutoReview)
+        {
+            if (_targetMergeConflicts is null) return RemoteReviewSettlementReconcileStatus.Repair;
+            _targetMergeConflicts.ApplyAsync(task, review, entry, OwnsReviewReport, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            task = _scanner.FindJob(task.Id, task.WatchPath) ?? task;
+        }
 
         if (entry.Continuation is not null)
         {

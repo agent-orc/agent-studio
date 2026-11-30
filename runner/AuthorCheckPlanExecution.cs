@@ -27,12 +27,17 @@ internal static class AuthorCheckPlanExecution
         {
             var fields = line.Split(' ');
             if (fields is ["start", var started] && steps.Count < plan.Steps.Count
-                && plan.Steps[steps.Count].Id == started && (steps.Count == 0 || steps[^1].ExitCode is not null))
+                && plan.Steps[steps.Count].Id == started && (steps.Count == 0 || steps[^1].ExitCode == 0))
                 steps.Add(new(started, null));
             else if (fields is ["exit", var finished, var code, "yes" or "no" or "-"] && steps.Count > 0
                 && steps[^1].Id == finished && steps[^1].ExitCode is null
                 && int.TryParse(code, NumberStyles.None, CultureInfo.InvariantCulture, out var exitCode) && exitCode <= 255)
-                steps[^1] = new(finished, exitCode, fields[3] == "-" ? null : fields[3] == "yes");
+            {
+                var result = new AuthorCheckStepResult(finished, exitCode, fields[3] == "-" ? null : fields[3] == "yes");
+                if (!AuthorCheckPlanEvidence.MatchesStep(plan.Steps[steps.Count - 1], result))
+                    throw new InvalidDataException("The named check returned invalid step evidence.");
+                steps[^1] = result;
+            }
             else
                 throw new InvalidDataException("The named check returned invalid step evidence.");
         }

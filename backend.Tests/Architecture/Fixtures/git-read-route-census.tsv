@@ -115,6 +115,7 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/events	free	-	-	-
+/api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
@@ -139,6 +140,7 @@
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-

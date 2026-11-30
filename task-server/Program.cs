@@ -62,7 +62,9 @@ builder.Services.AddSingleton(new HostQuotaCoordinator(
 builder.Services.AddHttpClient(nameof(HttpWorkspaceQuotaAdmission), client =>
     client.Timeout = TimeSpan.FromSeconds(3));
 builder.Services.AddHttpClient(nameof(TaskServerModelSelectionPoster), client =>
-    client.Timeout = TimeSpan.FromSeconds(3));
+    client.Timeout = TimeSpan.FromSeconds(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<TaskServerModelRoutingClient>();
 builder.Services.AddSingleton<TaskServerModelSelectionPoster>();
 if (modelRouteAdmissionEnabled)
 {
@@ -73,7 +75,10 @@ if (modelRouteAdmissionEnabled)
 }
 // Without a meter URL quota admission is off: no admission object, no per-claim event, one startup log line.
 if (!string.IsNullOrWhiteSpace(taskServerSection[nameof(TaskServerOptions.QuotaAdmissionBaseUrl)]))
+{
     builder.Services.AddSingleton<IWorkspaceQuotaAdmission, HttpWorkspaceQuotaAdmission>();
+    builder.Services.AddHostedService<ModelRouteExecutionPublisher>();
+}
 builder.Services.AddSignalR();
 // The contributor lane check reads the same single property the binder binds.
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.AllowDuplicateProperties = false);
@@ -145,15 +150,9 @@ if (!string.IsNullOrWhiteSpace(configuredUrl)
     && string.IsNullOrWhiteSpace(builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey)))
     builder.WebHost.UseUrls(configuredUrl);
 
-var app = builder.Build();
+await using var app = builder.Build();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
-{
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
-    var routing = app.Services.GetRequiredService<HttpModelRouteAdmission>();
-    if (!await routing.VerifyCredentialAsync(app.Lifetime.ApplicationStopping))
-        app.Logger.LogWarning(
-            "Model routing authority unavailable during startup credential verification. Claims still require a routing decision.");
-}
 var store = app.Services.GetRequiredService<TaskServerStore>();
 // The broker lists the store's repositories, so the store reads GitHub's visibility through this hook.
 store.ReportedRepositoryPrivate = app.Services
@@ -356,6 +355,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();
 app.MapReleaseSuiteVerdictEndpoints();
 app.MapBoardReadModelEndpoints();
@@ -421,7 +421,16 @@ static async Task BootstrapPrincipalAsync(
         Console.WriteLine($"Initial {kind} principal created with the configured credential file.");
 }
 
-await app.RunAsync();
+await app.StartAsync();
+if (modelRouteAdmissionEnabled)
+{
+    var routing = app.Services.GetRequiredService<HttpModelRouteAdmission>();
+    if (!await routing.VerifyCredentialAsync(app.Lifetime.ApplicationStopping)
+        && !app.Lifetime.ApplicationStopping.IsCancellationRequested)
+        app.Logger.LogWarning(
+            "Studio has not verified the Task Server model routing identity. Claims still require a routing decision.");
+}
+await app.WaitForShutdownAsync();
 return 0;
 
 static void PrintInventoryTable(LegacyMigrationInventory inventory, TextWriter writer)

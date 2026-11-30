@@ -17,14 +17,24 @@ public static partial class AuthorCheckProtocol
     public const int QueueSeconds = 90;
     public const int WorkSeconds = 1500;
     public const int LeaseSeconds = 30;
+    public const int RegistrationSeconds = 600;
+    public const int SourceRetentionSeconds = 3600;
+    public const int SettlementSeconds = 30;
     public const int DefaultExecutionSeconds = 600;
     public const int MaxPlanSteps = 32;
 
-    public static bool IsName(string? name) => name is "prepare" or "build" or "test" or "lint";
+    public static bool IsName(string? value)
+        => value is { Length: >= 1 and <= 64 } && char.IsAsciiLetterLower(value[0])
+            && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
+
+    public static bool IsTarget(string? value, string extension)
+        => value is { Length: > 0 and <= 256 } && value.EndsWith(extension, StringComparison.Ordinal)
+            && value.Split('/').All(part => part.Length > 0 && part[0] != '-'
+                && part is not ("." or "..") && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'));
 
     public static string? SelectionError(string name, AuthorCheckTestClass? selector, int? timeoutSeconds)
     {
-        if (!IsName(name)) return "Choose one of the approved check names: prepare, build, test or lint.";
+        if (!IsName(name)) return "Choose an approved check name of up to 64 lowercase letters, digits or hyphens.";
         if (selector is not null && (name != "test" || selector.FullyQualifiedName is not { Length: > 0 and <= 256 } className
             || !QualifiedClass().IsMatch(className)))
             return "A test check accepts one fully qualified test class, for example Project.Tests.ExampleTests.";
@@ -69,9 +79,15 @@ public sealed record AuthorCheckTestClass(string FullyQualifiedName);
 public sealed record AuthorCheckSelection(
     string PlanDigest, string ProfileDigest, AuthorCheckTestClass? TestClass = null, int? TimeoutSeconds = null);
 
+public sealed record AuthorCheckStep(string Kind, string Target);
+
+public sealed record AuthorCheckTypedPlan(string Revision, IReadOnlyList<AuthorCheckStep> Steps, int? TimeoutSeconds = null);
+
 public sealed record AuthorCheckProfile(
     string RepositoryId, string Base, string Solution, string Image, int TimeoutSeconds, int HalfCores, int MemoryMiB,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PlanRevision = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PlanRevision = null,
+    [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AuthorCheckTypedPlan? TypedPlan = null);
 
 public sealed record AuthorCheckPlanStep(string Id, string Command, string? TestProject = null, string? TestFilter = null);
 
@@ -81,9 +97,40 @@ public sealed record AuthorCheckPlan(
 
 public sealed record AuthorCheckStepResult(string Id, int? ExitCode, bool? TestsMatched = null);
 
+public static class AuthorCheckPlanEvidence
+{
+    public static bool MatchesStep(AuthorCheckPlanStep expected, AuthorCheckStepResult? observed)
+        => observed is not null && expected.Id == observed.Id
+            && observed.ExitCode is not (< 0 or > 255)
+            && (observed.TestsMatched is null || expected.TestProject is not null && observed.ExitCode is not null)
+            && (observed.TestsMatched != true || observed.ExitCode == 0);
+
+    public static bool IsConsistent(AuthorCheckPlan plan, string status, int? exitCode,
+        IReadOnlyList<AuthorCheckStepResult>? steps)
+    {
+        var count = steps?.Count ?? 0;
+        if (count > plan.Steps.Count) return false;
+        for (var i = 0; i < count; i++)
+        {
+            if ((i > 0 && steps![i - 1].ExitCode != 0) || !MatchesStep(plan.Steps[i], steps![i]))
+                return false;
+        }
+
+        var lastExitCode = steps?.LastOrDefault()?.ExitCode;
+        return status switch
+        {
+            "passed" => exitCode == 0 && count == plan.Steps.Count && lastExitCode == 0
+                && (plan.TestClass is null || steps!.Any(step => step.TestsMatched == true)),
+            "failed" => lastExitCode is not (null or 0) && lastExitCode == exitCode,
+            "timed-out" or "unavailable" => true,
+            _ => false,
+        };
+    }
+}
+
 public sealed record AuthorCheckWork(
     AuthorCheckSnapshot Snapshot, AuthorCheckProfile Profile, string PlanDigest, DateTime DeadlineUtc,
-    AuthorCheckPlan? Plan = null);
+    DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null);
 
 public sealed record AuthorCheckReceipt(
     string CheckId, string Status, string Tree, string PlanDigest, int InputBytes,
@@ -91,7 +138,8 @@ public sealed record AuthorCheckReceipt(
     int LogBytes = 0, long OmittedLogBytes = 0, string? LogPath = null,
     IReadOnlyList<string>? Diagnostics = null, string? Reason = null, bool LogRedacted = false,
     string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
-    AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null)
+    AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null)
 {
     public string Purpose => "advisory";
 }
@@ -102,4 +150,4 @@ public sealed record AuthorCheckSettlement(
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 
-public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued);
+public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued, int? BridgeSlots = null);

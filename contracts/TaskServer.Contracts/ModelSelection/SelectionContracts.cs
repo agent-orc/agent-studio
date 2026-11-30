@@ -103,6 +103,7 @@ public sealed record SelectionRequest
     public string? StepId { get; init; }
     public string? TaskKey { get; init; }
     public string? AttemptId { get; init; }
+    public string? ExecutorId { get; init; }
     public int? Round { get; init; }
     public SelectionPins Pins { get; init; } = new();
     public bool IsExplicitPin { get; init; }
@@ -150,6 +151,7 @@ public sealed record SelectionResult
     /// <summary>Run-scoped fallback receipt, shared with provider-rejection continuations.</summary>
     public ModelFallbackInfo? Fallback { get; init; }
     public string? LedgerId { get; init; }
+    public string? DecisionId { get; init; }
 
     public bool IsFallback => Outcome == SelectionOutcome.Fallback;
     public bool ShouldLaunch => Outcome is SelectionOutcome.Primary or SelectionOutcome.Fallback;
@@ -247,6 +249,7 @@ public sealed record SelectionLedgerEntry(
     DateTime? ReturnToPrimaryAt)
 {
     public string? ClosesId { get; init; }
+    public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }
     public decimal? FromPricePerMTok { get; init; }
     public decimal? ToPricePerMTok { get; init; }

@@ -40,6 +40,7 @@ public static class OperatorDecisionTypes
     public const string CapacityUnderused = "capacity.underused";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
+    public const string WardenHandoff = "operations-warden.handoff";
     public const string WatcherHeartbeat = "watcher.heartbeat";
 
     public static readonly IReadOnlyList<string> All =
@@ -48,7 +49,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident,
-        CapacityUnderused, OverlapStarved, DeployCompleted, WatcherHeartbeat,
+        CapacityUnderused, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -107,7 +108,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],
         OperatorDecisionTypes.ElevationRateEnded => [OwnerDecide],
         OperatorDecisionTypes.HostModelUnavailable => [CapacityRead, RoutingChange],
-        OperatorDecisionTypes.HostDiskPressure => [StallsInspect],
+        OperatorDecisionTypes.HostDiskPressure or OperatorDecisionTypes.WardenHandoff => [StallsInspect],
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
         OperatorDecisionTypes.ReviewRetrySchedulerStalled => [StallsInspect, CardInspect],
         OperatorDecisionTypes.EnvironmentIncidentOpen => [CardInspect],

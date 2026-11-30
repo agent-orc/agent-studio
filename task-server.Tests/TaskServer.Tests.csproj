@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CodingAgentRunner" Version="[0.7.0]" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.2" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -20,12 +21,22 @@
 
   <ItemGroup>
     <ProjectReference Include="..\task-server\TaskServer.csproj" />
+    <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
     <ProjectReference Include="..\studio-bff\StudioBff.csproj" ReferenceOutputAssembly="false" />
-    <ProjectReference Include="..\runner\AgentRunner.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\runner\AgentRunner.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="RunnerTestAssembly" />
     <!-- Built, never referenced: the deployment scenario boots the backend
          monolith as a sibling process for its legacy runner plane step. -->
     <ProjectReference Include="..\backend\OrchestratorApi.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\testsupport\AgentStudio.TestSupport.csproj" />
   </ItemGroup>
+
+  <!-- Process scenarios still launch the runner as a separate program. The
+       Codex replay probe also uses its launcher and delivery types in-process. -->
+  <Target Name="ReferenceRunnerForCodexProbe" AfterTargets="ResolveProjectReferences" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Include="@(RunnerTestAssembly)" Aliases="RunnerAssembly" />
+    </ItemGroup>
+  </Target>
 
 </Project>

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using AgentStudio.Pipeline;
+using AgentStudio.Shared;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Review;
@@ -11,6 +12,9 @@ public sealed class ReviewObservationStore(
     TimeProvider clock)
 {
     private static readonly ConcurrentDictionary<string, object> Locks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly FileVersionedReadCache<Journal> ReadCache = new();
+    private sealed record Journal(IReadOnlyList<ReviewObservation> Reviews, IReadOnlyList<ReviewLaterEvidence> Evidence,
+        IReadOnlyList<ReviewFindingDisposition> Dispositions);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, ReviewObservationReport Report)> _cache = new(StringComparer.OrdinalIgnoreCase);
     public const string Method = "Observed task review executions and cited later defects; estimated historical list prices. Missing prices and unknown delivery SHAs remain unknown. These are Studio observations, not published Token Economy facts.";
@@ -79,12 +83,19 @@ public sealed class ReviewObservationStore(
         IReadOnlyList<ReviewFindingDisposition> Dispositions)
         Read(string folder)
     {
-        var path = TaskPaths.ReviewObservationsLog(folder);
-        if (!File.Exists(path)) return ([], [], []);
+        return ReadCache.Read(TaskPaths.ReviewObservationsLog(folder), ReadJournal) is { } journal
+            ? (journal.Reviews, journal.Evidence, journal.Dispositions)
+            : ([], [], []);
+    }
+
+    private static Journal? ReadJournal(string path)
+    {
+        if (!File.Exists(path)) return null;
         var reviews = new List<ReviewObservation>();
         var evidence = new List<ReviewLaterEvidence>();
         var dispositions = new List<ReviewFindingDisposition>();
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
         using var reader = new StreamReader(stream);
         while (reader.ReadLine() is { } line)
         {
@@ -103,7 +114,7 @@ public sealed class ReviewObservationStore(
                 SilentCatch.Note(ex, "ReviewObservationStore: skip torn observation row");
             }
         }
-        return (reviews, evidence, dispositions);
+        return new Journal(reviews.AsReadOnly(), evidence.AsReadOnly(), dispositions.AsReadOnly());
     }
 
     public static bool AppendReview(string folder, ReviewObservation review)

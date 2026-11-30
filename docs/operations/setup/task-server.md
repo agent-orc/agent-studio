@@ -800,6 +800,12 @@ deployment may pin the Task Server leaf certificate by SHA-256 through
 `RUNNER_TLS_CERTIFICATE_SHA256` on the Runner. Public deployments should use
 the operating-system trust store.
 
+When central model routing is enabled, an upgrade from
+`TaskServer:ModelSelectionBearerToken` uses the existing Studio-to-Task-Server
+connection. Keep the installed peer URLs and Studio principal configuration.
+The Task Server provisions its routing key under its private data directory
+as needed. See the [model routing policy](../../system/domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035).
+
 For a zero-argument local profile, set `TASK_SERVER_PROFILE=local-compatibility`.
 The service listens on `127.0.0.1:5031` and uses the current user's application
 data directory. The topology test separately proves the service with another
