@@ -125,13 +125,15 @@ export class AccessAreaComponent implements OnInit {
     return counts.users === 1 && counts.groups === 0 && counts.serviceAccounts === 0 && counts.apiTokens === 0;
   });
 
+  readonly showApprovals = computed(() => this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
+
   readonly outline = computed<OutlineItem[]>(() => {
     const counts = this.counts();
     const operator: OutlineItem[] = this.operators.available() ? [
       { id: 'access-session-limits', label: 'Session limits', group: 'Operator agents' },
       { id: 'access-elevated-sessions', label: 'Elevated sessions' },
       { id: 'access-operators', label: 'Operator agents' },
-      ...(this.approvals.state() !== 'denied' ? [{ id: 'access-approvals', label: 'Approval requests' }] : []),
+      ...(this.showApprovals() ? [{ id: 'access-approvals', label: 'Approval requests' }] : []),
       ...(this.standingGrants.state() !== 'denied' ? [{ id: 'access-grants', label: 'Standing grants' }] : []),
       { id: 'access-kill-switch', label: 'Kill switch' },
       { id: 'access-break-glass', label: 'Break-glass windows' },

@@ -1,10 +1,22 @@
 <div class="approvals" data-testid="access-operator-approvals">
-  @if (approvalsService.error(); as message) { <p class="access-error" role="alert" data-testid="access-approval-error">{{ message }}</p> }
+  @let active = approvalsService.pendingDecision();
+  @let errors = approvalsService.decisionErrors();
+  @if (approvalsService.readError(); as message) {
+    <div class="access-row">
+      <p class="access-error" role="alert" data-testid="access-approval-error">List refresh failed. {{ message }}</p>
+      <button type="button" class="access-secondary" [disabled]="!!active" (click)="approvalsService.load()">Refresh approval requests</button>
+    </div>
+  }
+  @for (entry of unlistedErrors(); track entry[0]) {
+    <p class="access-hint">Request {{ entry[0] }}. {{ entry[1] }}
+      @if (approvalsService.state() === 'ready') { This request no longer appears in the list. }
+    </p>
+  }
 
   @if (pending().length) {
     <div class="access-row">
       <label class="approvals__code">Second factor code
-        <input data-testid="access-approval-code" autocomplete="one-time-code" placeholder="Empty to use a passkey" [value]="code()" (input)="code.set($any($event.target).value)" />
+        <input data-testid="access-approval-code" autocomplete="one-time-code" placeholder="Empty to use a passkey" [disabled]="!!active" [value]="code()" (input)="code.set($any($event.target).value)" />
       </label>
       <p class="access-hint approvals__code-hint">Approving or rejecting asks for a fresh second factor. An approval runs this exact request once, within 15 minutes.</p>
     </div>
@@ -34,17 +46,33 @@
             </dd>
             <dt>Agent's reason</dt><dd [attr.data-testid]="'access-approval-reason-' + approval.id">{{ approval.reason ?? 'Not stated' }}</dd>
           </dl>
+          @if (errors[approval.id]; as reason) {
+            <p class="access-error" role="alert">{{ reason }}</p>
+            <p class="access-hint" aria-live="polite">
+              @if (active?.id === approval.id || approvalsService.state() === 'loading') {
+                Checking the current request state…
+              } @else if (approvalsService.state() === 'ready') {
+                This request is still waiting. You can confirm again with a fresh second factor.
+              } @else {
+                Refresh approval requests to check the current state before confirming again.
+              }
+            </p>
+          }
           <div class="access-row">
             <label class="approvals__note">Note (optional)
-              <input [attr.data-testid]="'access-approval-note-' + approval.id" [value]="note(approval)" (input)="setNote(approval, $any($event.target).value)" />
+              <input [attr.data-testid]="'access-approval-note-' + approval.id" [disabled]="active?.id === approval.id" [value]="note(approval)" (input)="setNote(approval, $any($event.target).value)" />
             </label>
-            <button type="button" [attr.data-testid]="'access-approval-approve-' + approval.id" [disabled]="approvalsService.busy()" (click)="decide(approval, 'approve')">Approve</button>
-            <button type="button" class="access-secondary" [attr.data-testid]="'access-approval-reject-' + approval.id" [disabled]="approvalsService.busy()" (click)="decide(approval, 'reject')">Reject</button>
+            <button type="button" [attr.data-testid]="'access-approval-approve-' + approval.id"
+                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="active !== null && active.id === approval.id && active.decision === 'approve'"
+                    pendingLabel="Approving…" (click)="decide(approval, 'approve')">Approve</button>
+            <button type="button" class="access-secondary" [attr.data-testid]="'access-approval-reject-' + approval.id"
+                    [disabled]="!approvalsService.canDecide()" [appPendingButton]="active !== null && active.id === approval.id && active.decision === 'reject'"
+                    pendingLabel="Rejecting…" (click)="decide(approval, 'reject')">Reject</button>
           </div>
         </li>
       }
     </ul>
-  } @else {
+  } @else if (approvalsService.state() === 'ready') {
     <p class="access-hint" data-testid="access-approvals-empty">No approval requests are waiting. A high-risk (T2) request of an operator session appears here until you decide or it expires after 15 minutes.</p>
   }
 
@@ -72,7 +100,16 @@
               <td>{{ sourceText(approval.instructionSource) }}</td>
               <td><app-status-indicator [tone]="approval.state === 'used' || approval.state === 'approved' ? 'success' : 'neutral'" [label]="stateText(approval.state)" [compact]="true" /></td>
               <td [attr.title]="approval.decidedAt ? time(approval.decidedAt) : null">{{ person(approval.decidedBy) }}</td>
-              <td>{{ resultText(approval) }}</td>
+              <td>
+                {{ resultText(approval) }}
+                @if (errors[approval.id]; as reason) {
+                  <p class="access-hint">{{ reason }}</p>
+                  @if (note(approval); as draft) { <p class="access-hint">Your note was {{ draft }}.</p> }
+                  @if (approval.state === 'expired' && !approval.decidedAt) {
+                    <p class="access-hint">Ask the operator for a new request.</p>
+                  }
+                }
+              </td>
             </tr>
           }
         </tbody>
