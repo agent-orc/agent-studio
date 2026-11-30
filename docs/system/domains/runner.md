@@ -48,7 +48,12 @@ lists. It keys on exact command text and working directory and stores only the
 digest and counters. Codex and Claude Code run the guard through a `PreToolUse`
 Bash hook before the tool starts the command. Codex trusts the exact worker
 hook definition for the session and leaves Bash startup to the CLI. The guard
-waits at most 180 seconds within the provider's 200-second hook budget.
+counts commands without delaying them when the hook environment supplies
+`BASH_ENV` or `ENV`, or when a Codex configuration layer declares a shell
+environment override for those variables. Explicit Codex shell environment
+flags also select counting without delay. Clock-setting forms of `date`
+bypass the delay. The guard waits at most 180 seconds within the provider's
+200-second hook budget.
 Each delayed command gets one notice through the provider's hook context,
 including whether the wait was capped. Interactive chat leaves the guard off.
 
@@ -56,6 +61,9 @@ Runner logs and run completion projections report observed command calls,
 delayed calls and the share of all observed calls that repeated an eligible
 status command inside the interval. The card token summary aggregates the
 counts across measured attempts and includes the original per-attempt counts.
+Legacy runner completion writes the card receipt after checking the attempt's
+fence and before settling the run. A failed receipt write returns HTTP 503 and
+the same completion can retry with the existing lease.
 Historical and disabled runs have no guard measurement.
 
 ## Writable preparation copies

@@ -387,6 +387,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4480-command-receipt">
+          <td>2026-11-30</td>
+          <td><code>AGT-4480</code><br><span class="small">command-receipt-before-settlement</span></td>
+          <td>No CLI crashed. A failed card counter write could leave the run terminal while the card still awaited completion.</td>
+          <td>Legacy completion settled the run before persisting the measured attempt's card receipt.</td>
+          <td>The fenced completion retries the receipt with the run still leased. After the write recovers, the regression fixture reaches Auto Review with one receipt for the run.</td>
+        </tr>
         <tr id="case-agt-4429-older-brief-offer">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">older-brief-offer-refusal</span></td>

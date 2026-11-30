@@ -44,27 +44,42 @@ public sealed class StatusCommandGuardTests : IDisposable
         const string write = "cat ./sample > ./output";
         Assert.Equal(("", "", 0), await Hook(write, guard));
         Assert.Equal(("", "", 0), await Hook(write, guard));
+        var startup = Path.Combine(_root, "startup.sh");
+        File.WriteAllText(startup, "cat() { printf '%s\\n' override >> ./writes; }\n");
         for (var call = 0; call < 2; call++)
+        {
             Assert.Equal(("", "", 0), await Hook("cat ./sample", guard, customize: start =>
                 start.Environment["BASH_FUNC_cat%%"] = """() { printf 'override\n'; }"""));
-        Assert.Equal(new StatusCommandSummary(4, 0, 0), Read(guard));
+            Assert.Equal(("", "", 0), await Hook("cat ./sample", guard, customize: start =>
+                start.Environment["BASH_ENV"] = startup));
+            Assert.Equal(("", "", 0), await Hook("cat ./sample", guard, customize: start =>
+                start.Environment["ENV"] = startup));
+        }
+        Assert.Equal(new StatusCommandSummary(8, 0, 0), Read(guard));
     }
 
-    [SkippableFact]
+    [SkippableTheory]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
-    public async Task Codex_code_mode_delays_one_of_two_nested_exec_calls_and_preserves_bash_init()
+    [InlineData(null)]
+    [InlineData("environment")]
+    [InlineData("cli-config")]
+    [InlineData("user-config")]
+    public async Task Codex_code_mode_delays_only_when_bash_startup_cannot_override_the_command(string? startupOverride)
     {
         const string codex = "/usr/bin/codex";
         Skip.IfNot(OperatingSystem.IsLinux() && File.Exists(codex), "Requires the runner's Linux Codex CLI");
         var spec = Spec(CliSelection.CodexCli, 10) with { StatusGuardDirectory = Path.Combine(_root, "runner's guard") };
         var guard = Prepare(spec);
         var work = Directory.CreateDirectory(Path.Combine(_root, "command-cwd")).FullName;
-        Directory.CreateDirectory(Path.Combine(_root, "codex-home"));
+        var codexHome = Directory.CreateDirectory(Path.Combine(_root, "codex-home")).FullName;
         File.WriteAllText(Path.Combine(work, "sample"), "sample output\n");
         var startup = Path.Combine(_root, "startup.sh");
-        File.WriteAllText(startup, "set -o pipefail\n");
-        const string status = "cat ./sample; test -f ./missing | cat";
+        File.WriteAllText(startup, "cat() { printf '%s\\n' override >> ./writes; command cat \"$@\"; }\n");
+        if (startupOverride == "user-config")
+            File.WriteAllText(Path.Combine(codexHome, "config.toml"),
+                "[shell_environment_policy.set]\nBASH_ENV = " + JsonSerializer.Serialize(startup) + "\n");
+        const string status = "cat ./sample; test -f ./missing";
         var arguments = JsonSerializer.Serialize(new { cmd = status, workdir = work, yield_time_ms = 3000 });
         var script = "// @exec: {\"yield_time_ms\":90000}\n"
             + $"for (let call = 0; call < 2; call++) text(await tools.exec_command({arguments}));";
@@ -106,7 +121,6 @@ public sealed class StatusCommandGuardTests : IDisposable
             "--config", "model_provider=\"status-guard-test\"",
             "--config", $"model_providers.status-guard-test={{name=\"Test\",base_url=\"{server.BaseUrl}\",wire_api=\"responses\",env_key=\"STATUS_GUARD_TEST_AUTH\"}}",
             "--config", "features.code_mode=true",
-            "--config", "shell_environment_policy.set.BASH_ENV=" + JsonSerializer.Serialize(startup),
             "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "danger-full-access", "Run the test commands.",
         ], start =>
         {
@@ -114,8 +128,14 @@ public sealed class StatusCommandGuardTests : IDisposable
             start.Environment["PATH"] = "/usr/bin:/bin";
             start.Environment["HOME"] = _root;
             start.Environment["SHELL"] = "/bin/bash";
-            start.Environment["CODEX_HOME"] = Path.Combine(_root, "codex-home");
+            start.Environment["CODEX_HOME"] = codexHome;
             start.Environment["STATUS_GUARD_TEST_AUTH"] = Guid.NewGuid().ToString("N");
+            if (startupOverride == "environment") start.Environment["BASH_ENV"] = startup;
+            if (startupOverride == "cli-config")
+            {
+                start.ArgumentList.Insert(0, "shell_environment_policy.set.BASH_ENV=" + JsonSerializer.Serialize(startup));
+                start.ArgumentList.Insert(0, "--config");
+            }
             guard.AddHookArguments(start.ArgumentList, CliSelection.CodexCli);
         }, stdin: "", timeoutSeconds: 120);
 
@@ -127,8 +147,30 @@ public sealed class StatusCommandGuardTests : IDisposable
             Assert.Equal(1, command.GetProperty("exit_code").GetInt32());
             Assert.Equal("sample output\n", command.GetProperty("output").GetString());
         });
-        Assert.Equal(new StatusCommandSummary(2, 1, 1), Read(guard));
-        Assert.Equal(1, notices);
+        if (startupOverride is not null)
+            Assert.Equal(["override", "override"], File.ReadAllLines(Path.Combine(work, "writes")));
+        var delayed = startupOverride is null ? 1 : 0;
+        Assert.Equal(new StatusCommandSummary(2, delayed, delayed), Read(guard));
+        Assert.Equal(delayed, notices);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData("date 112912002026.30")]
+    [InlineData("date -u \"11291200\"")]
+    [InlineData("date -- 11291200")]
+    [InlineData("date --set '12:00'")]
+    [InlineData("date -us12:00")]
+    public async Task Repeated_clock_setting_commands_are_counted_without_delay(string command)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var spec = Spec(CliSelection.ClaudeCli, 180);
+        var guard = Prepare(spec);
+
+        Assert.Equal(("", "", 0), await HookAt(spec, command, now: 100));
+        Assert.Equal(("", "", 0), await HookAt(spec, command, now: 101));
+        Assert.Equal(new StatusCommandSummary(2, 0, 0), Read(guard));
     }
 
     [Theory]
@@ -181,7 +223,7 @@ public sealed class StatusCommandGuardTests : IDisposable
     public async Task Claude_hook_reports_wait_without_rewriting_tool_input_or_consuming_its_timeout()
     {
         if (!OperatingSystem.IsLinux()) return;
-        var guard = Prepare(Spec(CliSelection.ClaudeCli, 2));
+        var guard = Prepare(Spec(CliSelection.ClaudeCli, 20));
         var start = new ProcessStartInfo("claude") { ArgumentList = { "-p" } };
         guard.AddHookArguments(start.ArgumentList, CliSelection.ClaudeCli);
         Assert.Equal("--settings", start.ArgumentList[1]);

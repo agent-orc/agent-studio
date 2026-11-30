@@ -19,8 +19,9 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
     private string ScriptPath => Path.Combine(directory, "status_guard.py");
     private string DatabasePath => Path.Combine(directory, "calls.sqlite3");
     private string ClaudeSettings => Path.Combine(directory, "claude-hooks.json");
-    private string HookCommand => $"{Python} -I -B {Quote(ScriptPath)} bash-hook {Quote(DatabasePath)} "
-        + intervalSeconds.ToString(CultureInfo.InvariantCulture);
+    private string HookCommand(string mode, bool countOnly = false) =>
+        $"{Python} -I -B {Quote(ScriptPath)} {mode} {Quote(DatabasePath)} "
+        + (countOnly ? 0 : intervalSeconds).ToString(CultureInfo.InvariantCulture);
 
     public void AddHookArguments(IList<string> arguments, string cliType)
     {
@@ -31,7 +32,13 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
         else if (cliType == CliSelection.CodexCli)
         {
             // Run before the tool starts its command deadline and leave Bash initialization to Codex.
-            var command = HookCommand;
+            // Codex applies shell environment overrides to the tool but does
+            // not pass them to the hook. Keep measuring when such a flag is set.
+            var configuredEnvironment = arguments.Any(argument =>
+                argument.StartsWith("shell_environment_policy.", StringComparison.Ordinal)
+                || argument.StartsWith("shell_environment_policy=", StringComparison.Ordinal)
+                || argument.StartsWith("--config=shell_environment_policy", StringComparison.Ordinal));
+            var command = HookCommand("codex-hook", countOnly: configuredEnvironment);
             var definition = "hooks.PreToolUse=[{matcher=\"Bash\", hooks=[{type=\"command\", command="
                 + JsonSerializer.Serialize(command, HookIdentityJson) + $", timeout={HookTimeoutSeconds}}}]}}]";
             // Codex 0.166.0 hashes the normalized hook declaration as sorted, compact JSON.
@@ -77,7 +84,12 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
                         PreToolUse = new[] { new
                         {
                             matcher = "Bash",
-                            hooks = new[] { new { type = "command", command = guard.HookCommand, timeout = HookTimeoutSeconds } },
+                            hooks = new[] { new
+                            {
+                                type = "command",
+                                command = guard.HookCommand("bash-hook"),
+                                timeout = HookTimeoutSeconds,
+                            } },
                         } },
                     },
                 }));

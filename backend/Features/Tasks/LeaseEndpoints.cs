@@ -2006,6 +2006,18 @@ public static class LeaseEndpoints
                 targetState = TaskStates.Ready;
                 unverifiedDelivery = envelopeDecision.Reason;
             }
+            RemoteTokenReceiptResult? tokenReceipt = null;
+            RemoteTokenReceiptResult PersistReceipt() => tokenReceipts.PersistFromLog(
+                task,
+                attemptId,
+                req.RunnerId,
+                req.OutcomeDecision?.RawFacts.EffectiveModel,
+                req.SessionContinuation);
+            IResult ReceiptPersistenceFailure() => Results.Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "Status command receipt persistence failed",
+                detail: $"The card counters for run {attemptId} could not be saved. Retry completion.");
+
             var settled = authority.SettleRun(new SettleRunAttemptRequest
             {
                 Write = new AttemptWriteReference(
@@ -2022,7 +2034,13 @@ public static class LeaseEndpoints
                 RequireResultSha = outcome is ("done" or "noop"),
                 ResultEnvelope = resultEnvelope,
                 ResultEnvelopeDigest = resultEnvelopeDigest,
+            }, () =>
+            {
+                tokenReceipt = PersistReceipt();
+                return tokenReceipt is not { Persisted: false, StatusCommands: not null };
             });
+            if (settled.Status == AttemptWriteStatus.ReceiptPersistenceFailed)
+                return ReceiptPersistenceFailure();
             if (!settled.Accepted)
             {
                 var response = new RemoteRunCompletionResponse(
@@ -2092,16 +2110,10 @@ public static class LeaseEndpoints
                     req.TaskKey,
                     attemptId);
             }
-            var tokenReceipt = tokenReceipts.PersistFromLog(
-                task,
-                attemptId,
-                req.RunnerId,
-                req.OutcomeDecision?.RawFacts.EffectiveModel,
-                req.SessionContinuation);
+            // Older settlements may have committed before the receipt write.
+            tokenReceipt ??= PersistReceipt();
             if (tokenReceipt is { Persisted: false, StatusCommands: not null })
-                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
-                    title: "Status command receipt persistence failed",
-                    detail: $"Run {attemptId} settled, but its card counters could not be saved. Retry completion.");
+                return ReceiptPersistenceFailure();
             if (req.SessionContinuation is { } completedSession)
             {
                 AgentStudio.Runner.SessionContinuationLedgerStore.Append(
