@@ -224,6 +224,30 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Legacy_teardown_retains_worktree_when_a_terminal_result_receipt_cannot_be_preserved()
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 51);
+        workspace.ResultPushRecorded = receipt => receipt.Refusal is null
+            ? Task.CompletedTask
+            : Task.FromException(new ResultPushReceiptPersistenceException(receipt, new IOException("Outbox unavailable.")));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
+        await FailPushesAsync(int.MaxValue, "remote: rejected", resultsOnly: true);
+
+        var refused = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_a", CancellationToken.None));
+
+        var pending = Assert.IsType<ResultPushReceiptPersistenceException>(refused.InnerException).Receipt;
+        Assert.Equal(ResultPushCustody.RemoteSalvageVerified, pending.Custody);
+        Assert.Equal(ResultPushRefusal.RemoteRejected, pending.Refusal);
+        Assert.True(workspace.HasUnretainedResultPushReceipt);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Permission_failure_is_not_retried()
     {
         PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");

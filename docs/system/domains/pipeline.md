@@ -54,9 +54,12 @@ The server records the actor and reason in the project's delivery journal.
 | `404 Not Found` | The project or delivery is unknown, or remote verification already resolved the delivery. |
 
 Verified containment resolves the delivery for the matching push remote, ref
-and retained SHA. On the monolith path, the runner queues receipts on disk
-before reporting them and replays pending receipts under the original fenced
-attempt identity. The project journal deduplicates those deliveries.
+and retained SHA. On the monolith path, the runner replays pending receipts
+under the original fenced attempt identity. A refused push receipt is queued
+under the runner work directory if the state outbox cannot be written.
+If neither location is writable, settlement requires a server acknowledgement.
+The project journal deduplicates deliveries and applies dispositions after
+their corresponding rejection even when the runner clock is ahead.
 
 ## Failure evidence for fix rounds
 

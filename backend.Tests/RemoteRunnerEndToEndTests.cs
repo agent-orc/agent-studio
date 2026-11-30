@@ -2523,8 +2523,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(1, occurrences);
     }
 
-    [Fact]
-    public async Task Result_push_receipt_replays_after_blocked_settlement_and_lost_acknowledgement()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Result_push_receipt_replays_after_blocked_settlement_and_lost_acknowledgement(
+        bool primaryOutboxUnavailable)
     {
         SeedTask(TaskStates.Progress, TaskKey, "Remote result push rejected", "Prompt.");
         using var factory = BuildFactory();
@@ -2540,6 +2543,13 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Contract.ResultPushCustody.LocalWorktreeRetained, Contract.ResultPushRefusal.RemoteRejected, 1);
 
         var options = RunnerOptions("test");
+        var directory = Path.Combine(options.StateDir, "result-push-outbox");
+        if (primaryOutboxUnavailable)
+        {
+            Directory.CreateDirectory(options.StateDir);
+            await File.WriteAllTextAsync(directory, "Blocks outbox directory creation.", ct);
+            directory = Path.Combine(options.WorkDir, "result-push-outbox");
+        }
         var outbox = new RResultPushOutbox(options, client, _ => { });
         await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(() => outbox.RecordAsync(lease, receipt));
         var journal = factory.Services.GetRequiredService<ResultPushJournal>();
@@ -2550,7 +2560,6 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             GateItems: ["worktree-blocked: retained after terminal refusal"]), ct);
         Assert.Equal(TaskStates.Escalated, completion!.TargetState);
 
-        var directory = Path.Combine(options.StateDir, "result-push-outbox");
         var path = Assert.Single(Directory.GetFiles(directory, "*.json"));
         using var freshHttp = factory.CreateClient();
         using var freshClient = new RClient(freshHttp, RunnerId);

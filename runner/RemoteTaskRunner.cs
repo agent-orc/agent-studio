@@ -267,7 +267,7 @@ public sealed class RemoteTaskRunner
                 slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
                 CancellationToken.None);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException && !workspace.HasUnretainedResultPushReceipt)
         {
             _log(
                 $"operator-stop-salvage-failed task={slot.TaskKey} attempt={slot.AttemptId} " +
@@ -890,6 +890,11 @@ public sealed class RemoteTaskRunner
         }
         catch (WorktreeSalvageException ex)
         {
+            if (workspace.HasUnretainedResultPushReceipt)
+            {
+                teardownAttempted = true;
+                return 1;
+            }
             var latestSlot = _state.LoadAll().FirstOrDefault(item =>
                                  string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal))
                              ?? slot;
@@ -1064,6 +1069,7 @@ public sealed class RemoteTaskRunner
             // Preserve that content under a generation-specific quarantine ref.
             if (!daemonHandedOff
                 && !finalizationDeferred
+                && !workspace.HasUnretainedResultPushReceipt
                 && heartbeat.LeaseLost
                 && Directory.Exists(workspace.RepoPath))
             {
@@ -1105,6 +1111,7 @@ public sealed class RemoteTaskRunner
             // independent token because SIGINT has already cancelled the run.
             if (!daemonHandedOff
                 && !finalizationDeferred
+                && !workspace.HasUnretainedResultPushReceipt
                 && outbox is null
                 && !teardownAttempted
                 && Directory.Exists(workspace.RepoPath))
@@ -1152,7 +1159,7 @@ public sealed class RemoteTaskRunner
                     // Even a lost lease cannot hide an unsecured host-local
                     // checkout. The gate is safety evidence, not an ownership
                     // claim over the run's successful outcome.
-                    if (!handedBack)
+                    if (!handedBack && !workspace.HasUnretainedResultPushReceipt)
                     {
                         await ReportUnsecuredWorktreeAsync(taskKey, lease, ex);
                         handedBack = true;
@@ -1166,7 +1173,8 @@ public sealed class RemoteTaskRunner
 
             // Completion is fenced by the live lease, so release only after the
             // normal or fail-closed handoff has finished.
-            if (!daemonHandedOff && !finalizationDeferred && (outbox is null || handedBack))
+            if (!daemonHandedOff && !finalizationDeferred && !workspace.HasUnretainedResultPushReceipt
+                && (outbox is null || handedBack))
             {
                 var released = releaseOnly
                     ? await ReleaseWithRetryAsync(

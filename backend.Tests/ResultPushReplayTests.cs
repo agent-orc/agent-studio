@@ -74,6 +74,31 @@ public sealed class ResultPushReplayTests : IDisposable
     }
 
     [Fact]
+    public void Dispositions_resolve_ahead_of_clock_rejections_and_close_the_incident_on_replay()
+    {
+        var journal = new ResultPushJournal();
+        var first = Receipt("one", Start.AddMinutes(1), rejected: true);
+        var second = Receipt("two", Start.AddMinutes(2), rejected: true);
+        journal.Record(_path, "one", first);
+        journal.Record(_path, "two", second);
+        var before = journal.Project(_path);
+        var incident = Assert.Single(before.Incidents);
+        foreach (var delivery in before.Deliveries)
+            Assert.True(journal.DisposeDelivery(_path, delivery.Id, "operator", "Archived.", Start));
+
+        journal = new ResultPushJournal();
+        var after = journal.Project(_path);
+        Assert.Collection(after.Deliveries,
+            delivery => Assert.Equal(first.AtUtc, delivery.ResolvedAtUtc),
+            delivery => Assert.Equal(second.AtUtc, delivery.ResolvedAtUtc));
+        var closed = Assert.Single(after.Incidents);
+        Assert.Equal(incident.Id, closed.Id);
+        Assert.Equal(second.AtUtc, closed.ClosedAtUtc);
+        Assert.True(journal.DisposeDelivery(_path, before.Deliveries[0].Id, "operator", "Retry.", Start));
+        Assert.Equal("Disposition by operator. Archived.", journal.Project(_path).Deliveries[0].Resolution);
+    }
+
+    [Fact]
     public void Distinct_attempts_must_share_the_repository_and_remote_within_ten_minutes()
     {
         var journal = new ResultPushJournal();

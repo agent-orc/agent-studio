@@ -58,12 +58,17 @@ public sealed class ResultPushJournal
         var incidents = new List<ResultPushIncident>();
         var active = new Dictionary<PushTarget, ResultPushIncident>();
 
-        foreach (var row in rows.OrderBy(row => row.AtUtc))
+        // Dispositions are appended after the rejection they acknowledge. A
+        // runner clock ahead of the server must not reverse that dependency.
+        var rejectedAt = rows.Where(row => row.Receipt?.Refusal is not null)
+            .GroupBy(row => ReceiptId(row.Receipt!))
+            .ToDictionary(group => group.Key, group => group.Min(row => row.AtUtc), StringComparer.Ordinal);
+        foreach (var row in rows.OrderBy(ReplayTime))
         {
             if (row.DispositionId is { } disposition)
             {
                 if (deliveries.TryGetValue(disposition, out var delivery) && delivery.IsOpen)
-                    Resolve(delivery, row.AtUtc, $"Disposition by {row.Actor}. {row.Reason}");
+                    Resolve(delivery, ReplayTime(row), $"Disposition by {row.Actor}. {row.Reason}");
                 continue;
             }
 
@@ -104,6 +109,11 @@ public sealed class ResultPushJournal
         }
 
         return new([.. deliveries.Values], incidents);
+
+        DateTime ReplayTime(JournalEntry row) =>
+            row.DispositionId is { } id && rejectedAt.TryGetValue(id, out var at) && at > row.AtUtc
+                ? at
+                : row.AtUtc;
 
         void Resolve(ResultPushDelivery delivery, DateTime atUtc, string reason)
         {

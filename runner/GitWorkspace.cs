@@ -47,6 +47,7 @@ public sealed partial class GitWorkspace
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
     internal Action<string>? PushRetryRecorded { get; set; }
     internal Func<ResultPushReceipt, Task>? ResultPushRecorded { get; set; }
+    internal bool HasUnretainedResultPushReceipt { get; private set; }
 
     public GitWorkspace(
         RunnerOptions options,
@@ -1288,7 +1289,8 @@ public sealed partial class GitWorkspace
                     candidateRef,
                     head);
             }
-            catch (Exception ex) when (!immutableRefRequired && ex is not OperationCanceledException)
+            catch (Exception ex) when (!immutableRefRequired
+                && ex is not (OperationCanceledException or ResultPushReceiptPersistenceException))
             {
                 // On the legacy completion path the immutable ref is best-effort
                 // evidence. Without it the request carries no result envelope,
@@ -1517,7 +1519,7 @@ public sealed partial class GitWorkspace
                 _log($"worktree-salvage-reconciled kind=divergent canonicalRef=refs/heads/{_workBranch} canonicalSha={remoteHead} localSha={localHead} recoveryRef=refs/heads/{recoveryBranch} recoverySha={localHead} authoritativeBaseRef=refs/heads/{_workBranch} authoritativeBaseSha={remoteHead}");
                 return result;
             }
-            catch (RepositoryPushFailedException)
+            catch (Exception ex) when (ex is RepositoryPushFailedException or ResultPushReceiptPersistenceException)
             {
                 throw;
             }
@@ -1699,6 +1701,13 @@ public sealed partial class GitWorkspace
         try
         {
             await record(receipt);
+        }
+        catch (ResultPushReceiptPersistenceException ex)
+        {
+            HasUnretainedResultPushReceipt = true;
+            _log($"result-push-receipt-unretained attempt={attemptId} ref={targetRef} sha={ex.Receipt.LocalSha} " +
+                $"repository={repository} remote={remote} refusal={refusal} custody={custody} error={OneLine(ex.InnerException!.Message)}");
+            throw;
         }
         catch (Exception ex)
         {
