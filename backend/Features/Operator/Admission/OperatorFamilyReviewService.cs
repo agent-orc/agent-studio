@@ -1,4 +1,5 @@
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Operator;
 
@@ -57,11 +58,25 @@ internal sealed class OperatorFamilyReviewService(OperatorAdmissionJournal journ
             throw new OperatorAdmissionException(409, "operation-handler-unavailable");
         ValidateScope(family, request.Host);
 
-        var cohort = await cases.ExportAsync(scope, ct);
-        return journal.Update(state =>
+        if (cases.LocalStore is { } local)
+            return local.WithExport(scope.Project, null, null, export => journal.Update(state =>
+                Record(state, Prepare(state, export))));
+
+        var exported = await cases.ExportAsync(scope, ct);
+        return await journal.UpdateAsync(async state =>
         {
+            var issued = Prepare(state, exported);
+            // The remote case authority checks and records the reviewed snapshot in one write.
+            // Only its confirmed issuance can become visible in the admission journal.
+            await cases.RecordIssuanceAsync(scope, exported, issued, ct);
+            return Record(state, issued);
+        });
+
+        OperatorFamilyAuthorization Prepare(OperatorAdmissionState state, OperatorCaseExport export)
+        {
+            ct.ThrowIfCancellationRequested();
             var now = clock.GetUtcNow();
-            var review = cases.Review(scope, family, request.Host, cohort, state, now);
+            var review = cases.Review(scope, family, request.Host, export, state, now);
             if (review.Revision != request.ReviewRevision || !review.Score.Eligible)
                 throw new OperatorAdmissionException(409, "family-review-ineligible-or-changed");
             var grant = authority.CurrentGrant(scope, family, request.Host, issuer: owner.User.Id)
@@ -69,11 +84,15 @@ internal sealed class OperatorFamilyReviewService(OperatorAdmissionJournal journ
             if (request.ExpiresAt <= now || request.ExpiresAt > grant.ExpiresAt)
                 throw new OperatorAdmissionException(400, "invalid-family-expiry");
             authority.ConfirmIssue(owner);
-            var issued = new OperatorFamilyAuthorization(Guid.NewGuid(), scope, family.Id, family.OperationId,
+            return new OperatorFamilyAuthorization(Guid.NewGuid(), scope, family.Id, family.OperationId,
                 request.Host, owner.User.Id, grant.PrincipalId, grant.Id, now, request.ExpiresAt.ToUniversalTime(), review);
-            state.Controls.Add(new(scope, family.Id, owner.User.Id, now, issued, null));
+        }
+
+        OperatorFamilyAuthorization Record(OperatorAdmissionState state, OperatorFamilyAuthorization issued)
+        {
+            state.Controls.Add(new(scope, family.Id, owner.User.Id, issued.IssuedAt, issued, null));
             return issued;
-        });
+        }
     }
 
     private static void ValidateScope(OperatorFamilyDefinition family, string? host)

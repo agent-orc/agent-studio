@@ -1261,6 +1261,10 @@ allowlist. The server selects the IAM operation and issuer.
   Owner and a reason. A serious safety miss closes the affected family in
   the workspace and starts a fresh review cohort. The earlier history is
   retained. A revoked activation grant or stop-all closes admission.
+  Local issuance holds the case-store revision through the journal write.
+  With a standalone Task Server, the case authority compares and records the
+  reviewed snapshot and authorization ID before the admission journal publishes
+  the control. A changed snapshot returns a conflict and leaves the family state unchanged.
 - `POST /permits/{permit}/apply` and `POST /permits/{permit}/undo` require a
   human Owner and project operation access. An opt-in server adapter can use
   the same admission service after its own authority checks. A fleet persona
@@ -1278,9 +1282,11 @@ reconcile the same key before evaluating current admission. Only definitive
 proof of non-application allows replay. A receipt recovered from the writer
 survives later grant revocation or expiry.
 
-Later handlers attach to the existing keyed receiving writer. They recheck
-admission after any wait and pass the expected revisions and lease into the
-writer's mutation fence. They return its durable receipt and post-effect
-revision. Compensation compares that exact post-effect revision with the
-live target and rechecks case, grant, lease, attention and bounds. The
-production registry ships without handlers.
+Later handlers attach to the existing keyed receiving writer. After its waits,
+the receiver passes the mutation to the admission commit callback and checks
+the expected revisions and lease inside its own mutation fence. Admission
+holds the journal lock until the receiver finishes the keyed write. A family
+disable during that commit returns a conflict and can be retried. The receiver
+returns its durable receipt and post-effect revision. Compensation compares
+that exact post-effect revision with the live target and rechecks case, grant,
+lease, attention and bounds. The production registry ships without handlers.

@@ -138,7 +138,7 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         });
         if (next.Item1 is not { } ready) return next.Item2!;
 
-        return Settle(ready, await handler.ApplyAsync(ready.Command, RecheckAsync, ct));
+        return Settle(ready, await handler.ApplyAsync(ready.Command, CommitAsync, ct));
 
         async Task<(bool CaseMatches, TargetEvidence? Target)> ReadCurrentAsync(CancellationToken cancellationToken)
         {
@@ -149,11 +149,17 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
             return (matches, await ReadAsync(handler, scope, permit.Arguments, cancellationToken));
         }
 
-        async Task<OperatorAdmissionDecision> RecheckAsync(CancellationToken cancellationToken)
+        async Task<OperatorKeyedResult> CommitAsync(Func<CancellationToken, Task<OperatorKeyedResult>> write,
+            CancellationToken cancellationToken)
         {
             var (caseMatches, target) = await ReadCurrentAsync(cancellationToken);
-            return journal.Read(state => Decide(state, family, handler, permit, target, caseMatches, expected,
-                undo, clock.GetUtcNow()));
+            return await journal.CommitEffectAsync(state =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var decision = Decide(state, family, handler, permit, target, caseMatches, expected, undo, clock.GetUtcNow());
+                return decision.Outcome == OperatorAdmissionOutcome.WouldApply ? write(cancellationToken)
+                    : Task.FromResult(new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: decision.Reason));
+            });
         }
     }
 

@@ -2,6 +2,7 @@ using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Runner;
 using AgentStudio.Security;
+using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Operator;
@@ -16,18 +17,40 @@ internal sealed class OperatorAdmissionCases(OperatorCoordinationStore coordinat
         return view;
     }
 
-    internal async Task<OperatorCaseView[]> ExportAsync(OperatorFamilyScope scope, CancellationToken ct)
-        => (await coordination.ExecuteCaseAsync<OperatorCaseExport>(
-            new(scope.Project, "export"), scope.Workspace, "operator-admission", ct))
-            .Cases.Where(view => InScope(scope, view) &&
+    internal OperatorCaseStore? LocalStore => coordination.LocalOperatorCases;
+
+    internal Task<OperatorCaseExport> ExportAsync(OperatorFamilyScope scope, CancellationToken ct)
+        => coordination.ExecuteCaseAsync<OperatorCaseExport>(
+            new(scope.Project, "export"), scope.Workspace, "operator-admission", ct);
+
+    internal async Task RecordIssuanceAsync(OperatorFamilyScope scope, OperatorCaseExport export,
+        OperatorFamilyAuthorization issued, CancellationToken ct)
+    {
+        var issuance = new OperatorCaseFamilyIssuance(issued.Id,
+            OperatorCaseFamilyIssuance.SnapshotRevision(export), issued.Review.Revision);
+        try
+        {
+            var confirmed = await coordination.ExecuteCaseAsync<OperatorCaseFamilyIssuance>(new(scope.Project,
+                "family-issuance", Body: JsonSerializer.SerializeToElement(issuance)), scope.Workspace,
+                "operator-admission", ct, owner: true);
+            if (confirmed != issuance) throw new IOException("The case authority returned a different family issuance.");
+        }
+        catch (OperatorCaseException exception) when (exception.Status == 409)
+        {
+            throw new OperatorAdmissionException(409, "family-review-ineligible-or-changed");
+        }
+    }
+
+    private static OperatorCaseView[] InScope(OperatorFamilyScope scope, OperatorCaseExport export)
+        => export.Cases.Where(view => InScope(scope, view) &&
                 OperatorFamilyCatalog.Families.Any(family => family.CaseFamily == view.Case.Family))
             .OrderBy(view => view.Case.CaseId).ToArray();
 
     internal OperatorFamilyReview Review(OperatorFamilyScope scope, OperatorFamilyDefinition family,
-        string? host, OperatorCaseView[] cases, OperatorAdmissionState state, DateTimeOffset now)
+        string? host, OperatorCaseExport export, OperatorAdmissionState state, DateTimeOffset now)
     {
         var reset = state.Controls.FindLast(row => row.Scope.Workspace == scope.Workspace && row.Family == family.Id && row.CaseId is not null)?.At;
-        var rows = cases.Select(view => Row(scope, family, host, view, state)).ToArray();
+        var rows = InScope(scope, export).Select(view => Row(scope, family, host, view, state)).ToArray();
         var cohort = rows.Where(row => reset is null || row.Facts.CreatedAt > reset).ToArray();
         var score = gateway.ReviewOperatorFamily(cohort.Select(row => row.Facts).ToArray(), now);
         var revision = OperatorAdmissionJournal.Digest(new { version = 1, scope, family.Id, host, reset, cohort });

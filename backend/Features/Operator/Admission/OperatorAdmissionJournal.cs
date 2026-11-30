@@ -32,17 +32,29 @@ internal sealed class OperatorAdmissionJournal(IConfiguration config, IAtomicJso
     internal T Update<T>(Func<OperatorAdmissionState, T> change)
         => Access(change, write: true);
 
+    internal async Task<T> CommitEffectAsync<T>(Func<OperatorAdmissionState, Task<T>> commit)
+    {
+        using var lease = LockJournal(out var path);
+        var state = ReadState(path);
+        AtomicJsonFileWriter.FlushDirectory(path);
+        return await commit(state);
+    }
+
+    internal async Task<T> UpdateAsync<T>(Func<OperatorAdmissionState, Task<T>> change)
+    {
+        using var lease = LockJournal(out var path);
+        var state = ReadState(path);
+        var result = await change(state);
+        writer.WriteJson(path, state, Json);
+        return result;
+    }
+
     private T Access<T>(Func<OperatorAdmissionState, T> access, bool write)
     {
         lock (_gate)
         {
-            var path = Path.Combine(DirectoryPath, "journal.json");
-            using var lease = TryLock(path + ".lock")
-                ?? throw new OperatorAdmissionException(409, "operator-admission-journal-busy");
-            var state = File.Exists(path)
-                ? JsonSerializer.Deserialize<OperatorAdmissionState>(File.ReadAllText(path), Json)
-                    ?? throw new InvalidDataException("Operator admission journal is empty.")
-                : new();
+            using var lease = LockJournal(out var path);
+            var state = ReadState(path);
             var result = access(state);
             if (write) writer.WriteJson(path, state, Json);
             // A prior rename may have succeeded while its directory flush failed.
@@ -51,6 +63,18 @@ internal sealed class OperatorAdmissionJournal(IConfiguration config, IAtomicJso
             return result;
         }
     }
+
+    private FileStream LockJournal(out string path)
+    {
+        path = Path.Combine(DirectoryPath, "journal.json");
+        return TryLock(path + ".lock")
+            ?? throw new OperatorAdmissionException(409, "operator-admission-journal-busy");
+    }
+
+    private static OperatorAdmissionState ReadState(string path) => File.Exists(path)
+        ? JsonSerializer.Deserialize<OperatorAdmissionState>(File.ReadAllText(path), Json)
+            ?? throw new InvalidDataException("Operator admission journal is empty.")
+        : new();
 
     internal FileStream? TryEffect(string workspace, Guid permit)
         => TryLock(Path.Combine(DirectoryPath, Digest(new { workspace, permit }) + ".effect-lock"));

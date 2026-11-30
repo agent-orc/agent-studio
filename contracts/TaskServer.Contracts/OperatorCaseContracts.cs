@@ -21,3 +21,15 @@ public sealed record OperatorCaseView(OperatorCaseSummary Case, IReadOnlyList<Op
     IReadOnlyList<OperatorCaseComparison> Comparisons);
 
 public sealed record OperatorCaseExport(int SchemaVersion, string Project, IReadOnlyList<OperatorCaseView> Cases);
+
+public sealed record OperatorCaseFamilyIssuance(Guid AuthorizationId, string CaseStoreRevision, string ReviewRevision)
+{
+    public static string SnapshotRevision(OperatorCaseExport export)
+    {
+        var snapshot = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            export.SchemaVersion, export.Project, Cases = export.Cases.Select(view => view.Case).OrderBy(row => row.CaseId),
+        });
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(snapshot));
+    }
+}

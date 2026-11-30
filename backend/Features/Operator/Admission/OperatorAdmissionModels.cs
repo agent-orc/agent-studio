@@ -61,6 +61,9 @@ internal sealed record OperatorKeyedCommand(string WriteKey, OperatorAdmissionPe
         ? new(attempt, target.AttemptFence, target.AuthorityEpoch, WriteKey) : null;
 }
 
+internal delegate Task<OperatorKeyedResult> OperatorEffectCommit(
+    Func<CancellationToken, Task<OperatorKeyedResult>> write, CancellationToken ct);
+
 /// <summary>
 /// A family adapter calls its existing keyed platform writer with the expected
 /// generation, revisions and lease. The writer verifies those fences inside
@@ -76,10 +79,10 @@ internal interface IOperatorFamilyEffect
     // Return NotApplied only when the authoritative writer proves the key
     // cannot still commit. Unknown keeps the intent and target reserved.
     Task<OperatorKeyedResult> ReconcileAsync(OperatorKeyedCommand command, CancellationToken ct);
-    // Recheck admission after any wait and before calling the keyed writer.
-    // A refused check returns NotApplied without submitting the write.
-    Task<OperatorKeyedResult> ApplyAsync(OperatorKeyedCommand command,
-        Func<CancellationToken, Task<OperatorAdmissionDecision>> recheck, CancellationToken ct);
+    // Invoke commit at the receiving writer after its waits. The write callback
+    // verifies the target fences and owns the entire mutation and receipt write.
+    // The receiver must finish committing before that callback exits, including on failure.
+    Task<OperatorKeyedResult> ApplyAsync(OperatorKeyedCommand command, OperatorEffectCommit commit, CancellationToken ct);
 }
 
 internal sealed record OperatorEffectReceipt(string Status, string Reason, string? WriteKey = null,
