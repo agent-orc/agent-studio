@@ -389,13 +389,17 @@ internal sealed class WorkerCgroup
                 var swap = Path.Combine(directory, "memory.swap.max");
                 if (File.Exists(swap)) File.WriteAllText(swap, "0");
                 // Linux rounds down to the system page size.
-                var expectedMemory = limits.MemoryBytes / Environment.SystemPageSize * Environment.SystemPageSize;
+                var expectedMemory = PageAlignedMemory(limits.MemoryBytes);
                 if (expectedMemory == 0 || ReadCounter(memoryMax) != expectedMemory)
                     throw new IOException("The kernel did not apply the memory ceiling.");
             }
             if (required && (File.ReadAllText(cpuMax).Trim() != envelope.CpuMax
                              || ReadCounter(pidsMax) != envelope.TasksMax))
                 throw new IOException("The kernel did not apply the CPU or task ceiling.");
+            if (required && (ObservePhysical(directory) is not { } actual
+                             || actual.CpuMax != envelope.CpuMax || actual.TasksMax != envelope.TasksMax
+                             || (limits is not null && actual.MemoryMaxBytes != PageAlignedMemory(limits.MemoryBytes))))
+                throw new IOException("The effective cgroup ceilings do not match the launch grant.");
             Directory.CreateDirectory(workerDirectory);
             File.WriteAllText(Path.Combine(workerDirectory, MarkerFileName), directory);
             return new WorkerCgroup(directory, envelope, required);
@@ -430,6 +434,25 @@ internal sealed class WorkerCgroup
             ? Launch(fileName, arguments, cgroup)
             : new("/bin/sh", ["-c", DetachedAttachScript, "agent-host-worker", cgroup.ProcsPath,
                 attachmentReceipt, fileName, .. arguments]);
+
+    internal async Task<ProcessResult> RunPhysicalAsync(PhysicalHostGrant grant,
+        string fileName, IReadOnlyList<string> arguments, string workingDirectory,
+        IReadOnlyDictionary<string, string?> environment, CancellationToken ct, Action<string>? onOutput = null)
+    {
+        var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
+        try
+        {
+            var receipt = Path.Combine(receiptDirectory.FullName, "attached");
+            var launch = LaunchDetached(fileName, arguments, this, receipt);
+            var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, workingDirectory,
+                onStdOut: onOutput, onStdErr: onOutput, environment: environment, clearEnvironment: true,
+                isolateProcessGroup: true, ct: ct);
+            if (!File.Exists(receipt))
+                throw new PhysicalLaunchException(grant, "Gate command did not confirm cgroup attachment.");
+            return result;
+        }
+        finally { receiptDirectory.Delete(recursive: true); }
+    }
 
     internal static void ConfirmDetachedAttachment(System.Diagnostics.Process process, PhysicalHostGrant? grant,
         string? attachmentReceipt)
@@ -572,11 +595,8 @@ internal sealed class WorkerCgroup
         }
     }
 
-    internal static bool MatchesPhysicalCeilings(PhysicalCgroupObservation actual, PhysicalHostGrant grant,
-        WorkerResourceEnvelope envelope)
-        => actual.CpuMax == envelope.CpuMax && actual.TasksMax == envelope.TasksMax
-           && (grant.Limits is not { } limits
-               || actual.MemoryMaxBytes == limits.MemoryBytes / Environment.SystemPageSize * Environment.SystemPageSize);
+    internal static long PageAlignedMemory(long bytes)
+        => bytes / Environment.SystemPageSize * Environment.SystemPageSize;
 
     private static long MinimumLimit(long left, long right)
         => left < 0 ? right : right < 0 ? left : Math.Min(left, right);

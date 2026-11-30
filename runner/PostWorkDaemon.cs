@@ -360,7 +360,8 @@ public static class PostWorkContainerCommand
         => $"pw-{lease.AttemptId}-{lease.Fence}-{Sanitize(step.StepId)}";
 
     public static IReadOnlyList<string> Run(
-        PostWorkLease lease, PostWorkStep step, string image, string network, string workDirectory)
+        PostWorkLease lease, PostWorkStep step, string image, string network, string workDirectory,
+        bool localImageOnly = false)
     {
         // The AGT-3019 grant is in half cores; memory follows the profile floor of 1 GiB per half core.
         var halfCores = Math.Max(1, lease.GrantHalfCores);
@@ -370,6 +371,7 @@ public static class PostWorkContainerCommand
         return
         [
             "run", "--rm", "--name", Name(lease, step),
+            .. (localImageOnly ? ["--pull=never"] : Array.Empty<string>()),
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
             "--network", network,

@@ -105,6 +105,17 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.True(File.Exists(attachment));
         Assert.True(File.Exists(marker));
 
+        var physical = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 1, 3, grant);
+        foreach (var exitCode in new[] { 0, 125 })
+        {
+            var result = await group.RunPhysicalAsync(physical, "/bin/sh",
+                ["-c", $"echo 'worker cgroup attach failed'; echo 'test envelope attach failed' >&2; exit {exitCode}"],
+                _root, new Dictionary<string, string?>(), CancellationToken.None);
+            Assert.Equal(exitCode, result.ExitCode);
+            Assert.Contains("worker cgroup attach failed", result.StdOut);
+            Assert.Contains("test envelope attach failed", result.StdErr);
+        }
+
         File.Delete(group.ProcsPath);
         File.Delete(attachment);
         File.Delete(marker);
@@ -113,6 +124,35 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Equal(125, refused.ExitCode);
         Assert.False(File.Exists(attachment));
         Assert.False(File.Exists(marker));
+        var failure = await Assert.ThrowsAsync<PhysicalLaunchException>(() => group.RunPhysicalAsync(
+            physical, "/usr/bin/touch", [marker], _root, new Dictionary<string, string?>(), CancellationToken.None));
+        Assert.Equal(physical, failure.Grant);
+        Assert.False(File.Exists(marker));
+    }
+
+    [Theory]
+    [InlineData("cpu.max", "210000 150000")]
+    [InlineData("memory.max", "67108864")]
+    [InlineData("pids.max", "359")]
+    public void Physical_worker_rechecks_ancestor_ceilings_before_publishing_each_launch(string knob, string value)
+    {
+        var role = Path.Combine(_root, "slice", "service");
+        Directory.CreateDirectory(role);
+        var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+
+        WorkerCgroup? Prepare(string name) => WorkerCgroup.TryCreate(role, Path.Combine(_root, name), name,
+            envelope, Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var file in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, file), "max");
+            });
+
+        Assert.NotNull(Prepare("probe"));
+        File.WriteAllText(Path.Combine(_root, "slice", knob), value);
+        Assert.Null(Prepare("attempt"));
+        Assert.False(File.Exists(Path.Combine(_root, "attempt", WorkerCgroup.MarkerFileName)));
     }
 
     [Fact]

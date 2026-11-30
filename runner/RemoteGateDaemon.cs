@@ -382,7 +382,8 @@ public sealed class RemoteGateDaemon
                         using var gateOutput = new PostMergeOutput();
                         var worker = new PostMergeRunCommand(options, gateOutput, TimeProvider.System, http, hostOptions: _options)
                         {
-                            ReservedCgroup = cgroup?.CgroupDirectory,
+                            PhysicalCgroup = cgroup,
+                            PhysicalGrant = lease.PhysicalGrant,
                             BeforeTests = async token => { await _client.AdvanceGateAsync(attempt.AttemptId,
                                 new GatePhaseRequest(authority, GateStates.Running), token); },
                         };
@@ -391,13 +392,14 @@ public sealed class RemoteGateDaemon
                     }
                     else
                     {
-                        var launch = WorkerCgroup.Launch(command.FileName, command.Arguments, cgroup);
-                        result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments,
-                            workDir, environment: workspace.ProcessEnvironment(), clearEnvironment: true,
-                            isolateProcessGroup: true, ct: commandDeadline.Token);
+                        var environment = workspace.ProcessEnvironment();
+                        result = cgroup is not null && lease.PhysicalGrant is { } appliedGrant
+                            ? await cgroup.RunPhysicalAsync(appliedGrant, command.FileName, command.Arguments,
+                                workDir, environment, commandDeadline.Token)
+                            : await ProcessRunner.RunAsync(command.FileName, command.Arguments, workDir,
+                                environment: environment, clearEnvironment: true, isolateProcessGroup: true,
+                                ct: commandDeadline.Token);
                     }
-                    if (lease.PhysicalGrant is { } appliedGrant && WorkerCgroup.AttachFailed(result.StdErr + result.StdOut))
-                        throw new PhysicalLaunchException(appliedGrant, "Gate command could not attach to its cgroup.");
                 }
                 catch (OperationCanceledException) when (!leaseLoss.IsCancellationRequested)
                 {

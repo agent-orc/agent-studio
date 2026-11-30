@@ -48,6 +48,41 @@ public sealed class PostWorkDaemonTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, false)]
+    [InlineData("max 100000\n134217728\n180", false)]
+    [InlineData("150000 100000\n67108864\n180", false)]
+    [InlineData("150000 100000\n134217728\n179", false)]
+    [InlineData("75000 50000\n134217728\n180", true)]
+    public void Post_readiness_requires_the_pinned_container_limits(string? launchOutput, bool ready)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var settings = new PostWorkHostOptions("container", "podman", "registry/post@sha256:abc", "none", 120);
+        var grant = new PhysicalHostGrant("parent", 12, 3, new(128L << 20, 180));
+        var calls = new List<IReadOnlyList<string>>();
+        string? Probe(string runtime, IReadOnlyList<string> argv)
+        {
+            Assert.Equal(settings.ContainerRuntime, runtime);
+            calls.Add(argv);
+            return argv[0] == "info" ? "v2" : argv[0] == "run" ? launchOutput : "";
+        }
+
+        if (ready) PhysicalLaunch.VerifyPostContainer(grant, settings, Probe);
+        else Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(
+            () => PhysicalLaunch.VerifyPostContainer(grant, settings, Probe)).Grant);
+
+        Assert.Equal(ready ? new[] { "info", "run" } : new[] { "info", "run", "rm" },
+            calls.Select(args => args[0]));
+        var command = calls[1].ToList();
+        Assert.Contains("--pull=never", command);
+        Assert.Equal("1.5", command[command.IndexOf("--cpus") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory-swap") + 1]);
+        Assert.Equal("180", command[command.IndexOf("--pids-limit") + 1]);
+        Assert.Equal(settings.Image, command[^4]);
+        if (!ready) Assert.Equal(["rm", "-f", command[command.IndexOf("--name") + 1]], calls[2]);
+    }
+
+    [Theory]
     [InlineData(new[] { "passed", "passed" }, 2, "decided", "steps-passed")]
     [InlineData(new[] { "passed", "failed" }, 3, "decided", "step-failed:s1")]
     [InlineData(new[] { "timed-out" }, 2, "deferred", "step-timed-out:s0")]

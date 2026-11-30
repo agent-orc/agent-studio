@@ -1219,7 +1219,13 @@ A profiled review holds its grant through report acceptance until the fenced
 workspace cleanup is acknowledged. A claimed gate can confirm containment
 after terminal settlement. A restarted post adapter can confirm container
 cleanup for its exact old attempt and fence from its current registered host
-instance. Containment has no outcome or publication authority.
+instance. `POST /api/v1/post-work/attempts/{attemptId}/containment` requires
+`reviews:write` and applies the runner principal check to `authority.executorId`.
+The JSON body contains `authority` (`executorId`, `instanceId`, `leaseId`,
+`fence`, and `authorityEpoch` from the original attempt) and
+`currentInstanceId` (the executor's current registered instance on the same
+host). A successful confirmation or replay returns HTTP 200 with JSON `true`.
+Containment has no outcome or publication authority.
 
 ## Author-check admission and lifecycle (AGT-4458)
 
