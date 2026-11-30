@@ -210,27 +210,30 @@ public sealed class WorkspaceExportTests
         });
         var status = new WorkspaceExportStatus();
         var job = Job(store, status, clone, push: true, git, evidence: true);
-        if (blockInventory)
-            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
-        else
-            await job.RunOnceAsync(default);
-        var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
-        Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
-        Assert.True(status.Current.LastPushSucceeded);
-        if (blockJournal) Assert.False(File.Exists(journal));
-        if (blockJournal && blockInventory)
+        if (blockJournal)
         {
+            var failure = await Record.ExceptionAsync(() => job.RunOnceAsync(default));
+            Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
+            Assert.Equal(0, pushes);
+            Assert.Null(status.Current.LastPushSucceeded);
             Directory.Delete(stagingPath);
-            // The original batch is staged on the next cycle before any Git work.
-            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+            // A restart can also find an empty reservation or a partial serialization.
+            await File.WriteAllTextAsync(stagingPath, blockInventory ? "[{" : "");
         }
+        else if (blockInventory)
+            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+
         string? staged = null;
-        if (blockInventory)
+        if (!blockJournal)
         {
+            Assert.True(status.Current.LastPushSucceeded);
             var before = await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
             Assert.Empty(before.GitHubOperations!.Writes);
-            staged = await File.ReadAllTextAsync(journal);
+            staged = await File.ReadAllTextAsync(stagingPath);
             Assert.DoesNotContain(userInfo, staged);
+        }
+        if (blockInventory)
+        {
             command.CommandText = "DROP TRIGGER reject_workspace_observation;";
             await command.ExecuteNonQueryAsync();
         }
@@ -239,6 +242,8 @@ public sealed class WorkspaceExportTests
         var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
         var cycle = await restarted.RunOnceAsync(default);
 
+        var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
+        Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
         Assert.Equal(0, cycle.AheadCommits);
         Assert.Equal(1, pushes);
         var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
@@ -248,13 +253,14 @@ public sealed class WorkspaceExportTests
         Assert.Equal("github.com/example/source", observation.Fetch?.Repository);
         Assert.Equal("ssh", observation.Fetch?.Transport);
         Assert.Equal(1, observation.CommitsToPublish);
-        Assert.Equal(status.Current.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
+        Assert.Equal(status.Current.LastRemoteUpdateAt ?? cycle.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
         Assert.DoesNotContain(userInfo, JsonSerializer.Serialize(inventory));
         Assert.False(File.Exists(journal));
+        Assert.False(File.Exists(stagingPath));
 
         if (staged is not null)
         {
-            // Restart after the transaction committed but before the journal was removed.
+            // A journal published by older versions still replays after the transaction committed.
             await File.WriteAllTextAsync(journal, staged);
             await restarted.RunOnceAsync(default);
             var replayed = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);

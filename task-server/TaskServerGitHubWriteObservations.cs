@@ -8,47 +8,45 @@ namespace AgentStudio.TaskServer;
 public sealed partial class TaskServerStore
 {
     private string PendingWorkspacePushPath => Path.Combine(DataDirectory, "workspace-push.pending.json");
+    private string WorkspacePushJournalPath => PendingWorkspacePushPath + ".tmp";
     private IReadOnlyList<GitHubWriteObservation>? _unstagedWorkspacePush;
 
-    // The export loop replays pending evidence before starting another push.
-    internal Task RecordWorkspacePushAsync(IReadOnlyList<GitHubWriteObservation> observations, CancellationToken ct)
-    {
-        _unstagedWorkspacePush = observations;
-        return ReplayWorkspacePushAsync(ct);
-    }
+    // Reserve the journal before Git can advance the remote. Replay reads the flushed file
+    // directly, so publishing the evidence does not require another filesystem operation.
+    internal FileStream ReserveWorkspacePushJournal()
+        => new(WorkspacePushJournalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
 
-    private void StageWorkspacePush(IReadOnlyList<GitHubWriteObservation> observations)
+    internal async Task StageWorkspacePushAsync(FileStream journal, IReadOnlyList<GitHubWriteObservation> observations)
     {
-        var pending = PendingWorkspacePushPath;
-        var temporary = pending + ".tmp";
-        using (var stream = File.Create(temporary))
+        try
         {
-            JsonSerializer.Serialize(stream, observations);
-            stream.Flush(flushToDisk: true);
+            JsonSerializer.Serialize(journal, observations);
+            journal.Flush(flushToDisk: true);
         }
-        File.Move(temporary, pending);
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The remote has already advanced. Retry through SQLite even during shutdown.
+            _unstagedWorkspacePush = observations;
+            await PersistWorkspacePushAsync(observations, CancellationToken.None);
+            _unstagedWorkspacePush = null;
+        }
     }
 
     internal async Task ReplayWorkspacePushAsync(CancellationToken ct)
     {
         if (_unstagedWorkspacePush is { } unstaged)
         {
-            try
-            {
-                StageWorkspacePush(unstaged);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // The push has already happened. Try the database even if the service is stopping.
-                // If this also fails, retain the sanitized batch for the next cycle.
-                await PersistWorkspacePushAsync(unstaged, CancellationToken.None);
-                _unstagedWorkspacePush = null;
-                return;
-            }
+            await PersistWorkspacePushAsync(unstaged, ct);
             _unstagedWorkspacePush = null;
         }
 
-        var pending = PendingWorkspacePushPath;
+        await ReplayWorkspacePushFileAsync(PendingWorkspacePushPath, allowIncomplete: false, ct);
+        if (File.Exists(WorkspacePushJournalPath))
+            await ReplayWorkspacePushFileAsync(WorkspacePushJournalPath, allowIncomplete: true, ct);
+    }
+
+    private async Task ReplayWorkspacePushFileAsync(string pending, bool allowIncomplete, CancellationToken ct)
+    {
         byte[] payload;
         try
         {
@@ -58,8 +56,23 @@ public sealed partial class TaskServerStore
         {
             return;
         }
-        var observations = JsonSerializer.Deserialize<GitHubWriteObservation[]>(payload)
-            ?? throw new InvalidDataException("Workspace push observations are missing.");
+        if (allowIncomplete && payload.Length == 0)
+        {
+            File.Delete(pending);
+            return;
+        }
+        GitHubWriteObservation[] observations;
+        try
+        {
+            observations = JsonSerializer.Deserialize<GitHubWriteObservation[]>(payload)
+                ?? throw new InvalidDataException("Workspace push observations are missing.");
+        }
+        catch (JsonException) when (allowIncomplete)
+        {
+            // An interrupted serialization has no complete acknowledgement.
+            File.Delete(pending);
+            return;
+        }
         await PersistWorkspacePushAsync(observations, ct);
         File.Delete(pending);
     }
