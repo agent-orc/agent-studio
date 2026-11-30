@@ -414,9 +414,11 @@ project policy. The gate daemon uses the same capability registry as the other
 roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
 `gate:source-bundle`.
 
-On Linux the supervisor compares the device and inode of state directories to
-detect bind mount aliases. For a path that does not exist yet, it compares the
-nearest existing directory and the remaining path.
+On Linux and macOS the supervisor compares filesystem identities and follows
+parent traversal in symlink targets in filesystem order. This also detects
+Linux bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path. On a case-insensitive macOS
+volume this also rejects aliases whose remaining paths differ only by case.
 
 The host inventory projects both durable gate claims, including the post-merge
 lane. A role drain closes new admission after any request already in flight,
