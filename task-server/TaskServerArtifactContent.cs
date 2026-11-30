@@ -5,10 +5,32 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
+    private static bool IsReservedAuthorCheckLog(ArtifactIngestRequest request)
+    {
+        const string pathPrefix = "results/agent-check/";
+        const string pathSuffix = "/full.log";
+        const string idSuffix = "_log";
+        const int checkIdLength = 35;
+        return IsLogArtifactId(request.ArtifactId) || IsLogArtifactId(request.IdempotencyKey)
+            || (request.Name is { } name && name.Length == pathPrefix.Length + checkIdLength + pathSuffix.Length
+                && name.StartsWith(pathPrefix, StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith(pathSuffix, StringComparison.OrdinalIgnoreCase)
+                && IsAuthorCheckId(name.AsSpan(pathPrefix.Length, checkIdLength)));
+
+        static bool IsLogArtifactId(string? value) => value is not null && value.Length == checkIdLength + idSuffix.Length
+            && value.EndsWith(idSuffix, StringComparison.OrdinalIgnoreCase)
+            && IsAuthorCheckId(value.AsSpan(0, checkIdLength));
+
+        static bool IsAuthorCheckId(ReadOnlySpan<char> value) =>
+            value.StartsWith("ac_", StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParseExact(value[3..], "N", out _);
+    }
+
     public async Task<ArtifactContentDto?> GetArtifactContentAsync(
         string runId,
         string artifactId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeAuthorCheckLogs = true)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
@@ -17,8 +39,10 @@ public sealed partial class TaskServerStore
               FROM artifacts a
               JOIN runs r ON r.id = a.run_id
               JOIN tasks t ON t.id = r.task_id
-             WHERE a.run_id = $run AND a.id = $artifact;
-            """, ("$run", runId), ("$artifact", artifactId));
+             WHERE a.run_id = $run AND a.id = $artifact
+               AND ($includeChecks = 1 OR NOT EXISTS (
+                   SELECT 1 FROM author_checks c WHERE c.log_artifact_id = a.id));
+            """, ("$run", runId), ("$artifact", artifactId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         if (reader.GetInt64(7) != 0)

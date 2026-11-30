@@ -6,7 +6,7 @@ namespace AgentStudio.Git;
 
 /// <summary>
 /// Ambient, per-request accounting of the two expensive things a docs/git-info
-/// request does: git subprocess spawns and doc-file reads. Started as the
+/// request does: git subprocess spawns and counted file reads. Started as the
 /// MEASURE half of AGT-2007 (git-info requests were slow and it was not obvious
 /// why, because a single request quietly forks many serial git processes and on
 /// Windows a bare spawn already costs ~70-100ms) and extended for AGT-2013 (the
@@ -79,7 +79,7 @@ public static class GitProcessTelemetry
     }
 
     /// <summary>
-    /// Records <paramref name="count"/> doc-file reads against the ambient
+    /// Records <paramref name="count"/> counted file reads against the ambient
     /// request scope (a no-op when nothing is measuring). Callers increment only
     /// when a file is actually opened - a cache hit that skips the read must not
     /// - so the rollup's <c>files=</c> count is a faithful measure of how much
@@ -92,7 +92,7 @@ public static class GitProcessTelemetry
 
     /// <summary>
     /// Diagnostic/test hook: the ambient scope's running tally
-    /// (spawn count, summed git ms, doc-file reads), or null when nothing is
+    /// (spawn count, summed git ms, counted file reads), or null when nothing is
     /// measuring.
     /// </summary>
     internal static (int Spawns, long GitMs, int FileReads)? CurrentTally()
@@ -357,7 +357,7 @@ public static class GitProcessTelemetry
 
             // gitMs is the summed subprocess time; when a request fans its reads
             // out in parallel, wallMs is lower than gitMs - that gap is exactly
-            // the serial time the parallelism removed. files is the doc-file read
+            // the serial time the parallelism removed. files is the instrumented file-read
             // count (AGT-2013): a warm wiki cache serves tree/recent/history with
             // files=0 and spawns<=1, which is the whole point of the cache layer.
             _logger.LogInformation(

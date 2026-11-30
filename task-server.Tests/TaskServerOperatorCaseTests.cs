@@ -103,8 +103,9 @@ public sealed class TaskServerOperatorCaseTests
         Assert.Equal(export, await owner.GetStringAsync(PathA + "/export?family=load&provenance=prospective"));
         Assert.Equal(first, await Post(owner, PathA, create));
         Assert.Equal(action, await Post(owner, $"{PathA}/{first.CaseId}/revisions", Update(2, "action", actual)));
-        Assert.Single(restarted.Services.GetRequiredService<TaskServerStore>().ReadOperatorLog("alpha", 0)
-            .Where(entry => entry.AuditIds.Contains(first.AuditReference)));
+        var entries = await restarted.Services.GetRequiredService<TaskServerStore>()
+            .ReadOperatorLogAsync("alpha", 0, allowedProjects: null, includeCases: true, default);
+        Assert.Single(entries.Where(entry => entry.AuditIds.Contains(first.AuditReference)));
 
         clock.Advance(TimeSpan.FromDays(91));
         var authority = restarted.Services.GetRequiredService<TaskServerStore>().OperatorCases;
@@ -123,6 +124,70 @@ public sealed class TaskServerOperatorCaseTests
         authority.Sweep(default);
         Assert.DoesNotContain(Directory.GetFiles(root.Path, "*.json", SearchOption.AllDirectories).Select(File.ReadAllText),
             text => text.Contains("futureField", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Journal_filters_every_row_by_session_project_before_limiting_the_page()
+    {
+        using var root = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var credential = Guid.NewGuid().ToString("N");
+        var engineCredential = Guid.NewGuid().ToString("N");
+        var ownerCode = Guid.NewGuid().ToString("N");
+        await using var factory = new Factory(root.Path, clock, credential, engineCredential, ownerCode);
+        using var studio = Client(factory, credential);
+        using var engine = Client(factory, engineCredential);
+        await SeedProjects(studio);
+
+        const string journal = "/api/v1/studio/operator-log";
+        var history = Path.Combine(root.Path, "operator", "operator-log.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+        File.WriteAllLines(history, Enumerable.Range(1, 1000).Select(cursor => JsonSerializer.Serialize(
+            new TaskServerOperatorLogEntry(cursor, "operator", Start.UtcDateTime, "alpha", "did",
+                "Historical alpha entry.", ["AAA-1"], ["alpha-audit"]))));
+
+        var alphaCase = await Post(studio, PathA, Case("alpha-case", "Alpha observation."));
+        await Append("*", "Global note.");
+        await Append("bEtA pRoJeCt", "Beta note.");
+        var betaCase = await Post(studio, "/api/v1/studio/projects/beta/operator-cases", Case("beta-case", "Beta observation."));
+        await Append("beta", "Beta handoff.");
+        var projection = $"Operator case {betaCase.AuditReference}.";
+
+        using var owner = Client(factory, credential);
+        using var viewer = Client(factory, credential);
+        await SignInScopedUser(studio, owner, viewer, ownerCode, Start, StudioUserRoles.Viewer);
+        string[] visible = ["Beta note.", projection, "Beta handoff."];
+        Assert.Equal(visible, await Read(viewer, ""));
+        Assert.Equal(visible, await Read(viewer, "?project=beta"));
+        Assert.Equal(visible, await Read(viewer, "?project=Beta%20Project"));
+        Assert.Empty(await Read(viewer, "?project=alpha"));
+        Assert.Empty(await Read(viewer, "?project=Alpha%20Project"));
+        Assert.Empty(await Read(viewer, "?project=*"));
+        Assert.Equal([projection, "Beta handoff."], await Read(viewer, "?after=1003"));
+
+        string[] ownerBeta = ["Global note.", .. visible];
+        Assert.Equal(ownerBeta, await Read(owner, "?project=Beta%20Project"));
+        Assert.Equal(["Global note."], await Read(owner, "?project=*"));
+        string[] historyTail = [$"Operator case {alphaCase.AuditReference}.", .. ownerBeta];
+        Assert.Equal(historyTail, await Read(owner, "?after=1000"));
+        Assert.Equal(historyTail, await Read(studio, "?after=1000"));
+        Assert.Equal(["Global note.", "Beta note.", "Beta handoff."], await Read(engine, "?after=1000"));
+
+        engine.DefaultRequestHeaders.Add("X-Studio-Session-Token", viewer.DefaultRequestHeaders.GetValues("X-Studio-Session-Token"));
+        Assert.Equal(["Beta note.", "Beta handoff."], await Read(engine, ""));
+
+        async Task Append(string project, string note)
+        {
+            using var response = await studio.PostAsJsonAsync(journal,
+                new TaskServerOperatorLogWrite(project, "did", note, [], []));
+            response.EnsureSuccessStatusCode();
+        }
+
+        static async Task<string[]> Read(HttpClient client, string query)
+        {
+            var page = await client.GetFromJsonAsync<JsonElement>(journal + query);
+            return page.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("text").GetString()!).ToArray();
+        }
     }
 
     [Fact]
@@ -312,34 +377,40 @@ public sealed class TaskServerOperatorCaseTests
 
     private static async Task AssertScopedSession(Factory factory, HttpClient studio, string credential, string ownerCode, string path)
     {
+        using var owner = Client(factory, credential);
+        using var scoped = Client(factory, credential);
+        await SignInScopedUser(studio, owner, scoped, ownerCode, Start.AddMinutes(20), StudioUserRoles.Contributor);
+        Assert.Equal(HttpStatusCode.OK, (await scoped.GetAsync("/api/v1/studio/projects/beta/operator-cases")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync(PathA + "/export")).StatusCode);
+    }
+
+    private static async Task SignInScopedUser(HttpClient studio, HttpClient owner, HttpClient scoped,
+        string ownerCode, DateTimeOffset now, string role)
+    {
         using var boot = await studio.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
             new StudioBootstrapRequest("owner", "Owner fixture password", BootstrapCode: ownerCode));
         boot.EnsureSuccessStatusCode();
-        using var owner = Client(factory, credential);
         owner.DefaultRequestHeaders.Add("X-Studio-Session-Token",
             (await boot.Content.ReadFromJsonAsync<StudioOwnerBootstrapSessionDto>())!.SessionToken);
-        await StudioFactorTestHelper.EnrollTotpAsync(owner, Start.AddMinutes(20).UtcDateTime);
+        await StudioFactorTestHelper.EnrollTotpAsync(owner, now.UtcDateTime);
         using var invite = await owner.PostAsJsonAsync("/api/v1/studio/auth/invitations",
-            new StudioInviteUserRequest("scoped.viewer", StudioUserRoles.Contributor, ["beta"]));
+            new StudioInviteUserRequest("scoped.viewer", role, ["beta"]));
         invite.EnsureSuccessStatusCode();
         var link = (await invite.Content.ReadFromJsonAsync<StudioInviteResult>())!.SignInLink;
         var token = Uri.UnescapeDataString(link[(link.LastIndexOf('=') + 1)..]);
         using var joined = await studio.PostAsJsonAsync("/api/v1/studio/auth/invite/accept",
             new StudioAcceptInvitationRequest(token, "Scoped fixture password"));
         joined.EnsureSuccessStatusCode();
-        using var scoped = Client(factory, credential);
         scoped.DefaultRequestHeaders.Add("X-Studio-Session-Token",
             (await joined.Content.ReadFromJsonAsync<StudioAuthSessionDto>())!.SessionToken);
-        Assert.Equal(HttpStatusCode.OK, (await scoped.GetAsync("/api/v1/studio/projects/beta/operator-cases")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync(path)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync(PathA + "/export")).StatusCode);
     }
 
     private static async Task SeedProjects(HttpClient studio)
     {
         (await studio.PostAsJsonAsync("/api/v1/workspaces", new CreateWorkspaceRequest("Cases", "cases"))).EnsureSuccessStatusCode();
-        (await studio.PostAsJsonAsync("/api/v1/projects", new CreateProjectRequest("cases", "Alpha", "AAA", "alpha"))).EnsureSuccessStatusCode();
-        (await studio.PostAsJsonAsync("/api/v1/projects", new CreateProjectRequest("cases", "Beta", "BBB", "beta"))).EnsureSuccessStatusCode();
+        (await studio.PostAsJsonAsync("/api/v1/projects", new CreateProjectRequest("cases", "Alpha Project", "AAA", "alpha"))).EnsureSuccessStatusCode();
+        (await studio.PostAsJsonAsync("/api/v1/projects", new CreateProjectRequest("cases", "Beta Project", "BBB", "beta"))).EnsureSuccessStatusCode();
     }
 
     private static object Case(string occurrence, string secret) => new

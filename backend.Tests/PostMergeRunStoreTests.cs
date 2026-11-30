@@ -175,7 +175,7 @@ public sealed class PostMergeRunStoreTests : IDisposable
     [InlineData("relative-path", false, "tmp/post-merge-shards/shard-0.runsettings", "tmp/post-merge-shards/shard-1.runsettings")]
     [InlineData("windows-unc-share-as-run-directory", false, @"\\host\post-merge-shards\shard-0.runsettings", @"\\host\post-merge-shards\shard-1.runsettings")]
     [InlineData("windows-unc-forward-share-as-run-directory", false, "//host/post-merge-shards/shard-0.runsettings", "//host/post-merge-shards/shard-1.runsettings")]
-    [InlineData("windows-unc-redundant-prefix", false, "///host/post-merge-shards/shard-0.runsettings", "///host/post-merge-shards/shard-1.runsettings")]
+    [InlineData("posix-three-leading-slashes", true, "///host/post-merge-shards/shard-0.runsettings", "///host/post-merge-shards/shard-1.runsettings")]
     [InlineData("windows-unc-mixed-prefix", false, @"\/host/share/post-merge-shards/shard-0.runsettings", @"\/host/share/post-merge-shards/shard-1.runsettings")]
     [InlineData("windows-unc-forward-with-backslashes", false, @"//host/share/runner\files/post-merge-shards/shard-0.runsettings", @"//host/share/runner\files/post-merge-shards/shard-1.runsettings")]
     [InlineData("windows-device-path", false, @"\\?\C:\runner\post-merge-shards\shard-0.runsettings", @"\\?\C:\runner\post-merge-shards\shard-1.runsettings")]

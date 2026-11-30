@@ -22,7 +22,7 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
         if (create.SchemaVersion != SchemaVersion) throw Invalid("unsupported-case-schema");
         if (create.Provenance is not ("prospective" or "retrospective")) throw Invalid("invalid-provenance");
         // One case per project, family, source occurrence and subject generation.
-        var id = Guid.ParseExact(Digest(projectId + "\n" + family + "\n" + occurrence + "\n" + generation)[..32], "N");
+        var id = CaseId(projectId, family, occurrence, generation);
         var path = CasePath(projectId, id);
         lock (_gate)
         {
@@ -57,6 +57,9 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
             return receipt;
         }
     }
+
+    public static Guid CaseId(string projectId, string family, string occurrence, string generation)
+        => Guid.ParseExact(Digest(projectId + "\n" + family + "\n" + occurrence + "\n" + generation)[..32], "N");
 
     public OperatorCaseReceipt Append(string projectId, Guid id, string actor, JsonElement request, string route)
     {

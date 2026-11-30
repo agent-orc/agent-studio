@@ -40,7 +40,8 @@ public sealed record PersonaDispatchV1(PersonaDispatchStrategyV1 Strategy,
 public sealed record PersonaScopeV1(
     IReadOnlyList<string> Projects,
     IReadOnlyList<string> Areas,
-    IReadOnlyList<string>? ExcludedPaths = null);
+    IReadOnlyList<string>? ExcludedPaths = null,
+    IReadOnlyList<string>? Hosts = null);
 
 public sealed record PersonaAttributesV1(
     string Autonomy,
@@ -249,6 +250,10 @@ public static partial class PersonaDescriptorValidator
         if (scope.ExcludedPaths is not null && (scope.ExcludedPaths.Distinct().Count() != scope.ExcludedPaths.Count
             || scope.ExcludedPaths.Any(p => string.IsNullOrWhiteSpace(p) || p.Length > 260)))
             errors.Add("scope.excludedPaths must be distinct paths.");
+        if (scope.Hosts is not null && (scope.Hosts.Distinct(StringComparer.OrdinalIgnoreCase).Count() != scope.Hosts.Count
+            || scope.Hosts.Any(host => string.IsNullOrWhiteSpace(host) || host.Length > 200)
+            || scope.Hosts.Contains("*") && scope.Hosts.Count != 1))
+            errors.Add("scope.hosts must name '*' or distinct host ids.");
     }
 
     public static void ValidateAttributes(string kind, PersonaAttributesV1? a, List<string> errors)
