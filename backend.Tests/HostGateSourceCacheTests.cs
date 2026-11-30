@@ -6,8 +6,47 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Collection(ProcessEnvironmentSerialCollection.Name)]
 public sealed class HostGateSourceCacheTests
 {
+    [Fact]
+    public async Task Failed_verification_destination_preserves_cache_for_ssh_and_pull()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Directory.CreateTempSubdirectory("gate-proof-destination-");
+        var previousTemp = Environment.GetEnvironmentVariable("TMPDIR");
+        try
+        {
+            var source = Path.Combine(root.FullName, "source");
+            var cache = Path.Combine(root.FullName, "cache", new string('a', 64));
+            await Git(root.FullName, ["init", source]);
+            await Git(source, ["-c", "user.email=gate@example.invalid", "-c", "user.name=Gate Test",
+                "commit", "--allow-empty", "-qm", "subject"]);
+            var sha = (await Value(source, ["rev-parse", "HEAD"])).Trim();
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            await Git(root.FullName, ["clone", "--bare", source, cache]);
+            await Git(cache, ["update-ref", "refs/heads/gate-cache/" + sha, sha]);
+            var blocked = Path.Combine(root.FullName, "blocked");
+            File.WriteAllText(blocked, "regular file");
+
+            Environment.SetEnvironmentVariable("TMPDIR", blocked);
+            var lines = new List<string>();
+            Assert.Equal(0, await RemoteGateWorker.RunAsync("@source-cache-probe:" + sha + ":" + cache, lines.Add));
+            Assert.DoesNotContain("CACHE_WARM", lines);
+            Assert.True(Directory.Exists(cache));
+            Assert.Null(await PullGateDaemon.CacheTipAsync(cache, root.FullName, CancellationToken.None));
+            Assert.True(Directory.Exists(cache));
+
+            Environment.SetEnvironmentVariable("TMPDIR", previousTemp);
+            Assert.Equal(sha, await PullGateDaemon.CacheTipAsync(cache, root.FullName, CancellationToken.None));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", previousTemp);
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task Healthy_sha_miss_keeps_cache_and_receives_only_new_objects()
     {
@@ -175,7 +214,8 @@ public sealed class HostGateSourceCacheTests
             // successful checkout of HEAD would never read.
             var objectFile = Path.Combine(cache, "objects", ancestorBlob[..2], ancestorBlob[2..]);
             File.Delete(objectFile);
-            Assert.False(await PullGateDaemon.CacheHasSubjectAsync(cache, sha, root, CancellationToken.None));
+            Assert.Equal(PullGateDaemon.GateSourceCacheState.Corrupt,
+                await PullGateDaemon.InspectCacheAsync(cache, sha, root, CancellationToken.None));
             var startedExecution = false;
             Assert.Equal(0, await RemoteGateWorker.RunAsync(requestPath,
                 runnerFactory: _ =>

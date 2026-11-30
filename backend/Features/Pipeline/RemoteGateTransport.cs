@@ -829,8 +829,16 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
 /// <summary>Small bounded transport processes; never used to run a local build or test.</summary>
 internal static class RemoteGateProcess
 {
-    internal static async Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
+    internal static Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
         TimeSpan timeout, CancellationToken ct, Action<string>? output = null)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, output, throwOnFailure: true);
+
+    internal static Task<int> RunForExitCodeAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, null, throwOnFailure: false);
+
+    private static async Task<int> RunCoreAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct, Action<string>? output, bool throwOnFailure)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -865,8 +873,9 @@ internal static class RemoteGateProcess
             await process.WaitForExitAsync(bounded.Token);
             await Task.WhenAll(stdout, stderr).WaitAsync(bounded.Token);
             gitSpan?.Complete(process.ExitCode);
-            if (process.ExitCode != 0)
+            if (throwOnFailure && process.ExitCode != 0)
                 throw new IOException(fileName + " exited " + process.ExitCode + ": " + string.Join("\n", diagnostics));
+            return process.ExitCode;
         }
         catch
         {

@@ -119,6 +119,43 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Failed_destination_does_not_replace_the_verified_cache()
+    {
+        using var root = new CacheFixture();
+        var sha = await root.CreateSubjectAsync();
+        await root.MaterializeAsync(sha, Path.Combine(root.Root, "first"));
+        var proof = Path.Combine(root.Cache, "source-verified", sha);
+        var originalProof = File.ReadAllText(proof);
+        var blocked = Path.Combine(root.Root, "blocked");
+        File.WriteAllText(blocked, "regular file");
+
+        await Assert.ThrowsAsync<ReviewInfrastructureException>(() =>
+            root.MaterializeAsync(sha, Path.Combine(blocked, "attempt")));
+
+        Assert.Equal(originalProof, File.ReadAllText(proof));
+        Assert.Equal(1, root.Fetches);
+        var retry = await root.MaterializeAsync(sha, Path.Combine(root.Root, "retry"));
+        Assert.Equal(0, retry.Bytes);
+    }
+
+    [Fact]
+    public async Task Entry_with_head_but_no_object_store_is_recreated()
+    {
+        using var root = new CacheFixture();
+        var sha = await root.CreateSubjectAsync();
+        await Git(root.Root, ["init", "--bare", root.Cache]);
+        Directory.Delete(Path.Combine(root.Cache, "objects"), recursive: true);
+        Assert.True(File.Exists(Path.Combine(root.Cache, "HEAD")));
+        Assert.False(Directory.Exists(Path.Combine(root.Cache, "source-verified")));
+
+        var destination = Path.Combine(root.Root, "attempt");
+        await root.MaterializeAsync(sha, destination);
+
+        Assert.Equal("cache subject", File.ReadAllText(Path.Combine(destination, "source.txt")));
+        Assert.Equal(1, root.Fetches);
+    }
+
+    [Fact]
     public async Task Warm_commit_is_reused_sparsely_and_corruption_is_refetched()
     {
         var root = Path.Combine(Path.GetTempPath(), "source-cache-test-" + Guid.NewGuid().ToString("N"));
@@ -145,11 +182,12 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             var clock = new FakeTimeProvider();
             var fetches = 0;
             var validations = 0;
+            var damageChecks = 0;
             async Task<ProcessResult> Run(string cwd, IReadOnlyList<string> args,
                 bool _, CancellationToken ct)
             {
                 if (args[0] == "fetch") fetches++;
-                Assert.DoesNotContain("fsck", args);
+                if (args.Contains("fsck")) damageChecks++;
                 if (args.Contains("fetch.fsckObjects=true")) validations++;
                 return await ProcessRunner.RunAsync("git", args, cwd, ct: ct);
             }
@@ -182,6 +220,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             }
             Assert.Equal(1, fetches);
             Assert.Equal(2, validations);
+            Assert.Equal(0, damageChecks);
             output.WriteLine($"Warm source median bytes=0 ready_seconds={warmSeconds.Order().ElementAt(2):F3} samples=5");
 
             var objectFile = Path.Combine(cache, "objects", unrequestedBlob[..2], unrequestedBlob[2..]);
@@ -193,6 +232,7 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
             await HostSourceObjectCache.MaterializeAsync(origin, sha, sha, third,
                 Run, () => clock.GetUtcNow().UtcDateTime, CancellationToken.None, ["keep"], cacheRoot);
             Assert.Equal(2, fetches);
+            Assert.Equal(1, damageChecks);
             Assert.Equal("wanted", File.ReadAllText(Path.Combine(third, "keep", "a.txt")));
             Directory.Delete(cache, recursive: true);
             Assert.Equal(unrequestedBlob, (await Git(second, ["rev-parse", "HEAD:skip/b.txt"])).StdOut.Trim());
@@ -206,5 +246,40 @@ public sealed class HostSourceObjectCacheTests(ITestOutputHelper output)
         var result = await ProcessRunner.RunAsync("git", args, cwd);
         Assert.True(result.Success, result.StdErr);
         return result;
+    }
+
+    private sealed class CacheFixture : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("runner-source-repair-");
+        public string Root => _root.FullName;
+        private string Origin => Path.Combine(Root, "origin");
+        private string CacheRoot => Path.Combine(Root, "cache");
+        public string Cache => Path.Combine(CacheRoot,
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Origin))));
+        public int Fetches { get; private set; }
+
+        public async Task<string> CreateSubjectAsync()
+        {
+            Directory.CreateDirectory(CacheRoot);
+            await Git(Root, ["init", Origin]);
+            await Git(Origin, ["config", "user.email", "cache@example.invalid"]);
+            await Git(Origin, ["config", "user.name", "Cache Test"]);
+            File.WriteAllText(Path.Combine(Origin, "source.txt"), "cache subject");
+            await Git(Origin, ["add", "."]);
+            await Git(Origin, ["commit", "-qm", "source"]);
+            return (await Git(Origin, ["rev-parse", "HEAD"])).StdOut.Trim();
+        }
+
+        public Task<(long Bytes, TimeSpan Ready)> MaterializeAsync(string sha, string destination)
+            => HostSourceObjectCache.MaterializeAsync(Origin, sha, sha, destination, Run,
+                () => DateTime.UtcNow, CancellationToken.None, cacheRoot: CacheRoot);
+
+        private Task<ProcessResult> Run(string cwd, IReadOnlyList<string> args, bool credentialed, CancellationToken ct)
+        {
+            if (credentialed) Fetches++;
+            return ProcessRunner.RunAsync("git", args, cwd, ct: ct);
+        }
+
+        public void Dispose() => _root.Delete(recursive: true);
     }
 }

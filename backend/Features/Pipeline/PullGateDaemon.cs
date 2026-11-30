@@ -257,13 +257,16 @@ public static class PullGateDaemon
     internal static async Task<bool> CacheHasSubjectAsync(string cache, string sha, string cwd, CancellationToken ct)
         => await InspectCacheAsync(cache, sha, cwd, ct) == GateSourceCacheState.Ready;
 
-    internal enum GateSourceCacheState { Missing, HealthyWithoutSubject, Ready, Corrupt }
+    internal enum GateSourceCacheState { Missing, HealthyWithoutSubject, Ready, Corrupt, Unverified }
     private static readonly TimeSpan CacheInspectionBudget = TimeSpan.FromMinutes(2);
 
     internal static async Task<GateSourceCacheState> InspectCacheAsync(string cache, string sha,
         string cwd, CancellationToken ct)
     {
         if (!Directory.Exists(cache)) return GateSourceCacheState.Missing;
+        if (!File.Exists(Path.Combine(cache, "HEAD")) || !Directory.Exists(Path.Combine(cache, "objects"))
+            || !RemoteGateWorker.HasIndependentObjectStore(cache))
+            return GateSourceCacheState.Corrupt;
         try
         {
             await RemoteGateWorker.RequireCommitAsync(cache, sha, cwd, CacheInspectionBudget, ct);
@@ -272,10 +275,9 @@ public static class PullGateDaemon
         {
             AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source commit unavailable during cache inspection");
             if (File.Exists(RemoteGateWorker.SourceProofPath(cache, sha))
-                || File.Exists(Path.Combine(cache, "refs", "heads", "gate-cache", sha))
-                || !File.Exists(Path.Combine(cache, "HEAD"))
-                || !Directory.Exists(Path.Combine(cache, "objects")))
-                return GateSourceCacheState.Corrupt;
+                || File.Exists(Path.Combine(cache, "refs", "heads", "gate-cache", sha)))
+                return await CacheReportsDamageAsync(cache, cwd, ct)
+                    ? GateSourceCacheState.Corrupt : GateSourceCacheState.Unverified;
             return GateSourceCacheState.HealthyWithoutSubject;
         }
         try
@@ -283,10 +285,11 @@ public static class PullGateDaemon
             await RemoteGateWorker.VerifySourceAsync(cache, sha, cwd, CacheInspectionBudget, ct, commitKnown: true);
             return GateSourceCacheState.Ready;
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache failed exact verification");
-            return GateSourceCacheState.Corrupt;
+            return await CacheReportsDamageAsync(cache, cwd, ct)
+                ? GateSourceCacheState.Corrupt : GateSourceCacheState.Unverified;
         }
     }
 
@@ -303,12 +306,25 @@ public static class PullGateDaemon
                 await RemoteGateWorker.VerifySourceAsync(cache, tip, cwd, CacheInspectionBudget, ct);
             return tip;
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache base unavailable");
-            DiscardCache(cache);
+            if (await CacheReportsDamageAsync(cache, cwd, ct))
+                DiscardCache(cache);
             return null;
         }
+    }
+
+    private static async Task<bool> CacheReportsDamageAsync(string cache, string cwd, CancellationToken ct)
+    {
+        // A failed verification fetch can also mean its temporary receiver failed.
+        // Diagnose the source directly before replacing it.
+        var exit = await RemoteGateProcess.RunForExitCodeAsync("git",
+            ["--no-replace-objects", "-C", cache, "fsck", "--full", "--no-reflogs", "--no-dangling", "--no-progress"],
+            cwd, CacheInspectionBudget, ct);
+        // Git uses a low-bit error mask for fsck findings. Fatal startup errors
+        // and signal exits do not confirm damage.
+        return exit is > 0 and < 128;
     }
 
     // Callers hold the same lease as import and eviction.

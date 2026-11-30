@@ -122,20 +122,29 @@ internal static class HostSourceObjectCache
         {
             wait.Stop();
             validation.Start();
-            var existed = Directory.Exists(cache);
-            var warm = existed && await HasCommitAsync(cache, expectedSha, git, ct);
-            if (existed && !warm && (repositoryUrl is null || File.Exists(proof)
-                || !File.Exists(Path.Combine(cache, "HEAD"))))
-                Discard(cache);
+            var warm = false;
+            if (Directory.Exists(cache))
+            {
+                var complete = File.Exists(Path.Combine(cache, "HEAD"))
+                    && Directory.Exists(Path.Combine(cache, "objects")) && HasIndependentObjectStore(cache);
+                warm = complete && await HasCommitAsync(cache, expectedSha, git, ct);
+                if (!warm && (!complete || repositoryUrl is null || File.Exists(proof)))
+                    Discard(cache);
+            }
             validation.Stop();
             if (warm)
             {
                 try { await CopyAsync(); }
-                catch (ReviewInfrastructureException) when (!ct.IsCancellationRequested
-                    && (!Directory.Exists(destination) || !Directory.EnumerateFileSystemEntries(destination).Any()))
+                catch (ReviewInfrastructureException) when (!ct.IsCancellationRequested)
                 {
-                    // Clone removes a partial checkout on failure. Rebuild the
-                    // disposable cache once before reporting unavailable source.
+                    // Clone failure alone says nothing about the shared source.
+                    // Diagnose the cache without writing to the failed destination.
+                    validation.Start();
+                    var diagnostic = await git(cache, ["--no-replace-objects", "fsck", "--full",
+                        "--no-reflogs", "--no-dangling", "--no-progress"], false, ct);
+                    validation.Stop();
+                    if (diagnostic.ExitCode is not (> 0 and < 128))
+                        throw;
                     Discard(cache);
                     warm = false;
                 }
@@ -222,11 +231,14 @@ internal static class HostSourceObjectCache
         ResilientDirectory.Delete(bad);
     }
 
+    private static bool HasIndependentObjectStore(string cache)
+        => !File.Exists(Path.Combine(cache, "shallow"))
+            && !File.Exists(Path.Combine(cache, "info", "grafts"))
+            && !File.Exists(Path.Combine(cache, "objects", "info", "alternates"));
+
     private static string ObjectGeneration(string cache)
     {
-        if (File.Exists(Path.Combine(cache, "shallow")) ||
-            File.Exists(Path.Combine(cache, "info", "grafts")) ||
-            File.Exists(Path.Combine(cache, "objects", "info", "alternates")))
+        if (!HasIndependentObjectStore(cache))
             throw new ReviewInfrastructureException("SnapshotUnavailable",
                 "Host source cache requires a complete, independent object store.");
         var objects = new DirectoryInfo(Path.Combine(cache, "objects"));

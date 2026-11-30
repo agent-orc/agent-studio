@@ -384,13 +384,16 @@ public static class RemoteGateWorker
             throw new IOException("Gate source does not resolve to the requested commit.");
     }
 
+    internal static bool HasIndependentObjectStore(string repository)
+        => !File.Exists(Path.Combine(repository, "shallow"))
+            && !File.Exists(Path.Combine(repository, "info", "grafts"))
+            && !File.Exists(Path.Combine(repository, "objects", "info", "alternates"));
+
     // Metadata keys the memo across worker processes. An independent Git fetch
     // still checks object identities and connectivity at the materialization boundary.
     private static string SourceGeneration(string repository)
     {
-        if (File.Exists(Path.Combine(repository, "shallow")) ||
-            File.Exists(Path.Combine(repository, "info", "grafts")) ||
-            File.Exists(Path.Combine(repository, "objects", "info", "alternates")))
+        if (!HasIndependentObjectStore(repository))
             throw new IOException("Gate source requires a complete, independent object store.");
         var objects = new DirectoryInfo(Path.Combine(repository, "objects"));
         var inventory = new StringBuilder();

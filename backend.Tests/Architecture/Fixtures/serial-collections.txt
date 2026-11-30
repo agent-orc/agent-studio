@@ -15,6 +15,7 @@
 collection ProcessEnvironmentSerialCollection its members write process environment variables that every host booting at the same time would read as configuration.
 member ProcessEnvironmentSerialCollection ConnectorLaunchEnvironmentTests
 member ProcessEnvironmentSerialCollection BuildTestGateRunnerBehaviorTests
+member ProcessEnvironmentSerialCollection HostGateSourceCacheTests
 
 collection RemoteRunnerSerialCollection real git child processes and server/API scheduling failed under parallel load; retain isolation until a base comparison proves parallel execution safe.
 member RemoteRunnerSerialCollection RemoteRunnerEndToEndTests
