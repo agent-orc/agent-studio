@@ -18,6 +18,46 @@ public sealed class GitWorkspaceTests : IDisposable
         _workDir = Path.Combine(_root, "runner");
     }
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Split_remote_verification_resolves_only_after_the_push_remote_has_the_retained_head()
+    {
+        PlatformGate.LinuxOnly("the push remote refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var pushRemote = Path.Combine(_root, "push.git");
+        await GitAsync(_root, "clone", "--bare", _origin, pushRemote);
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_split", fencingToken: 51, pushRemote: pushRemote);
+        var receipts = new List<ResultPushReceipt>();
+        workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
+        await workspace.PrepareAsync(CancellationToken.None);
+        await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
+        await FailPushesAsync(1, "remote: rejected", origin: pushRemote);
+
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", CancellationToken.None));
+        var rejection = Assert.Single(receipts);
+        Assert.NotNull(rejection.Refusal);
+        Assert.NotEqual(rejection.Repository, rejection.Remote);
+        Assert.Equal(ResultPushReceipt.RepositoryKey(pushRemote), rejection.Remote);
+
+        await GitAsync(workspace.RepoPath, "push", _origin, $"HEAD:{rejection.Ref}");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.SecureForHandoffAsync("Done", "run_split", CancellationToken.None));
+        Assert.Single(receipts, receipt => receipt.Ref == rejection.Ref);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+
+        await GitAsync(workspace.RepoPath, "push", pushRemote, $"HEAD:{rejection.Ref}");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.SecureForHandoffAsync("Done", "run_split", CancellationToken.None));
+
+        var verification = Assert.Single(receipts, receipt => receipt.Ref == rejection.Ref && receipt.Refusal is null);
+        Assert.Equal(rejection.Repository, verification.Repository);
+        Assert.Equal(rejection.Remote, verification.Remote);
+        Assert.Equal(rejection.LocalSha, verification.LocalSha);
+        Assert.Equal(ResultPushCustody.IntendedRefVerified, verification.Custody);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+    }
+
     [Fact]
     public async Task Salvage_scans_staged_diff_and_next_claim_repairs_retained_worktree()
     {
@@ -105,6 +145,8 @@ public sealed class GitWorkspaceTests : IDisposable
                     return Task.CompletedTask;
                 }));
         workspace.PushRetryRecorded = timeline.Add;
+        var receipts = new List<ResultPushReceipt>();
+        workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await workspace.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(2, "remote: Internal Server Error");
@@ -119,6 +161,14 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-transient-retry", StringComparison.Ordinal)));
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
         Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.Equal(new[] { $"refs/heads/{secured.Branch}", secured.ImmutableResultRef },
+            receipts.Select(receipt => receipt.Ref));
+        Assert.All(receipts, receipt =>
+        {
+            Assert.Null(receipt.Refusal);
+            Assert.Equal(ResultPushCustody.IntendedRefVerified, receipt.Custody);
+            Assert.Equal(secured.ResultSha, receipt.LocalSha);
+        });
     }
 
     [SkippableFact]
@@ -134,6 +184,8 @@ public sealed class GitWorkspaceTests : IDisposable
                     delays.Add(delay);
                     return Task.CompletedTask;
                 }));
+        var receipts = new List<ResultPushReceipt>();
+        first.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await first.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(first.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(int.MaxValue, "remote: fatal error in commit_refs");
@@ -148,6 +200,14 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.True(Directory.Exists(first.RepoPath));
         var retainedHead = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
 
+        var receipt = Assert.Single(receipts);
+        Assert.Equal("run_a", receipt.AttemptId);
+        Assert.Equal($"refs/heads/{refused.Branch}", receipt.Ref);
+        Assert.Equal(retainedHead, receipt.LocalSha);
+        Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, receipt.Refusal);
+        Assert.Equal(ResultPushCustody.LocalWorktreeRetained, receipt.Custody);
+        Assert.Equal(4, receipt.Retries);
+
         // The credential is repaired; the card's next round needs no manual step.
         File.Delete(Path.Combine(_origin, "hooks", "pre-receive"));
         var logs = new List<string>();
@@ -160,6 +220,30 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.True(secured.SecuredWork);
         Assert.Contains("/run_b/fence-52/", secured.Branch, StringComparison.Ordinal);
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Legacy_teardown_retains_worktree_when_a_terminal_result_receipt_cannot_be_preserved()
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 51);
+        workspace.ResultPushRecorded = receipt => receipt.Refusal is null
+            ? Task.CompletedTask
+            : Task.FromException(new ResultPushReceiptPersistenceException(receipt, new IOException("Outbox unavailable.")));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
+        await FailPushesAsync(int.MaxValue, "remote: rejected", resultsOnly: true);
+
+        var refused = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_a", CancellationToken.None));
+
+        var pending = Assert.IsType<ResultPushReceiptPersistenceException>(refused.InnerException).Receipt;
+        Assert.Equal(ResultPushCustody.RemoteSalvageVerified, pending.Custody);
+        Assert.Equal(ResultPushRefusal.RemoteRejected, pending.Refusal);
+        Assert.True(workspace.HasUnretainedResultPushReceipt);
+        Assert.True(Directory.Exists(workspace.RepoPath));
     }
 
     [SkippableFact]
@@ -1431,7 +1515,8 @@ public sealed class GitWorkspaceTests : IDisposable
         string? continuationBaseSha = null,
         string? continuationBaseReason = null,
         RepositoryPushRecovery? pushRecovery = null,
-        string? taskTitle = null)
+        string? taskTitle = null,
+        string? pushRemote = null)
         => new(new RunnerOptions
         {
             ServerUrl = "http://localhost",
@@ -1440,6 +1525,7 @@ public sealed class GitWorkspaceTests : IDisposable
             Hostname = "test-host",
             BackendName = "test",
             GitRemote = _origin,
+            GitPushRemote = pushRemote,
             WorkDir = _workDir,
             StateDir = Path.Combine(_workDir, ".runner-state"),
             BaseBranch = "main",
@@ -1457,10 +1543,11 @@ public sealed class GitWorkspaceTests : IDisposable
             PushRecovery = pushRecovery ?? new RepositoryPushRecovery((_, _) => Task.CompletedTask),
         };
 
-    private async Task<string> FailPushesAsync(int failures, string message, bool resultsOnly = false)
+    private async Task<string> FailPushesAsync(
+        int failures, string message, bool resultsOnly = false, string? origin = null)
     {
         var count = Path.Combine(_root, "push-attempts");
-        var hook = Path.Combine(_origin, "hooks", "pre-receive");
+        var hook = Path.Combine(origin ?? _origin, "hooks", "pre-receive");
         var filter = resultsOnly
             ? "case \"$ref\" in refs/heads/agent-studio/results/*) ;; *) exit 0 ;; esac\n"
             : "";

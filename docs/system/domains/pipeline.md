@@ -27,6 +27,40 @@ pipeline view.
   records the serialized-argument failure mode and the validation and resource
   caps required before parallel work starts.
 
+## Result push delivery contract
+
+`GET /api/projects/{projectName}/pipeline-health` requires `ProjectRead`.
+In its `alerts` array, a `result-push-unsecured` entry carries two optional
+fields. `resultPush` is the typed receipt with the attempt ID, repository and
+push remote identities, intended ref, local SHA, UTC observation time,
+custody, refusal, exit code and retry count. `deliveryId` is the stable identifier
+for that rejected delivery. Other alerts, including the repository-wide
+`result-push-incident`, have these fields unset. Operations keeps the incident
+open until each affected delivery is resolved. Deployment information provides
+timeline context.
+
+`POST /api/projects/{projectName}/pipeline-health/result-pushes/{deliveryId}/disposition`
+requires `ProjectRunsOperate` for the named project. Send a JSON body such as
+`{"reason":"Retained work archived in the project recovery repository."}`.
+The reason must contain non-whitespace text and be at most 2,000 characters.
+The server records the actor and reason in the project's delivery journal.
+
+| Status | Meaning |
+| --- | --- |
+| `204 No Content` | The delivery was dispositioned or already has a recorded disposition. |
+| `400 Bad Request` | The body or reason is invalid. |
+| `401 Unauthorized` | Authentication is required. |
+| `403 Forbidden` | The caller lacks the required project access. |
+| `404 Not Found` | The project or delivery is unknown, or remote verification already resolved the delivery. |
+
+Verified containment resolves the delivery for the matching push remote, ref
+and retained SHA. On the monolith path, the runner replays pending receipts
+under the original fenced attempt identity. A refused push receipt is queued
+under the runner work directory if the state outbox cannot be written.
+If neither location is writable, settlement requires a server acknowledgement.
+The project journal deduplicates deliveries and applies dispositions after
+their corresponding rejection even when the runner clock is ahead.
+
 ## Failure evidence for fix rounds
 
 A red integration gate, batch isolation or per-task fallback, and a red Remote
