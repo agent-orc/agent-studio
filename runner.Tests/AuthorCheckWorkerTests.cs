@@ -113,6 +113,7 @@ public sealed class AuthorCheckWorkerTests
     [InlineData(true, false, "read-final", false)]
     [InlineData(true, true, "read-reserve", false)]
     [InlineData(true, true, "read-all", false)]
+    [InlineData(true, false, "fifo-final", false)]
     [InlineData(false, false, null, true)]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
         bool restart, bool settlementAlreadyCommitted, string? checkpointFailure, bool namedPlan)
@@ -216,6 +217,13 @@ public sealed class AuthorCheckWorkerTests
             Assert.Equal(0, contained);
             if (checkpointFailure == "rename")
                 Assert.True(File.Exists(checkpoint + ".tmp"));
+            if (checkpointFailure == "fifo-final")
+            {
+                File.Move(checkpoint, checkpoint + ".reserve", overwrite: true);
+                using var mkfifo = System.Diagnostics.Process.Start("mkfifo", [checkpoint]);
+                await mkfifo.WaitForExitAsync();
+                Assert.Equal(0, mkfifo.ExitCode);
+            }
             using var lockedFinal = checkpointFailure is "read-final" or "read-all" ? LockCheckpoint(checkpoint) : null;
             using var lockedReserve = checkpointFailure is "read-reserve" or "read-all" ? LockCheckpoint(checkpoint + ".reserve") : null;
             var recoveredWorker = new AuthorCheckWorker(client, Options(runtime), repo, clock);

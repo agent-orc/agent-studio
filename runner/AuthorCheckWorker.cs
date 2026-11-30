@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -288,8 +290,8 @@ internal sealed class AuthorCheckWorker(
             if (Directory.Exists(candidate)) continue;
             try
             {
-                await using var file = File.OpenRead(candidate);
-                if (file.Length == 0) continue;
+                await using var file = OpenCheckpoint(candidate);
+                if (file is null || file.Length == 0) continue;
                 var report = await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct);
                 if (report is not null && report.Authority == authority)
                     return report;
@@ -306,6 +308,47 @@ internal sealed class AuthorCheckWorker(
         }
         return null;
     }
+
+    // A FIFO, socket or device at a checkpoint path must not block recovery: open without
+    // blocking and without following links, then accept only seekable (regular) files.
+    private static FileStream? OpenCheckpoint(string path)
+    {
+        if (!OperatingSystem.IsLinux()) return File.OpenRead(path);
+        const int ReadOnlyNonBlockingNoFollowCloexec = 0x800 | 0x20000 | 0x80000;
+        var fd = open(path, ReadOnlyNonBlockingNoFollowCloexec);
+        if (fd < 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno == 2) throw new FileNotFoundException(null, path);
+            throw new IOException($"open failed with errno {errno}");
+        }
+        var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        try
+        {
+            var file = new FileStream(handle, FileAccess.Read);
+            if (file.CanSeek)
+            {
+                // Honour FileShare.None like File.OpenRead does (LOCK_SH | LOCK_NB).
+                if (flock(fd, 1 | 4) == 0) return file;
+                file.Dispose();
+                throw new IOException($"Checkpoint is locked: {path}");
+            }
+            file.Dispose();
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+        Trace.TraceWarning("Author-check checkpoint is not a regular file: {0}", path);
+        return null;
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int flock(int fd, int operation);
 
     private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
     {
