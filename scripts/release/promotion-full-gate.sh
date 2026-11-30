@@ -152,7 +152,8 @@ if ((reuse == 0)); then
   shard_dir=$(mktemp -d)
   declare -a shard_pids=()
   shard_rc=0
-  for shard in backend.Tests/OrchestratorApi.Tests.csproj runner.Tests/AgentRunner.Tests.csproj \
+  for shard in backend.Tests/OrchestratorApi.Tests.csproj backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj \
+    runner.Tests/AgentRunner.Tests.csproj \
     retention.Tests/AgentStudio.Retention.Tests.csproj task-server.Tests/TaskServer.Tests.csproj \
     orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj setup.Tests/AgentOrchestratorSetup.Tests.csproj \
     demo-replay-runner.Tests/DemoReplayRunner.Tests.csproj operations-server.Tests/OperationsServer.Tests.csproj; do
