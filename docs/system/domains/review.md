@@ -729,7 +729,9 @@ Omit unchecked items. A `still-present` recheck with insufficient evidence
 leaves the finding open with its previous evidence unless a valid finding
 record confirms it. Settlement marks these unconfirmed or omitted claims and
 carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
-finding record in place.
+finding record in place. A structured block with zero admitted claims retains
+its aspect evidence for inspection and contributes no automatic fix work or
+blocking aspect to the round history.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed
@@ -877,6 +879,15 @@ verdict, it returns the card to Auto Review and requests a fresh review at
 once. A delivery conflict queues the existing integration recovery round,
 which steers the next coding attempt against `develop` and records the round
 on the timeline.
+
+When the target merge used to measure a repaired baseline has unmerged paths,
+the executor stops before running controls on that target. It reports
+`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+report releases the review slot without scheduling another review of that
+delivery. The settlement reconciler or the Engine applies the existing bounded
+integration conflict round with the branch from the frozen review plan and the
+tip from the same merge. The card timeline also renders paths and tip from
+older settled target merge conflicts.
 
 
 ### Review after a merge-only round (AGT-3968)

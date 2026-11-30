@@ -161,6 +161,11 @@
       "dependsOn": [
         "GP-2"
       ],
+      "externalDependsOn": [
+        "AGT-4289",
+        "AGT-4324",
+        "AGT-4325"
+      ],
       "section": "duties",
       "decisionId": "GP-D1",
       "promptMarkdown": "Add the Operations warden\u0027s host, security and backup read-side duties to the same receipt and goal contracts. Consume Fleet operator, IAM/security finding, host registry and backup evidence. Reuse AGT-4289 and AGT-4324/4325 on the corresponding surfaces. Add required external card edges during promotion where new producer facts are needed. Keep host recovery and write authority with the existing operator and Operations workflows. Report fresh heartbeat/capability, disk and memory health, lease stall evidence, critical overdue findings, and verified off-host copy and isolated restore drill age. Route one redacted handoff per condition to its owner. Record the decisions used.",

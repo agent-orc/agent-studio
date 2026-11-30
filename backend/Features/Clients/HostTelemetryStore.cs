@@ -81,14 +81,15 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
         {
             var previous = _diskPaused.GetValueOrDefault(clientId);
             if (filesystems is null && previous is not null) return previous;
-            var thresholds = new HostDiskPressureThresholds(
-                config.GetValue("DiskPressure:WarningFreeBytes", 20L * 1024 * 1024 * 1024),
-                config.GetValue("DiskPressure:WarningFreePercent", 15d),
-                config.GetValue("DiskPressure:CriticalFreeBytes", 8L * 1024 * 1024 * 1024),
-                config.GetValue("DiskPressure:CriticalFreePercent", 5d));
-            return HostDiskPressurePolicy.Decide(filesystems, thresholds, previous is not null);
+            return HostDiskPressurePolicy.Decide(filesystems, DiskThresholds, previous is not null);
         }
     }
+
+    internal HostDiskPressureThresholds DiskThresholds => new(
+        config.GetValue("DiskPressure:WarningFreeBytes", 20L * 1024 * 1024 * 1024),
+        config.GetValue("DiskPressure:WarningFreePercent", 15d),
+        config.GetValue("DiskPressure:CriticalFreeBytes", 8L * 1024 * 1024 * 1024),
+        config.GetValue("DiskPressure:CriticalFreePercent", 5d));
 
     internal HostTelemetrySample? Latest(string clientId)
     {
