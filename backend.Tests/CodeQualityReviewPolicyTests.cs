@@ -134,6 +134,8 @@ public class CodeQualityReviewPolicyTests
     [InlineData("pass", "The recheck was skipped.")]
     [InlineData("block", "Recheck not performed.")]
     [InlineData("pass", "I did not verify the prior contract.")]
+    [InlineData("pass", "I did not perform the recheck.")]
+    [InlineData("block", "We did not perform the recheck.")]
     public void An_explicitly_unperformed_same_contract_recheck_preserves_the_finding(string status, string summary)
     {
         var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "previous-review", SiblingClaim);
@@ -212,6 +214,7 @@ public class CodeQualityReviewPolicyTests
     [InlineData(Parser + " OtherSymbol", "The assertion fingerprint excludes the passing sibling output.")]
     [InlineData(Parser + " AssertionFingerprint", "none")]
     [InlineData(Parser + " AssertionFingerprint", "I couldn't recheck the assertion fingerprint.")]
+    [InlineData(Parser + " AssertionFingerprint", "I didn't perform the recheck.")]
     [InlineData(Parser + " AssertionFingerprint", "Not rechecked")]
     public void A_different_defect_needs_the_exact_prior_citation_and_current_observation(
         string? priorEvidence, string observation)
@@ -241,6 +244,8 @@ public class CodeQualityReviewPolicyTests
 
     [Theory]
     [InlineData(Parser + " passing sibling branch AssertionFingerprint", Parser + " AssertionFingerprint", false)]
+    [InlineData(Parser + " AssertionFingerprint", Parser + " in the passing sibling branch, at AssertionFingerprint", false)]
+    [InlineData(Parser + " in the passing sibling branch, at AssertionFingerprint", Parser + " AssertionFingerprint", false)]
     [InlineData(Parser + " AssertionFingerprint", Parser + "\tAssertionFingerprint", false)]
     [InlineData(Parser + ":42", Parser + " #L42", false)]
     [InlineData(Parser + ":42", Parser + ":167, " + Runbook + ":42", true)]

@@ -140,7 +140,9 @@ public sealed class ReviewFindingIdentityTests
     [Theory]
     [InlineData("Pass", "addressed", "The previous claim was not verified.")]
     [InlineData("Pass", "withdrawn", "The previous claim was not verified.")]
+    [InlineData("Pass", "addressed", "I did not perform the recheck.")]
     [InlineData("ProductFailure", "still-present", Parser + ":41 was not rechecked.")]
+    [InlineData("ProductFailure", "still-present", Parser + ":41. I did not perform the recheck.")]
     public void An_explicitly_unperformed_structured_recheck_keeps_the_finding_open(
         string outcome, string disposition, string evidence)
     {

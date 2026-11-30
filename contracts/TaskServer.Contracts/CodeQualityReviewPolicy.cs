@@ -25,7 +25,11 @@ public static class CodeQualityReviewPolicy
             |recheck\s+(?:was\s+|is\s+)?(?:skipped|omitted|unperformed|not\s+(?:performed|run|done|attempted|completed))
             |(?:^|(?:I|we)\s+(?:(?:was|were|have|had|could|did)\s+)?|(?:prior|previous)\s+[^.!?\r\n]*?\s+)
                 (?:not|never|unable\s+to|couldn['’]t|didn['’]t|can['’]t|cannot)\s+
-                (?:been\s+)?(?:check(?:ed)?|verify|verified|inspect(?:ed)?)
+                (?:been\s+)?(?:
+                    check(?:ed)?|verify|verified|inspect(?:ed)?
+                    |(?:perform(?:ed)?|run|do|done|attempt(?:ed)?|complete(?:d)?)\s+
+                        (?:(?:the|a|an|this|that)\s+)?(?:(?:prior|previous)\s+)?re-?check
+                )
             |^(?:skipped|omitted|unperformed|not\s+(?:performed|run|done|attempted|completed))
         )\b
         """,
@@ -142,7 +146,8 @@ public static class CodeQualityReviewPolicy
             var detail = evidence[(match.Index + match.Length)..end];
             var location = CitationLocation.Match(detail);
             var terms = detail.AsSpan(location.Length);
-            var separator = terms.IndexOfAny(',', ';');
+            // A comma can be part of a qualifier. The next path bounds the citation list entry.
+            var separator = terms.IndexOf(';');
             if (separator >= 0) terms = terms[..separator];
             yield return new Citation(path.Replace('\\', '/'), location.Groups["line"].Value,
                 Regex.Matches(terms.ToString(), @"[\w.-]*\w", RegexOptions.NonBacktracking)
