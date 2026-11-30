@@ -54,12 +54,14 @@ reset parsing and capability admission; see the
   `<TaskRepository>/logs/cli-self-heal.jsonl`.
 - `backend/Features/Cli/Pty/CliEnvironment.cs`: `ProbeEnvironment()` is the one
   updater guard every PTY spawn passes as `extraEnv`.
-- `backend/Features/Cli/CliEndpoints.cs`: sessions, versions, quota, and model
-  endpoints. The CLI-session tool (AGT-2102) adds `GET /api/cli/{cliType}/session-detail`
-  (lazy single-transcript parse: model, thinking, message count, first prompt)
-  and a guarded `DELETE /api/cli/{cliType}/session` (cleanup refused for any path
-  outside the CLI's own session store). Both resolve/parse in
-  `SessionRegistry.cs`; the `/usage` list report stays body-free.
+- `backend/Features/Cli/CliEndpoints.cs`: usage, version, quota, and model
+  endpoints. `GET /api/cli/usage` returns the `SessionRegistry` session list
+  grouped by CLI and project, with task links where available. The list omits
+  transcript bodies. The former CLI-session tool routes (AGT-2102),
+  `GET /api/cli/{cliType}/session-detail` and
+  `DELETE /api/cli/{cliType}/session`, are retired.
+  `RoutePermissionInventoryTests` verifies that usage remains mapped and the
+  retired routes return HTTP 404.
 - `backend/Services/Runner/OrchestratorSession.cs` and
   `OrchestratorRunner.cs`: runner-to-CLI orchestration boundary.
 - `backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs` and `CodexOneShot.cs`:
@@ -153,13 +155,14 @@ launches a command is work, including when its script waits internally.
   model the registry knows for that CLI's vendor but the installed CLI does not
   offer stays in the catalog as unavailable with an attributable note, and the
   picker renders it disabled: known-but-unavailable is disabled, not hidden. A
-  model only the CLI reports stays selectable. Reasoning ladders and default
-  levels come from the CLI only for models explicitly onboarded for it
-  (`ModelMetadataRegistry.UsesLiveDiscoveredThinkingLadder`, currently only
-  `gpt-6-astra`); every other model, including the codex `gpt-5.6` family,
-  always resolves through the static `CliThinkingLevels` table regardless of
-  what the CLI reports for it, byte-for-byte, so onboarding a new model can
-  never silently change an already-shipped model's default (AGT-2707).
+  model only the CLI reports stays selectable. For Codex, the
+  `ModelMetadataRegistry.UsesLiveDiscoveredThinkingLadder` allowlist contains
+  `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-sol`, and `gpt-6-luna`. These models
+  can take their reasoning ladders and default levels from live discovery when
+  the CLI reports them. Model availability is determined separately from
+  allowlist membership. The static `CliThinkingLevels` table supplies the
+  ladder and default for other models and for allowlisted models without a
+  discovered ladder (AGT-2707).
   `gpt-5.6-terra` and `gpt-5.6-luna` are registry entries for exactly this
   disabled-not-hidden rendering (AGT-2707 round 2) with an `Available:false`
   baseline, so a total CLI-probe failure (the `FallbackCatalog` path) still
@@ -234,10 +237,10 @@ launches a command is work, including when its script waits internally.
   and quota forecasts mark a seven-day start as estimated when history supplies
   only the reset instant. Captured token totals and provider percentages use
   different units and can differ even inside the same interval.
-- Review-decision and supporting aspect calls default to Codex with the
-  gpt-mini compatibility family's current member (`gpt-5.6-luna`, resolved through
-  `ModelFamilyResolver.Resolve(ModelFamilies.GptMini)` rather than a pinned
-  literal - see [model-routing-policy.md](model-routing-policy.md#model-families-and-migrations)).
+- Review decisions, the quality grade, unconfigured Codex aspects, and
+  task-spawner synthesis share the `PipelineStepModelDefaults` quality route
+  of Codex `gpt-6.2-sol` at `medium`. Explicit model, CLI, and thinking
+  settings can change the route, as described in the [Pipeline domain](pipeline.md).
   The configured `ReviewDecisionOrchestrator:Cli` must be passed through to
   `CliOneShotRegistry`; never replace it with an implicit Claude lookup.
   Project pipeline-step overrides and Token Economy recommendations may select

@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",
+      "lines": 1404,
+      "bytes": 76064
+    },
+    {
       "path": "backend.Tests/Architecture/Fixtures/git-read-route-census.tsv",
       "status": "measured-backlog",
       "strategy": "Split reviewed route classifications into feature files; retain the existing generator and keyed order-insensitive comparison.",
@@ -295,6 +302,13 @@
       "strategy": "Split workspace tests into partial fixtures for semantic aspects and verdict parsing, baseline comparison and retries, and checkout and dependency preparation. Share the repository and workspace fixture builders.",
       "lines": 4687,
       "bytes": 235606
+    },
+    {
+      "path": "task-server/TaskServerEndpoints.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
+      "lines": 1708,
+      "bytes": 109418
     }
   ]
 }
