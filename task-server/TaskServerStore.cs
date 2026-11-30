@@ -2095,6 +2095,8 @@ public sealed partial class TaskServerStore
             }
             if (!string.Equals(lease.Status, "active", StringComparison.Ordinal))
                 throw new TaskServerConflictException("lease-not-active", $"Lease status is '{lease.Status}'.");
+            if (await ReadResultHandoffAsync(connection, transaction, runId, ct) is not null)
+                throw new TaskServerConflictException("completion-pending", "The fenced result handoff owns this run through completion.");
             // A typed prelaunch release spends the budget only while the card is
             // still held by this attempt. A card an operator already moved out of
             // progress keeps its counter and gets no escalation evidence.
@@ -2434,6 +2436,9 @@ public sealed partial class TaskServerStore
             var prior = await ReadRunCompletionAsync(connection, transaction, runId, ct);
             if (prior is not null)
             {
+                var settledLease = await ReadLeaseAsync(connection, transaction, runId, ct)
+                    ?? throw new KeyNotFoundException("Run lease was not found.");
+                ValidateLeaseReference(settledLease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
                 ValidateCompletionReplay(prior, request);
                 if (outcomePayload is not null)
                 {
@@ -3186,6 +3191,8 @@ public sealed partial class TaskServerStore
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             if (!string.Equals(lease.Status, "process-unknown", StringComparison.Ordinal))
                 throw new TaskServerConflictException("attempt-not-unknown", $"Lease status is '{lease.Status}'.");
+            if (await ReadResultHandoffAsync(connection, transaction, runId, ct) is not null)
+                throw new TaskServerConflictException("completion-pending", "The fenced result handoff owns this run through completion.");
             var targetState = string.Equals(request.Resolution, "requeue", StringComparison.OrdinalIgnoreCase)
                 ? "2-ready"
                 : "5-human-review";

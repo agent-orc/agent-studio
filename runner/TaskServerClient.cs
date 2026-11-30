@@ -2331,11 +2331,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             {
                 var payload = JsonSerializer.Deserialize<DurableCompletionPayload>(item.PayloadJson, Json)
                               ?? throw new InvalidDataException("Durable completion payload is empty.");
-                await CompleteHostPostProcessingAsync(
-                    authority.TaskKey,
-                    payload.ResultEnvelopeDigest,
-                    ct);
-                await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                var receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
                     HttpMethod.Post,
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion",
                     new Contract.CompleteRunRequest(
@@ -2355,6 +2351,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         payload.GateItems,
                         payload.SessionContinuation),
                     ct);
+                if (receipt is null || !string.Equals(receipt.RunId, authority.RunId, StringComparison.Ordinal)
+                    || receipt.Fence != authority.Fence)
+                    throw new TaskServerException(502, "Task Server returned no matching completion acknowledgement.");
+                _v1CompletedLeases[authority.TaskKey] = authority.LeaseId;
                 return;
             }
             default:
@@ -2500,7 +2500,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (!resp.IsSuccessStatusCode)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
-            var errorCode = TryReadApiErrorCode(text);
+            var errorCode = TryReadApiErrorCode(text)
+                ?? (url == "/api/runner/completion"
+                    ? TryReadError<RemoteRunCompletionResponse>(text)?.FailureClassification
+                    : null);
             throw new TaskServerException(
                 (int)resp.StatusCode,
                 $"POST {url} -> {(int)resp.StatusCode}: {(resp.StatusCode == HttpStatusCode.RequestEntityTooLarge ? text : Trim(text))}",

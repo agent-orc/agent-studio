@@ -520,13 +520,16 @@ public sealed partial class AttemptAuthorityService
 
             var now = _utcNow();
             var current = CurrentRun(taskKey);
-            if (current is { State: AttemptLifecycleState.Leased, Lease: not null }
-                && current.Lease.ExpiresAt > now)
+            if (current is { CompletionPending: true }
+                || (current is { State: AttemptLifecycleState.Leased, Lease: not null }
+                    && current.Lease.ExpiresAt > now))
             {
                 return new AttemptWriteResult(
                     AttemptWriteStatus.InvalidState,
                     current.AttemptId,
-                    $"Task '{Normalize(taskKey)}' is leased by '{current.Lease.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
+                    current.CompletionPending
+                        ? "The current attempt owns pending completion."
+                        : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
 
@@ -577,6 +580,7 @@ public sealed partial class AttemptAuthorityService
             run.TerminalAt = now;
             run.TerminalOutcome = "operator-revoked";
             run.TerminalReason = reason;
+            run.CompletionPending = false;
             NextFenceLocked(taskKey);
             PersistLocked();
             return true;
@@ -622,7 +626,9 @@ public sealed partial class AttemptAuthorityService
         string executorId,
         int? requestedTtlSeconds,
         string? leaseId = null,
-        Func<string?>? beforeRenew = null)
+        Func<string?>? beforeRenew = null,
+        string? expectedTaskKey = null,
+        bool finalizing = false)
     {
         lock (_gate)
         {
@@ -639,7 +645,8 @@ public sealed partial class AttemptAuthorityService
                         replayRejection, RunAttempt: ToDto(replayed));
             }
             var validation = ValidateRunWriteLocked(
-                write, executorId, recordIdempotency: false, idempotencyScope: "renew", leaseId: leaseId);
+                write, executorId, recordIdempotency: false, idempotencyScope: "renew", leaseId: leaseId,
+                expectedTaskKey: expectedTaskKey, allowExpired: finalizing);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(write.AttemptId)!;
             // A worker-start receipt must be durable before this heartbeat can
@@ -652,6 +659,7 @@ public sealed partial class AttemptAuthorityService
             var now = _utcNow();
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
+            run.CompletionPending |= finalizing;
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
@@ -702,6 +710,9 @@ public sealed partial class AttemptAuthorityService
                 write, executorId, recordIdempotency: false, idempotencyScope: "release", leaseId: leaseId);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(write.AttemptId)!;
+            if (run.CompletionPending)
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, run.AttemptId,
+                    "The current attempt owns pending completion.", RunAttempt: ToDto(run));
             run.IdempotencyKeys.Add(deliveryKey);
             if (!Terminal(run.State)) run.State = AttemptLifecycleState.Pending;
             PersistLocked();
@@ -769,9 +780,15 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (existing is not null && existing.IdempotencyKeys.Contains(deliveryKey))
             {
-                var duplicateStatus = IsCurrentRun(existing)
-                    ? AttemptWriteStatus.Duplicate
-                    : AttemptWriteStatus.Superseded;
+                var duplicateStatus = !MatchesAttemptEpoch(request.Write.AuthorityEpoch, existing.AuthorityEpoch)
+                    ? AttemptWriteStatus.AuthorityEpochMismatch
+                    : request.Write.Fence != existing.LastFence
+                      || (request.LeaseId is not null && !Same(existing.Lease?.LeaseId, request.LeaseId))
+                      || (request.ExecutorId is not null && !Same(existing.Lease?.ExecutorId, request.ExecutorId))
+                        ? AttemptWriteStatus.StaleFence
+                        : request.ExpectedTaskKey is not null && !Same(existing.TaskKey, request.ExpectedTaskKey)
+                            ? AttemptWriteStatus.SubjectMismatch
+                            : IsCurrentRun(existing) ? AttemptWriteStatus.Duplicate : AttemptWriteStatus.Superseded;
                 return new AttemptWriteResult(duplicateStatus, existing.AttemptId, RunAttempt: ToDto(existing));
             }
 
@@ -781,7 +798,8 @@ public sealed partial class AttemptAuthorityService
                 recordIdempotency: false,
                 idempotencyScope: "settle",
                 leaseId: request.LeaseId,
-                expectedTaskKey: request.ExpectedTaskKey);
+                expectedTaskKey: request.ExpectedTaskKey,
+                allowExpired: request.RequiresCompletionReceipt && existing?.CompletionPending == true);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(request.Write.AttemptId)!;
             var normalizedOutcome = Normalize(request.Outcome).ToLowerInvariant();
@@ -828,6 +846,7 @@ public sealed partial class AttemptAuthorityService
             }
 
             run.IdempotencyKeys.Add(deliveryKey);
+            run.CompletionPending |= request.RequiresCompletionReceipt;
             run.State = normalizedOutcome is "done" or "noop"
                 ? AttemptLifecycleState.Completed
                 : normalizedOutcome is "cancelled" or "stopped" ? AttemptLifecycleState.Cancelled : AttemptLifecycleState.Failed;
@@ -847,6 +866,17 @@ public sealed partial class AttemptAuthorityService
             }
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
+        }
+    }
+
+    internal void RecordRemoteCompletionReceipt(string attemptId, RemoteRunCompletionResponse response)
+    {
+        lock (_gate)
+        {
+            var run = FindRun(attemptId)!;
+            run.CompletionReceipt = response;
+            run.CompletionPending = false;
+            PersistLocked();
         }
     }
 
@@ -2819,7 +2849,8 @@ public sealed partial class AttemptAuthorityService
         bool recordIdempotency,
         string idempotencyScope,
         string? leaseId = null,
-        string? expectedTaskKey = null)
+        string? expectedTaskKey = null,
+        bool allowExpired = false)
     {
         if (Blank(write.AttemptId) || write.Fence <= 0 || write.AuthorityEpoch <= 0 || Blank(write.IdempotencyKey))
             return InvalidRun("AttemptId, Fence, AuthorityEpoch, and IdempotencyKey are required.");
@@ -2837,7 +2868,7 @@ public sealed partial class AttemptAuthorityService
         if (run.State != AttemptLifecycleState.Leased)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, run.AttemptId,
                 $"RunAttempt is {run.State} and no longer has write authority.", RunAttempt: ToDto(run));
-        if (run.Lease is null || run.Lease.ExpiresAt <= _utcNow())
+        if (run.Lease is null || (!allowExpired && run.Lease.ExpiresAt <= _utcNow()))
             return new AttemptWriteResult(AttemptWriteStatus.LeaseExpired, run.AttemptId, RunAttempt: ToDto(run));
         if (!Blank(executorId) && !Same(run.Lease.ExecutorId, executorId))
             return new AttemptWriteResult(AttemptWriteStatus.StaleFence, run.AttemptId, "Executor does not own this lease.", RunAttempt: ToDto(run));
@@ -3859,7 +3890,7 @@ public sealed partial class AttemptAuthorityService
         var protectedRunIds = new HashSet<string>(
             _state.CurrentRunByTask.Where(pair => !_terminalTaskKeys.Contains(pair.Key)).Select(pair => pair.Value),
             StringComparer.OrdinalIgnoreCase);
-        foreach (var run in _state.RunAttempts.Where(run => !Terminal(run.State)))
+        foreach (var run in _state.RunAttempts.Where(run => !Terminal(run.State) || run.CompletionPending))
             protectedRunIds.Add(run.AttemptId);
         // The result handoff endpoint promises a 30-day recovery window.
         foreach (var run in _state.RunAttempts.Where(run => _terminalTaskKeys.Contains(run.TaskKey)
@@ -4342,7 +4373,9 @@ public sealed partial class AttemptAuthorityService
         EvidenceDigests: run.EvidenceDigests,
         ResultEnvelope: run.ResultEnvelope,
         ResultEnvelopeDigest: run.ResultEnvelopeDigest,
-        BriefVersion: run.BriefVersion);
+        BriefVersion: run.BriefVersion,
+        CompletionPending: run.CompletionPending,
+        CompletionReceipt: run.CompletionReceipt);
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -4502,6 +4535,8 @@ public sealed partial class AttemptAuthorityService
 
     private sealed class RunAttemptRecord
     {
+        public bool CompletionPending { get; set; }
+        public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public string? BriefVersion { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;

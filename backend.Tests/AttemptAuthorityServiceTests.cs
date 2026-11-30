@@ -753,6 +753,59 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
     }
 
     [Fact]
+    public void Terminal_custody_survives_expiry_and_projection_interruption()
+    {
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var authority = NewService(() => now);
+        var run = authority.AcquireRun("AGT-1", "PROJ-1", null, "runner-a", "host-a", 60, "claim").RunAttempt!;
+        var write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "reserve-completion");
+        now = now.AddMinutes(5);
+        Assert.Equal(AttemptWriteStatus.StaleFence, authority.RenewRun(
+            write with { Fence = write.Fence + 1 }, "runner-a", 60, run.Lease!.LeaseId,
+            expectedTaskKey: run.TaskKey, finalizing: true).Status);
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.RenewRun(
+            write, "runner-a", 60, run.Lease!.LeaseId,
+            expectedTaskKey: run.TaskKey, finalizing: true).Status);
+
+        now = now.AddMinutes(5);
+        authority = NewService(() => now);
+        Assert.True(authority.GetRun(run.AttemptId)!.CompletionPending);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            authority.AcquireRun(run.TaskKey, run.RepositoryId, null, "runner-b", "host-b", 60, "replacement").Status);
+        Assert.True(new RunLeaseService(Microsoft.Extensions.Logging.Abstractions.NullLogger<RunLeaseService>.Instance,
+            authority, () => now).IsCompletionPending(run.TaskKey));
+        var completion = new SettleRunAttemptRequest
+        {
+            Write = write with { IdempotencyKey = "completion" },
+            Outcome = "done",
+            ResultSha = new string('a', 40),
+            ExecutorId = "runner-a",
+            LeaseId = run.Lease.LeaseId,
+            ExpectedTaskKey = run.TaskKey,
+            RequiresCompletionReceipt = true,
+        };
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(completion).Status);
+
+        authority = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            authority.AcquireRun(run.TaskKey, run.RepositoryId, null, "runner-b", "host-b", 60, "replacement").Status);
+        Assert.Equal(AttemptWriteStatus.Duplicate, authority.SettleRun(completion).Status);
+        var receipt = new RemoteRunCompletionResponse(run.TaskKey, "done", TaskStates.AutoReview, RunAttemptId: run.AttemptId);
+        authority.RecordRemoteCompletionReceipt(run.AttemptId, receipt);
+        authority = NewService(() => now);
+        Assert.Equal(receipt, authority.SettleRun(completion).RunAttempt?.CompletionReceipt);
+        Assert.False(authority.GetRun(run.AttemptId)!.CompletionPending);
+
+        var next = authority.AcquireRun(run.TaskKey, run.RepositoryId, null, "runner-b", "host-b", 60, "replacement").RunAttempt!;
+        var nextWrite = new AttemptWriteReference(next.AttemptId, next.LastFence, next.AuthorityEpoch, "next-finalization");
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.RenewRun(
+            nextWrite, "runner-b", 60, next.Lease!.LeaseId, expectedTaskKey: next.TaskKey, finalizing: true).Status);
+        Assert.True(authority.RevokeRunForOperatorMove(next.TaskKey, next.AttemptId, "Operator revoked the attempt."));
+        Assert.Equal(AttemptWriteStatus.Accepted,
+            authority.AcquireRun(run.TaskKey, run.RepositoryId, null, "runner-c", "host-c", 60, "after-revoke").Status);
+    }
+
+    [Fact]
     public void Restart_preserves_attempt_lease_expiry_fence_epoch_and_review_subject()
     {
         var now = new DateTime(2026, 7, 20, 10, 0, 0, DateTimeKind.Utc);

@@ -49,19 +49,32 @@ public sealed class CodingFinalizationReconciler
     {
         var started = new List<FinalizationRedrive>();
         var serverAnswer = ServerAnswer.Unknown;
-        foreach (var slot in _state.LoadAll())
+        var slots = _state.LoadAll();
+        if (slots.Count == 0) return started;
+        var outboxes = OpenOutboxes(_options, _client);
+        foreach (var slot in slots)
         {
             shutdown.ThrowIfCancellationRequested();
+            if (activeTaskKeys.Contains(slot.TaskKey, StringComparer.OrdinalIgnoreCase)) continue;
+            var runner = new RemoteTaskRunner(_options, _client, _log, _state, inventory);
+            var outbox = OutboxFor(slot, outboxes);
+            if (outbox is not null && DurableHandoffRecovery.OwnsFinalization(outbox))
+            {
+                if (outbox.Items.Any(item => item.Kind == "completion"
+                        && item.Sequence <= outbox.LastAcknowledgedSequence)
+                    || outbox.Snapshot.FinalHandoffState == "superseded")
+                    await runner.ReleaseSettledAsync(slot, $"outbox state: {outbox.Snapshot.FinalHandoffState}");
+                continue;
+            }
             if (slot.Finalization is null) continue;
-            var active = activeTaskKeys.Contains(slot.TaskKey, StringComparer.OrdinalIgnoreCase);
-            var resultReady = DurableAgentProcess.InspectForReattach(slot).Result is not null;
+            var resultReady = RemoteTaskRunner.HasTerminalDelivery(slot);
             var now = DateTime.UtcNow;
 
             // The availability probe is one HTTP call per pass, and only when a
             // slot is actually due. A slot that is still inside its backoff must
             // not cost a probe at all.
             if (FinalizationRetryPolicy.Decide(
-                    slot.Phase, slot.Finalization, resultReady, active, serverAnswered: true, now)
+                    slot.Phase, slot.Finalization, resultReady, slotIsActive: false, serverAnswered: true, now)
                 == FinalizationRetryAction.Redrive
                 && serverAnswer == ServerAnswer.Unknown)
             {
@@ -79,28 +92,12 @@ public sealed class CodingFinalizationReconciler
                 slot.Phase,
                 slot.Finalization,
                 resultReady,
-                active,
+                slotIsActive: false,
                 serverAnswered: serverAnswer == ServerAnswer.Yes,
                 now);
             if (action != FinalizationRetryAction.Redrive) continue;
 
             _unreachableAnnounced.Remove(slot.AttemptId);
-            var runner = new RemoteTaskRunner(_options, _client, _log, _state, inventory);
-            if (SettledByOutboxRecovery(slot))
-            {
-                _log(
-                    $"coding-slot-reconciliation scope=poll task={slot.TaskKey} "
-                    + $"attempt={slot.AttemptId} outcome=settled "
-                    + "reason=durable outbox recovery already delivered this attempt");
-                if (!await runner.ReleaseSettledAsync(
-                        slot,
-                        "durable outbox recovery already delivered this attempt"))
-                {
-                    Reschedule(slot, "lease release deferred");
-                }
-                continue;
-            }
-
             if (FinalizationRetryPolicy.BeyondRunTimeout(
                     slot.Finalization,
                     TimeSpan.FromSeconds(_options.RunTimeoutSeconds),
@@ -134,36 +131,17 @@ public sealed class CodingFinalizationReconciler
         return started;
     }
 
-    /// <summary>
-    /// True when this attempt's durable outbox has already been replayed to the
-    /// Task Server by <see cref="DurableHandoffRecovery"/>, which runs earlier
-    /// in the same poll tick. There is nothing left to deliver, only the lease
-    /// and the slot file to clear.
-    /// </summary>
-    private bool SettledByOutboxRecovery(PersistedRunnerSlot slot)
-    {
-        if (!_client.UsesDurableTaskServer) return false;
-        var runId = slot.RunId ?? slot.AttemptId;
-        foreach (var outbox in DurableRunOutbox.OpenAll(Path.Combine(_options.WorkDir, "outbox")))
-        {
-            if (!string.Equals(outbox.Authority.RunId, runId, StringComparison.Ordinal)) continue;
-            var snapshot = outbox.Snapshot;
-            return string.Equals(snapshot.FinalHandoffState, "completed", StringComparison.Ordinal)
-                   && snapshot.BacklogCount == 0;
-        }
-        return false;
-    }
+    internal static IReadOnlyList<DurableRunOutbox> OpenOutboxes(RunnerOptions options, TaskServerClient client)
+        => client.UsesDurableTaskServer
+            ? DurableRunOutbox.OpenAll(Path.Combine(options.WorkDir, "outbox"), skipActive: true)
+            : [];
 
-    private void Reschedule(PersistedRunnerSlot slot, string reason)
-        => _state.Save(slot with
-        {
-            Phase = FinalizationRetryPolicy.Phase,
-            Finalization = FinalizationRetryPolicy.Schedule(
-                slot.Finalization,
-                reason,
-                slot.Finalization?.Teardown,
-                DateTime.UtcNow),
-        });
+    internal static DurableRunOutbox? OutboxFor(PersistedRunnerSlot slot, IReadOnlyList<DurableRunOutbox> outboxes)
+        => outboxes.FirstOrDefault(outbox =>
+            outbox.Authority.RunId == (slot.RunId ?? slot.AttemptId)
+            && outbox.Authority.RunnerId == slot.Lease.RunnerId
+            && outbox.Authority.LeaseId == slot.Lease.LeaseId
+            && outbox.Authority.Fence == slot.Lease.FencingToken);
 
     private enum ServerAnswer
     {

@@ -76,7 +76,8 @@ public sealed record RunLeaseHeartbeatRequest(
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
     RunnerProcessInventory? Inventory = null,
-    string? StartedPromptSha256 = null);
+    string? StartedPromptSha256 = null,
+    bool Finalizing = false);
 
 /// <summary>
 /// Runner -> Server: drop the lease when the run ends (/api/runner/lease/release).

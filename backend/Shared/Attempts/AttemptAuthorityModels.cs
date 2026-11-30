@@ -56,7 +56,9 @@ public sealed record RunAttemptDto(
     IReadOnlyList<string> EvidenceDigests,
     AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope? ResultEnvelope = null,
     string? ResultEnvelopeDigest = null,
-    string? BriefVersion = null);
+    string? BriefVersion = null,
+    bool CompletionPending = false,
+    RemoteRunCompletionResponse? CompletionReceipt = null);
 
 public sealed record ReviewAttemptDto(
     string AttemptId,
@@ -162,6 +164,7 @@ public sealed record SettleRunAttemptRequest
     public string? LeaseId { get; init; }
     public string? ExpectedTaskKey { get; init; }
     public bool RequireResultSha { get; init; } = true;
+    public bool RequiresCompletionReceipt { get; init; }
     public AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope? ResultEnvelope { get; init; }
     public string? ResultEnvelopeDigest { get; init; }
 }

@@ -55,7 +55,9 @@ public sealed record PersistedRunnerSlot(
     string? FreshRunReason = null,
     int ModelCapacityRetryAttempts = 0,
     Guid? PreparationCopyId = null,
-    string? ClaimSubjectId = null);
+    string? ClaimSubjectId = null,
+    RemoteRunCompletionRequest? PendingCompletion = null,
+    bool CompletionAcknowledged = false);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore

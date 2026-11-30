@@ -261,73 +261,82 @@ public static class LeaseEndpoints
         // an operator stop recorded for this card rides back on it (AGT-2870).
         // The lease itself is still granted: the runner ends its own attempt and
         // hands the outcome back rather than being fenced out mid-run.
-        group.MapPost("/renew", (
+        group.MapPost("/renew", async (
             RunLeaseHeartbeatRequest req,
             HttpContext context,
             RunLeaseService leases,
             RemoteRunStopRequestStore stops,
             TaskScannerService scanner,
             TaskMutationService mutations,
-            TaskSessionLog sessions) =>
+            TaskSessionLog sessions,
+            CancellationToken ct) =>
         {
             if (!RunnerMatches(context, req.RunnerId)) return Results.Unauthorized();
             if (!CanonicalLeaseWritePresent(req.AttemptId, req.AuthorityEpoch, req.IdempotencyKey))
                 return Results.Conflict(new RunLeaseResponse(
                     "Invalid", false, null,
                     "AttemptId, AuthorityEpoch, and IdempotencyKey are required for lease renewal."));
-            string? promptRejection = null;
-            string? ConfirmWorkerStart()
+            if (req.Finalizing) await ClaimGate.WaitAsync(ct);
+            try
             {
-                var task = FindTask(scanner, req.TaskKey);
-                if (task is null)
-                    return "The claimed task no longer exists.";
-                var stashed = mutations.ReadStashedPendingIntent(task.FolderPath);
-                if (stashed is not null
-                    && !string.Equals(
-                        AgentStudio.TaskServer.Contracts.FollowUpPromptDigest.Compute(stashed.Prompt),
-                        req.StartedPromptSha256,
-                        StringComparison.OrdinalIgnoreCase))
-                    return "The worker-start prompt hash does not match the stashed follow-up.";
-                if (!sessions.ConfirmRunStartedWithPrompt(
-                        task.Id,
-                        req.AttemptId!,
-                        req.StartedPromptSha256,
-                        allowInitialConfirmation: stashed is not null,
-                        task.WatchPath))
-                    return "The worker-start prompt hash does not match the claimed run.";
-                var acknowledged = stashed is null
-                    ? PendingIntentAcknowledgeResult.AlreadyResolved
-                    : mutations.AcknowledgeStashedPendingIntent(
-                        task.FolderPath,
-                        req.StartedPromptSha256,
-                        req.AttemptId!,
-                        source: "remote-worker-start-heartbeat");
-                if (acknowledged is not PendingIntentAcknowledgeResult.Consumed
-                    and not PendingIntentAcknowledgeResult.AlreadyResolved)
-                    return $"The worker-start follow-up acknowledgement failed: {acknowledged}.";
-                return null;
-            }
-            var renewed = leases.Renew(req, string.IsNullOrWhiteSpace(req.StartedPromptSha256)
-                ? null
-                : () => promptRejection = ConfirmWorkerStart());
-            if (promptRejection is not null)
-                return Results.Conflict(new RunLeaseResponse(
-                    "PromptMismatch", false, renewed.Lease, promptRejection));
-            if (!renewed.Granted) return Results.Ok(renewed);
-            var stop = stops.Observe(req.TaskKey, renewed.Lease?.AttemptId, renewed.Lease?.FencingToken ?? -1);
-            return Results.Ok(stop is null
-                ? renewed
-                : renewed with
+                string? promptRejection = null;
+                string? ConfirmWorkerStart()
                 {
-                    StopRequest = new RunStopDirectiveDto(
-                        stop.TaskKey,
-                        stop.Reason,
-                        stop.RequestedAtUtc,
-                        stop.AttemptId ?? req.AttemptId,
-                        stop.RequestedBy,
-                        stop.CommandId,
-                        stop.FencingToken),
-                });
+                    var task = FindTask(scanner, req.TaskKey);
+                    if (task is null)
+                        return "The claimed task no longer exists.";
+                    var stashed = mutations.ReadStashedPendingIntent(task.FolderPath);
+                    if (stashed is not null
+                        && !string.Equals(
+                            AgentStudio.TaskServer.Contracts.FollowUpPromptDigest.Compute(stashed.Prompt),
+                            req.StartedPromptSha256,
+                            StringComparison.OrdinalIgnoreCase))
+                        return "The worker-start prompt hash does not match the stashed follow-up.";
+                    if (!sessions.ConfirmRunStartedWithPrompt(
+                            task.Id,
+                            req.AttemptId!,
+                            req.StartedPromptSha256,
+                            allowInitialConfirmation: stashed is not null,
+                            task.WatchPath))
+                        return "The worker-start prompt hash does not match the claimed run.";
+                    var acknowledged = stashed is null
+                        ? PendingIntentAcknowledgeResult.AlreadyResolved
+                        : mutations.AcknowledgeStashedPendingIntent(
+                            task.FolderPath,
+                            req.StartedPromptSha256,
+                            req.AttemptId!,
+                            source: "remote-worker-start-heartbeat");
+                    if (acknowledged is not PendingIntentAcknowledgeResult.Consumed
+                        and not PendingIntentAcknowledgeResult.AlreadyResolved)
+                        return $"The worker-start follow-up acknowledgement failed: {acknowledged}.";
+                    return null;
+                }
+                var renewed = leases.Renew(req, string.IsNullOrWhiteSpace(req.StartedPromptSha256)
+                    ? null
+                    : () => promptRejection = ConfirmWorkerStart());
+                if (promptRejection is not null)
+                    return Results.Conflict(new RunLeaseResponse(
+                        "PromptMismatch", false, renewed.Lease, promptRejection));
+                if (!renewed.Granted) return Results.Ok(renewed);
+                var stop = stops.Observe(req.TaskKey, renewed.Lease?.AttemptId, renewed.Lease?.FencingToken ?? -1);
+                return Results.Ok(stop is null
+                    ? renewed
+                    : renewed with
+                    {
+                        StopRequest = new RunStopDirectiveDto(
+                            stop.TaskKey,
+                            stop.Reason,
+                            stop.RequestedAtUtc,
+                            stop.AttemptId ?? req.AttemptId,
+                            stop.RequestedBy,
+                            stop.CommandId,
+                            stop.FencingToken),
+                    });
+            }
+            finally
+            {
+                if (req.Finalizing) ClaimGate.Release();
+            }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         group.MapPost("/release", async (
@@ -360,7 +369,7 @@ public static class LeaseEndpoints
             await ClaimGate.WaitAsync(ct);
             try
             {
-                if (route == RemoteLeaseReleaseRoute.LostWorker)
+                if (route == RemoteLeaseReleaseRoute.LostWorker && !leases.IsCompletionPending(req.TaskKey))
                     await ApplyLostWorkerContinuationAsync(
                         req, scanner, continuations, humanReviewEscalation, orchestratorLog,
                         reviewInputDecisions, loggerFactory, ct);
@@ -888,7 +897,8 @@ public static class LeaseEndpoints
                             Math.Max(0, (now - lastAuthorityActivity.ToUniversalTime()).TotalSeconds),
                             requeueGraceSeconds,
                             RunnerRespondedWithActiveSet: activeTaskKeys is not null,
-                            RunnerReportsTaskActive: activeTaskKeys?.Contains(interruptedKey) == true));
+                            RunnerReportsTaskActive: activeTaskKeys?.Contains(interruptedKey) == true,
+                            CompletionPending: leases.IsCompletionPending(interruptedKey)));
                     if (requeueDecision.Action != RemoteRunRequeueAction.Requeue)
                     {
                         if (DeferredLeaseLogs.ShouldLog(interruptedKey, inspection.Lease?.LeaseId)) logger.LogInformation(
@@ -2022,6 +2032,7 @@ public static class LeaseEndpoints
                 RequireResultSha = outcome is ("done" or "noop"),
                 ResultEnvelope = resultEnvelope,
                 ResultEnvelopeDigest = resultEnvelopeDigest,
+                RequiresCompletionReceipt = true,
             });
             if (!settled.Accepted)
             {
@@ -2033,10 +2044,19 @@ public static class LeaseEndpoints
                     ? Results.BadRequest(response)
                     : Results.Conflict(response);
             }
+            if (settled.RunAttempt?.CompletionReceipt is { } receipt)
+                return Results.Ok(receipt);
+
+            IResult Acknowledge(RemoteRunCompletionResponse response)
+            {
+                authority.RecordRemoteCompletionReceipt(attemptId, response);
+                return Results.Ok(response);
+            }
+
             // The disposition of an offered delivery survives a replay of its completion.
             if (settled.Status == AttemptWriteStatus.Duplicate
                 && OlderBriefDeliveryStore.Read(task.FolderPath)?.AttemptId == attemptId)
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, task.State,
                     "Older-brief delivery offer already recorded.", RunAttemptId: attemptId));
 
@@ -2054,7 +2074,7 @@ public static class LeaseEndpoints
                     item.Kind == "run-completion-superseded"
                     && string.Equals(item.RunId, attemptId, StringComparison.Ordinal)))
             {
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, task.State,
                     "Superseded run completion already recorded.", RunAttemptId: attemptId));
             }
@@ -2157,7 +2177,7 @@ public static class LeaseEndpoints
                     });
                 scanner.InvalidateCache();
                 scanner.PublishCoreFromKnownFolder(offerFolder);
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Escalated,
                     "Delivered against an older brief; operator decision required.",
                     RunAttemptId: attemptId));
@@ -2425,7 +2445,7 @@ public static class LeaseEndpoints
                 var existingReview = authority
                     .GetTaskProjection(req.TaskKey)
                     .CurrentReviewAttempt;
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, responseOutcome, targetState, "duplicate delivery",
                     RunAttemptId: attemptId,
                     ReviewAttemptId: existingReview?.AttemptId,
@@ -2760,7 +2780,7 @@ public static class LeaseEndpoints
                     return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                         title: "Superseded completion receipt persistence failed",
                         detail: "The run is settled, but its supersession receipt was not saved. Retry the completion.");
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, responseOutcome, TaskStates.Ready,
                     "Run completion recorded; queued continuation remains ready.",
                     RunAttemptId: attemptId));
@@ -2798,7 +2818,7 @@ public static class LeaseEndpoints
                         $"remote-claim:{failureState.Fingerprint}:{claimFailure.Attempt}",
                         summary, digest, [], attemptId, req.FencingToken, epoch, signal));
                     EngineDecisionWaitMarker.Write(task.FolderPath, occurrence.RunId);
-                    return Results.Ok(new RemoteRunCompletionResponse(
+                    return Acknowledge(new RemoteRunCompletionResponse(
                         req.TaskKey, reportedOutcome, task.State,
                         $"Environment preparation exhaustion awaits engine decision {occurrence.RunId}.",
                         RunAttemptId: attemptId));
@@ -2831,7 +2851,7 @@ public static class LeaseEndpoints
                         claimFailure.Attempt,
                         claimFailure.MaximumAttempts,
                         claimFailure.Reason);
-                    return Results.Ok(new RemoteRunCompletionResponse(
+                    return Acknowledge(new RemoteRunCompletionResponse(
                         req.TaskKey,
                         reportedOutcome,
                         TaskStates.Ready,
@@ -2878,7 +2898,7 @@ public static class LeaseEndpoints
                     claimFailure.Attempt,
                     claimFailure.MaximumAttempts,
                     claimFailure.Reason);
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey,
                     reportedOutcome,
                     TaskStates.Escalated,
@@ -2903,7 +2923,7 @@ public static class LeaseEndpoints
                         statusCode: StatusCodes.Status503ServiceUnavailable,
                         title: "Fenced delivery continuation could not be queued",
                         detail: continuation.Reason);
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, responseOutcome, TaskStates.Ready,
                     $"Automatic continuation will merge fenced base {req.BaseSha} into result {resultSha}.",
                     RunAttemptId: attemptId));
@@ -2932,7 +2952,7 @@ public static class LeaseEndpoints
                         operatorStopped ? "applied:stopped-and-held" : "applied:run-finished-held");
                 }
                 stops.Clear(req.TaskKey, attemptId, req.FencingToken, "settled");
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey, responseOutcome, TaskStates.Escalated,
                     "The operator decision stopped the run and held the card.",
                     RunAttemptId: attemptId));
@@ -3003,7 +3023,7 @@ public static class LeaseEndpoints
                             ["model"] = providerRejectionModel!,
                             ["selectionEventId"] = selection.Id,
                         });
-                    return Results.Ok(new RemoteRunCompletionResponse(
+                    return Acknowledge(new RemoteRunCompletionResponse(
                         req.TaskKey, responseOutcome, TaskStates.Ready, holdReason,
                         RunAttemptId: attemptId));
                 }
@@ -3033,7 +3053,7 @@ public static class LeaseEndpoints
                                 Summary = continuation.Reason,
                                 Reasoning = fallback.Reason,
                             });
-                            return Results.Ok(new RemoteRunCompletionResponse(
+                            return Acknowledge(new RemoteRunCompletionResponse(
                                 req.TaskKey,
                                 responseOutcome,
                                 TaskStates.Ready,
@@ -3079,7 +3099,7 @@ public static class LeaseEndpoints
                             ["providerParam"] = providerRejection.Parameter ?? string.Empty,
                             ["providerModel"] = providerRejectionModel ?? string.Empty,
                         });
-                    return Results.Ok(new RemoteRunCompletionResponse(
+                    return Acknowledge(new RemoteRunCompletionResponse(
                         req.TaskKey,
                         responseOutcome,
                         TaskStates.Escalated,
@@ -3136,7 +3156,7 @@ public static class LeaseEndpoints
                         EngineDecisionWaitMarker.Write(task.FolderPath, occurrence.RunId);
                         scanner.InvalidateCache();
                         scanner.PublishCoreFromKnownFolder(task.FolderPath);
-                        return Results.Ok(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
+                        return Acknowledge(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
                             task.State, "Waiting for engine decision.", RunAttemptId: attemptId));
                     }
                     var submission = aiOperator.Submit(new AiOperatorDecisionRequest(task.ProjectName, task.Id,
@@ -3150,7 +3170,7 @@ public static class LeaseEndpoints
                     {
                         scanner.InvalidateCache();
                         scanner.PublishCoreFromKnownFolder(task.FolderPath);
-                        return Results.Ok(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
+                        return Acknowledge(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
                             task.State, "Waiting for engine decision.", RunAttemptId: attemptId));
                     }
                     timeoutDecision = submission.MonolithDecision;
@@ -3171,7 +3191,7 @@ public static class LeaseEndpoints
                                 + $"the run ended without a terminal outcome, salvaged as {salvage!.Describe()}.",
                             Reasoning = continuation.Reason,
                         });
-                        return Results.Ok(new RemoteRunCompletionResponse(
+                        return Acknowledge(new RemoteRunCompletionResponse(
                             req.TaskKey,
                             responseOutcome,
                             TaskStates.Ready,
@@ -3218,7 +3238,7 @@ public static class LeaseEndpoints
                         RunAttemptId: attemptId));
                 var settledTask = scanner.FindJob(task.Id, task.WatchPath);
                 if (settledTask?.State == TaskStates.Ready)
-                    return Results.Ok(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
+                    return Acknowledge(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
                         TaskStates.Ready, "Waiting for parent delivery integration.", RunAttemptId: attemptId));
                 timeline.Append(
                     escalated.NewFolderPath ?? task.FolderPath,
@@ -3246,7 +3266,7 @@ public static class LeaseEndpoints
                         : $"Needs input for \"{task.Title}\": {needsInput.FirstLine}",
                     Reasoning = reason,
                 });
-                return Results.Ok(new RemoteRunCompletionResponse(
+                return Acknowledge(new RemoteRunCompletionResponse(
                     req.TaskKey,
                     responseOutcome,
                     TaskStates.Escalated,
@@ -3377,7 +3397,7 @@ public static class LeaseEndpoints
                 {
                     scanner.InvalidateCache();
                     scanner.PublishCoreFromKnownFolder(task.FolderPath);
-                    return Results.Ok(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
+                    return Acknowledge(new RemoteRunCompletionResponse(req.TaskKey, responseOutcome,
                         task.State, "Waiting for engine decision.", RunAttemptId: attemptId,
                         ReviewAttemptId: reviewAttempt?.AttemptId,
                         ReviewSubjectId: reviewAttempt?.Subject.SubjectId));
@@ -3486,7 +3506,7 @@ public static class LeaseEndpoints
                     InitiatingPrincipal(task.OwnerClientId), runnerPrincipal.RunnerId, runnerPrincipal.CredentialId,
                     req.FencingToken, outcome));
             }
-            return Results.Ok(new RemoteRunCompletionResponse(
+            return Acknowledge(new RemoteRunCompletionResponse(
                 req.TaskKey, responseOutcome, targetState,
                 Message: deliveryFailure is null ? null : unverifiedDelivery,
                 RunAttemptId: attemptId,

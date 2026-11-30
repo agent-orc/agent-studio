@@ -831,14 +831,16 @@ public sealed partial class GitWorkspace
     public async Task<WorktreeTeardownResult> TeardownAsync(
         string outcome,
         string? sourceRunAttemptId,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<WorktreeTeardownResult>? beforeRemoval = null)
     {
         await GitMetadataGate.WaitAsync(ct);
         try
         {
             try
             {
-                var secured = await SecureAndRemoveAsync(outcome, sourceRunAttemptId, ct);
+                var secured = await SecureAsync(outcome, sourceRunAttemptId, removeAfterSecure: true,
+                    immutableRefRequired: false, quarantine: false, ct, beforeRemoval);
                 return secured with { Reconciliation = _pickupReconciliation ?? secured.Reconciliation };
             }
             catch (WorktreeSalvageException ex)
@@ -943,6 +945,11 @@ public sealed partial class GitWorkspace
         new DurableHandoffGate(
             expectedRunId,
             expectedEnvelopeDigest).RequireAcknowledged(acknowledgement);
+        await RemovePersistedResultWorktreeAsync(secured, ct);
+    }
+
+    internal async Task RemovePersistedResultWorktreeAsync(WorktreeTeardownResult secured, CancellationToken ct)
+    {
         await GitMetadataGate.WaitAsync(ct);
         try
         {
@@ -1135,7 +1142,8 @@ public sealed partial class GitWorkspace
         bool removeAfterSecure,
         bool immutableRefRequired,
         bool quarantine,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<WorktreeTeardownResult>? beforeRemoval = null)
     {
         if (HasFencedGeneration
             && !string.IsNullOrWhiteSpace(sourceRunAttemptId)
@@ -1297,12 +1305,7 @@ public sealed partial class GitWorkspace
                 immutableResultFailure = OneLine(ex.Message);
             }
         }
-        if (removeAfterSecure)
-            await RemoveSecuredWorktreeAsync(hasWork, ct);
-        else
-            _log($"worktree-handoff-secured path={RepoPath} resultSha={head} immutableRef={immutableResultRef}");
-
-        return reconciliation is not null
+        var result = reconciliation is not null
             ? new WorktreeTeardownResult(hasWork, salvageBranch,
                 reconciliation?.AuthoritativeBaseSha ?? head,
                 BuildBranchUrl(_gitRemote!, salvageBranch),
@@ -1321,6 +1324,12 @@ public sealed partial class GitWorkspace
                 ImmutableResultRef: immutableResultRef,
                 DeliveryProof: deliveryProof,
                 ResultRefFailure: immutableResultFailure);
+        beforeRemoval?.Invoke(result with { Reconciliation = _pickupReconciliation ?? result.Reconciliation });
+        if (removeAfterSecure)
+            await RemoveSecuredWorktreeAsync(hasWork, ct);
+        else
+            _log($"worktree-handoff-secured path={RepoPath} resultSha={head} immutableRef={immutableResultRef}");
+        return result;
     }
 
     // The pattern the server's RemoteCommitAttributionGuard scans commit

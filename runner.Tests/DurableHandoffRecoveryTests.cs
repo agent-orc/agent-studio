@@ -698,12 +698,14 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 var runId = path.Split(
                     '/',
                     StringSplitOptions.RemoveEmptyEntries)[3];
+                var completion = JsonSerializer.Deserialize<CompleteRunRequest>(
+                    await request.Content!.ReadAsStringAsync(cancellationToken), WebJson)!;
                 return Json(HttpStatusCode.OK, new RunDto(
                     runId,
                     "task-9",
-                    "Done",
-                    "runner-a",
-                    9,
+                    completion.Outcome,
+                    completion.RunnerId,
+                    completion.Fence,
                     DateTime.UtcNow,
                     DateTime.UtcNow,
                     DateTime.UtcNow));

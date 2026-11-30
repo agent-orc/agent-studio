@@ -3973,6 +3973,13 @@
           <td>Settlement kept the prior claim open but erased the distinction between an empty structured block and a legacy aspect verdict.</td>
           <td>The report retains the empty claim list, the prior finding remains open, and a sole unchecked recurrence goes to Human Review without a fix round.</td>
         </tr>
+        <tr id="case-agt-4545-completion-custody">
+          <td>2026-11-29</td>
+          <td><code>AGT-4361 / AGT-4545</code><br><span class="small">completion-custody</span></td>
+          <td>Deploy 67 returned HTTP 502 after the detached worker finished and secured its result ref. Inactivity recovery returned the card to Ready, where a second coding run started. The worker did not crash.</td>
+          <td>The compatibility runner could lose the exact completion between Git cleanup and acknowledgement. Recovery treated the expired lease and finished process as an inactive attempt.</td>
+          <td>The compatibility slot and the v1 outbox keep the fenced completion through settlement. Both preserve per-file results or record partial evidence explicitly. A freshly claimed worker confirms its fence before launch. The recovered successful delivery reaches Auto Review.</td>
+        </tr>
       </tbody>
     </table>
 
