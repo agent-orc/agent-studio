@@ -1097,8 +1097,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   `HistoricalIntegrationVerificationSweep` or `curated-mapping`, a stable caller-supplied record id,
   and explicit evidence. The server owns
   `recordedAtUtc`, rejects non-schema classes, and refuses historical records
-  in Preparation, Ready, Progress, Auto Review, or Post Processing. A
-  `curated-mapping` may be appended in Auto Review and requires a full 40-character
+  in Preparation, Ready, Progress, Auto Review, or Post Processing. The endpoint
+  rejects caller-supplied record IDs beginning with `superseding-repair-` with
+  HTTP 400. This prefix is reserved for internal attribution.
+  A `curated-mapping` may be appended in Auto Review and requires a full 40-character
   `sourceSha`, full 40-character `integrationSha`, `deliveryEpoch`, and written
   `evidence`. The target `integrationBranch` defaults to the project setting.
   The mapping proves integration only while
