@@ -572,6 +572,10 @@ binaries still reject stores whose retired task fields have been removed.
   (`runnerObserved: false`) may still list existing projects without a
   repository registration as warm. A new PUT without the required proof
   receives HTTP 409 `repository-proof-required`.
+- The daemon checks warmth receipt age again after reading the current version
+  and before sending a new PUT. If a receipt expires during the sweep, the
+  daemon omits that project's warmth and keeps its verified repository access
+  along with any other projects' fresh warmth evidence.
 - To publish warmth for a registered repository, include the current
   `instanceId` when posting to
   `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`, then PUT the

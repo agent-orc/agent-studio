@@ -6,7 +6,8 @@ namespace AgentRunner;
 internal sealed class RunnerHostPlacementPublisher(RunnerOptions options, TaskServerClient client)
 {
     public async Task PublishAsync(
-        IReadOnlyList<string> repositories, IReadOnlyList<string> warm, CancellationToken ct)
+        IReadOnlyList<string> repositories, IReadOnlyList<(string ProjectId, DateTime ObservedAt)> warm,
+        TimeProvider clock, CancellationToken ct)
     {
         var architecture = RuntimeInformation.OSArchitecture switch
         {
@@ -34,9 +35,12 @@ internal sealed class RunnerHostPlacementPublisher(RunnerOptions options, TaskSe
             .Take(32)
             .ToArray();
         var version = await client.GetHostPlacementVersionAsync(options.Hostname, ct);
+        var cutoff = clock.GetUtcNow().UtcDateTime - HostPlacementProtocol.RepositoryProofLifetime;
+        var warmRepositories = warm.Where(proof => proof.ObservedAt > cutoff)
+            .Select(proof => proof.ProjectId).ToArray();
         var request = new UpsertHostPlacementRequest(options.RunnerId, client.RunnerInstanceId,
             ["coding"], os, architecture, [containment.Identity], digests, providers, repositories,
-            warm, version, RunnerObserved: true);
+            warmRepositories, version, RunnerObserved: true);
         try
         {
             await client.AdvertiseHostPlacementAsync(options.Hostname, request, ct);

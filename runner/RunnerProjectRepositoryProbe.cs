@@ -42,11 +42,13 @@ public sealed class RunnerProjectRepositoryProbe(
 
     public Task RunOnceAsync(CancellationToken ct) => RunOnceAsync(null, ct);
 
-    private async Task RunOnceAsync(RunnerHostPlacementPublisher? placement, CancellationToken ct)
+    internal async Task RunOnceAsync(
+        RunnerHostPlacementPublisher? placement, CancellationToken ct, TimeProvider? clock = null)
     {
+        var time = clock ?? TimeProvider.System;
         var projects = await client.ListProjectsAsync(ct);
         var repositories = new List<string>();
-        var warm = new List<string>();
+        var warm = new List<(string ProjectId, DateTime ObservedAt)>();
         foreach (var project in projects.OrderBy(project => project.ProjectId, StringComparer.Ordinal))
         {
             try
@@ -57,10 +59,10 @@ public sealed class RunnerProjectRepositoryProbe(
                     _placementProofs.Remove(project.ProjectId);
                     continue;
                 }
-                await ProbeProjectAsync(status, placement is not null, ct);
+                await ProbeProjectAsync(status, placement is not null, time, ct);
                 if (placement is null || repositories.Count == 256
                     || !_placementProofs.TryGetValue(project.ProjectId, out var verified)
-                    || !Fresh(verified.Receipt)) continue;
+                    || !Fresh(verified.Receipt, time.GetUtcNow().UtcDateTime)) continue;
 
                 repositories.Add(project.ProjectId);
                 if (verified.Commit is { Length: > 0 } commit)
@@ -70,7 +72,7 @@ public sealed class RunnerProjectRepositoryProbe(
                     if (await GitWorkspace.IsProjectCacheWarmAsync(options, project.ProjectId,
                         verified.Registration.RepositoryUrl, verified.Registration.IntegrationRef,
                         commit, deadline.Token))
-                        warm.Add(project.ProjectId);
+                        warm.Add((project.ProjectId, verified.Receipt.ObservedAt));
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -85,25 +87,26 @@ public sealed class RunnerProjectRepositoryProbe(
             var visible = projects.Select(project => project.ProjectId).ToHashSet(StringComparer.Ordinal);
             foreach (var removed in _placementProofs.Keys.Where(id => !visible.Contains(id)).ToArray())
                 _placementProofs.Remove(removed);
-            await placement.PublishAsync(repositories, warm, ct);
+            await placement.PublishAsync(repositories, warm, time, ct);
         }
     }
 
-    private static bool Fresh(ProjectRepositoryProbeDto probe)
-        => probe.Admitted && DateTime.UtcNow - probe.ObservedAt < HostPlacementProtocol.RepositoryProofLifetime;
+    private static bool Fresh(ProjectRepositoryProbeDto probe, DateTime now)
+        => probe.Admitted && now - probe.ObservedAt < HostPlacementProtocol.RepositoryProofLifetime;
 
-    private async Task ProbeProjectAsync(ProjectRepositoryStatusDto status, bool observePlacement, CancellationToken ct)
+    private async Task ProbeProjectAsync(
+        ProjectRepositoryStatusDto status, bool observePlacement, TimeProvider clock, CancellationToken ct)
     {
         var projectId = status.Registration.ProjectId;
+        var now = clock.GetUtcNow().UtcDateTime;
         var last = status.Probes.FirstOrDefault(probe => probe.RunnerId == options.RunnerId);
-        if (last is not null && Fresh(last) && (!observePlacement
+        if (last is not null && Fresh(last, now) && (!observePlacement
             || (_placementProofs.TryGetValue(projectId, out var previous)
                 && previous.Registration == status.Registration && previous.Receipt == last)))
             return;
         _placementProofs.Remove(projectId);
         if (options.Role == "review")
         {
-            var now = TimeProvider.System.GetUtcNow().UtcDateTime;
             if (_lastReadOnlyProbe.TryGetValue(projectId, out var lastReadOnly)
                 && now - lastReadOnly < ReadOnlyHostProbeInterval)
                 return;
