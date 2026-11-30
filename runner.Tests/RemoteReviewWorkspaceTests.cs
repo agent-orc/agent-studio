@@ -1169,6 +1169,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
 
     [Theory]
     [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
     [InlineData(true, true, false)]
     [InlineData(true, false, false)]
     [InlineData(true, false, true)]
@@ -1258,6 +1260,11 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         {
             Assert.Empty(evidence.Workspace.ChangedPaths!);
             Assert.Equal(expectedPaths, evidence.Workspace.DeliveryChangedPaths);
+        }
+        else
+        {
+            Assert.Equal(expectedPaths, evidence.Workspace.ChangedPaths);
+            Assert.Null(evidence.Workspace.DeliveryChangedPaths);
         }
         Assert.Contains($"- Target merge base: `{(contained ? subjectSha : baselineSha)}`", prompt);
         Assert.Contains($"- Delivery base: `{baselineSha}`", prompt);
