@@ -36,7 +36,13 @@ internal sealed class StructureExecutionHistory
     private const int ContainerLimit = 128;
     private static readonly TimeSpan HeartbeatLifetime = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan LeaseReadLifetime = TimeSpan.FromSeconds(30);
-    private readonly Dictionary<string, RunnerCapabilitySnapshotDto> _registrations = new(StringComparer.Ordinal);
+    private sealed record Registration(RunnerCapabilitySnapshotDto Report, HostTelemetrySnapshotDto? Heartbeat,
+        HostStructureReading? Cgroup, DateTime? CgroupObservedAt)
+    {
+        internal HostPlacementDto? Placement => (Heartbeat ?? Report.Telemetry)?.Placement;
+    }
+
+    private readonly Dictionary<string, Registration> _registrations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StructureStamp> _hostSamples = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Machine, string Container), StructureStamp> _containerSamples = new();
     private readonly Dictionary<string, ExecutionRoleSlots> _slotSamples = new(StringComparer.Ordinal);
@@ -53,45 +59,48 @@ internal sealed class StructureExecutionHistory
             .GroupBy(report => report.RunnerId, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(report => report.RegisteredAt)
                 .ThenByDescending(report => report.LastSeenAt)
-                .ThenByDescending(report => report.Telemetry?.ObservedAt)
+                .ThenByDescending(report => report.Telemetry is { } telemetry && telemetry.ObservedAt <= now
+                    ? telemetry.ObservedAt : (DateTime?)null)
                 .ThenBy(report => report.InstanceId, StringComparer.Ordinal).First())
             .OrderByDescending(report => report.LastSeenAt).ThenBy(report => report.RunnerId, StringComparer.Ordinal)
             .Take(ReportLimit + 1).ToArray();
         var current = CurrentRegistrations(fresh.Take(ReportLimit), now);
-        var machines = current.Where(report => !string.IsNullOrEmpty(report.Telemetry?.Placement?.KernelId))
-            .GroupBy(report => report.Telemetry!.Placement!.KernelId!, StringComparer.Ordinal)
+        var machines = current.Where(registration => !string.IsNullOrEmpty(registration.Placement?.KernelId))
+            .GroupBy(registration => registration.Placement!.KernelId!, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group
-                .OrderByDescending(report => report.Telemetry!.Placement is { Kind: HostPlacementKinds.Container, ParentMachineId: not null })
-                .ThenBy(report => MachineId(report, studioMachineId, studioKernelId), StringComparer.Ordinal)
-                .Select(report => MachineId(report, studioMachineId, studioKernelId)).First(), StringComparer.Ordinal);
-        var locations = current.ToDictionary(report => report.RunnerId, report =>
+                .OrderByDescending(registration => registration.Placement is { Kind: HostPlacementKinds.Container, ParentMachineId: not null })
+                .ThenBy(registration => MachineId(registration, studioMachineId, studioKernelId), StringComparer.Ordinal)
+                .Select(registration => MachineId(registration, studioMachineId, studioKernelId)).First(), StringComparer.Ordinal);
+        var locations = current.ToDictionary(registration => registration.Report.RunnerId, registration =>
         {
-            var place = report.Telemetry?.Placement;
+            var place = registration.Placement;
             var machine = place?.KernelId is { } kernel && machines.TryGetValue(kernel, out var known)
-                ? known : MachineId(report, studioMachineId, studioKernelId);
-            return new ExecutionLocation(report.HostId, machine, place?.KernelId, place?.Kind,
+                ? known : MachineId(registration, studioMachineId, studioKernelId);
+            return new ExecutionLocation(registration.Report.HostId, machine, place?.KernelId, place?.Kind,
                 place?.MachineVirtualization, place?.ContainerName,
                 place?.Ancestors?.Take(16).ToArray() ?? []);
         }, StringComparer.Ordinal);
 
-        var hostCpu = current.Where(report => report.Telemetry is { } telemetry && Heartbeat(report, telemetry, now) is not null)
-            .Select(report =>
+        var hostCpu = current.Select(registration =>
             {
-                var telemetry = report.Telemetry!;
-                return new ExecutionHostCpu(locations[report.RunnerId], telemetry.CpuPercent,
-                    telemetry.CpuCores > 0 ? telemetry.CpuCores : null, Heartbeat(report, telemetry, now)!);
+                var report = registration.Report;
+                return registration.Heartbeat is { } telemetry && Heartbeat(report, telemetry, now) is { } stamp
+                    ? new ExecutionHostCpu(locations[report.RunnerId], telemetry.CpuPercent,
+                        telemetry.CpuCores > 0 ? telemetry.CpuCores : null, stamp)
+                    : null;
             })
+            .OfType<ExecutionHostCpu>()
             .GroupBy(point => point.Location.MachineId, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(point => point.Sample.ObservedAt)
                 .ThenBy(point => point.Sample.ObservedBy, StringComparer.Ordinal).First())
             .Where(point => Advance(_hostSamples, point.Location.MachineId, point.Sample)).ToArray();
 
-        var containers = current.SelectMany(report =>
+        var containers = current.SelectMany(registration =>
         {
-            if (report.Telemetry?.Structure is not { } reading || Cgroup(reading, now) is not { } stamp)
+            if (registration.Cgroup is not { } reading || Cgroup(reading, now) is not { } stamp)
                 return Enumerable.Empty<ExecutionContainerCpu>();
-            return (reading.StudioContainers ?? []).Select(container => new ExecutionContainerCpu(locations[report.RunnerId],
-                container.Id, container.Role, container.Resources.CpuCoresUsed, stamp));
+            return (reading.StudioContainers ?? []).Select(container => new ExecutionContainerCpu(
+                locations[registration.Report.RunnerId], container.Id, container.Role, container.Resources.CpuCoresUsed, stamp));
         }).GroupBy(point => (point.Location.MachineId, point.ContainerId))
             .Select(group => group.OrderByDescending(point => point.Sample.ObservedAt)
                 .ThenBy(point => point.Sample.ObservedBy, StringComparer.Ordinal).First())
@@ -100,7 +109,7 @@ internal sealed class StructureExecutionHistory
         var containerCpu = containers.Take(ContainerLimit)
             .Where(point => Advance(_containerSamples, (point.Location.MachineId, point.ContainerId), point.Sample)).ToArray();
 
-        var slots = current.Select(report => Slots(report, locations[report.RunnerId], now))
+        var slots = current.Select(registration => Slots(registration, locations[registration.Report.RunnerId], now))
             .OfType<ExecutionRoleSlots>().ToArray();
         var workload = Workloads(now, leases, current, locations);
         var frame = new StructureExecutionFrame(now, hostCpu, containerCpu, slots, workload, reports is not null,
@@ -132,44 +141,55 @@ internal sealed class StructureExecutionHistory
             : workloads with { Bindings = all.Where(binding => binding.Lease.ProjectId is { } id && visible(id)).ToArray() };
     }
 
-    private RunnerCapabilitySnapshotDto[] CurrentRegistrations(IEnumerable<RunnerCapabilitySnapshotDto> reports, DateTime now)
+    private Registration[] CurrentRegistrations(IEnumerable<RunnerCapabilitySnapshotDto> reports, DateTime now)
     {
-        Trim(_registrations, report => report.LastSeenAt + HeartbeatLifetime <= now);
-        var current = new List<RunnerCapabilitySnapshotDto>();
-        foreach (var incomingReport in reports)
+        Trim(_registrations, registration => registration.Report.LastSeenAt + HeartbeatLifetime <= now);
+        var current = new List<Registration>();
+        foreach (var report in reports)
         {
-            var report = incomingReport;
-            if (_registrations.TryGetValue(report.RunnerId, out var previous))
-            {
-                if (report.RegisteredAt < previous.RegisteredAt || report.LastSeenAt < previous.LastSeenAt)
-                    continue;
-                if (previous.InstanceId == report.InstanceId && previous.HostId == report.HostId
-                    && report.Telemetry is { } late && previous.Telemetry is { } accepted)
-                {
-                    // Heartbeat CPU and cgroups have independent clocks.
-                    var cgroups = late.Structure is { } incoming && accepted.Structure is { } known
-                        && incoming.ObservedAt < known.ObservedAt ? known : late.Structure;
-                    report = report with { Telemetry = (late.ObservedAt < accepted.ObservedAt ? accepted : late)
-                        with { Structure = cgroups } };
-                }
-            }
-            current.Add(report);
-        }
+            _registrations.TryGetValue(report.RunnerId, out var previous);
+            if (previous is not null && (report.RegisteredAt < previous.Report.RegisteredAt
+                || report.LastSeenAt < previous.Report.LastSeenAt))
+                continue;
+            if (previous is not null
+                && (previous.Report.InstanceId != report.InstanceId || previous.Report.HostId != report.HostId))
+                previous = null;
 
-        foreach (var report in current) _registrations[report.RunnerId] = report;
+            // Heartbeat CPU and cgroups have independent clocks.
+            var heartbeat = report.Telemetry;
+            if (heartbeat is not null && (heartbeat.ObservedAt > now
+                || heartbeat.ObservedAt < previous?.Heartbeat?.ObservedAt))
+                heartbeat = previous?.Heartbeat;
+
+            var cgroup = report.Telemetry?.Structure;
+            var cgroupObservedAt = previous?.CgroupObservedAt;
+            if (cgroup is not null)
+            {
+                if (cgroup.ObservedAt > now || cgroup.ObservedAt < cgroupObservedAt)
+                    cgroup = previous?.Cgroup;
+                else
+                    cgroupObservedAt = cgroup.ObservedAt;
+            }
+
+            // An omitted reading is unavailable but keeps the boundary for delayed readings.
+            var registration = new Registration(report, heartbeat, cgroup, cgroupObservedAt);
+            _registrations[report.RunnerId] = registration;
+            current.Add(registration);
+        }
         return current.ToArray();
     }
 
-    private ExecutionRoleSlots? Slots(RunnerCapabilitySnapshotDto report, ExecutionLocation location, DateTime now)
+    private ExecutionRoleSlots? Slots(Registration registration, ExecutionLocation location, DateTime now)
     {
+        var report = registration.Report;
         var registered = new StructureStamp(report.RegisteredAt, "runner registration", report.LastSeenAt + HeartbeatLifetime);
-        var advertised = report.Telemetry?.Structure is { SlotLimit: { } max } reading && Cgroup(reading, now) is { } stamp
+        var advertised = registration.Cgroup is { SlotLimit: { } max } reading && Cgroup(reading, now) is { } stamp
             ? new ExecutionSlotCount(max, stamp)
             : new ExecutionSlotCount(report.RoleMaxParallelism, registered);
-        var occupied = report.Telemetry is { } telemetry && Heartbeat(report, telemetry, now) is { } heartbeat
+        var occupied = registration.Heartbeat is { } telemetry && Heartbeat(report, telemetry, now) is { } heartbeat
             ? new ExecutionSlotCount(telemetry.ActiveSlots, heartbeat) : null;
         var point = new ExecutionRoleSlots(location, report.RunnerId, report.InstanceId, report.Name,
-            ObservedStructureProjection.RoleOf(report), advertised, occupied);
+            ObservedStructureProjection.RoleOf(report, registration.Cgroup), advertised, occupied);
         if (_slotSamples.TryGetValue(report.RunnerId, out var previous)
             && previous.InstanceId == point.InstanceId
             && previous.Location.KernelId == point.Location.KernelId
@@ -183,12 +203,13 @@ internal sealed class StructureExecutionHistory
     }
 
     private static ExecutionWorkloads Workloads(DateTime now, ExecutionLeaseObservation? leases,
-        IReadOnlyList<RunnerCapabilitySnapshotDto> reports, IReadOnlyDictionary<string, ExecutionLocation> locations)
+        IReadOnlyList<Registration> registrations, IReadOnlyDictionary<string, ExecutionLocation> locations)
     {
         if (leases is null || leases.ObservedAt > now || leases.ObservedAt + LeaseReadLifetime <= now)
             return new(new(now, "execution authority unavailable", now), null, Incomplete: true);
         var stamp = new StructureStamp(leases.ObservedAt, "execution authority", leases.ObservedAt + LeaseReadLifetime);
-        var byRunner = reports.ToDictionary(report => report.RunnerId, StringComparer.Ordinal);
+        var byRunner = registrations.ToDictionary(registration => registration.Report.RunnerId,
+            registration => registration.Report, StringComparer.Ordinal);
         var bindings = new List<ExecutionWorkload>();
         var incomplete = leases.Truncated;
         foreach (var lease in leases.Attempts.DistinctBy(lease => (lease.Kind, lease.AttemptId)))
@@ -211,10 +232,10 @@ internal sealed class StructureExecutionHistory
         return new(stamp, bindings, incomplete);
     }
 
-    private static string MachineId(RunnerCapabilitySnapshotDto report, string studioMachineId, string? studioKernelId)
-        => report.Telemetry?.Placement is { Kind: HostPlacementKinds.Container, ParentMachineId: { } parent } ? parent
-            : studioKernelId is not null && studioKernelId == report.Telemetry?.Placement?.KernelId ? studioMachineId
-            : report.HostId;
+    private static string MachineId(Registration registration, string studioMachineId, string? studioKernelId)
+        => registration.Placement is { Kind: HostPlacementKinds.Container, ParentMachineId: { } parent } ? parent
+            : studioKernelId is not null && studioKernelId == registration.Placement?.KernelId ? studioMachineId
+            : registration.Report.HostId;
 
     private static StructureStamp? Heartbeat(RunnerCapabilitySnapshotDto report, HostTelemetrySnapshotDto telemetry, DateTime now)
         => telemetry.ObservedAt <= now && telemetry.ObservedAt + HeartbeatLifetime > now

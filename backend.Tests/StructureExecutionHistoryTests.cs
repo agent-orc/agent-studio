@@ -74,6 +74,66 @@ public sealed class StructureExecutionHistoryTests
     }
 
     [Fact]
+    public void Future_heartbeat_and_cgroup_do_not_hide_the_next_on_time_measurements()
+    {
+        var history = new StructureExecutionHistory();
+        var initial = Report("review", "a", At, At, 4, 1, 1);
+        history.Sample(At, [initial], null, "studio", null);
+
+        var skewedAt = At.AddSeconds(15);
+        var skewed = Report("review", "a", At, skewedAt.AddMinutes(1), 99, 99, 99)
+            with { LastSeenAt = skewedAt };
+        history.Sample(skewedAt, [skewed], null, "studio", null);
+        var afterSkew = history.Read(skewedAt, null, _ => true).Frames[^1];
+        Assert.Empty(afterSkew.HostCpu);
+        Assert.Empty(afterSkew.ContainerCpu);
+        Assert.Empty(afterSkew.RoleSlots);
+
+        var nextAt = skewedAt.AddSeconds(15);
+        var next = Report("review", "a", At, nextAt, 6, 2, 2);
+        history.Sample(nextAt, [next], null, "studio", null);
+        var recovered = history.Read(nextAt, null, _ => true).Frames[^1];
+        Assert.Equal(nextAt, Assert.Single(recovered.HostCpu).Sample.ObservedAt);
+        Assert.Equal(2, Assert.Single(recovered.ContainerCpu).CpuCoresUsed);
+        var slots = Assert.Single(recovered.RoleSlots);
+        Assert.Equal((6, 2), (slots.Advertised.Slots, slots.Occupied?.Slots));
+    }
+
+    [Fact]
+    public void Missing_cgroup_keeps_the_timestamp_used_to_reject_old_advertisements()
+    {
+        var history = new StructureExecutionHistory();
+        var initial = Report("review", "a", At, At, 4, 1, 1) with { RoleMaxParallelism = 3 };
+        history.Sample(At, [initial], null, "studio", null);
+
+        var missingAt = At.AddSeconds(15);
+        var missing = initial with { LastSeenAt = missingAt,
+            Telemetry = initial.Telemetry! with { ObservedAt = missingAt, Structure = null } };
+        history.Sample(missingAt, [missing], null, "studio", null);
+        var afterMissing = history.Read(missingAt, null, _ => true).Frames[^1];
+        Assert.Empty(afterMissing.ContainerCpu);
+        var fallback = Assert.Single(afterMissing.RoleSlots);
+        Assert.Equal(3, fallback.Advertised.Slots);
+
+        var lateAt = missingAt.AddSeconds(15);
+        var obsolete = Report("review", "a", At, At.AddSeconds(-5), 99, 0, 99);
+        var late = missing with { LastSeenAt = lateAt,
+            Telemetry = missing.Telemetry! with { ObservedAt = lateAt, Structure = obsolete.Telemetry!.Structure } };
+        history.Sample(lateAt, [late], null, "studio", null);
+        var afterLate = history.Read(lateAt, null, _ => true).Frames[^1];
+        Assert.Empty(afterLate.ContainerCpu);
+        var delayed = Assert.Single(afterLate.RoleSlots);
+        Assert.Equal((fallback.Role, 3), (delayed.Role, delayed.Advertised.Slots));
+
+        var nextAt = lateAt.AddSeconds(15);
+        var next = Report("review", "a", At, nextAt, 6, 2, 2);
+        history.Sample(nextAt, [next], null, "studio", null);
+        var recovered = history.Read(nextAt, null, _ => true).Frames[^1];
+        Assert.Equal(2, Assert.Single(recovered.ContainerCpu).CpuCoresUsed);
+        Assert.Equal(6, Assert.Single(recovered.RoleSlots).Advertised.Slots);
+    }
+
+    [Fact]
     public void Expiration_and_retention_preserve_history_and_distinguish_missing_from_idle()
     {
         var history = new StructureExecutionHistory();
