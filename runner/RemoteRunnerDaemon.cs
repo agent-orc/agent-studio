@@ -368,25 +368,7 @@ public sealed class RemoteRunnerDaemon
             }
         }
         SweepBuildNodesIfDue();
-        void StartModelAcceptanceProbe()
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunnerModelAcceptanceProbe.Shared.RefreshAsync(
-                        RunnerCapabilityProbe.ModelCandidates(_options), shutdown);
-                }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    _log("model acceptance probe stopped with the daemon");
-                }
-                catch (Exception exception)
-                {
-                    _log($"model acceptance probe failed: {exception.Message}");
-                }
-            }, shutdown);
-        }
+        await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
         await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
@@ -419,6 +401,10 @@ public sealed class RemoteRunnerDaemon
                 worktreeSweep: worktreeRetention.SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var modelCalls = _client.CanDeliverCodexCalls
+            ? new CodexCallDelivery(_options.StateDir, _options.RunnerId, _client.SendCodexCallBatchAsync, _log)
+                .RunAsync(auxiliaryStop.Token)
+            : Task.CompletedTask;
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
         HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
@@ -465,7 +451,7 @@ public sealed class RemoteRunnerDaemon
             TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
             _log,
             shutdown);
-        if (_options.Role == "coding") StartModelAcceptanceProbe();
+        if (_options.Role == "coding") modelProbes.Start();
         if (!gitCapability.CanPush)
         {
             // Diagnosis only: read-only admission is already decided above, so a
@@ -674,7 +660,7 @@ public sealed class RemoteRunnerDaemon
                         TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
                         _log,
                         shutdown);
-                    if (_options.Role == "coding") StartModelAcceptanceProbe();
+                    if (_options.Role == "coding") modelProbes.Start();
                     nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
                 }
                 // Record the attempt before entering any claim-path HTTP call.
@@ -1072,6 +1058,7 @@ public sealed class RemoteRunnerDaemon
         await gitSetupPoll;
         await sourceFactsPoll;
         await quotaPoll;
+        await modelCalls;
         await preparationSweep;
         await salvageSweep;
         await postMergePoll;

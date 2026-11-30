@@ -6,8 +6,15 @@
 </ng-template>
 
 <section #magazineRoot class="magazine" data-testid="magazine-view">
+  @if (slug()) {
+    <div class="magazine__reader-actions">
+      <a class="magazine__back" [href]="listLink()">← {{ label() }} magazine</a>
+      @if (article(); as current) {
+        <button class="magazine__copy" type="button" (click)="copyRevisionLink(current)">Copy revision link</button>
+      }
+    </div>
+  }
   @if (article(); as current) {
-    <button class="magazine__back" type="button" (click)="back()">← {{ label() }} magazine</button>
     <article class="magazine__article" data-testid="magazine-article">
       <header class="magazine__article-head">
         <p class="magazine__kicker">{{ current.kind }}</p>
@@ -18,7 +25,9 @@
         <p class="magazine__lede">{{ current.summary }}</p>
         <div class="magazine__meta"><span>{{ byline(current.author) }}</span><span>Updated {{ relativeTime(current.updatedAt) }}</span><span>Revision {{ current.revision }} of {{ current.currentRevision }}</span></div>
       </header>
-      @if (current.revision < current.currentRevision) { <p class="magazine__earlier">Earlier revision, read only. <button type="button" (click)="open(current)">Read latest</button></p> }
+      @if (current.revision < current.currentRevision) {
+        <p class="magazine__earlier">Earlier revision, read only. <a [href]="articleLink({ scope: current.scope, slug: current.slug })">Read latest</a></p>
+      }
       @if (current.items?.length) {
         <section class="magazine__findings" aria-label="Findings">
           <h2>Findings</h2>
@@ -78,22 +87,31 @@
         <h2>Revision history</h2>
         @if (history(); as revisions) {
           <ol>@for (entry of revisions.revisions; track entry.revision) {
-            <li><button type="button" (click)="open(current, entry.revision)" [attr.aria-current]="entry.revision === current.revision ? 'true' : null">Revision {{ entry.revision }}</button>
+            <li><a [href]="articleLink({ scope: current.scope, slug: current.slug, revision: entry.revision })" [attr.aria-current]="entry.revision === current.revision ? 'true' : null">Revision {{ entry.revision }}</a>
               <span>{{ entry.title }} · {{ byline(entry.author) }} · {{ relativeTime(entry.at) }}</span></li>
           }</ol>
         }
       </section>
     </article>
+  } @else if (slug()) {
+    @if (busy()) {
+      <sui-loading-surface kind="list" label="Loading article…" />
+    } @else if (error()) {
+      <div class="magazine__empty" data-testid="magazine-unavailable">
+        <h1 #articleTitle tabindex="-1">Article unavailable</h1>
+        <p>This article or revision is unavailable in this magazine.</p>
+      </div>
+    }
   } @else {
     <header class="magazine__header"><p class="magazine__kicker">Agent Studio</p><h1>{{ label() }} magazine</h1><p>Articles that keep the current picture of the work in view.</p></header>
-    @if (busy()) { <p>Loading articles…</p> }
+    @if (busy()) { <sui-loading-surface kind="list" label="Loading articles…" /> }
     @else if (error()) { <p>Magazine could not be loaded.</p> }
     @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and personas write and refresh its articles as work changes.</p></div> }
     @else {
       <p class="magazine__scale magazine__list-scale">Lead importance is the highest finding score. Scores range from 0 to 100.</p>
       <div class="magazine__list" data-testid="magazine-list">
         @for (entry of sortedArticles(); track entry.slug) {
-          <button type="button" class="magazine__entry" (click)="open(entry)" [attr.data-testid]="'magazine-entry-' + entry.slug">
+          <a class="magazine__entry" [href]="articleLink({ scope: entry.scope, slug: entry.slug })" [attr.data-testid]="'magazine-entry-' + entry.slug">
             <span class="magazine__entry-top"><span class="magazine__kind">{{ entry.kind }}</span>@if (entry.pinned) { <span class="magazine__badge">Pinned</span> }@if (marker(entry); as mark) { <span class="magazine__badge magazine__badge--fresh">{{ mark }}</span> }</span>
             <span class="magazine__title-line">
               <strong class="magazine__entry-title">{{ entry.title }}</strong>
@@ -101,7 +119,7 @@
             </span>
             <span class="magazine__summary">{{ entry.summary }}</span>
             <span class="magazine__meta">{{ authors(entry) }} · Updated {{ relativeTime(entry.updatedAt) }} · {{ entry.revision }} {{ entry.revision === 1 ? 'revision' : 'revisions' }}</span>
-          </button>
+          </a>
         }
       </div>
     }
@@ -109,7 +127,7 @@
   }
 </section>
 @if (batchTarget(); as target) {
-  @if (batchProject(); as project) {
+  @if (scopeProject(); as project) {
     <app-batch-panel #batchPanel [project]="project.label" [closed]="closeBatch" />
   }
 }

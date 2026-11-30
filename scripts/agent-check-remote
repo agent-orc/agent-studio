@@ -12,7 +12,7 @@ import uuid
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("check", choices=["prepare", "build", "test", "lint"])
+    parser.add_argument("check", metavar="CHECK")
     parser.add_argument("--remote", required=True, action="store_true")
     parser.add_argument("--add", action="append", default=[], metavar="PATH")
     parser.add_argument("--request-id", type=uuid.UUID)
@@ -20,6 +20,8 @@ def main():
     parser.add_argument("--test-class", action="append", default=[], metavar="NAMESPACE.CLASS")
     parser.add_argument("--timeout-seconds", type=int, metavar="SECONDS")
     args = parser.parse_args()
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", args.check):
+        parser.error("choose an approved check name")
     if args.reconnect and (args.request_id is None or args.add or args.test_class or args.timeout_seconds is not None):
         parser.error("--reconnect requires --request-id and uses the original inputs")
     if args.test_class and (args.check != "test" or len(args.test_class) != 1

@@ -489,16 +489,14 @@ public static class V1ReviewPlaneEndpoints
             {
                 Capabilities = registry.AdmittedReviewCapabilities(runnerId, request.InstanceId),
             };
-            // A drained capability pauses this executor rather than feeding it
-            // attempts it just reported itself unable to materialize. The pause
-            // lifts on cooldown expiry or on the next full registration (a
-            // restarted daemon), so no operator action is needed to resume - but a
-            // routine capability advertisement does not cut the drain short.
+            // A drained capability can pause claims. A checkout-read failure
+            // keeps that feature blocked even after general claims resume.
             if (registry.TryGetCapabilityPause(runnerId, out var pause))
                 return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                     Contract.ReviewClaimEmptyReasons.ExecutorPaused,
                     $"Review executor is paused until {pause.CooldownUntil:O} after a "
-                    + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}"));
+                    + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}")
+                    with { AdmissionReason = pause.CapabilityKey });
 
             // Card state owns admission. Revoke stale terminal-card attempts
             // before the legacy-envelope sweep can classify them as an
@@ -692,6 +690,27 @@ public static class V1ReviewPlaneEndpoints
                     out var subjectTask,
                     out var baseline,
                     authority);
+                bool Defer(string reason)
+                {
+                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId, review.LastFence))
+                        return false;
+
+                    if (subjectTask is null || !timeline.Append(subjectTask.FolderPath, new TimelineEvent
+                        {
+                            Kind = TimelineEventKinds.ReviewClaimDeferred,
+                            Ts = DateTime.UtcNow,
+                            Actor = $"remote-review:{runnerId}",
+                            RunId = review.AttemptId,
+                            Summary = reason,
+                        }, entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == review.AttemptId))
+                    {
+                        loggerFactory.CreateLogger(LoggerName).LogWarning(
+                            "Could not record the deferred review claim on the card timeline. Attempt={AttemptId} Executor={ExecutorId} Reason={Reason}",
+                            review.AttemptId, runnerId, reason);
+                    }
+                    return true;
+                }
+
                 // AGT-3077: the queue filter judged this attempt from the same
                 // project facts. Only a visibility or URL change between that
                 // selection and this hand-out lands here; the deferred attempt is
@@ -700,7 +719,7 @@ public static class V1ReviewPlaneEndpoints
                     subject.Plan, subject.RepositoryUrl, executor.Capabilities);
                 if (missingRepositoryAccess.Count > 0)
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    if (!Defer(Contract.ReviewRepositoryAccessPolicy.RefusalMessage(missingRepositoryAccess[0])))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed",
                             "The claim could not be relinquished after repository access admission failed."));
@@ -716,7 +735,8 @@ public static class V1ReviewPlaneEndpoints
                 }
                 if (!Contract.ReviewLibraryStepPolicy.Supports(subject.Plan, executor.Capabilities, routePending: true))
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    var missing = Contract.ReviewLibraryStepPolicy.MissingCapabilities(subject.Plan, executor.Capabilities, routePending: true);
+                    if (!Defer("Review executor lacks required capabilities: " + string.Join(", ", missing)))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed",
                             "The claim could not be relinquished after capability admission failed."));
@@ -726,7 +746,7 @@ public static class V1ReviewPlaneEndpoints
                             review.AttemptId,
                             review.TaskKey,
                             review.CreatedAt,
-                            Contract.ReviewLibraryStepPolicy.MissingCapabilities(subject.Plan, executor.Capabilities, routePending: true)),
+                            missing),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
@@ -777,8 +797,7 @@ public static class V1ReviewPlaneEndpoints
                 if (!string.IsNullOrWhiteSpace(quotaDeferredReason))
                 {
                     var modelAcceptanceDeferred = hostCapabilityDeferredCode is not null;
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId,
-                        quotaDeferred: !modelAcceptanceDeferred && !checkoutRouteUnavailable))
+                    if (!Defer(quotaDeferredReason))
                     {
                         return Results.Conflict(new Contract.ApiError(
                             "review-quota-defer-failed",
@@ -814,7 +833,7 @@ public static class V1ReviewPlaneEndpoints
                 if (subject.Plan.Commands.Any(command => !Contract.ReviewCheckoutReadPolicy.Allows(
                         command, command.CliType ?? command.FileName, executor.Capabilities)))
                 {
-                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId))
+                    if (!Defer($"Codex checkout reads are unavailable on host '{executor.HostId}'."))
                         return Results.Conflict(new Contract.ApiError(
                             "review-capability-defer-failed", "The checkout-read claim could not be relinquished."));
                     checkoutDeferredAttempts.Add(review.AttemptId);
@@ -1073,6 +1092,14 @@ public static class V1ReviewPlaneEndpoints
                     "review-subject-mismatch",
                     "Review workspace does not identify the immutable ReviewSubject."));
             }
+            if (request.Outcome.Equals(Contract.ReviewOutcomeKinds.DeliveryMergeConflict, StringComparison.OrdinalIgnoreCase)
+                && (request.Outcome != Contract.ReviewOutcomeKinds.DeliveryMergeConflict
+                    || !Contract.ReviewTargetMergeConflictDto.IsValid(request, currentReview.Subject.Plan)
+                    || !string.Equals(request.Workspace.ActualHead, currentReview.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                    || request.Workspace.DirtyBefore || request.Workspace.DirtyAfter
+                    || string.IsNullOrWhiteSpace(request.Workspace.TreeHash)))
+                return Results.BadRequest(new Contract.ApiError("invalid-target-merge-conflict",
+                    "A target merge conflict report requires a clean delivery proof, the integration tip and the conflicted files."));
             if (currentReview.Subject.Plan is { } immutablePlan
                 && immutablePlan.Commands.Any(command => command.LibraryStep is not null)
                 && !Contract.ReviewLibraryStepPolicy.ValidReport(
@@ -1117,7 +1144,7 @@ public static class V1ReviewPlaneEndpoints
             }
             if (reviewTask is not null && !acceptedReplay)
             {
-                if (TaskModes.IsConcept(reviewTask.Mode))
+                if (TaskModes.IsConcept(reviewTask.Mode) && request.Outcome != Contract.ReviewOutcomeKinds.DeliveryMergeConflict)
                 {
                     var currentBriefHash = BriefVersionStore.ReadCurrent(reviewTask.FolderPath);
                     request = frozenPlan is null
@@ -1490,7 +1517,8 @@ public static class V1ReviewPlaneEndpoints
             // publishes it, so no delivery record may tell recovery to integrate
             // or to settle it as a failed gate.
             if (!replay && continuation is null && outcome is not (
-                    ReviewTerminalOutcome.InfrastructureFailure or ReviewTerminalOutcome.DeliveryPredatesReviewPlan)
+                    ReviewTerminalOutcome.InfrastructureFailure or ReviewTerminalOutcome.DeliveryPredatesReviewPlan
+                    or ReviewTerminalOutcome.DeliveryMergeConflict)
                 && !deferToBatch && !waitForConcernFix
                 && string.Equals(preparedTask.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
             {
@@ -1845,6 +1873,18 @@ public static class V1ReviewPlaneEndpoints
                 reportHash,
                 receivedAt,
                 EnqueuedAtUtc: DateTime.UtcNow));
+
+            if (outcome == ReviewTerminalOutcome.DeliveryMergeConflict)
+            {
+                // The settlement reconciler owns the handoff after this acknowledged report.
+                // Git attribution and the lane move can run after the executor releases its slot.
+                EnqueueEvidenceProjection();
+                return Results.Ok(new Contract.ReviewReportDto(
+                    "rrpt_" + HashId($"{attemptId}:{request.IdempotencyKey}"),
+                    attemptId, settled.ReviewAttempt.Subject.SubjectId,
+                    request.Outcome, request.FailureClassification, request.Summary,
+                    reportHash, receivedAt, RetryScheduled: false, task.State));
+            }
 
             if (continuation is not null)
             {
@@ -3305,7 +3345,8 @@ public static class V1ReviewPlaneEndpoints
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
-                    WorkingSubdir: command.WorkingSubdir);
+                    WorkingSubdir: command.WorkingSubdir,
+                    RequiredTests: command.RequiredTests);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.
@@ -3868,6 +3909,7 @@ public static class V1ReviewPlaneEndpoints
             "productfailure" => ReviewTerminalOutcome.ProductFailure,
             "integrationbranchdefect" => ReviewTerminalOutcome.IntegrationBranchDefect,
             "deliverypredatesreviewplan" => ReviewTerminalOutcome.DeliveryPredatesReviewPlan,
+            "deliverymergeconflict" => ReviewTerminalOutcome.DeliveryMergeConflict,
             "reviewinfra" => ReviewTerminalOutcome.InfrastructureFailure,
             "inconclusive" => ReviewTerminalOutcome.Inconclusive,
             "cancellation" => ReviewTerminalOutcome.Cancellation,
@@ -4126,6 +4168,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, CapabilityState> _capabilityStates =
         new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ReviewClaimEmptyObservation> _lastEmptyReviewClaims =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, CapabilityFailureState>> _capabilityFailures =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, CapabilityFailureDelivery> _capabilityFailureDeliveries =
@@ -4290,9 +4334,12 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 _capabilityStates.Remove(runnerId);
             }
             if (previousInstanceId is not null)
+            {
                 _reprobeRequests.Remove(runnerId);
-            // A registration re-declares this identity's health, so a restarted
-            // executor is never born paused by a previous instance's failures.
+                _lastEmptyReviewClaims.Remove(runnerId);
+            }
+            // A new instance re-declares its health. A registration from the
+            // same instance preserves its checkout failure and its scope.
             var checkoutFailure = previousInstanceId is null
                 ? _capabilityFailures.GetValueOrDefault(runnerId)?.GetValueOrDefault(Contract.ReviewCapabilities.CodexCheckoutRead)
                 : null;
@@ -4714,7 +4761,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 occurredAt,
                 cooldownUntil,
                 consecutive,
-                wholeHost);
+                wholeHost,
+                previous?.ScopedToCapability == true);
 
             var response = new Contract.CapabilityFailureResponse(
                 "accepted",
@@ -4722,7 +4770,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 state,
                 cooldownUntil,
                 wholeHost,
-                state == Contract.CapabilityHealthStates.Draining
+                state == Contract.CapabilityHealthStates.Draining && previous?.ScopedToCapability != true
                     ? "Claims for this runner are paused until the cooldown expires or it "
                       + "registers again."
                     : null);
@@ -4736,9 +4784,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     /// <summary>
     /// True while a drained capability holds this runner's claims. The pause is
     /// self-healing but not free: it lifts when the cooldown expires, or when the
-    /// runner re-registers (a restarted daemon). A capability advertisement alone
-    /// does not lift it - the daemon repeats that every minute and would otherwise
-    /// never actually be drained.
+    /// runner re-registers with a new instance. The stagnation watchdog can also
+    /// scope a checkout-read pause to the failed capability.
     /// </summary>
     public bool TryGetCapabilityPause(string runnerId, out CapabilityPause pause)
     {
@@ -4749,6 +4796,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             {
                 var drained = failures.Values
                     .Where(state => state.CooldownUntil > now
+                        && !state.ScopedToCapability
                         && !state.Key.StartsWith("provider-auth:", StringComparison.Ordinal))
                     .OrderByDescending(state => state.CooldownUntil)
                     .FirstOrDefault();
@@ -4766,6 +4814,59 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         }
         pause = default!;
         return false;
+    }
+
+    internal void ObserveReviewClaim(string runnerId, string instanceId, Contract.ReviewClaimResponse response)
+    {
+        lock (_gate)
+        {
+            if (!TryGetReviewExecutor(runnerId, instanceId, out _)) return;
+            if (response.Status == "empty")
+                _lastEmptyReviewClaims[runnerId] = new(runnerId, instanceId, response.Reason ?? "unspecified",
+                    response.AdmissionReason, _time.GetUtcNow().UtcDateTime);
+            else if (response.Status == "claimed")
+                _lastEmptyReviewClaims.Remove(runnerId);
+        }
+    }
+
+    internal IReadOnlyList<ReviewClaimEmptyObservation> ReadRecentEmptyReviewClaims(DateTime now)
+    {
+        lock (_gate)
+            return _lastEmptyReviewClaims.Values
+                .Where(answer => answer.ObservedAt >= now - ReviewExecutorHeartbeatStaleAfter)
+                .OrderByDescending(answer => answer.ObservedAt)
+                .ThenBy(answer => answer.ExecutorId, StringComparer.Ordinal)
+                .ToArray();
+    }
+
+    internal void ScopeReviewCheckoutPauses(IReadOnlyList<ReviewClaimEmptyObservation> answers,
+        Action<IReadOnlyList<string>> recordRepair)
+    {
+        lock (_gate)
+        {
+            var key = Contract.ReviewCapabilities.CodexCheckoutRead;
+            var repairs = new List<string>();
+            foreach (var answer in answers)
+            {
+                if (_lastEmptyReviewClaims.TryGetValue(answer.ExecutorId, out var current)
+                    && current.InstanceId == answer.InstanceId && current.ObservedAt >= answer.ObservedAt
+                    && current.Reason == Contract.ReviewClaimEmptyReasons.ExecutorPaused && current.AdmissionReason == key
+                    && _capabilityFailures.TryGetValue(answer.ExecutorId, out var failures)
+                    && failures.TryGetValue(key, out var failure)
+                    && !failure.ScopedToCapability
+                    && failure.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification
+                    && failure.LastFailureAt <= current.ObservedAt)
+                    repairs.Add(answer.ExecutorId);
+            }
+
+            if (repairs.Count == 0) return;
+            recordRepair(repairs);
+            foreach (var executorId in repairs)
+            {
+                var failures = _capabilityFailures[executorId];
+                failures[key] = failures[key] with { ScopedToCapability = true };
+            }
+        }
     }
 
     /// <summary>
@@ -5650,7 +5751,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         DateTime LastFailureAt,
         DateTime? CooldownUntil,
         int ConsecutiveFailures,
-        bool WholeHost);
+        bool WholeHost,
+        bool ScopedToCapability);
 
     private sealed record CapabilityFailureDelivery(
         string PayloadHash,

@@ -57,13 +57,13 @@
         <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
                 [href]="cli.cliId.toLowerCase() === 'gemini' ? '#/workspace/settings/caps' : '#/workspace/settings/tokens/' + cli.cliId.toLowerCase()"
                 [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
-                [attr.aria-label]="usageName(cli)" [title]="usageTooltip(cli)">
+                [attr.aria-label]="v.ariaLabel" [title]="v.tooltip">
           <strong>{{ v.name }} </strong>
-          @for (window of footerWindows(cli); track window.id) {
+          @for (window of v.windows; track window.id) {
             <span>{{ window.text }} {{ window.reset }} </span>
           } @empty { <span>Usage unavailable </span> }
           @if (cli.probeFailedAt) { <span>Probe failed </span> }
-          @if (v.state === 'stale' || cli.probeFailedAt) { <span class="statusbar__age">{{ age(cli.fetchedAt) }}</span> }
+          @if (v.age) { <span class="statusbar__age">{{ v.age }}</span> }
         </a>
         @if (hostProblem(cli.cliId); as problem) {
           <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"

@@ -54,6 +54,8 @@ public sealed class DotNetTestIndex
 
     internal IReadOnlyDictionary<string, DotNetIndexedFile> Files { get; }
 
+    internal bool HasCompleteReviewSources { get; init; }
+
     public int FileCount => Files.Count;
 }
 
@@ -70,7 +72,8 @@ internal sealed record DotNetIndexedFile(
     IReadOnlySet<string> Tokens,
     IReadOnlyDictionary<string, IReadOnlyList<string>> ProcessReferences,
     IReadOnlySet<string> MachineBoundTypes,
-    IReadOnlySet<string> AttributedTestClasses);
+    IReadOnlySet<string> AttributedTestClasses,
+    DotNetReviewSource ReviewSource);
 
 /// <summary>Per test project evidence of a reference selection.</summary>
 public sealed record DotNetReferenceSelectionAudit
@@ -109,7 +112,8 @@ internal sealed record DotNetReferenceOutcome(
 internal sealed record DotNetFastReviewCandidates(
     string TestProject,
     IReadOnlyList<string> MandatoryClasses,
-    IReadOnlyDictionary<string, string[]> OptionalClassFiles);
+    IReadOnlyDictionary<string, string[]> OptionalClassFiles,
+    IReadOnlyList<DotNetReviewSource> ReviewSources);
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -190,7 +194,8 @@ internal static class DotNetSourceScanner
                 .Where(declaration => MachineBoundAttribute.IsMatch(declaration.Attributes))
                 .Select(declaration => declaration.Name)
                 .ToHashSet(StringComparer.Ordinal),
-            attributed);
+            attributed,
+            new DotNetReviewSource(text));
     }
 
     /// <summary>
@@ -712,7 +717,9 @@ internal sealed class DotNetReferenceSelectionPlanner
                 }
             }
             result.Add(new(project, mandatory, optional.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal)));
+                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal),
+                index.HasCompleteReviewSources && _overlayFailure is null && missing.Length == 0
+                    ? files.Select(file => file.ReviewSource).ToArray() : []));
         }
         return result;
     }

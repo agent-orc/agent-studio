@@ -8,8 +8,11 @@ namespace AgentStudio.Tests;
 [Trait("Category", "MachineBound")]
 public sealed class WarmIntegrationGateTests
 {
-    [Fact]
-    public async Task Consecutive_candidates_keep_incremental_output_and_checkout_the_exact_new_tree()
+    [Theory]
+    [InlineData("none")]
+    [InlineData("unreadable")]
+    [InlineData("directory")]
+    public async Task Ordinary_gate_uses_the_exact_tree_even_with_a_stale_build_marker(string markerState)
     {
         if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "warm-integration-" + Guid.NewGuid().ToString("N"));
@@ -28,7 +31,8 @@ public sealed class WarmIntegrationGateTests
             await Git(source, ["commit", "-qm", "first"]);
             Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
             await Git(root, ["clone", "--bare", source, cache]);
-            BuildTestGateResult? first = null;
+            var warmPath = BuildTestGateRunner.WarmWorkspacePath(cache + ".integration.git");
+            var marker = Path.Combine(warmPath, "backend.Tests", "bin", "integration-build.json");
             for (var cycle = 0; cycle < 2; cycle++)
             {
                 if (cycle == 1)
@@ -61,20 +65,39 @@ public sealed class WarmIntegrationGateTests
                 }));
                 Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
                 Assert.Equal(sha, result.TestedSha);
-                warmWorkspace = result.Workspace;
-                Assert.True(File.Exists(Path.Combine(warmWorkspace!, "bin", "incremental")));
                 Assert.True(result.StageDurationsMs.ContainsKey("sourceCheckout"));
                 if (cycle == 0)
                 {
-                    first = result;
-                    await File.WriteAllTextAsync(Path.Combine(warmWorkspace!, "stale.txt"), "untracked residue");
+                    warmWorkspace = result.Workspace;
+                    Assert.Equal(warmPath, warmWorkspace);
+                    Assert.True(File.Exists(Path.Combine(warmPath, "bin", "incremental")));
+                    await File.WriteAllTextAsync(Path.Combine(warmPath, "stale.txt"), "untracked residue");
+                    if (markerState == "unreadable")
+                    {
+                        var assembly = Path.Combine(Path.GetDirectoryName(marker)!, "Debug", "net10.0", "OrchestratorApi.Tests.dll");
+                        Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
+                        await File.WriteAllTextAsync(assembly, "");
+                        File.CreateSymbolicLink(marker, marker);
+                    }
+                    if (markerState == "directory") Directory.CreateDirectory(marker);
+                }
+                else if (markerState == "directory")
+                {
+                    var build = Assert.Single(result.Processes, process => process.CommandKind == VerifyCommandKind.Build);
+                    Assert.NotEqual(warmPath, result.Workspace);
+                    Assert.DoesNotContain("WARM_OUTPUT_REUSED", build.StandardOutput);
+                    Assert.Contains("second", build.StandardOutput);
+                    Assert.Equal("first", await File.ReadAllTextAsync(Path.Combine(warmPath, "source.txt")));
+                    Assert.True(Directory.Exists(marker));
                 }
                 else
                 {
-                    Assert.Equal(first!.Workspace, result.Workspace);
-                    Assert.Contains("WARM_OUTPUT_REUSED", result.Output);
+                    var build = Assert.Single(result.Processes, process => process.CommandKind == VerifyCommandKind.Build);
+                    Assert.Equal(warmPath, result.Workspace);
+                    Assert.Contains("WARM_OUTPUT_REUSED", build.StandardOutput);
                     Assert.Equal("second", await File.ReadAllTextAsync(Path.Combine(warmWorkspace!, "source.txt")));
                     Assert.False(File.Exists(Path.Combine(warmWorkspace!, "stale.txt")));
+                    Assert.False(File.Exists(marker));
                 }
             }
         }

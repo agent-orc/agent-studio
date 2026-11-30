@@ -10,23 +10,28 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
     private static readonly ConcurrentDictionary<string, byte> SignaledLanes = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A verified operator acceptance expires when its containing tree leaves publication.</summary>
-    public static string? LostOperatorAcceptance(TaskInfo job, string branch, GitService? git)
+    public static string? LostOperatorAcceptance(TaskInfo job, string branch, GitService? git, bool polling = false)
     {
         if (job.State != TaskStates.Completed || git is null) return null;
         var records = CurrentOperatorAcceptances(job, branch).ToArray();
         if (records.Length == 0) return null;
         var repo = git.ResolveRepoRootForWatchPath(job.WatchPath);
         if (repo is null) return null;
-        var check = git.CheckPublishedDelivery(repo, branch, records[^1].IntegrationSha!);
-        if (check == PublishedDeliveryContainment.Unavailable) return null;
-        var published = git.GetBranchTip(repo, $"refs/remotes/origin/{branch}");
-        if (published is not null && records.Any(record =>
-                git.IsAncestor(repo, record.IntegrationSha!, published))) return null;
+        var published = PublishedAcceptanceTip(git, repo, branch, records[^1].IntegrationSha!, polling);
+        if (published is null || records.Any(record =>
+                git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true))) return null;
+        // The sweep may only reopen a card after confirming the loss at origin.
+        if (polling)
+        {
+            var confirmed = git.FetchPublishedIntegrationTip(repo, branch);
+            if (confirmed is null || records.Any(record => git.IsAncestor(repo, record.IntegrationSha!, confirmed)))
+                return null;
+        }
         return $"The operator-accepted containing tree {records[^1].IntegrationSha} is no longer in published {branch}; publication was rewritten. The acceptance must return to Human Review.";
     }
 
     /// <summary>Current acceptance evidence can settle a completed card without replaying its delivery ref.</summary>
-    public static bool HasPublishedCurrentAcceptance(TaskInfo job, string branch, GitService? git)
+    public static bool HasPublishedCurrentAcceptance(TaskInfo job, string branch, GitService? git, bool polling = false)
     {
         if (job.State != TaskStates.Completed || git is null) return false;
         var delivery = CurrentDeliverySha(job);
@@ -37,17 +42,25 @@ internal static class AcceptedIntegrationPublishedDeliveryGuard
         var external = ExternalPublishedVerificationStore.Read(job.WatchPath)
             .Where(record => IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, branch)
                 && ReviewSubjectStore.IsValidResultSha(record.CandidateSha)
-                && git.IsAncestor(repo, delivery!, record.CandidateSha))
+                && git.IsObservedDeliveryPublished(repo, delivery!, record.CandidateSha, exactCommit: true))
             .ToArray();
         if (records.Length == 0 && external.Length == 0) return false;
         var candidate = records.Select(record => record.IntegrationSha!)
             .Concat(external.Select(record => record.CandidateSha))
             .First();
-        if (git.CheckPublishedDelivery(repo, branch, candidate) == PublishedDeliveryContainment.Unavailable)
-            return false;
-        var published = git.GetBranchTip(repo, $"refs/remotes/origin/{branch}");
-        return published is not null && (records.Any(record => git.IsAncestor(repo, record.IntegrationSha!, published))
-            || external.Any(record => git.IsAncestor(repo, record.CandidateSha, published)));
+        var published = PublishedAcceptanceTip(git, repo, branch, candidate, polling);
+        return published is not null && (records.Any(record =>
+                   git.IsObservedDeliveryPublished(repo, record.IntegrationSha!, published, exactCommit: true))
+            || external.Any(record =>
+                   git.IsObservedDeliveryPublished(repo, record.CandidateSha, published, exactCommit: true)));
+    }
+
+    private static string? PublishedAcceptanceTip(GitService git, string repo, string branch,
+        string candidate, bool polling)
+    {
+        if (polling) return git.ObservePublishedIntegrationTip(repo, branch).Tip;
+        return git.CheckPublishedDelivery(repo, branch, candidate) == PublishedDeliveryContainment.Unavailable
+            ? null : git.GetBranchTip(repo, $"refs/remotes/origin/{branch}");
     }
 
     private static IEnumerable<TaskIntegrationRecord> CurrentOperatorAcceptances(TaskInfo job, string branch)
