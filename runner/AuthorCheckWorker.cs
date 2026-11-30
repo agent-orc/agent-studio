@@ -213,7 +213,7 @@ internal sealed class AuthorCheckWorker(
         ct = timeout.Token;
         if (!await CleanupAsync(lease, directory, ct))
             throw new IOException("Author-check recovery could not confirm cleanup.");
-        var report = await ReadSettlementAsync(directory, ct);
+        var report = await ReadSettlementAsync(directory, Authority(lease), ct);
         await FinishAsync(lease, directory, report, ct);
     }
 
@@ -237,6 +237,26 @@ internal sealed class AuthorCheckWorker(
     private static async Task<bool> TrySaveSettlementAsync(string directory, AuthorCheckSettlement report,
         FileStream? recovery)
     {
+        var saved = await TrySavePrimarySettlementAsync(directory, report);
+        if (recovery is null) return saved;
+
+        // Keep an independent copy even after promotion. The final path may become unreadable before a restart.
+        try
+        {
+            recovery.Position = 0;
+            await JsonSerializer.SerializeAsync(recovery, report);
+            recovery.Flush(flushToDisk: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Author-check reserved checkpoint write failed: {0}", ex.GetType().Name);
+            return saved;
+        }
+    }
+
+    private static async Task<bool> TrySavePrimarySettlementAsync(string directory, AuthorCheckSettlement report)
+    {
         var path = SettlementPath(directory);
         var temporary = path + ".tmp";
         var staged = false;
@@ -254,41 +274,34 @@ internal sealed class AuthorCheckWorker(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A fully written temporary file remains recoverable after a failed rename.
-            if (staged || recovery is null) return staged;
-            Trace.TraceWarning("Author-check checkpoint write failed; using reserved storage: {0}", ex.GetType().Name);
-        }
-
-        try
-        {
-            recovery.Position = 0;
-            await JsonSerializer.SerializeAsync(recovery, report);
-            recovery.Flush(flushToDisk: true);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceWarning("Author-check reserved checkpoint write failed: {0}", ex.GetType().Name);
-            return false;
+            Trace.TraceWarning("Author-check checkpoint promotion failed: {0}", ex.GetType().Name);
+            return staged;
         }
     }
 
-    private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(string directory, CancellationToken ct)
+    private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(
+        string directory, PostWorkAuthority authority, CancellationToken ct)
     {
         var path = SettlementPath(directory);
-        // A populated reservation holds the report when the normal path failed.
-        foreach (var candidate in new[] { path + ".reserve", path, path + ".tmp" })
+        foreach (var candidate in new[] { path, path + ".tmp", path + ".reserve" })
         {
             if (Directory.Exists(candidate)) continue;
             try
             {
                 await using var file = File.OpenRead(candidate);
                 if (file.Length == 0) continue;
-                if (await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct) is { } report)
+                var report = await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct);
+                if (report is not null && report.Authority == authority)
                     return report;
+                Trace.TraceWarning("Author-check checkpoint is empty or belongs to another claim: {0}", candidate);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
             {
                 // An interrupted write can leave an incomplete candidate.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("Author-check checkpoint read failed for {0}: {1}", candidate, ex.GetType().Name);
             }
         }
         return null;
@@ -296,11 +309,8 @@ internal sealed class AuthorCheckWorker(
 
     private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
     {
-        var authority = Authority(lease);
         if (report is not null)
         {
-            if (report.Authority != authority)
-                throw new InvalidDataException("The saved author-check report belongs to another claim.");
             try
             {
                 await client.SettleAuthorCheckAsync(lease.AttemptId, report, ct);
@@ -312,7 +322,7 @@ internal sealed class AuthorCheckWorker(
                 // The server may already have committed the result, or one of the fences expired.
             }
         }
-        await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, authority, ct);
+        await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, Authority(lease), ct);
         DeleteSettlement(directory);
     }
 
