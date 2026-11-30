@@ -604,7 +604,7 @@ const researchProjects = [
   { id: 'PROJ-003', displayName: 'Operations' },
 ];
 
-test('research card selects the destination and retries with the same request ID', async ({ page }) => {
+test('research card retries an unconfirmed request after reopening the dialog', async ({ page }) => {
   await setup(page, { researchCatalogue: true });
   const requests: Record<string, string>[] = [];
   let releaseFailure = () => {};
@@ -615,14 +615,17 @@ test('research card selects the destination and retries with the same request ID
       await heldFailure;
       return route.fulfill({ status: 500, json: {} });
     }
-    return route.fulfill({ json: { taskKey: 'OPS-42' } });
+    return route.fulfill({ json: { taskKey: requests.length === 2 ? 'OPS-42' : 'OPS-43' } });
   });
   const dialog = await openResearchCard(page, researchProjects);
   await expect(dialog.getByLabel('Project')).toHaveValue('');
   await expect(dialog.getByLabel('Project').locator('option')).toHaveCount(3);
-  await dialog.getByLabel('Project').selectOption('PROJ-003');
-  await dialog.getByLabel('Start date').fill('2026-11-21');
-  await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  const fillSelection = async () => {
+    await dialog.getByLabel('Project').selectOption('PROJ-003');
+    await dialog.getByLabel('Start date').fill('2026-11-21');
+    await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  };
+  await fillSelection();
   const queue = dialog.getByRole('button', { name: 'Queue research card' });
   await queue.focus();
   await page.keyboard.press('Enter');
@@ -634,15 +637,29 @@ test('research card selects the destination and retries with the same request ID
   await expect(dialog.getByRole('alert')).toContainText('The card could not be confirmed');
   expect(requests).toHaveLength(1);
 
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await action.click();
+  await fillSelection();
   await queue.click();
-  const task = dialog.getByRole('link', { name: 'OPS-42' });
-  await expect(task).toHaveAttribute('href', '#/tasks/OPS-42');
+  await expect(dialog.getByRole('link', { name: 'OPS-42' })).toHaveAttribute('href', '#/tasks/OPS-42');
   expect(requests).toHaveLength(2);
   expect(requests[0]).toMatchObject({ projectId: 'PROJ-003', start: '2026-11-21', end: '2026-11-27' });
   expect(requests[0].requestId).toMatch(/^[\da-f-]{36}$/);
   expect(requests[1]).toEqual(requests[0]);
+
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toBeHidden();
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  const task = dialog.getByRole('link', { name: 'OPS-43' });
+  await expect(task).toHaveAttribute('href', '#/tasks/OPS-43');
+  expect(requests).toHaveLength(3);
+  expect(requests[2].requestId).not.toBe(requests[0].requestId);
   await task.click();
-  await expect(page).toHaveURL(/#\/tasks\/OPS-42$/);
+  await expect(page).toHaveURL(/#\/tasks\/OPS-43$/);
   await expect(dialog).toBeHidden();
 });
 

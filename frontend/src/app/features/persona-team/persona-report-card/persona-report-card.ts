@@ -22,11 +22,11 @@ export class PersonaReportCardComponent implements OnInit {
   readonly persona = input.required<PersonaEntry>();
   readonly workspaceId = input.required<string>();
   readonly workspaceName = input.required<string>();
+  readonly pendingRequestIds = input.required<Map<string, string>>();
   readonly closed = output<void>();
 
   private readonly http = inject(HttpClient);
   private readonly root = computed(() => `/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas`);
-  private readonly requestIds = new Map<string, string>();
   readonly projects = signal<ProjectOption[] | null>(null);
   readonly projectId = signal('');
   readonly start = signal('');
@@ -58,11 +58,14 @@ export class PersonaReportCardComponent implements OnInit {
     this.error.set('');
     try {
       const body = { projectId: this.projectId(), start: this.start(), end: this.end() };
-      const fingerprint = JSON.stringify(body);
-      const requestId = this.requestIds.get(fingerprint) ?? crypto.randomUUID();
-      this.requestIds.set(fingerprint, requestId);
       const path = `${this.root()}/${encodeURIComponent(this.persona().id)}/research-card`;
+      const fingerprint = JSON.stringify([path, body]);
+      const pending = this.pendingRequestIds();
+      const requestId = pending.get(fingerprint) ?? crypto.randomUUID();
+      pending.set(fingerprint, requestId);
       const card = await firstValueFrom(this.http.post<{ taskKey: string }>(path, { ...body, requestId }));
+      if (typeof card?.taskKey !== 'string' || !card.taskKey) throw new Error('Missing research card task key.');
+      pending.delete(fingerprint);
       this.taskKey.set(card.taskKey);
     } catch (failure) {
       const detail = failure instanceof HttpErrorResponse && failure.status < 500

@@ -45,6 +45,7 @@ export class PersonaTeamViewComponent {
   readonly isOpenPersonaItem = isOpenPersonaItem;
   readonly workspaceId = signal('');
   readonly researchPersona = signal<PersonaEntry | null>(null);
+  protected readonly pendingResearchRequestIds = new Map<string, string>();
   readonly loading = signal(false);
   readonly error = signal('');
   readonly busy = signal('');

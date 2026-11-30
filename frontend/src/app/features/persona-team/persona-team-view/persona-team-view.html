@@ -190,5 +190,6 @@
 @if (researchPersona(); as persona) {
   <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
     [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
+    [pendingRequestIds]="pendingResearchRequestIds"
     (closed)="researchPersona.set(null)" />
 }
