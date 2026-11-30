@@ -474,9 +474,12 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var attempt = SeedReviewAttempt(factory.Services);
         if (settingsWrite)
         {
-            var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
-                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = "codex", Model = ModelIds.Gpt6Sol });
-            saved.EnsureSuccessStatusCode();
+            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host",
+                new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol), "model-acceptance", "ready"));
+            using var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = CliTypes.Codex, Model = ModelIds.Gpt6Sol });
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
             var plan = factory.Services.GetRequiredService<AttemptAuthorityService>().GetReview(attempt)!.Subject.Plan;
             ReviewRepositoryCompatibilityFixture.AssertRead(plan!, "nextField");
         }
@@ -699,7 +702,8 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         return claim.Attempt.AttemptId;
     }
 
-    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host)
+    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host,
+        params Contract.AdvertisedCapabilityDto[] additionalCapabilities)
     {
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
             new Contract.RegisterRunnerRequest(runner, host, instance, "1.0.0",
@@ -707,7 +711,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion,
             _time.GetUtcNow().UtcDateTime, 300, 1,
-            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")])))
+            [new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready"), .. additionalCapabilities])))
             .EnsureSuccessStatusCode();
     }
 
