@@ -6380,9 +6380,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Remote_report_does_not_route_a_sole_unchecked_recurrence(bool explicitRecheck)
+    [InlineData("repeated-claim")]
+    [InlineData("explicit-recheck")]
+    [InlineData("omitted")]
+    public async Task Remote_report_does_not_route_a_sole_unchecked_recurrence(string recurrence)
     {
         const string reviewer = "review-finding-recurrence";
         const string instance = "review-finding-recurrence-host";
@@ -6433,13 +6434,17 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         {
             Outcome = "ProductFailure",
             Workspace = report.Workspace with { ChangedPaths = [citedPath] },
-            Verdicts = [explicitRecheck
-                ? verdict with { FindingRechecks = [new(original.Id!, "still-present", citedPath)] }
-                : verdict with { FindingClaims = [finding with { Evidence = citedPath }] }],
+            Verdicts = [recurrence switch
+            {
+                "repeated-claim" => verdict with { FindingClaims = [finding with { Evidence = citedPath }] },
+                "explicit-recheck" => verdict with { FindingRechecks = [new(original.Id!, "still-present", citedPath)] },
+                "omitted" => verdict,
+                _ => throw new ArgumentOutOfRangeException(nameof(recurrence)),
+            }],
         };
         var response = await client.ReportReviewAsync(next.Attempt!.AttemptId, report, CancellationToken.None);
 
-        Assert.Equal(TaskStates.HumanReview, response.TaskState);
+        Assert.Equal(TaskStates.AutoReview, response.TaskState);
         task = scanner.FindJob(TaskKey, _watchPath)!;
         var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, next.Attempt.AttemptId).Entry!;
         Assert.Equal(original, Assert.Single(settled.Report.FindingRound!.OpenFindings));
@@ -6447,6 +6452,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Assert.Single(settled.Report.FindingRound.Rechecks));
         Assert.Empty(Assert.Single(settled.Report.Verdicts).FindingClaims!);
         Assert.Null(settled.Continuation);
+        var delivery = Assert.IsType<RemoteDeliverySettlementRecord>(RemoteDeliverySettlementStore.Read(task.FolderPath));
+        Assert.Equal(RemoteDeliverySettlementStage.IntegrationSettled, delivery.Stage);
+        Assert.Equal(AcceptedIntegrationFailureCodes.DeliveryGateFailed, delivery.IntegrationOutcome);
         var payload = new StagePayload(ReviewOutcome: settled.Report.Outcome,
             ReviewAttemptId: next.Attempt.AttemptId, Verdicts: settled.Report.Verdicts);
         Assert.Equal(TransitionAction.HumanReview, StageDecisionPolicy.Review(TaskKey, 1, payload).Transition!.Action);
@@ -6459,12 +6467,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             && item.Details?.GetValueOrDefault("reviewAttemptId") == next.Attempt.AttemptId);
         var replay = await client.ReportReviewAsync(next.Attempt.AttemptId, report, CancellationToken.None);
         Assert.Equal(response.ReportId, replay.ReportId);
-        Assert.Equal(TaskStates.HumanReview, replay.TaskState);
-        var sweep = factory.Services.GetRequiredService<OperatorSweepService>();
-        var tick = await sweep.RunOnceAsync();
-        Assert.Equal(0, tick.Failed);
-        var card = Assert.Single(sweep.Project(ProjectName).Cards, card => card.JobId == task.Id);
-        Assert.DoesNotContain(card.Decisions, decision => decision.Sweep == OperatorSweepKinds.FixRounds);
+        Assert.Equal(TaskStates.AutoReview, replay.TaskState);
+        Assert.Null(OperatorSweepTriggers.FixRound(TaskStates.HumanReview,
+            new(next.Attempt.AttemptId, ReviewTerminalOutcome.ProductFailure, report.Workspace.ExpectedResultSha),
+            report.Workspace.ExpectedResultSha, [], settled.Report));
     }
 
     [Theory]

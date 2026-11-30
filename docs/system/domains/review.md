@@ -758,7 +758,10 @@ record confirms it. Settlement marks these unconfirmed or omitted claims and
 carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
 finding record in place. A structured block with zero admitted claims retains
 its aspect evidence for inspection and contributes no automatic fix work or
-blocking aspect to the round history.
+blocking aspect to the round history. While a prior finding is open, a
+Code Quality block requires an admitted finding with an ID to route automatic
+fix work. A block that omits all finding records keeps the open findings
+marked as `not-rechecked`.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed

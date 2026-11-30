@@ -104,6 +104,24 @@ public sealed class ReviewFindingIdentityTests
         Assert.Null(Assert.Single(decision.Transition.Findings).FindingId);
     }
 
+    [Fact]
+    public void A_bare_block_with_an_open_finding_does_not_start_a_round()
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var prior = Assert.Single(first.OpenFindings);
+        var report = Report("ProductFailure", null, null);
+
+        var settled = ReviewFindingIdentity.Record(report, "card", first, report.Outcome);
+        var decision = StageDecisionPolicy.Review("card", 1, new StagePayload(
+            ReviewOutcome: settled.Outcome, ReviewAttemptId: "review-2", Verdicts: settled.Verdicts));
+
+        Assert.Equal(TransitionAction.HumanReview, decision.Transition!.Action);
+        Assert.Empty(decision.Transition.Findings);
+        Assert.Equal(prior, Assert.Single(settled.FindingRound!.OpenFindings));
+        Assert.Equal(new ReviewFindingRecheck(prior.Id!, "not-rechecked"), Assert.Single(settled.FindingRound.Rechecks));
+    }
+
     [Theory]
     [InlineData(Parser)]
     [InlineData("backend/OperatorBatchService.cs:41")]
