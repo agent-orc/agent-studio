@@ -83,11 +83,12 @@ internal static partial class ReviewTestFailureAttribution
         var streams = new[] { process.StdOut, process.StdErr }.Select(stream => stream.Split('\n')).ToArray();
         foreach (var vstest in new[] { true, false })
         {
-            var matches = streams.SelectMany(lines => lines.Select((line, index) => (lines, line, index)))
-                .Where(item => IsAssertionHeading(ConsoleHeading(item.line), test, vstest)).ToArray();
+            var matches = streams.SelectMany(lines => UncapturedConsoleLines(lines, 0)
+                .Where(item => IsAssertionHeading(item.Heading, test, vstest))
+                .Select(item => (lines, item.Index))).ToArray();
             if (matches.Length == 0) continue;
             if (matches.Length != 1) return null;
-            var (raw, _, start) = matches[0];
+            var (raw, start) = matches[0];
             var leading = LeadingAnsi().Match(raw[start]).Value;
             var trailing = TrailingAnsi().Match(raw[start]).Value;
             var xunit = XunitPrefix().IsMatch(AnsiEscape().Replace(raw[start], ""));
@@ -102,7 +103,7 @@ internal static partial class ReviewTestFailureAttribution
                 {
                     // Without a stack boundary, this could be text asserted by
                     // the test. A partial message cannot prove a reproduction.
-                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index + 1, heading))
+                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index, heading))
                         return null;
                     break;
                 }
@@ -165,6 +166,24 @@ internal static partial class ReviewTestFailureAttribution
 
         // A sibling's output can contain stack text. Keep looking at each
         // boundary so that a later bare stack cannot confirm a partial assertion.
+        foreach (var (_, line, heading) in UncapturedConsoleLines(lines, start).Skip(1))
+        {
+            if (TestRunSummary().IsMatch(heading))
+                afterSummary = true;
+            else if (!afterSummary && TestResultHeading().IsMatch(heading))
+            {
+                // A failed sibling has its own stack diagnostic.
+                if (!IsNonFailingResult(heading)) break;
+            }
+            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
+                return true;
+        }
+        return false;
+    }
+
+    private static IEnumerable<(int Index, string Line, string Heading)> UncapturedConsoleLines(string[] lines, int start)
+    {
+        var nonFailingResult = false;
         var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
         {
@@ -175,26 +194,15 @@ internal static partial class ReviewTestFailureAttribution
             inSiblingOutput = false;
             line = XunitPrefix().Replace(line, "");
             var heading = line.Trim();
-            if (TestRunSummary().IsMatch(heading))
-            {
-                afterSummary = true;
-            }
-            else if (!afterSummary && TestResultHeading().IsMatch(heading))
-            {
-                // A failed sibling has its own stack diagnostic.
-                if (!IsNonFailingResult(heading)) break;
-            }
-            else if (!afterSummary && (heading is "Standard Output Messages:" or "Standard Error Messages:"
+            if (TestResultHeading().IsMatch(heading))
+                nonFailingResult = IsNonFailingResult(heading);
+            else if (TestRunSummary().IsMatch(heading))
+                nonFailingResult = false;
+            else if (nonFailingResult && (heading is "Standard Output Messages:" or "Standard Error Messages:"
                 or "Debug Traces Messages:" or "Additional Information Messages:"))
-            {
                 inSiblingOutput = true;
-            }
-            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
-            {
-                return true;
-            }
+            yield return (index, line, heading);
         }
-        return false;
     }
 
     private static bool IsNonFailingResult(string heading)

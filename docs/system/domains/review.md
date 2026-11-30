@@ -106,7 +106,8 @@ paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
 stack source locations are normalized. Passing and skipped sibling output stays
 outside the selected diagnostic, including indented result headings, summaries
-and stack frames inside captured output. A detached stack can still make the
+and stack frames inside captured output. The heading search also ignores copies
+of the selected failure heading in that output. A detached stack can still make the
 diagnostic ambiguous after an output separator, another test result or a run
 summary. Missing locations and ambiguous output remain incomplete evidence.
 Report grading requires retained controls before
