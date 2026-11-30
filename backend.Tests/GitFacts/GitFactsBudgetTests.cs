@@ -8,6 +8,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
+using Xunit.Sdk;
 
 namespace AgentStudio.Tests;
 
@@ -19,7 +21,7 @@ namespace AgentStudio.Tests;
 /// <c>Category=MachineBound</c>.
 /// </summary>
 [Collection(GitFactsCollection.Name)]
-public sealed class GitFactsBudgetTests(GitFactsBoardFixture board)
+public sealed class GitFactsBudgetTests(GitFactsBoardFixture board, ITestOutputHelper output)
 {
     /// <summary>Most serialized bytes one card may add to a board read.</summary>
     public const int SummaryBytesPerCard = 2 * 1024;
@@ -128,43 +130,87 @@ public sealed class GitFactsBudgetTests(GitFactsBoardFixture board)
     public async Task Unchanged_input_index_run_starts_no_git_process()
     {
         var runs = new IndexRunLog();
-        await using var host = new GitReadCensusHost(board, keepGitStateIndex: true, runs);
+        await using var host = new GitReadCensusHost(board, keepGitStateIndex: true, runs,
+            settings: GitReadCensusHost.QuietBoot);
         await IndexedAsync(host);
         var indexer = host.Services.GetRequiredService<GitStateIndexService>();
         await Until(() => !indexer.IsRunning(GitFactsBoardFixture.ProjectName)
             && !indexer.HasPendingCardFacts(GitFactsBoardFixture.ProjectName));
 
+        const string repository = GitFactsBoardFixture.ProjectName;
         var before = runs.Completed.Count;
-        indexer.RequestRefresh(GitFactsBoardFixture.ProjectName, "task-event");
-        var run = await runs.NextAsync(before, candidate => candidate.Trigger == "task-event");
+        using (GitProcessTelemetry.BeginRequest("test/inventory", NullLogger.Instance, includeNested: true))
+        {
+            var inventory = await host.Services.GetRequiredService<GitService>().RefreshProjectInventoryAsync(repository);
+            Assert.True(inventory.IsRepo && inventory.ComputedAt is not null, inventory.Error);
+            Assert.True(GitProcessTelemetry.CurrentTally()!.Value.Spawns > 0);
+        }
 
-        Assert.Equal("task-event", run.Trigger);
-        Assert.Contains(run.Outcome, IndexRunLog.CompleteOutcomes);
-        // S1 measured 1 spawn (the config capture); S2 (AGT-3322) moved the
-        // configuration generation to the watcher, so the run starts none.
-        Assert.Equal(0, run.Spawns);
+        indexer.RequestRefresh(repository, "facts");
+        var competing = await runs.NextAsync(before, repository, "facts");
+        output.WriteLine(competing.ToString());
+        Assert.True(competing.Outcome == "unchanged" && competing.InputVersion is not null, competing.ToString());
+        await Until(() => !indexer.IsRunning(repository) && !indexer.HasPendingCardFacts(repository));
+
+        indexer.RequestRefresh(repository, "task-event");
+        var run = await runs.NextAsync(before, repository, "task-event");
+        output.WriteLine(run.ToString());
+        Assert.True(run.Trigger == "task-event" && run.InputVersion == competing.InputVersion,
+            $"Expected task-event with input {competing.InputVersion}. Observed {run}");
+        AssertZeroSpawns(run);
+        Assert.True(run.Outcome == "unchanged", run.ToString());
         Assert.Empty(runs.Failures);
     }
 
     [Fact]
-    public async Task Index_run_log_waits_for_the_requested_trigger_when_background_work_finishes_first()
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_input_budget_rejects_an_extra_git_spawn_in_the_requested_run()
     {
+        const string repository = GitFactsBoardFixture.ProjectName;
         var runs = new IndexRunLog();
-        var logger = runs.CreateLogger("git-index");
-        var requested = runs.NextAsync(0, run => run.Trigger == "task-event");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(board.HostSettings()).Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var inject = 0;
+        using var indexer = new GitStateIndexService(scanner,
+            new TaskWatcherService(scanner, NullLogger<TaskWatcherService>.Instance, config),
+            new TaskListGitProjectionCache(), _ => Task.FromResult(TaskListGitProjection.Empty),
+            _ => { }, runs.CreateLogger("git-index"), GitStateIndexOptions.FromConfiguration(config),
+            new FakeTimeProvider(board.Clock.GetUtcNow()), settingsVersion: _ =>
+            {
+                if (Interlocked.Exchange(ref inject, 0) != 0)
+                    GitFactCommands.RevListParents(board.Code, "HEAD");
+                return "";
+            });
 
-        logger.LogInformation(
-            "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome}",
-            GitFactsBoardFixture.ProjectName, 1, 5, "facts", "facts");
-        Assert.False(requested.IsCompleted);
+        await indexer.StartAsync(CancellationToken.None);
+        try
+        {
+            var startup = await runs.NextAsync(0, repository, "startup");
+            Assert.True(startup.Outcome == "published" && startup.InputVersion is not null, startup.ToString());
+            await Until(() => !indexer.IsRunning(repository));
 
-        logger.LogInformation(
-            "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome}",
-            GitFactsBoardFixture.ProjectName, 0, 5, "task-event", "unchanged");
-        var run = await requested;
-        Assert.Equal("task-event", run.Trigger);
-        Assert.Equal(0, run.Spawns);
+            indexer.RequestRefresh(repository, "facts");
+            var competing = await runs.NextAsync(0, repository, "facts");
+            AssertZeroSpawns(competing);
+            await Until(() => !indexer.IsRunning(repository));
+
+            Volatile.Write(ref inject, 1);
+            indexer.RequestRefresh(repository, "task-event");
+            var requested = await runs.NextAsync(0, repository, "task-event");
+            output.WriteLine(requested.ToString());
+            Assert.True(requested.Outcome == "unchanged" && requested.InputVersion == startup.InputVersion,
+                requested.ToString());
+            Assert.Equal(1, requested.Spawns);
+            Assert.StartsWith("rev-listx1=", requested.Commands);
+            var failure = Assert.Throws<TrueException>(() => AssertZeroSpawns(requested));
+            Assert.Contains(requested.ToString(), failure.Message);
+        }
+        finally { await indexer.StopAsync(CancellationToken.None); }
     }
+
+    private static void AssertZeroSpawns(IndexRunLog.IndexRun run)
+        => Assert.True(run.Spawns == 0, $"Expected zero Git spawns. Observed {run}");
 
     [Fact]
     public async Task Index_run_deadline_expires_on_the_injected_clock_and_keeps_the_last_snapshot()
@@ -264,9 +310,9 @@ public sealed class IndexRunLog : ILoggerProvider
 {
     private readonly ConcurrentQueue<IndexRun> _completed = new();
     private readonly ConcurrentQueue<string> _failures = new();
-    private int _scopeSpawns;
 
-    public sealed record IndexRun(string Trigger, int Spawns, long ElapsedMs, string Outcome);
+    public sealed record IndexRun(string Repository, string Trigger, int Spawns, long ElapsedMs,
+        string Outcome, string? InputVersion, string Commands, string? ProcessFailure, string? Error);
 
     /// <summary>
     /// Outcomes of a run that leaves complete per-card facts behind: a new
@@ -279,22 +325,21 @@ public sealed class IndexRunLog : ILoggerProvider
     public IReadOnlyList<IndexRun> Completed => _completed.ToArray();
     public IReadOnlyList<string> Failures => _failures.ToArray();
 
-    public async Task<IndexRun> NextAsync(int afterCount)
-    {
-        await GitFactsBudgetTests.Until(() => _completed.Count > afterCount);
-        return Completed[afterCount];
-    }
+    public Task<IndexRun> NextAsync(int afterCount, string repository, string trigger)
+        => NextAsync(afterCount, run => run.Repository == repository && run.Trigger == trigger);
 
     public async Task<IndexRun> NextAsync(int afterCount, Func<IndexRun, bool> match)
     {
-        await GitFactsBudgetTests.Until(() => Completed.Skip(afterCount).Any(match));
-        return Completed.Skip(afterCount).First(match);
-    }
-
-    public async Task<IndexRun> FirstAsync(Func<IndexRun, bool> match)
-    {
-        await GitFactsBudgetTests.Until(() => _completed.Any(match));
-        return Completed.First(match);
+        try
+        {
+            await GitFactsBudgetTests.Until(() => Completed.Skip(afterCount).Any(match));
+            return Completed.Skip(afterCount).First(match);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException("The requested index completion did not arrive. Recent runs:"
+                + Environment.NewLine + string.Join(Environment.NewLine, Completed.TakeLast(20)), ex);
+        }
     }
 
     public ILogger CreateLogger(string categoryName) => new Logger(this);
@@ -316,16 +361,13 @@ public sealed class IndexRunLog : ILoggerProvider
             var template = Field(fields, "{OriginalFormat}")?.ToString() ?? "";
             if (template.StartsWith("git-index-run-failed", StringComparison.Ordinal))
                 log._failures.Enqueue(formatter(state, exception));
-            // The run's telemetry scope reports every spawn when it closes; the
-            // run line that follows counts spawns only for a published run.
-            else if (template.StartsWith("git-info request=", StringComparison.Ordinal)
-                     && Field(fields, "Label")?.ToString() == "git-index-run")
-                Volatile.Write(ref log._scopeSpawns, Convert.ToInt32(Field(fields, "Spawns")));
             else if (template.StartsWith("git-index-run repository=", StringComparison.Ordinal))
-                log._completed.Enqueue(new IndexRun(Field(fields, "Trigger")?.ToString() ?? "",
-                    Math.Max(Convert.ToInt32(Field(fields, "Spawns")), Interlocked.Exchange(ref log._scopeSpawns, 0)),
+                log._completed.Enqueue(new IndexRun(Field(fields, "Repository")?.ToString() ?? "",
+                    Field(fields, "Trigger")?.ToString() ?? "", Convert.ToInt32(Field(fields, "Spawns")),
                     Convert.ToInt64(Field(fields, "ElapsedMs")),
-                    Field(fields, "Outcome")?.ToString() ?? ""));
+                    Field(fields, "Outcome")?.ToString() ?? "", Field(fields, "InputVersion")?.ToString(),
+                    Field(fields, "Commands")?.ToString() ?? "", Field(fields, "ProcessFailure")?.ToString(),
+                    Field(fields, "Error")?.ToString()));
         }
 
         private static object? Field(IReadOnlyList<KeyValuePair<string, object?>> fields, string name)
