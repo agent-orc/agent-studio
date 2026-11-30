@@ -88,6 +88,52 @@ public sealed class RuntimeAssetPublicationTests : IDisposable
     }
 
     [Fact]
+    public async Task Extensionless_helper_invoked_by_a_declared_script_requires_a_receipt()
+    {
+        var repo = _work.Directory("helper-source");
+        var origin = _work.Directory("helper-origin.git");
+        Run(origin, "init", "--bare");
+        Run(repo, "init", "-b", "develop");
+        Run(repo, "config", "user.name", "Test");
+        Run(repo, "config", "user.email", "test@example.invalid");
+        Directory.CreateDirectory(Path.Combine(repo, ".agent-studio"));
+        Directory.CreateDirectory(Path.Combine(repo, "scripts"));
+        File.Copy(Path.Combine(RepositoryRoot.Find(), "backend.Tests/Fixtures/runtime-assets/project.yml"),
+            Path.Combine(repo, ".agent-studio", "project.yml"));
+        File.WriteAllText(Path.Combine(repo, ".agent-studio", "prepare"), "#!/bin/sh\n./scripts/runtime-helper\n");
+        File.WriteAllText(Path.Combine(repo, "scripts", "runtime-helper"), "#!/bin/sh\ntrue\n");
+        Run(repo, "add", ".");
+        Run(repo, "commit", "-m", "baseline");
+        var baseline = Run(repo, "rev-parse", "HEAD");
+        Run(repo, "remote", "add", "origin", origin);
+        Run(repo, "push", "origin", "develop");
+        File.WriteAllText(Path.Combine(repo, "scripts", "runtime-helper"), "#!/bin/sh\nfalse\n");
+        Run(repo, "commit", "-am", "helper only");
+        var candidate = Run(repo, "rev-parse", "HEAD");
+
+        var result = await CreateGit().PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+
+        Assert.Equal("runtime-compatibility-unavailable", result.Status);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+    }
+
+    [Fact]
+    public async Task Null_catalog_row_is_unavailable_evidence()
+    {
+        var (repo, origin, baseline, candidate) = Seed();
+        var artifacts = _work.Directory("null-artifacts");
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), "[null]");
+        var publication = new RuntimeAssetPublication(artifacts, _work.Directory("null-receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([new("studio", "live", "studio-test", Revision,
+                "verified", ["capability"])])), typeof(GitService).Assembly);
+
+        var result = await CreateGit(publication).PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+
+        Assert.Equal("runtime-compatibility-unavailable", result.Status);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+    }
+
+    [Fact]
     public void Candidate_reader_accepts_the_real_AGT4483_policy_with_mandatory_receipts()
     {
         var fixtures = Path.Combine(RepositoryRoot.Find(), "backend.Tests/Fixtures/runtime-assets");

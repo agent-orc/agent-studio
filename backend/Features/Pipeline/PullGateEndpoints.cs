@@ -3,6 +3,7 @@ using AgentStudio.Security;
 namespace AgentStudio.Pipeline;
 
 public sealed record PullGateRegistration(string Name, AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null);
+public sealed record PullGateClaimRequest(AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null);
 public sealed record PullGateHeartbeat(string? Progress);
 
 public static class PullGateEndpoints
@@ -17,12 +18,13 @@ public static class PullGateEndpoints
             return principal is null ? Results.Unauthorized()
                 : Safe(() => Results.Ok(store.Register(principal.RunnerId, request.Name, request.RuntimeReader)));
         });
-        gates.MapPost("/claim", (HttpContext context, PullGateStore store,
+        gates.MapPost("/claim", ([Microsoft.AspNetCore.Mvc.FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)]
+            PullGateClaimRequest? request, HttpContext context, PullGateStore store,
             AccessSecurityStore security) =>
         {
             var principal = GatePrincipal(context, security);
             return principal is null ? Results.Unauthorized()
-                : ClaimResult(store.Claim(principal.RunnerId));
+                : ClaimResult(store.Claim(principal.RunnerId, request?.RuntimeReader));
         });
         gates.MapPost("/runs/{runId}/heartbeat", (HttpContext context, string runId,
             PullGateHeartbeat request, PullGateStore store, AccessSecurityStore security) =>

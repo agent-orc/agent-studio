@@ -107,6 +107,12 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         await using var catalogFile = File.OpenRead(Path.Combine(artifactRoot, "catalog.json"));
         var catalog = await JsonSerializer.DeserializeAsync<Artifact[]>(catalogFile, Json, ct)
             ?? throw new InvalidDataException("Runtime compatibility artifact catalog is empty.");
+        // Deserialization admits null rows and missing members; malformed evidence is unavailable evidence.
+        if (catalog.Any(artifact => artifact is null || string.IsNullOrWhiteSpace(artifact.Role)
+                || string.IsNullOrWhiteSpace(artifact.Release) || string.IsNullOrWhiteSpace(artifact.Revision)
+                || string.IsNullOrWhiteSpace(artifact.Archive) || string.IsNullOrWhiteSpace(artifact.Sha256)
+                || string.IsNullOrWhiteSpace(artifact.EntryPoint)))
+            throw new InvalidDataException("Runtime compatibility artifact catalog has a malformed row.");
         var resolved = new List<Reader>();
         foreach (var reader in observed.Readers.OrderBy(reader => reader.Role, StringComparer.Ordinal)
                      .ThenBy(reader => reader.Instance, StringComparer.Ordinal))

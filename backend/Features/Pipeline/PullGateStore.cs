@@ -216,10 +216,7 @@ public sealed class PullGateStore
                 && job.ExpiresAt > Now);
             var host = new PullGateHost(id, name, slots, processors, Now, active?.RunId)
             {
-                RuntimeReader = runtimeReader is null ? null : runtimeReader with
-                {
-                    Role = RuntimeReaderRoles.Gate, Instance = "pull:" + id + "/" + runtimeReader.Instance,
-                },
+                RuntimeReader = GateReader(id, runtimeReader),
             };
             _hosts[id] = host;
             return host;
@@ -249,7 +246,20 @@ public sealed class PullGateStore
             ? job.ClaimedAtUtc : null;
     }
 
-    public PullGateClaim? Claim(string hostId)
+    private static RuntimeReaderIdentity? GateReader(string hostId, RuntimeReaderIdentity? reader)
+        => reader is null ? null : reader with
+        {
+            Role = RuntimeReaderRoles.Gate, Instance = "pull:" + hostId + "/" + reader.Instance,
+        };
+
+    /// <summary>
+    /// Claims one queued run. The claim records the release identity the
+    /// claiming process sends, never the latest registration of the
+    /// principal: a draining process and its replacement share a principal,
+    /// and the claim must stay attributed to the release that runs it.
+    /// Without a sent identity the claim's reader stays unknown.
+    /// </summary>
+    public PullGateClaim? Claim(string hostId, RuntimeReaderIdentity? runtimeReader = null)
     {
         lock (_gate)
         {
@@ -274,7 +284,7 @@ public sealed class PullGateStore
             if (Directory.Exists(staleArtifacts)) Directory.Delete(staleArtifacts, recursive: true);
             var claimed = job with { State = "claimed", HostId = hostId,
                 Lease = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
-                ExpiresAt = Now.Add(LeaseTime), ClaimedAtUtc = Now, Progress = "claimed", RuntimeReader = host.RuntimeReader };
+                ExpiresAt = Now.Add(LeaseTime), ClaimedAtUtc = Now, Progress = "claimed", RuntimeReader = GateReader(hostId, runtimeReader) };
             var requestPath = Path.Combine(Folder(job.RunId), "request.json");
             var invocation = JsonSerializer.Deserialize<RemoteGateInvocation>(
                 File.ReadAllText(requestPath), Json)!;

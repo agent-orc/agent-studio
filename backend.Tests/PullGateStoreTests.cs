@@ -16,6 +16,30 @@ public sealed class PullGateStoreTests : IDisposable
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 16, 8, 0, 0, TimeSpan.Zero));
 
     [Fact]
+    public void Draining_claim_keeps_its_own_release_after_replacement_registers()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:GateSlots"] = "2",
+        }).Build();
+        var store = new PullGateStore(Path.Combine(_root, "pull"), _clock, config);
+        AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity Reader(string instance, string release) =>
+            new("gate", instance, release, "rev-" + release, "sha256:" + release, []);
+        store.Register("gate-1", "KORI", Reader("old", "r1"));
+        store.Register("gate-1", "KORI", Reader("new", "r2"));
+        Enqueue(store);
+        // The draining process claims after its replacement registered.
+        Assert.NotNull(store.Claim("gate-1", Reader("old", "r1")));
+        var readers = store.RuntimeReaders();
+        Assert.Contains(readers, reader => reader.Release == "r1" && reader.Instance == "pull:gate-1/old");
+        Assert.Contains(readers, reader => reader.Release == "r2" && reader.Instance == "pull:gate-1/new");
+        Enqueue(store);
+        // A claim without a sent identity is not attributed to the latest registration.
+        Assert.NotNull(store.Claim("gate-1"));
+        Assert.Contains(store.RuntimeReaders(), reader => reader.Release is null);
+    }
+
+    [Fact]
     public void Capacity_change_applies_to_next_claim_without_interrupting_running_claim()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

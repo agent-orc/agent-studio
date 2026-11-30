@@ -116,8 +116,9 @@ internal sealed class RuntimeAssetTree(RuntimeAssetGit git)
             var text = Decode(await ReadAsync(item.Entry, item.Path, ct));
             foreach (Match token in PathToken.Matches(text))
             {
+                // Any token naming a file of the tree is a reference, whatever its
+                // extension: a script can invoke ./scripts/helper without one.
                 var path = token.Value.StartsWith("./", StringComparison.Ordinal) ? token.Value[2..] : token.Value;
-                if (!IsReference(path)) continue;
                 Add(path);
                 if (item.Path != Definition && item.Path.LastIndexOf('/') is >= 0 and var slash)
                     Add(item.Path[..(slash + 1)] + path);
@@ -130,15 +131,13 @@ internal sealed class RuntimeAssetTree(RuntimeAssetGit git)
             if (path == Definition || !tree.TryGetValue(path, out var entry) || !references.Add(path)) return;
             if (references.Count > MaxInputs)
                 throw new InvalidDataException("Project definition has too many runtime file references.");
-            if (IsScript(path)) pending.Enqueue((path, entry));
+            if (IsScript(path, entry)) pending.Enqueue((path, entry));
         }
     }
 
-    private static bool IsScript(string path) => path == ".agent-studio/prepare"
+    private static bool IsScript(string path, FileEntry entry) => path == ".agent-studio/prepare"
+        || entry.Mode == "100755"
         || Path.GetExtension(path) is ".sh" or ".ps1" or ".py" or ".mjs" or ".js";
-    private static bool IsReference(string path) => IsScript(path) || path.StartsWith('.')
-        || Path.GetExtension(path) is ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".txt"
-            or ".csproj" or ".sln";
 
     private async Task<byte[]> ReadAsync(FileEntry entry, string path, CancellationToken ct)
     {

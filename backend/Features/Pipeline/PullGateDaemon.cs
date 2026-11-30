@@ -53,7 +53,7 @@ public static class PullGateDaemon
                 }
                 active.RemoveAll(task => task.IsCompleted);
                 if (active.Count < serverSlots + 1
-                    && await ClaimAsync(client, shutdown) is { } claim)
+                    && await ClaimAsync(client, shutdown, identity) is { } claim)
                     active.Add(execute(claim, shutdown));
                 await delay(active.Count >= serverSlots + 1 ? BusyInterval : IdleInterval, shutdown);
             }
@@ -70,9 +70,11 @@ public static class PullGateDaemon
     }
 
     /// <summary>Claims one gate run; 204 or an empty body means no work.</summary>
-    internal static async Task<PullGateClaim?> ClaimAsync(HttpClient client, CancellationToken ct)
+    internal static async Task<PullGateClaim?> ClaimAsync(HttpClient client, CancellationToken ct,
+        RuntimeReaderIdentity? identity = null)
     {
-        using var response = await client.PostAsync("api/pull-gates/claim", null, ct);
+        using var response = await client.PostAsJsonAsync("api/pull-gates/claim",
+            new PullGateClaimRequest(identity), Json, ct);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return null;
         var body = await response.Content.ReadAsStringAsync(ct);
