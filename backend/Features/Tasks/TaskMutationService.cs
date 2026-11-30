@@ -934,7 +934,7 @@ public class TaskMutationService
     /// </summary>
     public bool SetCompletionClaimOnFolder(string folderPath, TaskCompletionClaim? claim)
     {
-        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger, _keyFileWriter)
+        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)
             && Updated(folderPath);
     }
 
