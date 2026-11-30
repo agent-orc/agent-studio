@@ -209,23 +209,29 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompletedRepairResumesOneReservationAfterReceiptAppendFails(bool resumeByOperator)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task HostReplayResumesOneReservationAfterReceiptAppendFails(bool relocate, bool resumeByOperator)
     {
         const string id = "repair-receipt";
-        var stack = Build();
+        const string reservedHost = "reserved-gate";
+        var stack = Build(secondAlternateHost: relocate ? reservedHost : null);
         var delivery = SeedGateEnvironmentFailure(stack, id, 600, key: "AGT-2814");
         MoveToFlatStore(stack, id, 2814);
         var job = stack.Scanner.FindJob(id, _watchPath)!;
         var failedStep = stack.Integration.ReadLatestMergeStep(job)!;
         for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, id, delivery, rung);
         Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
-        var repair = Assert.Single(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
-            card => card.CreationSource?.StartsWith("gate-host-repair:", StringComparison.Ordinal) == true);
-        TaskJsonFile.UpdateField(repair.FolderPath, "state", TaskStates.Completed,
-            NullLogger<GateEnvironmentRetryServiceTests>.Instance);
-        stack.Scanner.InvalidateCache();
+        if (!relocate)
+        {
+            var repair = Assert.Single(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+                card => card.CreationSource?.StartsWith("gate-host-repair:", StringComparison.Ordinal) == true);
+            TaskJsonFile.UpdateField(repair.FolderPath, "state", TaskStates.Completed,
+                NullLogger<GateEnvironmentRetryServiceTests>.Instance);
+            stack.Scanner.InvalidateCache();
+        }
 
         // Keep the original fingerprint readable while the timeline is unavailable.
         stack.Pipeline.RecordStep(job.FolderPath, failedStep);
@@ -246,11 +252,22 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             File.Move(savedTimeline, timelinePath);
         }
 
-        var restarted = Build();
+        if (relocate)
+        {
+            var unavailable = Build(alternateHost: "new-gate");
+            var blocked = await unavailable.Retries.RetryNowAsync(unavailable.Scanner.FindJob(id, _watchPath)!);
+            Assert.Equal(GateEnvironmentRetryReasons.ReplayChanged, blocked.Code);
+            Assert.Equal(0, (await unavailable.Retries.RunOnceAsync()).Retried);
+            Assert.Equal(0, unavailable.Gate.Invocations);
+        }
+
+        var restarted = Build(alternateHost: relocate ? "new-gate" : null,
+            secondAlternateHost: relocate ? reservedHost : null);
         job = restarted.Scanner.FindJob(id, _watchPath)!;
         var status = restarted.Integration.BuildLookup([job])[job.TaskKey];
         var reserved = restarted.Retries.Evaluate(job, status, GateEnvironmentRetryOptions.Default);
-        Assert.True(reserved.Facts.HostRecoverySpent);
+        Assert.Equal(relocate, reserved.Facts.HostRelocationSpent);
+        Assert.Equal(!relocate, reserved.Facts.HostRecoverySpent);
         Assert.Equal(3, reserved.Host!.AttemptsSpent);
         var reservation = Assert.Single(reserved.Host.ReplayReservations).Value;
         if (resumeByOperator)
@@ -259,12 +276,13 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             Assert.Equal(1, (await restarted.Retries.RunOnceAsync()).Retried);
 
         Assert.Equal(1, restarted.Gate.Invocations);
+        Assert.Equal(relocate ? "RemoteGate:ShardHosts:1" : null, restarted.Gate.RelocationSection);
         var receipt = Assert.Single(Receipts(restarted, id),
             entry => entry.Details?.ContainsKey(GateEnvironmentRetryReceipts.ReplayIdKey) == true);
         Assert.Equal(reservation.Id, receipt.Details![GateEnvironmentRetryReceipts.ReplayIdKey]);
         Assert.Equal("0", receipt.Details[GateEnvironmentRetryReceipts.RungKey]);
         var host = GateEnvironmentHostRepairs.Read(job.WatchPath, reserved.Host.Host, reserved.Host.Fingerprint);
-        Assert.Single(host.ReplayedDeliveries);
+        Assert.Single(relocate ? host.RelocatedDeliveries : host.ReplayedDeliveries);
         Assert.Equal(reserved.Host.AttemptsSpent, host.AttemptsSpent);
         Assert.Empty(host.ReplayReservations);
         Assert.True(IsAncestor(delivery, "develop"));
@@ -1041,7 +1059,8 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         bool gateEnvironmentFails = false,
         Action? onGateRun = null,
         ILogger<GateEnvironmentRetryService>? logger = null,
-        string? alternateHost = null)
+        string? alternateHost = null,
+        string? secondAlternateHost = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1051,6 +1070,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             ["WatchPaths:0:RepositoryPath"] = _repo,
             ["TaskRepository"] = _root,
             ["RemoteGate:ShardHosts:0:SshHost"] = alternateHost,
+            ["RemoteGate:ShardHosts:1:SshHost"] = secondAlternateHost,
         }).Build();
 
         var scanner = new TaskScannerService(

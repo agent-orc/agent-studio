@@ -650,11 +650,6 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             var repair = host.RepairTaskId is null ? null : _scanner.FindJob(host.RepairTaskId, job.WatchPath);
             var hostRepairSucceeded = repair?.State == TaskStates.Completed
                 && host.HeldDeliveries.Contains(deliveryIdentity, StringComparer.Ordinal);
-            relocationSection = _configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
-                .OrderBy(section => section.Key, StringComparer.Ordinal)
-                .FirstOrDefault(section => !string.IsNullOrWhiteSpace(section["SshHost"])
-                    && !string.Equals(section["SshHost"]!.Trim(), host.Host, StringComparison.OrdinalIgnoreCase)
-                    && !GateEnvironmentHostRepairs.IsQuarantined(job.WatchPath, section["SshHost"]!.Trim()))?.Path;
             if (host.ReplayReservations.TryGetValue(deliveryIdentity, out var existing)
                 && existing.Quarantined == host.Quarantined
                 && (!existing.Quarantined || existing.RelocationSection is not null || hostRepairSucceeded)
@@ -662,6 +657,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 && !entries.Any(entry => (entry.Kind is TimelineEventKinds.IntegrationSucceeded or TimelineEventKinds.IntegrationFailed)
                     && entry.Details?.GetValueOrDefault(GateEnvironmentRetryReceipts.ReplayIdKey) == existing.Id))
                 reservation = existing;
+            // Keep the reserved destination first while it still passes the host eligibility checks.
+            relocationSection = _configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
+                .OrderByDescending(section => section.Path == reservation?.RelocationSection)
+                .ThenBy(section => section.Key, StringComparer.Ordinal)
+                .FirstOrDefault(section => !string.IsNullOrWhiteSpace(section["SshHost"])
+                    && !string.Equals(section["SshHost"]!.Trim(), host.Host, StringComparison.OrdinalIgnoreCase)
+                    && !GateEnvironmentHostRepairs.IsQuarantined(job.WatchPath, section["SshHost"]!.Trim()))?.Path;
             withoutReview = withoutReview with
             {
                 HostRelocationAvailable = relocationSection is not null
