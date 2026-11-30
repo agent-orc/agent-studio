@@ -1,3 +1,5 @@
+using AgentStudio.Security;
+
 namespace AgentStudio.Deploy;
 
 public sealed record DeployRecordStep(string Name, DateTimeOffset? StartedAtUtc = null,
@@ -63,6 +65,14 @@ public sealed record DeployRecord : DeployRecordReport
         _ => null,
     };
     public string? CardRangeDetail { get; init; }
+
+    internal DeployRecord RedactNotes() => this with
+    {
+        Note = Note is null ? null : CredentialRedactor.Redact(Note),
+        Steps = Steps?.Select(step => step?.Note is { } note
+            ? step with { Note = CredentialRedactor.Redact(note) }
+            : step).ToArray(),
+    };
 
     internal DeployRecord At(DateTimeOffset now) => Outcome is not null ? this : this with
     {

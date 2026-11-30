@@ -22,11 +22,11 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
     private string HookCommand => $"{Python} -I -B {Quote(ScriptPath)} bash-hook {Quote(DatabasePath)} "
         + intervalSeconds.ToString(CultureInfo.InvariantCulture);
 
-    public void Apply(ProcessStartInfo start, string cliType)
+    public void AddHookArguments(IList<string> arguments, string cliType)
     {
         if (cliType == CliSelection.ClaudeCli)
         {
-            SignalRecordingCliSpawner.AddArguments(start.ArgumentList, ["--settings", ClaudeSettings]);
+            SignalRecordingCliSpawner.AddArguments(arguments, ["--settings", ClaudeSettings]);
         }
         else if (cliType == CliSelection.CodexCli)
         {
@@ -44,10 +44,10 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
             }, HookIdentityJson);
             var hash = Convert.ToHexStringLower(SHA256.HashData(identity));
             var trust = $"hooks.state={{\"{CodexHookKey}\"={{trusted_hash=\"sha256:{hash}\"}}}}";
-            start.ArgumentList.Insert(0, trust);
-            start.ArgumentList.Insert(0, "--config");
-            start.ArgumentList.Insert(0, definition);
-            start.ArgumentList.Insert(0, "--config");
+            arguments.Insert(0, trust);
+            arguments.Insert(0, "--config");
+            arguments.Insert(0, definition);
+            arguments.Insert(0, "--config");
         }
     }
 

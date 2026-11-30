@@ -53,37 +53,39 @@ public sealed class StatusCommandGuardTests : IDisposable
     [SkippableFact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
-    public async Task Codex_waits_before_exec_yields_and_preserves_existing_bash_init()
+    public async Task Codex_code_mode_delays_one_of_two_nested_exec_calls_and_preserves_bash_init()
     {
         const string codex = "/usr/bin/codex";
         Skip.IfNot(OperatingSystem.IsLinux() && File.Exists(codex), "Requires the runner's Linux Codex CLI");
-        var spec = Spec(CliSelection.CodexCli, 5) with { StatusGuardDirectory = Path.Combine(_root, "runner's guard") };
+        var spec = Spec(CliSelection.CodexCli, 10) with { StatusGuardDirectory = Path.Combine(_root, "runner's guard") };
         var guard = Prepare(spec);
         var work = Directory.CreateDirectory(Path.Combine(_root, "command-cwd")).FullName;
         Directory.CreateDirectory(Path.Combine(_root, "codex-home"));
         File.WriteAllText(Path.Combine(work, "sample"), "sample output\n");
         var startup = Path.Combine(_root, "startup.sh");
-        File.WriteAllText(startup, "export FROM_EXISTING_INIT=present\n");
-        const string status = "cat ./sample; test -f ./missing";
-        string[] commands = [status, status, """printf '%s\n' "$FROM_EXISTING_INIT" """];
+        File.WriteAllText(startup, "set -o pipefail\n");
+        const string status = "cat ./sample; test -f ./missing | cat";
+        var arguments = JsonSerializer.Serialize(new { cmd = status, workdir = work, yield_time_ms = 3000 });
+        var script = "// @exec: {\"yield_time_ms\":90000}\n"
+            + $"for (let call = 0; call < 2; call++) text(await tools.exec_command({arguments}));";
         var requests = 0;
-        string[]? toolResults = null;
+        JsonElement[]? commandResults = null;
         var notices = 0;
         using var server = new LoopbackHttpServer(async context =>
         {
             using var request = await JsonDocument.ParseAsync(context.Request.Body);
             var index = Interlocked.Increment(ref requests) - 1;
             var input = request.RootElement.GetProperty("input").EnumerateArray().ToArray();
-            if (index == commands.Length)
+            if (index == 1)
             {
-                toolResults = input.Where(entry => entry.GetProperty("type").GetString() == "function_call_output")
-                    .Select(entry => entry.GetProperty("output").GetString()!).ToArray();
+                var result = input.Single(entry => entry.GetProperty("type").GetString() == "custom_tool_call_output");
+                commandResults = result.GetProperty("output").EnumerateArray().Skip(1)
+                    .Select(part => JsonSerializer.Deserialize<JsonElement>(part.GetProperty("text").GetString()!)).ToArray();
                 notices = input.Count(entry => entry.GetRawText().Contains("this status command repeats", StringComparison.Ordinal));
             }
-            object item = index < commands.Length
-                ? new { type = "function_call", id = $"fc_{index}", call_id = $"call_{index}", name = "exec_command",
-                    arguments = JsonSerializer.Serialize(new { cmd = commands[index], workdir = work, yield_time_ms = 1000 }),
-                    status = "completed" }
+            object item = index == 0
+                ? new { type = "custom_tool_call", id = "ctc_0", call_id = "call_0", name = "exec",
+                    @namespace = "functions", input = script, status = "completed" }
                 : new { type = "message", id = "msg_done", role = "assistant", status = "completed",
                     content = new[] { new { type = "output_text", text = "Done", annotations = Array.Empty<object>() } } };
             var id = $"resp_{index}";
@@ -103,7 +105,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         [
             "--config", "model_provider=\"status-guard-test\"",
             "--config", $"model_providers.status-guard-test={{name=\"Test\",base_url=\"{server.BaseUrl}\",wire_api=\"responses\",env_key=\"STATUS_GUARD_TEST_AUTH\"}}",
-            "--config", "features.code_mode=false",
+            "--config", "features.code_mode=true",
             "--config", "shell_environment_policy.set.BASH_ENV=" + JsonSerializer.Serialize(startup),
             "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "danger-full-access", "Run the test commands.",
         ], start =>
@@ -114,18 +116,19 @@ public sealed class StatusCommandGuardTests : IDisposable
             start.Environment["SHELL"] = "/bin/bash";
             start.Environment["CODEX_HOME"] = Path.Combine(_root, "codex-home");
             start.Environment["STATUS_GUARD_TEST_AUTH"] = Guid.NewGuid().ToString("N");
-            guard.Apply(start, CliSelection.CodexCli);
-        }, stdin: "");
+            guard.AddHookArguments(start.ArgumentList, CliSelection.CodexCli);
+        }, stdin: "", timeoutSeconds: 120);
 
         Assert.True(result.Exit == 0, result.Error + result.Out);
-        Assert.NotNull(toolResults);
-        Assert.Collection(toolResults,
-            first => Assert.Contains("Process exited with code 1", first),
-            repeated => Assert.Contains("Process exited with code 1", repeated),
-            init => Assert.Contains("\npresent\n", init));
-        Assert.All(toolResults.Take(2), output => Assert.Contains("\nsample output\n", output));
+        Assert.NotNull(commandResults);
+        Assert.Equal(2, commandResults.Length);
+        Assert.All(commandResults, command =>
+        {
+            Assert.Equal(1, command.GetProperty("exit_code").GetInt32());
+            Assert.Equal("sample output\n", command.GetProperty("output").GetString());
+        });
+        Assert.Equal(new StatusCommandSummary(2, 1, 1), Read(guard));
         Assert.Equal(1, notices);
-        Assert.Equal(new StatusCommandSummary(3, 1, 1), Read(guard));
     }
 
     [Theory]
@@ -135,6 +138,12 @@ public sealed class StatusCommandGuardTests : IDisposable
     [InlineData("rg -n 'token' \"$JOB_RESULTS_DIR/build.log\" | tail -5; ps -p 12 -o etime,stat", true)]
     [InlineData("test -f ./log\n[ -r ./log ] && wc -l ./log", true)]
     [InlineData("date --utc '+%Y-%m-%d %H:%M:%S'", true)]
+    [InlineData("date -d '2026-11-29' +%s", true)]
+    [InlineData("date -r ./log --iso-8601=seconds", true)]
+    [InlineData("date 112912002026.30", false)]
+    [InlineData("date -u '11291200'", false)]
+    [InlineData("date -I 11291200", false)]
+    [InlineData("date -- 11291200", false)]
     [InlineData("rg '$(touch output)' ./log", true)]
     [InlineData("cat ./sample; dotnet build --no-restore", false)]
     [InlineData("rg -n 'pattern' ./log >> ./output", false)]
@@ -174,7 +183,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         if (!OperatingSystem.IsLinux()) return;
         var guard = Prepare(Spec(CliSelection.ClaudeCli, 2));
         var start = new ProcessStartInfo("claude") { ArgumentList = { "-p" } };
-        guard.Apply(start, CliSelection.ClaudeCli);
+        guard.AddHookArguments(start.ArgumentList, CliSelection.ClaudeCli);
         Assert.Equal("--settings", start.ArgumentList[1]);
         using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[2]));
         var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
@@ -232,7 +241,7 @@ public sealed class StatusCommandGuardTests : IDisposable
 
         var start = new ProcessStartInfo(cliType) { ArgumentList = { "--prompt", "Do the work" } };
         start.Environment["BASH_ENV"] = "/existing/startup.sh";
-        new StatusCommandGuard(spec.StatusGuardDirectory!, 180).Apply(start, cliType);
+        new StatusCommandGuard(spec.StatusGuardDirectory!, 180).AddHookArguments(start.ArgumentList, cliType);
         Assert.Equal(["--prompt", "Do the work"], start.ArgumentList);
         Assert.Equal("/existing/startup.sh", start.Environment["BASH_ENV"]);
     }
@@ -288,7 +297,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         Action<ProcessStartInfo>? customize = null)
     {
         var start = new ProcessStartInfo("claude");
-        guard.Apply(start, CliSelection.ClaudeCli);
+        guard.AddHookArguments(start.ArgumentList, CliSelection.ClaudeCli);
         using var settings = JsonDocument.Parse(File.ReadAllText(start.ArgumentList[1]));
         var hook = settings.RootElement.GetProperty("hooks").GetProperty("PreToolUse")[0].GetProperty("hooks")[0];
         return Run("/bin/bash", ["-c", hook.GetProperty("command").GetString()!], customize, HookInput(command));
@@ -301,7 +310,7 @@ public sealed class StatusCommandGuardTests : IDisposable
     });
 
     private async Task<(string Out, string Error, int Exit)> Run(string executable, IReadOnlyList<string> args,
-        Action<ProcessStartInfo>? customize = null, string? stdin = null)
+        Action<ProcessStartInfo>? customize = null, string? stdin = null, int timeoutSeconds = 45)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -324,7 +333,7 @@ public sealed class StatusCommandGuardTests : IDisposable
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource();
-        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException)
         {

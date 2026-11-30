@@ -90,7 +90,7 @@ public static class ReviewFindingIdentity
                 return clean;
 
             var claims = new List<ReviewFindingClaim>();
-            var changedPaths = report.Workspace.ChangedPaths ?? [];
+            var changedPaths = report.Workspace.ReviewedPaths ?? [];
             if (blocking)
                 claims.AddRange((verdict.FindingClaims ?? []).Where(Valid)
                     .Select(item => Identify(taskId, item))
@@ -121,7 +121,9 @@ public static class ReviewFindingIdentity
             }
 
             var unique = claims.Where(item => current.TryAdd(item.Id!, item)).ToArray();
-            return clean with { FindingClaims = unique.Length == 0 ? null : unique };
+            var suppliedBlockClaims = blocking && (verdict.FindingClaims is not null
+                || verdict.FindingRechecks?.Any(item => item?.Disposition == "still-present") == true);
+            return suppliedBlockClaims ? clean with { FindingClaims = unique } : clean;
         }).ToArray();
 
         if (!delivered || (previous is null && current.Count == 0))

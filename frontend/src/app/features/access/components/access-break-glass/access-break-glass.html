@@ -2,7 +2,7 @@
   @if (error(); as message) { <p class="access-error" role="alert">{{ message }}</p> }
   <p class="access-hint">Open a time-limited emergency window for named operator sessions. Save the issued credential offline. The credential appears only once.</p>
   <div class="access-row">
-    <label>Second factor code<input data-testid="break-glass-code" autocomplete="one-time-code" placeholder="Empty to use a passkey" [value]="code()" (input)="code.set($any($event.target).value)" /></label>
+    <app-owner-step-up [disabled]="busy()" inputTestId="break-glass-code" />
     <button type="button" class="access-secondary" data-testid="break-glass-issue" [appPendingButton]="busy()" pendingLabel="Issuing…" (click)="issue()">Issue sealed credential</button>
   </div>
   @if (issued()) {

@@ -170,38 +170,6 @@ public sealed partial class TaskServerStore
         return result;
     }
 
-    private async Task<HostEnvelopeAdmission> EvaluateHostEnvelopeAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string hostId,
-        string role,
-        string principalId,
-        CancellationToken ct)
-    {
-        var enrolment = await ReadHostEnrolmentAsync(connection, transaction, hostId, ct);
-        if (enrolment is null)
-        {
-            // A principal enrolled for another host must not claim from an
-            // unenrolled one: that is the copied-secret case.
-            var owner = Convert.ToString(await ScalarAsync(connection, """
-                SELECT host_id FROM host_enrolment_principals WHERE principal_id = $principal;
-                """, ct, transaction, ("$principal", principalId)), CultureInfo.InvariantCulture);
-            return string.IsNullOrEmpty(owner)
-                ? HostEnvelopeAdmission.Open
-                : HostEnvelopeAdmission.Refused(
-                    HostAdmissionReasons.PrincipalNotEnrolled,
-                    $"Principal '{principalId}' is enrolled on host '{owner}', not '{hostId}'.");
-        }
-        var occupiedCoding = await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct);
-        var occupiedReview = Convert.ToInt32(await ScalarAsync(connection, """
-            SELECT COUNT(*) FROM review_attempts
-             WHERE host_id = $host
-               AND (status = 'process-unknown' OR (status = 'leased' AND expires_at > $now));
-            """, ct, transaction, ("$host", hostId), ("$now", Iso(UtcNow))) ?? 0,
-            CultureInfo.InvariantCulture);
-        return HostEnrolmentPolicy.Decide(enrolment, role, principalId, occupiedCoding, occupiedReview);
-    }
-
     private static async Task<HostEnrolmentDto?> ReadHostEnrolmentAsync(
         SqliteConnection connection,
         SqliteTransaction? transaction,

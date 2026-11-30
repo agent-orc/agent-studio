@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { aroundEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { HttpResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -21,6 +21,18 @@ import type { TaskCore } from '../../../models/task-core.model';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 
 const noop = (): void => undefined;
+const pagerStorageKey = 'app:lanePager:v2';
+
+async function withClearedSessionKey(key: string, run: () => Promise<void>): Promise<void> {
+  const previous = sessionStorage.getItem(key);
+  sessionStorage.removeItem(key);
+  try {
+    await run();
+  } finally {
+    if (previous === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, previous);
+  }
+}
 
 /**
  * Regression for orchestrator-decision-closing-task:
@@ -123,6 +135,8 @@ describe('TriageController · advanceToNextInLane', () => {
  *      the user does not silently lose their click.
  */
 describe('TriageController · optimistic navigation on Accept', () => {
+  aroundEach(run => withClearedSessionKey(pagerStorageKey, run));
+
   let ctrl: TriageController;
   let selection: TaskSelectionService;
   let prefetch: TaskDetailPrefetchService;
@@ -152,6 +166,42 @@ describe('TriageController · optimistic navigation on Accept', () => {
       summaryState: null,
       reviewEvidence: [],
     }) as unknown as TaskDetail;
+
+  it.each([
+    { start: 'present', exit: 'normal' },
+    { start: 'absent', exit: 'normal' },
+    { start: 'present', exit: 'early' },
+    { start: 'absent', exit: 'early' },
+  ])('restores a $start pager key after $exit exit and preserves another key', async ({ start, exit }) => {
+    const sentinelKey = 'triage-controller.spec:sentinel';
+    const previousTask = makeJob('previous', '2-ready');
+    const capturedTask = makeJob('captured', '5-human-review');
+    const earlyExit = new Error('Exit after capture');
+
+    await withClearedSessionKey(sentinelKey, async () => {
+      sessionStorage.setItem(sentinelKey, 'keep');
+      if (start === 'present') {
+        new LanePagerService().capture(previousTask.state, [previousTask], previousTask.taskKey);
+      }
+      const previous = sessionStorage.getItem(pagerStorageKey);
+      if (start === 'present') expect(previous).not.toBeNull();
+      else expect(previous).toBeNull();
+
+      const run = withClearedSessionKey(pagerStorageKey, async () => {
+        const pager = new LanePagerService();
+        expect(pager.snapshot()).toBeNull();
+        expect(sessionStorage.getItem(sentinelKey)).toBe('keep');
+        pager.capture(capturedTask.state, [capturedTask], capturedTask.taskKey);
+        expect(sessionStorage.getItem(pagerStorageKey)).toBe(JSON.stringify(pager.snapshot()));
+        if (exit === 'early') throw earlyExit;
+      });
+
+      if (exit === 'early') await expect(run).rejects.toBe(earlyExit);
+      else await run;
+      expect(sessionStorage.getItem(pagerStorageKey)).toBe(previous);
+      expect(sessionStorage.getItem(sentinelKey)).toBe('keep');
+    });
+  });
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -300,11 +350,12 @@ describe('TriageController · optimistic navigation on Accept', () => {
     const taskB = makeJob('task-b', '5-human-review');
     const taskADetail = makeDetail('task-a', '5-human-review');
     const taskBDetail = makeDetail('task-b', '5-human-review');
+    const pager = TestBed.inject(LanePagerService);
 
     vi.spyOn(jobService, 'getDetail').mockImplementation((id: string) => {
       return of(id === 'task-a' ? taskADetail : taskBDetail);
     });
-    TestBed.inject(LanePagerService).capture('5-human-review', [taskA, taskB], taskA.taskKey);
+    pager.capture('5-human-review', [taskA, taskB], taskA.taskKey);
     selection.triageLaneState = '5-human-review';
     (selection as unknown as { selected: ReturnType<typeof signal<TaskDetail | null>> }).selected
       = signal<TaskDetail | null>(taskADetail);
@@ -313,21 +364,26 @@ describe('TriageController · optimistic navigation on Accept', () => {
     vi.spyOn(jobService, 'applyOptimisticMove').mockReturnValue(
       { fromLane: 'humanReview', before: [], toLane: 'completed', toBefore: [] } as never,
     );
-    vi.spyOn(jobService, 'moveJob').mockReturnValue(
-      throwError(() => ({ status: 500, message: 'boom' })),
-    );
+    const movePost = new Subject<object>();
+    vi.spyOn(jobService, 'moveJob').mockReturnValue(movePost.asObservable());
 
     // Suppress the error dialog so the test does not pop a modal.
     const errorDialog = TestBed.inject(ErrorDialogService);
     vi.spyOn(errorDialog, 'show').mockImplementation(noop);
 
-    const beforePager = TestBed.inject(LanePagerService).snapshot();
+    const beforePager = pager.snapshot();
+    expect(sessionStorage.getItem(pagerStorageKey)).toBe(JSON.stringify(beforePager));
 
     ctrl.move(taskA, { targetState: '6-completed', actionId: 'mark-done' });
+    expect(selection.selected()?.info.taskKey).toBe(taskB.taskKey);
+    expect(pager.snapshot()?.jobs.map(job => job.taskKey)).toEqual([taskB.taskKey]);
+    expect(sessionStorage.getItem(pagerStorageKey)).toBe(JSON.stringify(pager.snapshot()));
+    movePost.error({ status: 500, message: 'boom' });
 
     expect(revertSpy).toHaveBeenCalled();
     expect(selection.selected()?.info.taskKey).toBe(taskA.taskKey);
-    expect(TestBed.inject(LanePagerService).snapshot()).toEqual(beforePager);
+    expect(pager.snapshot()).toEqual(beforePager);
+    expect(sessionStorage.getItem(pagerStorageKey)).toBe(JSON.stringify(beforePager));
     expect(ctrl.moveRefusal()?.taskKey).toBe(taskA.taskKey);
   });
 

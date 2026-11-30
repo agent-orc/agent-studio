@@ -27,7 +27,6 @@ SHORT = {
     "head": "nqcv",
     "rg": "nHiSsiwFxvlLcqohA B C e M m g t T u a z N U 0".replace(" ", ""),
     "grep": "nHiwFxvlLcqohA B C e m r R s E G P a I Z".replace(" ", ""),
-    "date": "uRIdr",
 }
 LONG = {
     "tail": "lines bytes quiet silent verbose zero-terminated",
@@ -48,12 +47,29 @@ LONG = {
         silent no-messages before-context after-context context max-count recursive
         dereference-recursive include exclude exclude-dir binary-files text null null-data
     """,
-    "date": "utc universal rfc-email iso-8601 rfc-3339 date reference",
 }
-SHORT_VALUE = {"tail": "nc", "head": "nc", "rg": "ABCegmMtT", "grep": "ABCem", "date": "Idr"}
+SHORT_VALUE = {"tail": "nc", "head": "nc", "rg": "ABCegmMtT", "grep": "ABCem"}
+
+
+def read_only_date(args):
+    # A bare date operand sets the clock. Only +FORMAT is a display operand.
+    args = iter(args)
+    for arg in args:
+        if arg == "--":
+            return all(operand.startswith("+") for operand in args)
+        if arg in ("--date", "--reference", "--rfc-3339") or re.fullmatch(r"-[uR]*[dr]", arg):
+            if next(args, None) is None:
+                return False
+        elif not (arg.startswith(("+", "--date=", "--reference=", "--rfc-3339=", "--iso-8601="))
+                  or arg in ("--utc", "--universal", "--rfc-email", "--iso-8601")
+                  or re.fullmatch(r"-[uR]+|-[uR]*I.*|-[uR]*[dr].+", arg)):
+            return False
+    return True
 
 
 def allowed_arguments(tool, args):
+    if tool == "date":
+        return read_only_date(args)
     if tool not in SHORT:
         return True
     for arg in args:
@@ -104,7 +120,7 @@ def status_tools(command):
             parts = list(WORD_PART.finditer(word))
             if any(p[2] is not None and "$" in p[2] for p in parts):
                 return None
-            if words[0] in SHORT and any(p[3] and re.search(r"[*?\[]", p[3]) for p in parts):
+            if (words[0] in SHORT or words[0] == "date") and any(p[3] and re.search(r"[*?\[]", p[3]) for p in parts):
                 # A bare glob can expand to an option such as rg's --pre.
                 if not word.startswith(("/", "./")):
                     return None

@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentRunner;
 
 /// <summary>Classifies remote push failures before a bounded retry of the same refspec.</summary>
@@ -11,11 +13,16 @@ internal static class RepositoryPushRecoveryPolicy
         TimeSpan.FromMinutes(15),
     ];
 
-    private static readonly string[] FinalMarkers =
+    private static readonly string[] AuthorizationMarkers =
     [
         "returned error: 401", "returned error: 403", "authentication failed",
         "invalid username or password", "could not read username", "permission denied",
-        "write access to repository not granted", "non-fast-forward", "fetch first",
+        "write access to repository not granted",
+    ];
+
+    private static readonly string[] FinalMarkers =
+    [
+        .. AuthorizationMarkers, "non-fast-forward", "fetch first",
         "protected branch", "repository rule violations", "push protection",
     ];
 
@@ -23,6 +30,23 @@ internal static class RepositoryPushRecoveryPolicy
     {
         if (retriesSoFar < 0 || retriesSoFar >= Delays.Count || !IsRetryable(failure)) return null;
         return Delays[retriesSoFar];
+    }
+
+    public static ResultPushRefusal Refusal(string failure)
+    {
+        if (PushProtection.ParseGitHubRejection(failure) is not null)
+            return ResultPushRefusal.PushProtection;
+        if (GitPushProbe.IsWorkflowScopeFailure(failure))
+            return ResultPushRefusal.WorkflowScope;
+        if (IsRetryable(failure))
+            return ResultPushRefusal.TransientRetriesExhausted;
+        if (failure.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+            || failure.Contains("fetch first", StringComparison.OrdinalIgnoreCase))
+            return ResultPushRefusal.RefConflict;
+        if (AuthorizationMarkers.Any(marker => failure.Contains(marker, StringComparison.OrdinalIgnoreCase)))
+            return ResultPushRefusal.Authorization;
+        return failure.Contains("rejected", StringComparison.OrdinalIgnoreCase)
+            ? ResultPushRefusal.RemoteRejected : ResultPushRefusal.GitFailure;
     }
 
     public static bool IsRetryable(string failure)

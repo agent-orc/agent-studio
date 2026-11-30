@@ -9,6 +9,29 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Per-project orchestrator decision history
+
+In an artifact checkout, read `<project>/.orchestrator-journal/index-v1` to
+find the final published segment. The usual index is a positive decimal integer
+without a trailing newline. If the decimal value exceeds
+`WorkspaceArtifacts:MaximumFileBytes`, the index contains one ASCII letter,
+`a` or `b`. Read the single byte from each of `index-v1-<letter>-0` through
+`index-v1-<letter>-3` in the same directory. Together they encode the final
+segment number as a big-endian 32-bit integer. The writer flushes the four
+files before switching the selector. Only the selected bank is needed.
+
+Concatenate `0000000001.jsonl` through the indexed segment number, in numeric
+order, then decode the combined UTF-8 stream and read one JSON object per line.
+A segment boundary can split a character or a record. When the index is absent,
+read `<project>/.orchestrator/orchestrator.jsonl`.
+
+The evidence commit and tracked sweep publish a migration together with the
+removal of its tracked predecessor. If Git refuses a required file, the commit
+result reports incomplete evidence durability and the refused path. The
+artifact checkout retains its previous indexed history or legacy JSONL while
+other evidence can commit. A subsequent flush retries publication after the
+blocker clears.
+
 ## Repeated status commands
 
 Detached Linux coding workers use the project setting `statusCommandIntervalSeconds`
@@ -199,6 +222,38 @@ API authority for persona claim and completion, with the same service identity
 used by the existing post-merge state read. Hosts without that route wait.
 An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
+
+### Fleet operator diagnosis leases
+
+The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
+The Studio offers fleet leases only to runners that advertise this capability.
+Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
+`repositoryPaths`. The runner makes one bounded Claude turn in a fresh directory
+with tools and MCP disabled and runner and deploy credentials removed. Both the
+ordinary lease and the investigation use this same isolation. The prompt is
+checked against `maxInputTokens` before launch, and `maxOutputTokens` sets the
+Claude output limit. Case excerpts are evidence data. The Studio accepts only
+diagnosis lines that cite the leased cases with the matching project and area.
+
+The Studio holds the token reservation before issuing the lease. Ordinary
+leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
+Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
+The input envelope covers uncached input, cache reads and cache writes.
+Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
+occurrence key and claim token. The runner sets `usageMetered: true` only when the
+Claude result supplies all four nonnegative counts. It maps `input_tokens`,
+`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to
+`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+Missing or invalid metering keeps the reservation, including after lease expiry.
+A late metered completion of an expired lease settles the charge and leaves the
+diagnosis failed. A metered result over either token limit is charged and refused.
+
+The Studio stages validated output and its charge in the occurrence ledger.
+It confirms completion after persisting the diagnosis items and report. The
+Watcher retries pending publications and rebuilds missing refusal stubs from
+durable receipts. A matching completion retry can also finish a staged report
+without another model call. The [fleet operator API contract](../contracts/operator-api.md#fleet-operator-shadow-records)
+covers activation, case scope and the UTC budget.
 
 The installation [Cost controller model watch](../../global-personas/index.html#implementation)
 uses the same occurrence ledger for six-hour, fact-only observations. The
@@ -707,24 +762,38 @@ Codex account IDs and Claude account UUIDs can identify a quota window across
 hosts. Codex user subjects and Claude emails are aliases and require explicit
 Owner confirmation. An unresolved or legacy client uses the provider-wide
 probe group. If an observed identity is unchanged, refreshing the native
-credential updates the generation and retains the account window. A confirmation
-without an observed digest is tied to its native generation.
+credential updates the generation and retains the account window. If the native
+login still has a generation but exposes no digest, the Owner-confirmed account
+remains bound and the Credentials section reports that the account could not be
+re-checked. The binding follows successive registry generations for the role's
+active native login, including refreshes without a digest. When the registry
+identifies another account, the same write clears the confirmation and advances
+the binding revision. The role uses the provider-wide probe group while the
+registry generation waits for the Owner's confirmation. A delayed quota claim
+does not replace that generation.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
 when reporting the probe. See the
 [quota reporting API](../../operations/setup/linux-runner-host.md#subscription-quota-reporting).
+A report for an account-scoped lease is rejected if the role's binding has since
+moved to a different quota group.
 
 `GET /api/v1/management/provider-account-bindings` returns the active role
-bindings with their confidence, routing digest, and revision. The Owner
+bindings with their confidence, routing digest, revision, and
+`requiresReconfirmation` flag. `GET /api/v1/management/credential-view`
+returns role-level `accountNotices` with status `recheck-unavailable` when
+confirmation remains in effect without a current observed digest, or
+`confirmation-required` when contradictory evidence cleared it. The Owner
 confirms an unresolved observation through
 `PUT /api/v1/management/provider-account-bindings/{runnerId}/{provider}` with
 `revision` from that record and an approved canonical `accountDigest`.
 Use the same canonical digest for every role that uses the same account.
-Confirmation requires a current native generation, a human Owner session, and
-a fresh single-use second-factor step-up. If the revision changed, read the
-current observation before confirming. Binding responses contain digests and
-metadata only. Native credentials stay in their respective role homes.
+Confirmation requires a current native generation, agreement with any
+canonical registry evidence, a human Owner session, and a fresh single-use
+second-factor step-up. If the revision changed, read the current observation
+before confirming. Binding responses contain digests and metadata only.
+Native credentials stay in their respective role homes.
 
 ## Entry Points
 
@@ -1137,7 +1206,7 @@ unreported claim expires with its lease and is queued again.
   deploy helper's post-restart completion check fails with
   `reason=artifacts-rejected` when the first accepted task's uploads were
   refused with 409 ([runbook](../../operations/setup/linux-runner-host.md)).
-- `backend/Services/TaskRunnerService.cs`: project runner ownership and public
+- [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
   and `backend/Shared/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
@@ -1192,7 +1261,7 @@ unreported claim expires with its lease and is queued again.
 - `deploy/windows/agent-runner-tunnel/`: documented emergency rollback assets.
   They are never called by the product and must not run alongside an enabled
   `RunnerLinks` entry.
-- `backend/Services/Runner/ProjectRunner.cs`: per-project pickup tick, active
+- [`backend/Features/Runner/ProjectRunner.cs`](../../../backend/Features/Runner/ProjectRunner.cs): per-project pickup tick, active
   job latch, progress-first resume, dead-letter handling, and CLI spawn path.
 - `backend/Shared/Models/PickupHold.cs`: pure dependency-hold classification.
   `satisfiable-soon` means the prerequisite is executing or has an active
@@ -1310,9 +1379,9 @@ unreported claim expires with its lease and is queued again.
   both `develop` and `main`. Missing refs, active worktrees, changed tips, and
   origin refresh failures retain the branch. Remote deletes use an exact-tip
   force-with-lease.
-- `backend/Services/Runner/AgentOutcomeAnalyzer.cs`: terminal sentinel and
+- [`backend/Shared/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
   issue-kind classification.
-- `backend/Services/Runner/RunOutcomePolicy.cs`: deterministic outcome action
+- [`backend/Features/Runner/RunOutcomePolicy.cs`](../../../backend/Features/Runner/RunOutcomePolicy.cs): deterministic outcome action
   mapping.
 - `backend/Features/Runner/RunTimeline.cs`: additive projection from durable
   `session-events.jsonl` rows, Attempt Authority, the unified timeline, and CLI
@@ -1349,7 +1418,7 @@ unreported claim expires with its lease and is queued again.
   fix round takes precedence over queued intent classification on remote claims.
   Legacy rows have null provenance;
   readers show `not recorded` and never guess from `kind`.
-- `backend/Services/Runner/OrchestratorChatLog.cs`: typed orchestrator messages
+- [`backend/Features/Runner/OrchestratorChatLog.cs`](../../../backend/Features/Runner/OrchestratorChatLog.cs): typed orchestrator messages
   written into `logs/cli-output.log`.
 - `backend/Features/Tasks/CliOutputLogFile.cs` and
   `CliOutputLogMaintenanceService.cs`: the single bounded write boundary for
@@ -1450,11 +1519,11 @@ unreported claim expires with its lease and is queued again.
   the injectable `OrchestratorDefaultsProvider` the read sites call (ADR-0061).
   The autonomy read sites are `ProjectRunner` (orchestrator model override) and
   `OrchestratorPrepHostedService` / `IntakeHostedService` (autonomy level).
-- `backend/Services/Runner/OrchestratorReplyParser.cs`: `{REPLY | STEER |
+- [`backend/Features/Runner/OrchestratorReplyParser.cs`](../../../backend/Features/Runner/OrchestratorReplyParser.cs): `{REPLY | STEER |
   BLOCK}` grammar.
-- `backend/Services/Runner/RunQuarantineBreaker.cs`: no-progress failure streak
+- [`backend/Features/Runner/RunQuarantineBreaker.cs`](../../../backend/Features/Runner/RunQuarantineBreaker.cs): no-progress failure streak
   circuit breaker.
-- `backend/Services/Runner/EvidenceGate.cs`: visual and acceptance evidence
+- [`backend/Features/Runner/EvidenceGate.cs`](../../../backend/Features/Runner/EvidenceGate.cs): visual and acceptance evidence
   gates before auto-accept.
 - `backend/Features/Runner/CrashRecoveryService.cs`: recovery for orphaned run
   state after process failure. An orphan working-tree finding stays pending until
@@ -1495,7 +1564,7 @@ unreported claim expires with its lease and is queued again.
   deletions above three times insertions (and above 100 lines) requires a
   second confirmation. The dialog uses `detectedAt` as the finding date and
   labels `createdAt` as the oldest file change.
-- `backend/Services/Supervisor/*`: Layer 2 advisory loop, meta-cycle, and rare
+- [`backend/Features/Supervisor/`](../../../backend/Features/Supervisor/): Layer 2 advisory loop, meta-cycle, and rare
   intervention primitives.
 - `runner/*`: the standalone `agent-host` daemon. A dependency-free console
   process that runs as either a separately registered `coding` or `review`
