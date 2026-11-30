@@ -110,15 +110,19 @@ public sealed class ProcessReferenceTraitGuardTests
                             fixture.Start();
                         }
 
+                        [Fact] public void UntaggedInlineProcess() => ProcessFixture.Create().Start();
+
                         [Fact] public void InMemory()
                         {
                             var fixture = ProcessFixture.Create();
                             fixture.InMemory();
                         }
+
+                        [Fact] public void InlineInMemory() => ProcessFixture.Create().InMemory();
                     }
                     """),
             ]);
-        Assert.Equal(["Proofs.ProofTests.UntaggedProcess"], violations);
+        Assert.Equal(["Proofs.ProofTests.UntaggedInlineProcess", "Proofs.ProofTests.UntaggedProcess"], violations);
     }
 
     [Fact]

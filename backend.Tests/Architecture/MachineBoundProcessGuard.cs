@@ -92,6 +92,10 @@ internal static class MachineBoundProcessGuard
                 {
                     if (receiver is ObjectCreationExpressionSyntax creation)
                         return byName[Name(creation.Type)];
+                    if (receiver is InvocationExpressionSyntax
+                        && models[receiver.SyntaxTree].GetTypeInfo(receiver).Type is INamedTypeSymbol
+                            { TypeKind: not TypeKind.Error } resultType)
+                        return Declarations(resultType);
                     var name = Name(receiver);
                     if (localTypes[name].Contains("var", StringComparer.Ordinal)
                         && models[receiver.SyntaxTree].GetSymbolInfo(receiver).Symbol is ILocalSymbol
