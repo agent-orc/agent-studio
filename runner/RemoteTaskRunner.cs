@@ -18,6 +18,12 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteTaskRunner
 {
+    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot)
+        => _client.CanDeliverCodexCalls && slot.ProjectId is { } project
+            && slot.LeaseInstanceId is { } instance && slot.RunId is { } run
+            ? new(_options.StateDir, slot.Lease.RunnerId, _options.Hostname, project, run, slot.Lease.LeaseId,
+                instance, slot.Lease.FencingToken) : null;
+
     internal static int? EffectiveRunTimeoutSeconds(RunSpecDto? runSpec, bool mechanicalResume)
         => mechanicalResume
             ? Math.Min(runSpec?.RunTimeoutSeconds ?? int.MaxValue,
@@ -1525,7 +1531,7 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log);
+                log: _log, modelCallCapture: ModelCallCapture(slot));
         }
         catch (Exception ex)
         {
@@ -1819,7 +1825,7 @@ public sealed class RemoteTaskRunner
                             // own worker specification.
                             environment: previousSpec?.Environment,
                             statusGuardDirectory: previousSpec?.StatusGuardDirectory,
-                            log: _log);
+                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot));
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,

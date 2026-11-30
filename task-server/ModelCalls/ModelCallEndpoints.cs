@@ -20,6 +20,33 @@ internal static class ModelCallEndpoints
                 return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, waitCounts == true);
             }));
 
+        calls.MapGet("/coverage", async (HttpContext http, string project, long fromMs, long untilMs,
+            TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            await TaskServerEndpoints.InvokeAsync(async () =>
+            {
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                ModelCallStore.ValidateWindow(fromMs, untilMs, null, null, null);
+                return await ledger.ReadCoverageAsync(scope, fromMs, untilMs, ct);
+            }));
+
+        app.MapPost("/api/v1/runners/{runnerId}/model-calls/codex",
+            async (HttpContext http, string runnerId, CodexCallBatch batch, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+            {
+                if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } bound } principal
+                    || bound != runnerId)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    tasks.RequireWritable();
+                    ModelCallStore.Validate(batch);
+                    var authority = await tasks.AuthorizeCodexCaptureAsync(principal, batch.Launch, ct);
+                    return await ledger.IngestCodexAsync(authority, batch, ct);
+                });
+            })
+            .RequireTaskServerScope(TaskServerScopes.RunsClaim)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024));
+
         calls.MapGet("/{id}", async (HttpContext http, string project, string id,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeNullableAsync(async () =>

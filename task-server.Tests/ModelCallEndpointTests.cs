@@ -13,7 +13,7 @@ using Xunit;
 
 namespace TaskServer.Tests;
 
-public sealed class ModelCallEndpointTests
+public sealed partial class ModelCallEndpointTests
 {
     [Fact]
     public async Task Operator_session_requires_the_canonical_project_grant_for_import_query_and_detail()
@@ -294,12 +294,14 @@ public sealed class ModelCallEndpointTests
         return (await response.Content.ReadFromJsonAsync<HistoricalModelCallAck>())!;
     }
 
-    private sealed class Factory(string data, string credential, string engineCredential, ManualTimeProvider clock, string? ownerCode = null) : WebApplicationFactory<Program>
+    private sealed class Factory(string data, string credential, string engineCredential, TimeProvider? clock, string? ownerCode = null)
+        : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Testing");
-            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
+            if (clock is not null)
+                builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock));
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskServer:DataDirectory"] = data,

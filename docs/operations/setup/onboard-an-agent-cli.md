@@ -76,7 +76,12 @@ When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from 
 
 - **Trust prompt accepts a bare `Enter`.** Use `<Enter>` alone over a PTY; `1<Enter>` works but leaves a stray `1` in the input box. The `/status` probe relies on this.
 - **`exec resume <uuid>` is positional** before `--json`. `--resume=<uuid>` is Copilot's flag; `-r <uuid>` is Claude/Gemini's. Codex is different.
-- **Codex token-usage frames** don't reach the message bus today (tracked as `bug-codex-token-usage-not-on-bus`). Pricing displays are approximate.
+- **Codex token usage.** On `TurnCompleted`, the local `ProjectRunner` can
+  publish usage parsed from Codex's `turn.completed` frame when the task is
+  active and the bus is available. The `token-usage` message is attributed to
+  `agent:codex` with topic `codex-turn`. Remote coding completion records usage
+  separately through `RemoteTokenReceiptService` in durable task receipts.
+  See [Token sources and precedence](../../system/domains/tokens.md#source-and-precedence).
 
 ## GitHub Copilot
 
