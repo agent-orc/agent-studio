@@ -78,6 +78,10 @@ internal static class CarWorkerExecution
         bool unattendedCoding = false,
         string? cleanContextUserHome = null,
         Action<MechanicalContextFallback>? onContextFallback = null,
+        Action<ProcessStartInfo>? prepareLinuxProcess = null,
+        Action? onLinuxProcessStarted = null,
+        Action<RunStopReason>? stopLinuxProcess = null,
+        TaskCleanContextLease? borrowedCleanContext = null,
         StatusCommandGuard? statusGuard = null)
     {
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
@@ -88,8 +92,11 @@ internal static class CarWorkerExecution
         using var trace = CarEventTrace.Open(workerDirectory);
         using var logger = new CarWorkerLogger(Path.Combine(workerDirectory, "car.log"), append);
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
+        var capture = cliType == CliSelection.CodexCli && spec.ModelCallCapture is { } registration
+            ? new CodexSessionCapture(registration, message => append("system", message)) : null;
+        string? captureResume = null;
         using var signalRecorder = OperatingSystem.IsLinux()
-            ? new SignalRecordingCliSpawner(extraCliArguments)
+            ? new SignalRecordingCliSpawner(extraCliArguments, prepareLinuxProcess, onLinuxProcessStarted, stopLinuxProcess)
             : null;
         var options = BuildCliOptions(spec, cliType) with { Spawner = signalRecorder };
         if (optionsCustomizer is not null) options = optionsCustomizer(options);
@@ -98,13 +105,14 @@ internal static class CarWorkerExecution
         {
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
-                spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard),
+                spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
+                capture is null ? null : start => capture.Register(start, captureResume)),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
 
-        TaskCleanContextLease? cleanContext = null;
-        if (CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+        var cleanContext = borrowedCleanContext;
+        if (cleanContext is null && CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
         {
             try
             {
@@ -145,7 +153,7 @@ internal static class CarWorkerExecution
                 // A spec from before the full prompt was persisted must ask the
                 // Task Server to issue a fresh claim with that prompt.
                 onContextFallback?.Invoke(MechanicalContextFallback.RequiresFreshClaim);
-                cleanContext?.Dispose();
+                if (borrowedCleanContext is null) cleanContext?.Dispose();
                 return (new ProcessResult(125, string.Empty, "The planned mechanical session is unavailable."), false, true);
             }
         }
@@ -164,7 +172,11 @@ internal static class CarWorkerExecution
         void OnOutput(string id, CarOutputLine line)
         {
             if (!string.Equals(id, runId, StringComparison.Ordinal)) return;
-            if (line.Stream == "stdout") stdout.Append(line.Text);
+            if (line.Stream == "stdout")
+            {
+                stdout.Append(line.Text);
+                capture?.ObserveOutput(line.Text);
+            }
             else if (line.Stream == "stderr") stderr.Append(line.Text);
             append(line.Stream, line.Text);
             if (line.Stream == "stdout" && spec.TokenCeiling is { } ceiling
@@ -205,6 +217,9 @@ internal static class CarWorkerExecution
             if (string.Equals(id, runId, StringComparison.Ordinal)) finished.TrySetResult(info);
         }
 
+        using var captureStop = new CancellationTokenSource();
+        var captureTask = capture?.MonitorAsync(captureStop.Token) ?? Task.CompletedTask;
+        var captureInterrupted = true;
         driver.OnOutput += OnOutput;
         driver.OnRunEvent += OnRunEvent;
         driver.OnFinished += OnFinished;
@@ -252,10 +267,11 @@ internal static class CarWorkerExecution
                 ExtraEnvironment = extraEnvironment,
             };
 
+            captureResume = request.ResumeSessionId;
             var (run, error) = await driver.StartAsync(request, CancellationToken.None);
             if (run is null)
             {
-                if (cleanContext is { Reused: false })
+                if (borrowedCleanContext is null && cleanContext is { Reused: false })
                 {
                     try { cleanContext.Delete(); }
                     catch (Exception ex)
@@ -304,6 +320,7 @@ internal static class CarWorkerExecution
             var exitCode = info.ExitCode ?? 125;
             if (Volatile.Read(ref tokenCeilingHit) != 0)
                 return (new ProcessResult(124, stdout.ToString(), "Resumed mechanical token ceiling reached"), true, false);
+            captureInterrupted = exitCode != 0;
             return (
                 new ProcessResult(
                     exitCode,
@@ -321,7 +338,10 @@ internal static class CarWorkerExecution
             try { driver.Forget(runId); }
             finally
             {
-                try { cleanContext?.Dispose(); }
+                await captureStop.CancelAsync();
+                await captureTask;
+                capture?.Finish(captureInterrupted);
+                try { if (borrowedCleanContext is null) cleanContext?.Dispose(); }
                 catch (Exception ex)
                 {
                     append("system", $"[runner] clean-context last-use update failed: {ex.Message}");
@@ -419,7 +439,8 @@ internal static class CarWorkerExecution
         bool unattendedCoding = false,
         bool codexImageEnabled = false,
         bool codexWebEnabled = false,
-        StatusCommandGuard? statusGuard = null) : ICliProcessSpawner
+        StatusCommandGuard? statusGuard = null,
+        Action<ProcessStartInfo>? beforeSpawn = null) : ICliProcessSpawner
     {
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
@@ -444,9 +465,10 @@ internal static class CarWorkerExecution
                 }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
-            statusGuard?.Apply(startInfo.ArgumentList, cliType);
+            statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
+            beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())
             {

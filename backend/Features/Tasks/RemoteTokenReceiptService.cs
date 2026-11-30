@@ -63,9 +63,12 @@ public sealed class RemoteTokenReceiptService
 
         RemoteTokenReceiptResult PersistWithoutUsage(string warning)
         {
-            if (statusCommands is not null)
-                _mutations.SetRemoteTokenSummaryOnFolder(task.FolderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
-            return new RemoteTokenReceiptResult(false, 0, warning, StatusCommands: statusCommands);
+            if (statusCommands is null)
+                return new RemoteTokenReceiptResult(false, 0, warning);
+            var written = _mutations.SetRemoteTokenSummaryOnFolder(
+                task.FolderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
+            return new RemoteTokenReceiptResult(written, 0,
+                written ? warning : "The status command receipt could not be persisted.", StatusCommands: statusCommands);
         }
 
         var run = _sessions.ReadSessionEvents(task.Id, task.WatchPath)

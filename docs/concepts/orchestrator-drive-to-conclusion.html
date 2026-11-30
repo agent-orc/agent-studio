@@ -3753,6 +3753,26 @@
           <td>The delivery and target <code>d7987a09677e</code> both changed registry dispatch and how the remote client reports a missing compatible host.</td>
           <td>The recovery keeps the pre-launch quarantine check and admission preview. Host waiting keeps its own transport flag and defers auto-tag for capacity. The platform owns the resulting merge commit.</td>
         </tr>
+        <tr id="case-physical-host-permit-integration">
+          <td>2026-11-28</td>
+          <td><code>AGT-4403</code><br><span class="small">physical-host-permit-integration</span></td>
+          <td>Delivery <code>27bc9237bdcb</code> stopped at <code>merge-into-develop</code>
+            against <code>2bbbe6bba494</code>. Direct merge, mechanical merge and rebase fallback
+            conflicted in <code>HostOrchestratorStore.cs</code>.</td>
+          <td>AGT-4456 added coding-principal attribution to the same permit-run insert
+            that H7 extended with the physical CPU reservation.</td>
+          <td>The continuation writes both facts in the existing fenced transaction and verifies
+            permit replay after a ceiling reduction. The resolved delivery returns to platform-owned integration.</td>
+        </tr>
+        <tr id="case-physical-host-reservation-integration">
+          <td>2026-11-28</td>
+          <td><code>AGT-4403</code><br><span class="small">physical-host-reservation-integration</span></td>
+          <td>Delivery <code>c4d5f7ac169a</code> stopped at <code>merge-into-develop</code>
+            against <code>4056c6b5e453</code> after three merge strategies conflicted. No CLI crash was reported.</td>
+          <td>AGT-4403 and AGT-4433 appended different case rows at the same location.</td>
+          <td>The continuation records both H7 incidents inside the append-only section.
+            A three-way file replay retains the two AGT-4433 entries. The platform owns the next integration attempt.</td>
+        </tr>
         <tr id="case-agt-4241-capability-inventory">
           <td>2026-11-29</td>
           <td><code>AGT-4241</code><br><span class="small">stale-verification-inventory</span></td>
@@ -3766,6 +3786,13 @@
           <td>No CLI crashed. A passing sibling printed a result heading before its own stack frame, and the mixed run reached <code>ReviewInfra</code>.</td>
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
+        </tr>
+        <tr id="case-decision-desk-magazine-integration">
+          <td>2026-11-29</td>
+          <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>
+          <td>Delivery <code>eedf32280575</code> stopped at <code>merge-into-develop</code> after three strategies encountered conflicts in Studio route and tab files.</td>
+          <td>The Decision Desk delivery and the Magazine route work added branches at the same insertion points. The platform prepared an active merge with target <code>e478a3e127f9</code>.</td>
+          <td>The recovery keeps both route contracts and returns the resolved files for platform-owned publication.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -3911,6 +3938,18 @@
             <code>WaitForCapabilityRecovery</code>. A new subscription window reopens model probing.
             The next ready advertisement clears the recorded dispatch wait.</td>
         </tr>
+        <tr id="case-model-acceptance-probe-survived-restart">
+          <td>2026-11-28</td>
+          <td><code>AGT-4391</code><br><span class="small">model-acceptance-probe-survived-restart</span></td>
+          <td>A stopped Codex acceptance probe in the review unit survived a deploy restart and was reparented to PID 1.
+            The operator ended it manually. The signal that originally stopped the process could not be reproduced.</td>
+          <td>The unit preserved children with <code>KillMode=process</code>. The daemon could exit before its
+            background probe or the CLI wrapper finished cancellation.</td>
+          <td>The probe now runs in its own session. Timeout kills its tree and records an inconclusive verdict
+            with a ten-minute expiry. Shutdown awaits teardown, and unit stop and daemon startup sweep abandoned probe processes.
+            Cancellation and sweeps verify ownership and signal through the same process descriptor, which remains tied to the
+            original process after its PID is recycled.</td>
+        </tr>
         <tr id="case-after-merge-two-coding-hosts">
           <td>2026-11-28</td>
           <td><code>AGT-4433</code><br><span class="small">after-merge-two-coding-hosts</span></td>
@@ -3933,6 +3972,13 @@
           <td>Delivery <code>2662bd240b5d</code> stopped at <code>merge-into-develop</code> after all three merge strategies encountered conflicts. No CLI crash was reported.</td>
           <td>The delivery and target <code>c904f0c65c07</code> added overlapping case-log rows and post-merge journal members.</td>
           <td>The recovery retains both case histories, window claim recovery and checkpoint validation with the short temp root. The resolved files return to the platform for integration.</td>
+        </tr>
+        <tr id="case-agt-4416-unchecked-recurrence">
+          <td>2026-11-29</td>
+          <td><code>AGT-4416</code><br><span class="small">unchecked-review-recurrence</span></td>
+          <td>A bare-path recurrence reissued a coding round in Ready without a finding ID. No CLI crashed.</td>
+          <td>Settlement kept the prior claim open but erased the distinction between an empty structured block and a legacy aspect verdict.</td>
+          <td>The report retains the empty claim list, the prior finding remains open, and a sole unchecked recurrence goes to Human Review without a fix round.</td>
         </tr>
       </tbody>
     </table>

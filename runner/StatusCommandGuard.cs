@@ -22,7 +22,7 @@ internal sealed class StatusCommandGuard(string directory, int intervalSeconds)
     private string HookCommand => $"{Python} -I -B {Quote(ScriptPath)} bash-hook {Quote(DatabasePath)} "
         + intervalSeconds.ToString(CultureInfo.InvariantCulture);
 
-    public void Apply(IList<string> arguments, string cliType)
+    public void AddHookArguments(IList<string> arguments, string cliType)
     {
         if (cliType == CliSelection.ClaudeCli)
         {

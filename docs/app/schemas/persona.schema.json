@@ -199,6 +199,12 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "type": "string", "minLength": 1, "maxLength": 260 }
+        },
+        "hosts": {
+          "description": "Allowed host ids. An empty activation list exposes no host evidence.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
         }
       }
     },
