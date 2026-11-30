@@ -6,10 +6,10 @@ namespace AgentRunner;
 public sealed record PersonaLeaseWire(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
-    string? SessionId, IReadOnlyList<string>? RepositoryPaths);
+    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false);
 public sealed record PersonaLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
-    string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0);
+    string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
 
 /// <summary>One host-owned, bounded persona call at a time.</summary>
 internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
@@ -56,20 +56,23 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
             // The bounded one-shot runner starts Claude with no tools, strict
             // empty MCP configuration and stripped runner credentials.
             var request = new OneShotJobRequest("claude", lease.Model, lease.Prompt,
-                lease.Thinking, seconds, 65_536);
-            var workingDirectory = lease.Investigation
+                lease.Thinking, seconds, 65_536, ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
+            var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
+            var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)
                 : directory;
             var process = await new OneShotJobAdmission(options, client, log)
                 .RunBoundedTurnAsync(request, workingDirectory, timeout.Token,
-                    readOnlyTools: lease.Investigation, personaIsolation: true);
-            var parsed = RemoteProjectChatRunner.ParseClaude(process, lease.Model);
+                    readOnlyTools: readOnlyTools, personaIsolation: true);
+            var parsed = RemoteProjectChatRunner.ParseClaude(process, lease.Model,
+                boundedOutput: lease.EvidenceOnly, requireMeter: lease.EvidenceOnly);
             completion = completion with { Success = parsed.Success, Response = parsed.ReplyText,
                 InputTokens = parsed.TokenUsage?.InputTokens ?? 0,
                 OutputTokens = parsed.TokenUsage?.OutputTokens ?? 0,
                 CacheReadTokens = parsed.TokenUsage?.CacheReadTokens ?? 0,
                 CacheWriteTokens = parsed.TokenUsage?.CacheCreationTokens ?? 0,
-                Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage };
+                Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
+                UsageMetered = lease.EvidenceOnly ? parsed.TokenUsage is not null : null };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !shutdown.IsCancellationRequested)
         {

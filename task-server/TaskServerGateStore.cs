@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -324,33 +325,37 @@ public sealed partial class TaskServerStore
                     throw new TaskServerConflictException("gate-capability-required", "Runner is not a gate executor.");
                 hostId = reader.GetString(0);
             }
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
+            var physical = capacity?.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
             if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct))
             {
                 response = new GateClaimResponse("empty", Message: "The physical host has no free gate slot.");
                 return;
             }
-            var occupied = Convert.ToInt32(await ScalarAsync(connection, """
-                SELECT count(*) FROM gate_attempts
-                 WHERE host_id = $host
-                   AND state IN ('claimed','materializing','running','reporting','cleaning');
-                """, ct, transaction, ("$host", hostId)) ?? 0);
-            // DP-S4: the grant switch replaces the fixed gate slot with one
-            // reservation of the host's versioned allocation (AGT-3019 D5 A).
+            // DP-S4's slot grant remains available for unprofiled hosts.
             var usesGrant = GateGrantAdmissionPolicy.UsesGrant(_options.GateAdmissionMode,
                 _options.GateGrantCanaryHostIds, hostId);
-            var allocation = usesGrant ? await ReadGateHostAllocationAsync(connection, transaction, hostId, ct) : null;
-            var occupiedGrants = usesGrant ? await CountOccupiedHostGrantsAsync(connection, transaction, hostId, ct) : 0;
-            var gateAdmission = GateGrantAdmissionPolicy.Decide(usesGrant, occupied, allocation, occupiedGrants);
-            if (usesGrant && !gateAdmission.Admitted)
+            var allocation = usesGrant && !physical
+                ? await ReadGateHostAllocationAsync(connection, transaction, hostId, ct) : null;
+            var occupiedGrants = occupied.Coding + occupied.Post + occupied.LegacyGrantGates;
+            var gateAdmission = GateGrantAdmissionPolicy.Decide(usesGrant && !physical, occupied.Gates, allocation, occupiedGrants);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
+                ReservationRole.Gate, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+            if (!reservation.Admission.Admitted || (usesGrant && !physical && !gateAdmission.Admitted))
             {
-                response = new GateClaimResponse("empty", Message: gateAdmission.Message);
+                response = new GateClaimResponse("empty", Message: reservation.Admission.Message ?? gateAdmission.Message,
+                    AdmissionReason: reservation.Admission.Reason ?? gateAdmission.Reason);
                 return;
             }
-            var grantHalfCores = gateAdmission.ReservesGrant ? Math.Clamp(_options.GateGrantHalfCores, 1, 128) : 0;
-            var allocationVersion = gateAdmission.ReservesGrant ? allocation!.AllocationVersion : 0L;
+            var grantHalfCores = reservation.Grant?.HalfCores
+                ?? (gateAdmission.ReservesGrant ? Math.Clamp(_options.GateGrantHalfCores, 1, 128) : 0);
+            var allocationVersion = reservation.Grant?.AllocationVersion
+                ?? (gateAdmission.ReservesGrant ? allocation!.AllocationVersion : 0L);
             string? quotaReason = null;
             var activeKinds = new List<string>();
             var executorKinds = new List<string>();
+            HostEnvelopeAdmission? physicalPostMergeAdmission = null;
             await using (var command = Command(connection, """
                 SELECT s.subject_kind, a.executor_id FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
                  WHERE a.host_id = $host AND a.state IN ('claimed','materializing','running','reporting','cleaning');
@@ -427,10 +432,20 @@ public sealed partial class TaskServerStore
                         { quotaReason = "Gate host slot is occupied."; continue; }
                         gateAdmission = GateGrantAdmission.Slot();
                     }
-                    else if (candidate.Subject.Kind == GateSubjectKinds.PostMerge
-                        && !AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayReservePostMergeGrant(
+                    if (candidate.Subject.Kind == GateSubjectKinds.PostMerge)
+                    {
+                        if (physical)
+                        {
+                            physicalPostMergeAdmission ??= (await EvaluateHostReservationAsync(connection, transaction,
+                                hostId, request.ExecutorId, ReservationRole.Gate, request.RuntimeCapacityAppliedVersion,
+                                capacity, occupied, ct, gateSubjectKind: candidate.Subject.Kind)).Admission;
+                            if (!physicalPostMergeAdmission.Admitted)
+                            { quotaReason = physicalPostMergeAdmission.Message; continue; }
+                        }
+                        else if (usesGrant && !PostMergeSchedulingPolicy.MayReservePostMergeGrant(
                             allocation!.MaxParallelism, occupiedGrants, activeKinds))
-                        continue; // Protect an integration grant, including one already held by a merge.
+                            continue;
+                    }
                     var projectName = candidate.ProjectName;
                     // Verification gates belong to the operator lane of a monolith
                     // project, not a Task Server card; card quota does not apply.
@@ -496,7 +511,7 @@ public sealed partial class TaskServerStore
                     await AuditAsync(connection, transaction, actorId, "gate.claimed", "gate-attempt",
                         candidate.AttemptId, JsonSerializer.Serialize(new
                         {
-                            fence, hostId, admission = gateAdmission.Reason, grantHalfCores, allocationVersion,
+                            fence, hostId, admission = physical ? "physical-host-grant" : gateAdmission.Reason, grantHalfCores, allocationVersion,
                         }), ct);
                     var quotaCardNotice = ConsumeQuotaCardNotice(projectName);
                     if (quotaCardNotice is not null)
@@ -647,6 +662,16 @@ public sealed partial class TaskServerStore
                 result = await ReadGateStatusAsync(connection, transaction, attempt.SubjectId, ct);
                 return;
             }
+            var physical = (await ReadPhysicalCapacityAsync(connection, transaction, request.HostId, ct))?.PhysicalReservation is not null;
+            if (PhysicalHostReservationPolicy.MayRecordTerminalGateCleanup(attempt.State, physical))
+            {
+                await ExecuteAsync(connection, "UPDATE gate_attempts SET cleaned_at = $now WHERE id = $id;",
+                    ct, transaction, ("$now", Iso(UtcNow)), ("$id", attemptId));
+                await AuditAsync(connection, transaction, actorId, "gate.contained", "gate-attempt", attemptId,
+                    JsonSerializer.Serialize(new { request.HostId, request.Fence, request.ResourceNamespace }), ct);
+                result = await ReadGateStatusAsync(connection, transaction, attempt.SubjectId, ct);
+                return;
+            }
             if (attempt.State is GateStates.Claimed or GateStates.Materializing or GateStates.Running
                 or GateStates.Reporting or GateStates.Cleaning)
             {
@@ -793,20 +818,6 @@ public sealed partial class TaskServerStore
             ? new GateHostAllocation(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt64(2) == 1)
             : null;
     }
-
-    /// <summary>
-    /// Host grants in use: coding leases plus gate attempts that reserved a
-    /// grant. A slot-mode gate attempt reserves none, so the coding budget is
-    /// unchanged until the grant switch is on.
-    /// </summary>
-    private static async Task<int> CountOccupiedHostGrantsAsync(SqliteConnection connection,
-        SqliteTransaction transaction, string hostId, CancellationToken ct)
-        => await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct)
-           + Convert.ToInt32(await ScalarAsync(connection, """
-               SELECT count(*) FROM gate_attempts
-                WHERE host_id = $host AND grant_half_cores > 0
-                  AND state IN ('claimed','materializing','running','reporting','cleaning');
-               """, ct, transaction, ("$host", hostId)) ?? 0);
 
     private static void ValidateGateSubject(CreateGateSubjectRequest request)
         => GateRules.ValidateSubject(request);
