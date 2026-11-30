@@ -43,8 +43,8 @@ be read, the API returns HTTP 200 with the relevant registry entries marked
 `available: false`. `isDefault` identifies the policy default independently
 of `available`. Pickers use both fields when preselecting a model. The create
 form also reevaluates its automatic selection when a refreshed catalogue
-marks the selected model unavailable. If no available policy default is
-listed, the form delegates the selection to the server and omits the model
+omits the selected model or marks it unavailable. If no available policy
+default is listed, the form delegates the selection to the server and omits the model
 and thinking level from the create request. Explicit selections remain
 visible with their availability status.
 
