@@ -30,14 +30,19 @@ public sealed class RuntimeAssetRequirementTests
     [InlineData("""{"schemaVersion":2,"requiredCapabilities":["future.proof"],"checks":[]}""", "requiredCapabilities[0]")]
     [InlineData("""{"schemaVersion":2,"requiredCapabilities":null,"checks":[]}""", "requiredCapabilities")]
     [InlineData("""{"schemaVersion":2,"receipts":[],"checks":[]}""", "$.receipts")]
-    public void Review_rejects_unknown_proof_before_issuing_a_plan(string json, string field)
+    public void Review_reports_unknown_proof_without_issuing_fixed_checks(string json, string field)
     {
         using var work = new TempWorkspace("asset-proof");
         File.WriteAllText(Path.Combine(work.Directory(".agent-studio"), "review-base.json"), json);
-        var error = Assert.Throws<InvalidDataException>(() => PerCardVerifyPlanner.WithReviewBase(work.Path,
-            new VerifyPlan([], VerifyPlan.SourceProjectDefinition), new StagedVerifyPlan([], new TestSelectionAudit()), ["Subject.cs"]));
-        Assert.Contains(RuntimeAssetContracts.ReviewPath, error.Message);
-        Assert.Contains(field, error.Message);
+        var warnings = new List<ReviewBaseChecks.Warning>();
+        var plan = PerCardVerifyPlanner.WithReviewBase(work.Path,
+            new VerifyPlan([], VerifyPlan.SourceProjectDefinition), new StagedVerifyPlan([], new TestSelectionAudit()),
+            ["Subject.cs"], warnings: warnings);
+        Assert.Empty(plan.Commands);
+        var warning = Assert.Single(warnings);
+        Assert.True(warning.Unreadable);
+        Assert.Contains(RuntimeAssetContracts.ReviewPath, warning.Message);
+        Assert.Contains(field, warning.Message);
     }
 
     [Fact]
