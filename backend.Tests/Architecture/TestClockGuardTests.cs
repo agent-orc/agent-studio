@@ -164,18 +164,27 @@ public sealed partial class TestClockGuardTests
     }
 
     [Theory]
-    [InlineData("var row = \"[23:59:31.000] [system] Started\";", true)]
-    [InlineData("var row = \"[23:59:31] [stdout] Started\";", true)]
-    [InlineData("var row = start.ToString(\"HH:mm:ss.fff\");", true)]
-    [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", true)]
-    [InlineData("var row = $\"[{start:yyyy-MM-ddTHH:mm:ss.fffZ}] [system] Started\";", false)]
-    [InlineData("var row = \"[2026-11-29T23:59:31.000Z] [system] Started\";", false)]
-    [InlineData("// [23:59:31.000] [system] Started", false)]
-    public void Guard_flags_time_only_cli_log_fixtures_mixed_with_wall_clock_reads(string fixture, bool mixed)
+    [InlineData("var row = \"[23:59:31.000] [system] Started\";", 2)]
+    [InlineData("var row = \"[23:59:31] [stdout] Started\";", 2)]
+    [InlineData("var stamp = \"[23:59:31.000]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
+    [InlineData("var stamp = start.ToString(\"HH:mm:ss.fff\");\nvar row = $\"[{stamp}] [system] Started\";", 3)]
+    [InlineData("var row = $\"[{start.ToString(\"HH:mm:ss.fff\")}] [system] Started\";", 2)]
+    [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", 2)]
+    [InlineData("sb.Append('[').Append(start.ToString(\"HH:mm:ss.fff\")).Append(']').Append(' ');\nsb.Append(\"[system] Started\");", 2)]
+    [InlineData("var display = start.ToString(\"HH:mm:ss.fff\");", null)]
+    [InlineData("var display = $\"[{start:HH:mm:ss.fff}]\";", null)]
+    [InlineData("var display = start.ToString(\"HH:mm:ss\");\nvar row = $\"[{start:O}] [system] Started. Display: {display}\";", null)]
+    [InlineData("var stamp = \"[2026-11-29T23:59:31.000Z]\";\nvar row = $\"{stamp} [system] Started\";", null)]
+    [InlineData("var stamp = \"[23:59:31.000]\";\nstamp = \"[2026-11-29T23:59:31.000Z]\";\nvar row = $\"{stamp} [system] Started\";", null)]
+    [InlineData("var stamp = \"[23:59:31.000]\";\nvar text = \"{stamp} [system] Started\";", null)]
+    [InlineData("var row = $\"[{start:yyyy-MM-ddTHH:mm:ss.fffZ}] [system] Started\";", null)]
+    [InlineData("var row = \"[2026-11-29T23:59:31.000Z] [system] Started\";", null)]
+    [InlineData("// [23:59:31.000] [system] Started", null)]
+    public void Guard_flags_time_only_cli_log_fixtures_mixed_with_wall_clock_reads(string fixture, int? rowLine)
     {
         const string file = "backend.Tests/Sample.cs";
         var withWallClock = ScanSource(file, "var start = DateTime.UtcNow;\n" + fixture);
-        Assert.Equal(mixed ? new[] { 2 } : Array.Empty<int>(), withWallClock.WallClockCliLogLines);
+        Assert.Equal(rowLine is { } line ? new[] { line } : Array.Empty<int>(), withWallClock.WallClockCliLogLines);
         Assert.Empty(ScanSource(file, fixture).WallClockCliLogLines);
     }
 
@@ -215,9 +224,7 @@ public sealed partial class TestClockGuardTests
             .ToList();
         var wallClockCliLog = wallClock.Count == 0
             ? []
-            : TimeOnlyCliLog().Matches(codeAndLiterals)
-                .Select(match => CSharpSourceScanner.LineAt(codeAndLiterals, match.Index))
-                .ToList();
+            : FindTimeOnlyCliLogLines(codeAndLiterals, code);
         var fixedDate = FixedDate().Match(codeAndLiterals);
         var controlsClock = ClockControl().IsMatch(code) || ClockIndependent().IsMatch(source);
 
@@ -227,6 +234,34 @@ public sealed partial class TestClockGuardTests
             wallClockCliLog,
             fixedDate.Success && !controlsClock,
             fixedDate.Success ? CSharpSourceScanner.LineAt(codeAndLiterals, fixedDate.Index) : 0);
+    }
+
+    private static List<int> FindTimeOnlyCliLogLines(string source, string code)
+    {
+        var lines = new List<int>();
+        foreach (Match row in TimeOnlyCliLogRow().Matches(source))
+        {
+            var local = row.Groups["local"];
+            if (local.Success)
+            {
+                // Resolve simple local assignments in the method that builds the row.
+                if (!code.AsSpan(local.Index, local.Length).SequenceEqual(local.Value)) continue;
+                var method = CSharpSourceScanner.Methods(code)
+                    .LastOrDefault(method => method.Start < row.Index && row.Index < method.End);
+                var start = method?.Start ?? 0;
+                var assignment = LocalAssignment().Matches(code, start)
+                    .TakeWhile(match => match.Index < row.Index)
+                    .LastOrDefault(match => match.Groups["name"].Value == local.Value);
+                if (assignment is null) continue;
+
+                var value = TimeOnlyTimestampValue().Match(source, assignment.Index + assignment.Length);
+                var requiresBracketedValue = !row.Groups["bracketed"].Success;
+                if (!value.Success || value.Groups["bracketed"].Success != requiresBracketedValue)
+                    continue;
+            }
+            lines.Add(CSharpSourceScanner.LineAt(source, row.Index));
+        }
+        return lines;
     }
 
     private static Baseline ReadBaseline(string root)
@@ -261,9 +296,28 @@ public sealed partial class TestClockGuardTests
     [GeneratedRegex(@"\bDateTime(?:Offset)?\s*\.\s*(?:UtcNow|Now|Today)\b|\bTimeProvider\s*\.\s*System\b")]
     private static partial Regex WallClock();
 
-    [GeneratedRegex("""\[\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z?\][ \t]+\[(?:stdout|stderr|user|system|orchestrator)\]|[":]HH:mm:ss(?:\.fff)?["}]""",
-        RegexOptions.IgnoreCase)]
-    private static partial Regex TimeOnlyCliLog();
+    private const string LegacyTime = @"\d{2}:\d{2}:\d{2}(?:\.\d{3})?[Zz]?";
+    private const string LegacyFormat = @"HH:mm:ss(?:\.fff)?";
+    private const string Channel = @"\[(?i:stdout|stderr|user|system|orchestrator)\]";
+    private const string InterpolatedTime = @"\{\s*[\w.]+\s*:" + LegacyFormat + @"\}";
+    private const string FormattedTime = @"\b[\w.]+\.ToString\(\s*"""
+        + LegacyFormat + @"""(?:\s*,\s*[\w.]+)?\s*\)";
+
+    [GeneratedRegex(
+        @"(?:\[(?:" + LegacyTime + "|" + InterpolatedTime + @"|\{\s*" + FormattedTime
+        + @"\s*\}|(?<bracketed>)\{\s*(?<local>[A-Za-z_]\w*)\s*\})\]|\{\s*(?<local>[A-Za-z_]\w*)\s*\})[ \t]+"
+        + Channel
+        + @"|(?<builder>\b\w+)\.Append\('\['\)\.Append\(" + FormattedTime
+        + @"\)\.Append\('\]'\)\.Append\(' '\);\s*\k<builder>\.Append\(\s*""" + Channel)]
+    private static partial Regex TimeOnlyCliLogRow();
+
+    [GeneratedRegex(@"\b(?<name>[A-Za-z_]\w*)\s*=(?!=|>)")]
+    private static partial Regex LocalAssignment();
+
+    [GeneratedRegex(
+        @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|\$""\[" + InterpolatedTime
+        + @"\]"")|""" + LegacyTime + @"""|" + FormattedTime + @")\s*;")]
+    private static partial Regex TimeOnlyTimestampValue();
 
     [GeneratedRegex(@"\b20\d\d-[01]\d-[0-3]\d|\bnew\s+(?:System\.)?Date(?:Time(?:Offset)?|Only)\s*\(\s*20\d\d\s*,")]
     private static partial Regex FixedDate();
