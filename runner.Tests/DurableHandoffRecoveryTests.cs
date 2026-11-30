@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -327,7 +328,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.False(Directory.Exists(workspace.RepoPath));
         Assert.Equal(1, handler.HandoffCalls);
         Assert.Equal(1, handler.CompletionCalls);
-        Assert.Equal(1, handler.RenewalCalls);
+        Assert.Equal(2, handler.RenewalCalls);
         // One artifact write happens before the one fenced completion. Result
         // finalization has its own endpoint. A second recovery observes the
         // settled outbox and does not duplicate either operation.
@@ -344,6 +345,74 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(
             envelope.ResultSha,
             (await GitAsync(reader, "rev-parse", "FETCH_HEAD")).StdOut);
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refused_publication_recovery_parks_once_only_if_the_budget_is_exhausted(bool alwaysRefuse)
+    {
+        PlatformGate.LinuxOnly("the fake remote uses an executable POSIX pre-receive hook");
+        var origin = await SeedOriginAsync();
+        var options = Options(origin);
+        var authority = new RunOutboxAuthority("run-refusal", "TASK-15", "runner-a", "old-host:44", "lease-f", 15);
+        var workspace = new GitWorkspace(options, authority.TaskKey, _ => { }, "repo-15", origin, "main",
+            sourceRunAttemptId: authority.RunId, fencingToken: authority.Fence);
+        await workspace.PrepareAsync(default);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "result.txt"), "finished work");
+        var outboxDir = Path.Combine(_root, "outbox");
+        var outbox = DurableRunOutbox.Open(outboxDir, authority);
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(
+            new DurableRunContextPayload("repo-15", origin, "main", workspace.BaseSha!), WebJson));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload("Done", null), WebJson));
+
+        var hook = Path.Combine(origin, "hooks", "pre-receive");
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'Temporary receiver failure' >&2\nexit 1\n");
+        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var handler = new RecordingHandler(loseFirstCompletionAcknowledgement: alwaysRefuse);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, "runner-a", usesDurableTaskServer: true);
+        var delays = new List<TimeSpan>();
+        var log = new List<string>();
+        var recovery = new DurableHandoffRecovery(options, client, log.Add)
+        {
+            PushRecovery = new RepositoryPushRecovery((delay, _) =>
+            {
+                Assert.True(Directory.Exists(workspace.RepoPath));
+                Assert.Equal(0, handler.CompletionCalls);
+                delays.Add(delay);
+                if (!alwaysRefuse) File.Delete(hook);
+                return Task.CompletedTask;
+            }),
+        };
+
+        await recovery.RecoverAllAsync(default);
+        var first = DurableRunOutbox.Open(outboxDir, authority);
+        var completion = Assert.Single(first.Items, item => item.Kind == "completion");
+        await recovery.RecoverAllAsync(default);
+        await recovery.RecoverAllAsync(default);
+
+        var settled = DurableRunOutbox.Open(outboxDir, authority);
+        Assert.Equal("completed", settled.Snapshot.FinalHandoffState);
+        Assert.Empty(settled.Pending);
+        Assert.Equal(completion, Assert.Single(settled.Items, item => item.Kind == "completion"));
+        var request = Assert.IsType<CompleteRunRequest>(handler.LastCompletion);
+        Assert.Equal(completion.IdempotencyKey, request.IdempotencyKey);
+        Assert.Equal(alwaysRefuse ? "Blocked" : "Done", request.Outcome);
+        Assert.Equal(alwaysRefuse ? 0 : 1, handler.HandoffCalls);
+        Assert.Equal(alwaysRefuse, Directory.Exists(workspace.RepoPath));
+        Assert.Equal(alwaysRefuse ? RepositoryPushRecoveryPolicy.Delays : RepositoryPushRecoveryPolicy.Delays.Take(1), delays);
+        Assert.Equal(alwaysRefuse ? 5 : 1,
+            log.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
+        if (alwaysRefuse)
+        {
+            Assert.Equal(2, handler.CompletionCalls);
+            Assert.Equal(1, handler.CompletedRuns);
+            Assert.Contains("failed after 5 push attempts", request.Summary);
+            Assert.Contains("Temporary receiver failure", request.Summary);
+            Assert.Contains("worktree-blocked", request.NeedsInputMessage);
+        }
     }
 
     [Fact]
@@ -622,7 +691,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         HttpStatusCode renewalStatus = HttpStatusCode.OK,
         bool loseFirstArtifactAcknowledgement = false,
         bool failFirstPartialReport = false,
-        bool completedOnServer = false) : HttpMessageHandler
+        bool completedOnServer = false,
+        bool loseFirstCompletionAcknowledgement = false) : HttpMessageHandler
     {
         private readonly HashSet<string> _storedArtifactKeys = new(StringComparer.Ordinal);
         public void SeedStoredArtifact(string idempotencyKey) => _storedArtifactKeys.Add(idempotencyKey);
@@ -630,6 +700,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public int RenewalCalls { get; private set; }
         public int HandoffCalls { get; private set; }
         public int CompletionCalls { get; private set; }
+        public int CompletedRuns { get; private set; }
+        public CompleteRunRequest? LastCompletion { get; private set; }
         public int ArtifactCalls { get; private set; }
         public int ArtifactCallsAfterCompletion { get; private set; }
         public int StoredArtifactCount => _storedArtifactKeys.Count;
@@ -654,6 +726,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 LastRenewal = JsonSerializer.Deserialize<LeaseRenewRequest>(
                     body,
                     WebJson)!;
+                if (loseFirstCompletionAcknowledgement && CompletedRuns > 0)
+                    return Json(HttpStatusCode.Conflict, new { error = "completed" });
                 if (renewalStatus != HttpStatusCode.OK)
                     return Json(renewalStatus, new { error = "partitioned" });
                 var runId = path.Split(
@@ -695,6 +769,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             if (path.EndsWith("/completion", StringComparison.Ordinal))
             {
                 CompletionCalls++;
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                var completion = JsonSerializer.Deserialize<CompleteRunRequest>(body, WebJson)!;
+                if (LastCompletion?.IdempotencyKey != completion.IdempotencyKey) CompletedRuns++;
+                LastCompletion = completion;
+                if (loseFirstCompletionAcknowledgement && CompletionCalls == 1)
+                    return Json(HttpStatusCode.ServiceUnavailable, new { error = "lost completion acknowledgement" });
                 var runId = path.Split(
                     '/',
                     StringSplitOptions.RemoveEmptyEntries)[3];

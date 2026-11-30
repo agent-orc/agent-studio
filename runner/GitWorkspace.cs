@@ -1,6 +1,7 @@
-using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -45,7 +46,7 @@ public sealed partial class GitWorkspace
     };
     /// <summary>The bounded wait between transient remote push failures.</summary>
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
-    internal Action<string>? PushRetryRecorded { get; set; }
+    internal Action<string>? PushRefusalRecorded { get; set; }
 
     public GitWorkspace(
         RunnerOptions options,
@@ -1286,6 +1287,10 @@ public sealed partial class GitWorkspace
                     candidateRef,
                     head);
             }
+            catch (RepositoryPushFailedException ex) when (ex.Retryable)
+            {
+                throw new WorktreeSalvageException(RepoPath, ToBranchName(candidateRef), ex, head);
+            }
             catch (Exception ex) when (!immutableRefRequired && ex is not OperationCanceledException)
             {
                 // On the legacy completion path the immutable ref is best-effort
@@ -1381,7 +1386,7 @@ public sealed partial class GitWorkspace
     {
         if (remoteHead is null)
         {
-            await PushAndVerifyAsync(targetBranch, localHead, ct);
+            await PushAndVerifyAsync(targetBranch, localHead, ct, immutable: true);
         }
         else if (!string.Equals(remoteHead, localHead, StringComparison.OrdinalIgnoreCase))
         {
@@ -1506,7 +1511,7 @@ public sealed partial class GitWorkspace
                     return Reconciliation("remote-ahead", remoteHead, localHead);
 
                 var recoveryBranch = RecoveryBranch(localHead, remoteHead);
-                await PushAndVerifyAsync(recoveryBranch, localHead, ct);
+                await PushAndVerifyAsync(recoveryBranch, localHead, ct, immutable: true);
                 var result = new SalvageReconciliationResult(
                     "divergent", _workBranch, remoteHead, localHead,
                     recoveryBranch, localHead, _workBranch, remoteHead);
@@ -1539,7 +1544,8 @@ public sealed partial class GitWorkspace
         }
     }
 
-    private async Task PushAndVerifyAsync(string branch, string expectedHead, CancellationToken ct)
+    private async Task PushAndVerifyAsync(
+        string branch, string expectedHead, CancellationToken ct, bool immutable = false)
     {
         if (!IsAllowedSalvageTarget(branch, expectedHead))
         {
@@ -1549,12 +1555,7 @@ public sealed partial class GitWorkspace
                 $"or legacy '{_workBranch}' collision refs.");
         }
         _log($"worktree-salvage-push-started branch={branch} sha={ShortSha(expectedHead)} path={RepoPath}");
-        await PushAsync($"HEAD:refs/heads/{branch}", ct);
-        var published = await RemoteBranchHeadAsync(branch, ct);
-        if (!string.Equals(published, expectedHead, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                $"Registered project repository ref 'refs/heads/{branch}' resolved to " +
-                $"'{published ?? "missing"}' after push, expected '{expectedHead}'.");
+        await PushRefAndVerifyAsync($"refs/heads/{branch}", expectedHead, immutable, ct);
         _log($"worktree-salvage-push-completed branch={branch} sha={ShortSha(expectedHead)} path={RepoPath}");
     }
 
@@ -1596,18 +1597,10 @@ public sealed partial class GitWorkspace
         CancellationToken ct)
     {
         _log($"result-transfer-started ref={immutableRef} sha={expectedHead} path={RepoPath}");
-        await PushAsync($"HEAD:{immutableRef}", ct);
-        var result = await ProjectGitAsync(
-            ["ls-remote", RegisteredRepositoryUrl(), immutableRef],
-            SharedRepoPath, ct);
-        if (!result.Success)
-            throw new InvalidOperationException(
-                $"git ls-remote against the registered project repository for {immutableRef} " +
-                $"failed ({result.ExitCode}): {result.StdErr.Trim()}");
-        var published = result.StdOut.Split(
-            (char[]?)null,
-            StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        if (!string.Equals(published, expectedHead, StringComparison.OrdinalIgnoreCase))
+        var published = await RemoteRefHeadAsync(immutableRef, ct);
+        if (published is null)
+            await PushRefAndVerifyAsync(immutableRef, expectedHead, immutable: true, ct);
+        else if (!string.Equals(published, expectedHead, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
                 $"Immutable result ref '{immutableRef}' resolved to '{published ?? "missing"}', expected '{expectedHead}'.");
@@ -1616,29 +1609,74 @@ public sealed partial class GitWorkspace
     }
 
     /// <summary>
-    /// Retry a transient server failure on the same refspec while the caller
+    /// Retry a refused push on the same refspec while the caller
     /// retains the worktree and its lease heartbeat remains active.
     /// </summary>
-    private async Task PushAsync(string refspec, CancellationToken ct)
+    private async Task PushRefAndVerifyAsync(
+        string remoteRef, string expectedHead, bool immutable, CancellationToken ct)
     {
+        var refspec = $"{expectedHead}:{remoteRef}";
         IReadOnlyList<string> args = ["push", "origin", refspec];
-        var retries = 0;
-        while (true)
+        var retry = 0;
+        for (var attempt = 1; ; attempt++)
         {
             var result = await ProjectGitAsync(args, RepoPath, ct);
-            if (result.Success) return;
-            var failure = $"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.StdErr.Trim()}";
-            var output = $"{result.StdErr}\n{result.StdOut}";
-            if (RepositoryPushRecoveryPolicy.NextDelay(output, retries) is not { } delay)
-                throw new RepositoryPushFailedException(RepositoryPushRecoveryPolicy.IsTransient(output)
-                    ? $"{failure}; transient push retries exhausted after {retries} retries"
-                    : failure);
-            retries++;
-            var eventLine = $"worktree-push-transient-retry refspec={refspec} retry={retries}/{RepositoryPushRecoveryPolicy.Delays.Count} " +
-                $"delaySeconds={(int)delay.TotalSeconds} path={RepoPath} error={OneLine(result.StdErr)}";
+            if (result.Success)
+            {
+                var published = await RemoteRefHeadAsync(remoteRef, ct);
+                if (string.Equals(published, expectedHead, StringComparison.OrdinalIgnoreCase)) return;
+                throw new InvalidOperationException(
+                    $"Registered project repository ref '{remoteRef}' resolved to " +
+                    $"'{published ?? "missing"}' after push, expected '{expectedHead}'.");
+            }
+
+            var output = GitOutput(result);
+            var safeOutput = RedactGitOutput(output);
+            var delay = RepositoryPushRecoveryPolicy.NextDelay(output, retry);
+            var eventLine = $"worktree-push-refused task={_safeTaskKey} refspec={refspec} attempt={attempt} " +
+                $"exitCode={result.ExitCode} delaySeconds={delay?.TotalSeconds ?? 0} error={OneLine(safeOutput)}";
             _log(eventLine);
-            PushRetryRecorded?.Invoke("[runner] " + eventLine);
-            await PushRecovery.DelayAsync(delay, ct);
+            PushRefusalRecorded?.Invoke("[runner] " + eventLine);
+
+            string? remoteHead = null;
+            string? proofFailure;
+            do
+            {
+                if (delay is { } wait)
+                {
+                    retry++;
+                    await PushRecovery.DelayAsync(wait, ct);
+                }
+                try
+                {
+                    remoteHead = await RemoteRefHeadAsync(remoteRef, ct);
+                    proofFailure = null;
+                    break;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    proofFailure = OneLine(ex.Message);
+                    _log($"worktree-push-proof-unavailable ref={remoteRef} error={proofFailure}");
+                    delay = RepositoryPushRecoveryPolicy.NextDelay(output, retry);
+                }
+            }
+            while (delay is not null);
+            if (string.Equals(remoteHead, expectedHead, StringComparison.OrdinalIgnoreCase))
+            {
+                _log($"worktree-push-ref-confirmed ref={remoteRef} sha={expectedHead} attempt={attempt}");
+                return;
+            }
+
+            var conflict = immutable && remoteHead is not null;
+            if (delay is null || conflict)
+            {
+                var detail = conflict ? $" Immutable ref resolves to {remoteHead}, expected {expectedHead}." : "";
+                if (proofFailure is not null) detail += $" Remote ref check failed: {proofFailure}";
+                throw new RepositoryPushFailedException(
+                    $"git {string.Join(' ', args)} failed after {attempt} push attempt{(attempt == 1 ? "" : "s")} " +
+                    $"(exit {result.ExitCode}).{detail}{Environment.NewLine}{safeOutput}",
+                    RepositoryPushRecoveryPolicy.IsRetryable(output));
+            }
         }
     }
 
@@ -1684,18 +1722,35 @@ public sealed partial class GitWorkspace
         return int.TryParse(result.StdOut.Trim(), out var count) && count > 0;
     }
 
-    private async Task<string?> RemoteBranchHeadAsync(string branch, CancellationToken ct)
+    private Task<string?> RemoteBranchHeadAsync(string branch, CancellationToken ct)
+        => RemoteRefHeadAsync($"refs/heads/{branch}", ct);
+
+    private async Task<string?> RemoteRefHeadAsync(string remoteRef, CancellationToken ct)
     {
         var result = await ProjectGitAsync(
-            ["ls-remote", "--heads", RegisteredRepositoryUrl(), $"refs/heads/{branch}"],
+            ["ls-remote", "--heads", RegisteredRepositoryUrl(), remoteRef],
             SharedRepoPath, ct);
         if (!result.Success)
             throw new InvalidOperationException(
-                $"git ls-remote against the registered project repository for {branch} " +
-                $"failed ({result.ExitCode}): {result.StdErr.Trim()}");
-        var first = result.StdOut.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        return string.IsNullOrWhiteSpace(first) ? null : first;
+                $"git ls-remote against the registered project repository for {remoteRef} " +
+                $"failed ({result.ExitCode}): {RedactGitOutput(GitOutput(result))}");
+        foreach (var line in result.StdOut.Split('\n'))
+        {
+            var separator = line.IndexOf('\t');
+            if (separator > 0 && line[(separator + 1)..].TrimEnd('\r') == remoteRef)
+                return line[..separator];
+        }
+        return null;
     }
+
+    private static string GitOutput(ProcessResult result)
+        => $"{result.StdErr.TrimEnd()}\n{result.StdOut.TrimEnd()}".Trim();
+
+    [GeneratedRegex(@"(?i)\b(https?://)[^\s/@'""<>]+@", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex HttpRemoteUserInfo();
+
+    private static string RedactGitOutput(string output)
+        => CredentialRedactor.Redact(HttpRemoteUserInfo().Replace(output, "$1[REDACTED]@"));
 
     private async Task<string?> FetchRemoteBranchHeadAsync(string branch, CancellationToken ct)
     {
@@ -1925,4 +1980,5 @@ public sealed class WorktreeSalvageException : Exception
     public string? LocalCommitSha { get; }
     public string? RemoteCommitSha { get; }
     public PushProtectionCause? PushProtection { get; }
+    internal bool PushRetryExhausted => InnerException is RepositoryPushFailedException { Retryable: true };
 }

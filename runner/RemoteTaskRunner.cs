@@ -509,7 +509,7 @@ public sealed class RemoteTaskRunner
             _log,
             outbox,
             authority);
-        workspace.PushRetryRecorded = line => shipper.Add("system", line);
+        workspace.PushRefusalRecorded = line => shipper.Add("system", line);
         var shipperTask = shipper.RunAsync(TimeSpan.FromSeconds(5), stopRun.Token);
         var artifactLimits = await _client.GetArtifactTransferLimitsAsync(taskKey, stopRun.Token);
         _log(
@@ -687,7 +687,7 @@ public sealed class RemoteTaskRunner
                 teardown = securedTeardown ?? await workspace.TeardownAsync(
                     outcome.Kind.ToString(),
                     lease.AttemptId,
-                    CancellationToken.None);
+                    stopRun.Token);
                 securedTeardown = teardown;
             }
             outcomeDecision = WithDurableOutput(outcomeDecision, teardown);
@@ -906,15 +906,14 @@ public sealed class RemoteTaskRunner
                     $"branch={ex.Branch} {infrastructureFailureDetail}");
                 return 1;
             }
-            if (outbox is not null && ex.PushProtection is null)
+            if (outbox is not null && ex.PushProtection is null && !ex.PushRetryExhausted)
             {
                 outbox.RecordHandoffState("transfer-recovery");
                 await ReportOutboxSafeAsync(outbox, CancellationToken.None);
                 _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
                 return 4;
             }
-            await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
-            handedBack = true;
+            handedBack = await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
             return 1;
         }
         catch (Exception ex) when (
@@ -2427,7 +2426,7 @@ public sealed class RemoteTaskRunner
                     outbox.Authority.RunId,
                     shutdown);
             }
-            catch (WorktreeSalvageException ex) when (ex.PushProtection is not null)
+            catch (WorktreeSalvageException ex) when (ex.PushProtection is not null || ex.PushRetryExhausted)
             {
                 throw;
             }
@@ -2790,7 +2789,7 @@ public sealed class RemoteTaskRunner
     private static bool IsManifestDigest(string? value) =>
         value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private async Task ReportUnsecuredWorktreeAsync(
+    private async Task<bool> ReportUnsecuredWorktreeAsync(
         string taskKey,
         RunLeaseInfoDto lease,
         WorktreeSalvageException ex,
@@ -2798,8 +2797,9 @@ public sealed class RemoteTaskRunner
         ExecutionOutcomeDecision? executionDecision = null)
     {
         // Keep the worker deadline evidence even if Git could not secure the worktree.
-        var timeoutDecision = executionDecision?.RawFacts.TimedOut == true ? executionDecision : null;
-        if (RunnerDiskWriteFailure.IsDiskFull(ex))
+        var timeoutDecision = !ex.PushRetryExhausted && executionDecision?.RawFacts.TimedOut == true
+            ? executionDecision : null;
+        if (!ex.PushRetryExhausted && RunnerDiskWriteFailure.IsDiskFull(ex))
         {
             var reason = $"Infrastructure disk full on {_options.Hostname}; worktree retained at {ex.WorktreePath}.";
             _log($"worktree-salvage-infrastructure-disk-full task={taskKey} {reason}");
@@ -2816,12 +2816,11 @@ public sealed class RemoteTaskRunner
             {
                 _log($"worktree-salvage-infrastructure-report-deferred task={taskKey} error={reportError.Message}");
             }
-            return;
+            return true;
         }
         var failure = ex.InnerException?.Message.Replace('\r', ' ').Replace('\n', ' ').Trim()
                       ?? ex.Message;
         var workflowScopeMissing = GitPushProbe.IsWorkflowScopeFailure(failure);
-        var gate = BuildUnsecuredWorktreeGate(_options.Hostname, ex);
         _log($"worktree-salvage-escalated task={taskKey} host={_options.Hostname} path={ex.WorktreePath} branch={ex.Branch} localSha={ex.LocalCommitSha ?? "unknown"} remoteSha={ex.RemoteCommitSha ?? "unknown"}");
         if (workflowScopeMissing)
         {
@@ -2847,19 +2846,14 @@ public sealed class RemoteTaskRunner
             if (outbox is not null)
             {
                 var completion = outbox.Enqueue("completion", JsonSerializer.Serialize(
-                    new DurableCompletionPayload(
-                        RunOutcomeKind.Blocked.ToString(),
-                        BuildUnsecuredWorktreeReason(ex),
-                        null,
-                        OutcomeDecision: timeoutDecision,
-                        GateItems: [gate]),
+                    BuildUnsecuredWorktreeCompletion(_options.Hostname, ex, timeoutDecision),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
                 await ReplayBeforeAsync(outbox, completion.Sequence, CancellationToken.None);
                 await _client.SendOutboxItemAsync(outbox.Authority, completion, CancellationToken.None);
                 outbox.Acknowledge(completion.Sequence);
                 outbox.RecordHandoffState("completed");
                 await ReportOutboxSafeAsync(outbox, CancellationToken.None);
-                return;
+                return true;
             }
             await _client.CompleteRunAsync(new RemoteRunCompletionRequest(
                 taskKey,
@@ -2872,13 +2866,31 @@ public sealed class RemoteTaskRunner
                 AttemptId: lease.AttemptId,
                 AuthorityEpoch: lease.AuthorityEpoch,
                 IdempotencyKey: $"completion:{lease.AttemptId}:worktree-blocked",
-                GateItems: [gate],
+                GateItems: [BuildUnsecuredWorktreeGate(_options.Hostname, ex)],
                 OutcomeDecision: timeoutDecision), CancellationToken.None);
+            return true;
         }
         catch (Exception reportEx)
         {
             _log($"worktree-salvage-escalation-failed task={taskKey} path={ex.WorktreePath} error={reportEx.Message}");
+            return false;
         }
+    }
+
+    internal static DurableCompletionPayload BuildUnsecuredWorktreeCompletion(
+        string hostname, WorktreeSalvageException ex, ExecutionOutcomeDecision? timeoutDecision = null)
+    {
+        const string omitted = " [See runner log for full details.]";
+        var gate = BuildUnsecuredWorktreeGate(hostname, ex);
+        var boundedGate = SentinelScanner.TruncateUtf8(gate, 4096 - omitted.Length);
+        if (boundedGate.Length < gate.Length) boundedGate += omitted;
+        return new DurableCompletionPayload(
+            RunOutcomeKind.Blocked.ToString(),
+            BuildUnsecuredWorktreeReason(ex),
+            null,
+            OutcomeDecision: timeoutDecision,
+            NeedsInputMessage: ex.PushRetryExhausted ? boundedGate : null,
+            GateItems: [boundedGate]);
     }
 
     internal static string BuildUnsecuredWorktreeGate(

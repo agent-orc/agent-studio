@@ -2635,14 +2635,22 @@ unreported claim expires with its lease and is queued again.
   the exact result to
   `refs/heads/agent-studio/results/<run-attempt-id>/<result-sha>`. Cleanup then requires
   the Task Server acknowledgement for the matching canonical envelope digest.
-  Transient Git server push faults (5xx, internal server error, commit_refs failure,
-  or connection reset) retry each salvage or result ref after 30 seconds, 2 minutes,
-  5 minutes, and 15 minutes while the worktree and lease remain active. Each retry
-  is recorded on the card. Exhaustion names the retries in the failure reason;
-  authorization, permission, push protection, and non-fast-forward failures do not retry.
+  Git retries remote refusals such as `[remote rejected] (failed)` and transient
+  server faults for each salvage or result ref after 30 seconds, 2 minutes,
+  5 minutes, and 15 minutes while the worktree and lease remain active. Before
+  each retry, it checks the exact ref and SHA in the registered repository.
+  If Git reports a failure but the expected ref is present, publication succeeds.
+  Every failed push emits one `worktree-push-refused` runner log entry for the
+  AGT-4593 alarm, with the attempt number and credential-redacted Git output.
+  The final failure reaches the existing worktree-blocked path with the failed
+  push count and remote message. Known authorization, permission, push
+  protection, and non-fast-forward failures keep their existing handling.
   A process restart replays the original outbox before new claims and never
-  starts the coding CLI. Transfer failure stays `transfer-recovery`, retains the
-  worktree, and consumes no coding or completion budget.
+  starts the coding CLI. An exhausted publication writes a single blocked
+  completion to the outbox and retains the worktree for the next round. The
+  standalone Task Server parks it in Human Review using the recovery message.
+  Other transfer failures stay `transfer-recovery` and consume no coding or
+  completion budget.
 - Compatibility remote teardown is fail-closed at the older artifact-upload
   boundary too. Git salvage protects source changes only; it does not collect
   the runner's external `JOB_RESULTS_DIR` or the Studio task folder. Therefore
