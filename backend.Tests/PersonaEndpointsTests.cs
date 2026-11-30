@@ -11,6 +11,7 @@ using AgentStudio.Pipeline;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -276,6 +277,74 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal("before", Assert.Single(daily.GetProperty("guards").EnumerateArray()).GetProperty("id").GetString());
         Assert.Equal(new[] { "after", "at" }, latest.GetProperty("guards").EnumerateArray()
             .Select(guard => guard.GetProperty("id").GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Installation_warden_receipts_require_owner_and_activation_and_coalesce_handoffs()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        using var anonymous = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        const string duties = "/api/personas/installation/duties";
+        const string role = duties + "/operations-warden";
+        using var unauthenticated = await anonymous.GetAsync(duties + "/hosts");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        using var noStepUp = await owner.PostAsJsonAsync(role + "/activate", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, noStepUp.StatusCode);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync(role + "/activate", new { }));
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        Assert.NotNull(security.InstallationPersonaPrincipal("operations-warden"));
+        Assert.Throws<SecurityOperationException>(() => security.MintPersonaOccurrenceSession(
+            InstallationModelWatch.ScopeId, "operations-warden", "warden-no-worker"));
+        var coordinator = factory.Services.GetRequiredService<InstallationDuties>();
+        await coordinator.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var hosts = await ReadOk(owner.GetAsync(duties + "/hosts"));
+        var posture = await ReadOk(owner.GetAsync(duties + "/security-backup"));
+        var latest = posture.GetProperty("latest");
+        Assert.Equal("shadow", hosts.GetProperty("state").GetString());
+        Assert.Equal(0, latest.GetProperty("tokens").GetInt64());
+        Assert.Equal("unknown", latest.GetProperty("installationDuty").GetProperty("securityBackup")
+            .GetProperty("restoreDrill").GetProperty("state").GetString());
+
+        var source = Assert.Single(factory.Services.GetServices<AgentStudio.Operator.IOperatorDecisionFactSource>()
+            .OfType<InstallationWardenHandoffs>());
+        var fact = source.Collect(_clock.GetUtcNow().UtcDateTime).Single(row => row.Reason.Contains("isolated restore drill"));
+        _clock.Advance(TimeSpan.FromMinutes(20));
+        await coordinator.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var repeated = source.Collect(_clock.GetUtcNow().UtcDateTime).Single(row => row.Reason.Contains("isolated restore drill"));
+        Assert.Equal(fact.Key, repeated.Key);
+        Assert.Null(repeated.Project);
+        await ReadOk(owner.PostAsJsonAsync(role + "/stop", new { }));
+        Assert.Empty(source.Collect(_clock.GetUtcNow().UtcDateTime));
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(duties + "/hosts"))).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Installation_warden_reads_stale_role_when_another_role_is_fresh()
+    {
+        var at = _clock.GetUtcNow().UtcDateTime;
+        var coding = new CapabilityHealthDto(CapabilityProtocol.CodingExecutor, "executor", "ready",
+            CapabilityHealthStates.Healthy, null, at, at.AddMinutes(5), true, null, null,
+            null, null, 0, null, null, null, [], []);
+        var review = coding with
+        {
+            Key = CapabilityProtocol.ReviewExecutor, AdvertisedAt = at.AddMinutes(-10),
+            FreshUntil = at.AddMinutes(-5), IsFresh = false,
+        };
+        var snapshot = new RunnerCapabilitySnapshotDto("executor", "Executor", "host", "instance", "1",
+            TaskServerProtocol.Current, "active", at.AddDays(-1), at, new("host", "open", null, null, null, null),
+            [coding, review], null);
+        using var factory = BuildFactory(hostInventory: () => new HostInventoryHandler(snapshot));
+        var facts = await factory.Services.GetRequiredService<InstallationOperationsSources>().HostsAsync(CancellationToken.None);
+
+        Assert.True(facts.RegistryRead);
+        var executor = Assert.Single(Assert.Single(facts.Hosts).Executors);
+        Assert.Equal("fresh", executor.Heartbeat);
+        Assert.Equal("stale", executor.Capability);
+        Assert.Equal(review.FreshUntil, executor.FreshUntilUtc);
     }
 
     [Fact]
@@ -711,7 +780,16 @@ public sealed class PersonaEndpointsTests : IDisposable
         }
     }
 
-    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human", Func<HttpMessageHandler>? taskServer = null)
+    private sealed class HostInventoryHandler(RunnerCapabilitySnapshotDto host) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(request.RequestUri?.AbsolutePath == "/api/v1/management/remote-hosts"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new[] { host }) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
+        Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -732,6 +810,7 @@ public sealed class PersonaEndpointsTests : IDisposable
             {
                 ["TaskRepository"] = _workspace,
                 ["InstallationPersonas:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",
+                ["TaskServer:BaseUrl"] = hostInventory is null ? null : "https://task-server.test",
                 ["Security:Profile"] = "networked",
                 ["AllowedHosts"] = "studio.test",
                 ["DeliveryChain:Guarded"] = "false",
@@ -747,6 +826,9 @@ public sealed class PersonaEndpointsTests : IDisposable
                 services.AddSingleton<TimeProvider>(_clock);
                 if (taskServer is not null)
                     services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(taskServer);
+                if (hostInventory is not null)
+                    services.AddHttpClient(TaskServerPlaneProxy.ClientName, client =>
+                        client.BaseAddress = new Uri("https://task-server.test")).ConfigurePrimaryHttpMessageHandler(hostInventory);
             });
         });
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
