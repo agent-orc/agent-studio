@@ -470,32 +470,15 @@ internal sealed class AuthorCheckOutput
 
     public (byte[] Log, long Omitted, bool Redacted) Complete()
     {
-        var text = Encoding.UTF8.GetString(_retained.ToArray());
-        // Discard a partial line at the ceiling so a truncated secret is never published.
-        if (_omitted > 0 && !text.EndsWith('\n'))
+        var retained = _retained.GetBuffer().AsSpan(0, (int)_retained.Length);
+        var omitted = _omitted;
+        if (omitted > 0)
         {
-            var end = text.LastIndexOf('\n') + 1;
-            _omitted += Encoding.UTF8.GetByteCount(text.AsSpan(end));
-            text = text[..end];
+            // Count the partial line in source bytes, even if the cut splits a UTF-8 character.
+            var end = retained.LastIndexOf((byte)'\n') + 1;
+            omitted += retained.Length - end;
+            retained = retained[..end];
         }
-        var lines = text.Split('\n');
-        var redacted = false;
-        for (var index = 0; index < lines.Length; index++)
-        {
-            var original = lines[index];
-            if (original.Length > 16 * 1024)
-            {
-                _omitted += Encoding.UTF8.GetByteCount(original);
-                lines[index] = "[oversized line withheld]";
-            }
-            else
-                lines[index] = ReviewCommandExitDiagnosis.RedactOutput(original);
-            redacted |= lines[index] != original;
-        }
-        var bytes = Encoding.UTF8.GetBytes(string.Join('\n', lines));
-        if (bytes.Length > AuthorCheckProtocol.LogLimit)
-            return (Encoding.UTF8.GetBytes("[log withheld after redaction exceeded the retention limit]\n"),
-                _omitted + _retained.Length, true);
-        return (bytes, _omitted, redacted);
+        return AuthorCheckLog.Sanitize(retained, omitted, ReviewCommandExitDiagnosis.RedactOutput);
     }
 }

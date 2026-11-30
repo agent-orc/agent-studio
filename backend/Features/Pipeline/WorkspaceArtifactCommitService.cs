@@ -679,12 +679,26 @@ public sealed class WorkspaceArtifactCommitService
             {
                 _staleLocks.EnsureWritable(gitRoot);
                 var projects = Path.Combine(gitRoot, "projects");
-                var deleted = StagedLegacyDeletions(gitRoot, [$":(top,glob)projects/*/{OrchestratorLog.LegacyRelativePath}"]);
+                var indexScope = $":(top,glob)projects/*/{OrchestratorLog.JournalDirectory}/{OrchestratorLog.IndexName}";
+                var stagedDeletions = StagedDeletions(gitRoot,
+                    [$":(top,glob)projects/*/{OrchestratorLog.LegacyRelativePath}", indexScope]);
+                var deletedLegacy = stagedDeletions.Where(path => path.EndsWith("/" + OrchestratorLog.LegacyRelativePath,
+                        StringComparison.Ordinal))
+                    .ToHashSet(StringComparer.Ordinal);
+                // Resetting a staged deletion leaves the index file missing
+                // from the worktree. Discover it on later sweeps as well.
+                var unstagedIndexes = RunGit(gitRoot, ["ls-files", "-z", "--deleted", "--", indexScope]);
+                if (unstagedIndexes.Code != 0)
+                    return WorkspaceArtifactCommitResult.Failed("git-ls-files", unstagedIndexes.ErrorText);
+                var missingIndexes = stagedDeletions.Except(deletedLegacy).Concat(GitPaths(unstagedIndexes))
+                    .Where(path => !File.Exists(Path.Combine(gitRoot, path))).ToHashSet(StringComparer.Ordinal);
                 var projectPaths = (Directory.Exists(projects) ? Directory.GetDirectories(projects) : [])
-                    .Concat(deleted.Select(path => Path.Combine(gitRoot, ParentGitPath(ParentGitPath(path)))))
+                    .Concat(deletedLegacy.Concat(missingIndexes)
+                        .Select(path => Path.Combine(gitRoot, ParentGitPath(ParentGitPath(path)))))
                     .Distinct(StringComparer.Ordinal).ToArray();
                 using var journals = OrchestratorLog.LockJournals(projectPaths);
-                var publications = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: true, deleted);
+                var publications = PrepareOrchestratorJournals(gitRoot, projectPaths, migrateTrackedSmall: true,
+                    deletedLegacy, missingIndexes);
                 var oversized = new List<string>();
                 refused = oversized;
                 var blocked = RetryJournalBlockers(gitRoot, publications, [], oversized);
@@ -837,7 +851,7 @@ public sealed class WorkspaceArtifactCommitService
     }
 
     private List<JournalPublication> PrepareOrchestratorJournals(string gitRoot, string[] projects, bool migrateTrackedSmall,
-        HashSet<string>? stagedDeletions = null)
+        HashSet<string>? stagedDeletions = null, HashSet<string>? missingIndexes = null)
     {
         if (projects.Length == 0) return [];
 
@@ -847,31 +861,34 @@ public sealed class WorkspaceArtifactCommitService
         if (tracked.Code != 0)
             throw new IOException($"Could not identify tracked legacy journals: {tracked.ErrorText}");
         var trackedLegacy = GitPaths(tracked).ToHashSet(StringComparer.Ordinal);
-        stagedDeletions ??= StagedLegacyDeletions(gitRoot, BuildLiteralPathspecs(legacyPaths));
+        stagedDeletions ??= StagedDeletions(gitRoot, BuildLiteralPathspecs(legacyPaths));
 
         var publications = new List<JournalPublication>();
         for (var i = 0; i < projects.Length; i++)
         {
             var legacy = legacyPaths[i];
             var isTracked = trackedLegacy.Contains(legacy) || stagedDeletions.Contains(legacy);
-            var index = OrchestratorLog.PrepareForEvidence(projects[i], _maximumFileBytes, migrateTrackedSmall || !isTracked);
             var directory = Path.Combine(projects[i], OrchestratorLog.JournalDirectory);
+            var relativeDirectory = RelativePath(gitRoot, directory);
+            var missingIndex = missingIndexes?.Contains(relativeDirectory + "/" + OrchestratorLog.IndexName) == true;
+            var index = missingIndex ? default
+                : OrchestratorLog.PrepareForEvidence(projects[i], _maximumFileBytes, migrateTrackedSmall || !isTracked);
             var exists = File.Exists(Path.Combine(gitRoot, legacy));
             var hasIndex = index.Last > 0 || index.UnavailablePart != null;
             var legacyRemoval = isTracked && (hasIndex || !exists) ? legacy : null;
-            if (index.Last > 0 || Directory.Exists(directory) || legacyRemoval != null)
-                publications.Add(new JournalPublication(RelativePath(gitRoot, directory), index, legacyRemoval,
+            if (missingIndex || index.Last > 0 || Directory.Exists(directory) || legacyRemoval != null)
+                publications.Add(new JournalPublication(relativeDirectory, index, legacyRemoval,
                     exists && hasIndex ? legacy : null));
         }
         return publications;
     }
 
-    private static HashSet<string> StagedLegacyDeletions(string gitRoot, List<string> scopes)
+    private static HashSet<string> StagedDeletions(string gitRoot, List<string> scopes)
     {
         var deleted = RunGit(gitRoot, ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D",
             "--", .. scopes]);
         if (deleted.Code != 0)
-            throw new IOException($"Could not identify staged legacy journal removals: {deleted.ErrorText}");
+            throw new IOException($"Could not identify staged journal removals: {deleted.ErrorText}");
         return GitPaths(deleted).ToHashSet(StringComparer.Ordinal);
     }
 

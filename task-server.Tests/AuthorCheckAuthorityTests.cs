@@ -111,6 +111,63 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Equal(cardLog, await reopened.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default));
     }
 
+    [Fact]
+    public async Task Failed_settlement_sanitizes_the_artifact_receipt_and_audit_from_raw_worker_output()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, task, _) = await StartAsync(directory.Path);
+        await SendAsync(store, Submit(parent, settings.Base));
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        var claim = await ClaimAsync(store, request);
+        var token = $"api.{Guid.NewGuid():N}.{Guid.NewGuid():N}";
+        var label = "RSA " + "PRIVATE" + " KEY";
+        var keyBody = Guid.NewGuid().ToString("N");
+        var log = Encoding.UTF8.GetBytes($"error CS1002 {token}\n-----BEGIN {label}-----\n{keyBody}\n-----END {label}-----\nbuild finished ✓\n");
+        var report = new AuthorCheckSettlement(Authority(claim), "failed", 1, 20, log, 37, false);
+        var receipt = await store.SettleAuthorCheckAsync(claim.Lease!.AttemptId, report, default);
+
+        var safe = "error CS1002 [REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\nbuild finished ✓\n"u8.ToArray();
+        var artifact = Assert.Single(await store.ListArtifactsAsync(parent.RunId, default));
+        var content = await store.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default);
+        Assert.Equal(safe, Convert.FromBase64String(content!.ContentBase64));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(safe)), artifact.Sha256);
+        Assert.Equal(safe.Length, artifact.SizeBytes);
+        Assert.Equal(safe.Length, receipt.LogBytes);
+        Assert.Equal(37, receipt.OmittedLogBytes);
+        Assert.True(receipt.LogRedacted);
+
+        var replay = await store.SettleAuthorCheckAsync(claim.Lease.AttemptId, report, default);
+        var audit = Assert.Single(await store.ListAuditAsync(0, default), row => row.Action == "author-check.settled");
+        foreach (var detail in new[] { JsonSerializer.Serialize(receipt), JsonSerializer.Serialize(replay), audit.DetailJson })
+        {
+            Assert.Contains("error CS1002 [REDACTED_CREDENTIAL]", detail);
+            Assert.DoesNotContain(token, detail);
+            Assert.DoesNotContain(keyBody, detail);
+            Assert.DoesNotContain(label, detail);
+        }
+    }
+
+    [Fact]
+    public async Task Settlement_withholds_the_whole_log_when_a_mask_exceeds_the_byte_budget()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, task, _) = await StartAsync(directory.Path);
+        await SendAsync(store, Submit(parent, settings.Base));
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        var claim = await ClaimAsync(store, request);
+        var marker = string.Join('.', "rnr", "x", "y");
+        var text = new string('.', AuthorCheckProtocol.LogLimit - marker.Length - 1) + marker + "\n";
+        var receipt = await store.SettleAuthorCheckAsync(claim.Lease!.AttemptId,
+            new(Authority(claim), "failed", 1, 20, Encoding.UTF8.GetBytes(text), 71, false), default);
+
+        var content = await store.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default);
+        var safe = "[log withheld after redaction exceeded the retention limit]\n"u8.ToArray();
+        Assert.Equal(safe.Length, receipt.LogBytes);
+        Assert.Equal(safe, Convert.FromBase64String(content!.ContentBase64));
+        Assert.Equal(71L + AuthorCheckProtocol.LogLimit, receipt.OmittedLogBytes);
+        Assert.True(receipt.LogRedacted);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -613,6 +670,22 @@ public sealed class AuthorCheckAuthorityTests
 
         Task<AuthorCheckReceipt> SubmitAsync(AuthorCheckSubmission submission)
             => store.SubmitAuthorCheckAsync(submission, "coding-principal", new MemoryStream(Bundle), default);
+    }
+
+    [Fact]
+    public async Task Approved_host_copy_reports_unknown_requirements_before_reading_the_bundle()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, _, _, _) = await StartAsync(directory.Path);
+        ApprovePlan(settings, directory.Path, "\nrequiredCapabilities: [future.executor]\n");
+        var profile = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
+        using var body = new MemoryStream(Bundle);
+        var error = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.SubmitAuthorCheckAsync(
+            Named(parent, profile, "build"), "coding-principal", body, default));
+        Assert.Equal("author-check-plan-unavailable", error.Code);
+        Assert.Contains("requiredCapabilities[0]", error.Message);
+        Assert.Contains("future.executor", error.Message);
+        Assert.Equal(0, body.Position);
     }
 
     [Fact]

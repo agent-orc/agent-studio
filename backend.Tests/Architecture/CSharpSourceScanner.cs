@@ -261,7 +261,7 @@ internal static partial class CSharpSourceScanner
         return -1;
     }
 
-    private static int FindBalancedEnd(string code, int open, char opening, char closing)
+    internal static int FindBalancedEnd(string code, int open, char opening, char closing)
     {
         var depth = 0;
         for (var index = open; index < code.Length; index++)

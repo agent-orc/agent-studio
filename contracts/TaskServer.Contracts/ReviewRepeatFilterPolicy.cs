@@ -3,6 +3,36 @@ namespace AgentStudio.TaskServer.Contracts;
 /// <summary>Checks class repeats and exact assertion controls against the failed run.</summary>
 public static class ReviewRepeatFilterPolicy
 {
+    public const string ConfirmationRole = "clean-repeat-confirmation";
+
+    // Old reports have one clean repeat. A completed passing repeat can be followed
+    // by one confirmation on the same tree to resolve the split.
+    public static ReviewCommandEvidenceDto? DecidingRepeat(ReviewCommandEvidenceDto candidate,
+        IReadOnlyList<ReviewCommandEvidenceDto> commands)
+    {
+        var first = commands.FirstOrDefault(item => item.StepId == candidate.StepId
+            && item is { Phase: "clean-repeat", WorkspaceRole: "clean-repeat" });
+        if (first is not { ExitCode: 0, Signal: null } || candidate.BaselineExitCode != 0)
+            return first;
+        var confirmation = commands.FirstOrDefault(item => item.StepId == candidate.StepId
+            && item is { Phase: "clean-repeat", WorkspaceRole: ConfirmationRole });
+        bool MatchesCandidate(ReviewCommandEvidenceDto run) =>
+            run.Aspect == candidate.Aspect && run.FileName == candidate.FileName
+            && run.Arguments.SequenceEqual(candidate.Arguments) && run.ExpectedResultSha == candidate.ExpectedResultSha
+            && run.HeadBefore == candidate.HeadBefore && run.TreeBefore == candidate.TreeBefore && IsValid(run, commands);
+        return confirmation is { ExitCode: > 0 and < 124, Signal: null }
+            && candidate is { ExitCode: > 0 and < 124, Signal: null }
+            && !string.IsNullOrEmpty(candidate.BaselineSha) && !string.IsNullOrEmpty(candidate.TreeBefore)
+            && MatchesCandidate(first) && MatchesCandidate(confirmation)
+            && commands.Any(item => item.StepId == candidate.StepId && item.Phase == "verification"
+                && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
+                && item.BaselineSha == candidate.BaselineSha && item.HeadBefore == candidate.BaselineSha
+                && item.FileName == candidate.FileName && item.Arguments.SequenceEqual(candidate.Arguments)
+                && item is { Signal: null, ExitCode: 0 })
+            && (candidate.InitialFailures ?? []).Intersect(confirmation.InitialFailures ?? [], StringComparer.Ordinal).Any()
+            ? confirmation : first;
+    }
+
     public static bool IsValid(ReviewCommandEvidenceDto repeat, IReadOnlyList<ReviewCommandEvidenceDto> commands)
     {
         if (repeat.Phase != "clean-repeat")
@@ -92,8 +122,7 @@ public static class ReviewRepeatFilterPolicy
             || proof.Repeat is not { Signal: null, ExitCode: > 0 and < 124 } repeat
             || proof.Control is not { Signal: null, ExitCode: 0 } control)
             return false;
-        var clean = commands.FirstOrDefault(item => item.StepId == candidate.StepId
-            && item.Phase == "clean-repeat" && item.WorkspaceRole == "clean-repeat");
+        var clean = DecidingRepeat(candidate, commands);
         if (clean is not { Signal: null, ExitCode: > 0 and < 124 }
             || clean.InitialFailures?.Contains(proof.Test, StringComparer.Ordinal) != true)
             return false;
