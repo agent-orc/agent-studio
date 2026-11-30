@@ -221,7 +221,7 @@ public sealed class DurableRunOutbox
         }
     }
 
-    internal void RecordResultPush(ResultPushReceipt receipt)
+    internal Task RecordResultPushAsync(ResultPushReceipt receipt)
     {
         lock (_gate)
         {
@@ -230,8 +230,16 @@ public sealed class DurableRunOutbox
                 .LastOrDefault(item => item is not null && item.Repository == receipt.Repository
                     && item.Remote == receipt.Remote && item.Ref == receipt.Ref && item.LocalSha == receipt.LocalSha);
             if (previous is not null && (previous.Refusal is null) == (receipt.Refusal is null))
-                return;
-            Enqueue(ResultPushReceipt.OutboxKind, JsonSerializer.Serialize(receipt, Json));
+                return Task.CompletedTask;
+            try
+            {
+                Enqueue(ResultPushReceipt.OutboxKind, JsonSerializer.Serialize(receipt, Json));
+                return Task.CompletedTask;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new ResultPushReceiptPersistenceException(receipt, ex);
+            }
         }
     }
 

@@ -139,6 +139,7 @@ public sealed class DurableHandoffRecovery
             taskTitle: context.TaskTitle)
         {
             PushRecovery = PushRecovery,
+            ResultPushRecorded = outbox.RecordResultPushAsync,
         };
 
         var finalItem = outbox.Items.LastOrDefault(item => item.Kind == "final-result");
