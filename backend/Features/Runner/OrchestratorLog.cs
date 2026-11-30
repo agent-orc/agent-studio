@@ -120,7 +120,7 @@ public class OrchestratorLog
             {
                 return ReadEntries(directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource).ToList();
             }
-            catch (FileNotFoundException) when (hasSource)
+            catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
                 return ReadEntries(directory, legacy, 0, requireComplete: true).ToList();
             }

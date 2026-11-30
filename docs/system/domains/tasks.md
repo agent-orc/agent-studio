@@ -2109,6 +2109,11 @@ scheduling (PT-3) read these records.
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants, and starts in `shadow` until one report period has passed.
+  On Team, verify an authenticator or recovery code, or select Use passkey if
+  the signed-in account has one. Activate submits the current session to the
+  server. A successful activation consumes verification, and another activation
+  then needs a fresh code or passkey. An unused verification expires after
+  five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
   step-up. `.../fork` copies a catalogue persona into a custom persona
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
@@ -2196,24 +2201,24 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `task-server/TaskServerStore.cs`: inventory, orphan-count, result, and report
   wire shapes plus transactional import, exact post-import validation, orphan
   ledger persistence, and backup/restore inventory continuity.
-- `backend/Endpoints/Tasks/*`: task CRUD, runner, files, git, review evidence,
+- [`backend/Features/Tasks/`](../../../backend/Features/Tasks/): task CRUD, runner, files, git, review evidence,
   merge, pipeline, and query endpoints.
-- `backend/Services/TaskAccess/*`: typed read/list/mutate/transition/subscribe
+- [`backend/Features/TaskAccess/`](../../../backend/Features/TaskAccess/): typed read/list/mutate/transition/subscribe
   boundary for task state.
-- `backend/Services/Tasks/TaskScannerService.cs`: task scan and projection.
-- `backend/Services/Tasks/TaskMutationService.cs`: metadata edits.
-- `backend/Services/Tasks/TaskTransitionService.cs`: lane transition owner and
+- [`backend/Features/Tasks/TaskScannerService.cs`](../../../backend/Features/Tasks/TaskScannerService.cs): task scan and projection.
+- [`backend/Features/Tasks/TaskMutationService.cs`](../../../backend/Features/Tasks/TaskMutationService.cs): metadata edits.
+- [`backend/Features/Tasks/TaskTransitionService.cs`](../../../backend/Features/Tasks/TaskTransitionService.cs): lane transition owner and
   side effects.
-- `backend/Services/Tasks/TaskStateMachine.cs`: durable lane state handling.
-- `backend/Services/Tasks/TaskJsonFile.cs`: `job.json` persistence.
-- `backend/Services/Tasks/LaneMutexRegistry.cs`: per-project lane serialization.
-- `backend/Services/Tasks/CommitAttributionService.cs` and
+- [`backend/Features/Tasks/TaskStateMachine.cs`](../../../backend/Features/Tasks/TaskStateMachine.cs): durable lane state handling.
+- [`backend/Features/Tasks/TaskJsonFile.cs`](../../../backend/Features/Tasks/TaskJsonFile.cs): `job.json` persistence.
+- [`backend/Features/Tasks/LaneMutexRegistry.cs`](../../../backend/Features/Tasks/LaneMutexRegistry.cs): per-project lane serialization.
+- [`backend/Features/Tasks/CommitAttributionService.cs`](../../../backend/Features/Tasks/CommitAttributionService.cs) and
   `CommitAttributionRunner.cs`: deterministic commit-to-task binding.
 - `backend/Features/TestRuns/TestRunService.cs` and
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
-- `backend/Services/Tasks/ReviewEvidenceLog.cs` and
+- [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/Personas/`: persona descriptor, catalogue, workspace
   activation store and routes (PT-1); `backend/Policies/personas/` holds the
@@ -3168,3 +3173,56 @@ escalation path. A report arriving after integration returns to Ready with an
 already fulfilled dependency. Human input requests retain their
 decision semantics. This wait does not change the report-only parked-card
 recall sweep or automatically reopen existing operator parks.
+
+## Magazine deliverables on research cards
+
+A research card can commission a Magazine article through `POST /api/tasks`.
+Supply `mode: "research"` and a `magazineDeliverable` object with `scope`
+(`installation`, `workspace:<id>`, or `project:<id>`) and an optional `slug`,
+`personaId`, `roleId`, and `reportingWindow`. The reporting window has
+inclusive ISO dates `start` and `end`. Persona and role IDs come from the
+built-in catalogue. Studio resolves the scope to its canonical ID, checks card
+write and `magazine.write` for that audience, and records the authenticated
+author and authorization time. If the author omits the slug, Studio derives
+it once from the card key.
+
+The generated brief names acceptance as the authorization to publish and
+requests `results/article.md` (Markdown), `results/article.json` (title,
+summary, kind, persona, and sources), and `results/items.json` (the scored
+item array). The research Result tab continues to use `results/report.html`
+as its primary document. Files under `results/` carry article content. The
+task declaration supplies the destination and its authority.
+
+Task detail returns the declaration as `info.magazineDeliverable` on the
+local host, and as `magazineDeliverable` on the standalone Task Server
+detail DTO. It is also included in the local task core response. Legacy cards
+omit the field. The declaration shows `publicationStatus: "awaiting-publication"`
+until a publication worker can record a durable receipt.
+
+An authorized author can attach the declaration once with
+`PUT /api/tasks/{key}/magazine-deliverable` and body
+`{ "magazineDeliverable": { ... } }`. Attachment preserves the original
+brief and all submitted files. For historical publication, include the
+`acceptedResultVersion` and first send that body to
+`POST /api/tasks/{key}/magazine-deliverable/preview`. Show the returned scope,
+slug and exact version to the author before submitting the PUT with the
+returned `confirmation`. A change to the audience, slug, author, period,
+byline or version calls for a new preview.
+
+Local historical versions use `git-<full SHA>` from the task workspace
+history. The commit must record the card entering Completed from Human review
+and contain the three fixed bundle files. The standalone store uses
+`run-<run ID>` and verifies the recorded acceptance, a completion outcome
+that requires result evidence, and the three artifacts submitted by that run.
+Historical attachment requires an explicit accepted version.
+
+The connector forwards create and attachment to the standalone Task Server.
+The create route accepts legacy `watchPath` values that identify a project
+directly or match a registered watch path assigned to that project. An explicit
+`project` or `projectId` takes precedence.
+Standalone deployments also expose `POST /api/v1/studio/tasks` and the
+attachment routes under `/api/v1/projects/{projectId}/tasks/{key}`. The
+transitional Studio edge applies its IAM bindings before lending its own
+credential. Direct standalone callers use the installation's Studio session
+or management authority in addition to task-write authorization. A
+project-bound operator needs access to the card project and the target project.
