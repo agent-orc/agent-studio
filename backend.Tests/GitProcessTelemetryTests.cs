@@ -115,6 +115,26 @@ public class GitProcessTelemetryTests
     }
 
     [Fact]
+    public async Task RunEvidence_retains_the_native_failure_from_a_nested_git_command()
+    {
+        using var index = GitProcessTelemetry.BeginRequest("test/index", NullLogger.Instance, includeNested: true);
+        using (GitProcessTelemetry.BeginRequest("test/nested-read", NullLogger.Instance))
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { CreateNoWindow = true };
+            start.ArgumentList.Add("rev-list");
+            var result = await AgentStudio.Git.GitProcessBoundary.RunAsync(
+                start, null, TimeSpan.FromSeconds(5), CancellationToken.None,
+                _ => throw new System.ComponentModel.Win32Exception(24, "Too many open files"));
+            Assert.Equal(AgentStudio.Git.GitProcessFailureKind.ResourceExhaustion, result.FailureKind);
+        }
+
+        var (spawns, commands, failure) = GitProcessTelemetry.CurrentRunEvidence();
+        Assert.Equal(1, spawns);
+        Assert.StartsWith("rev-listx1=", commands);
+        Assert.Equal("rev-list: ResourceExhaustion (exit -1): git process resource exhaustion: Too many open files", failure);
+    }
+
+    [Fact]
     public void CurrentSlowestCommand_ReturnsTheHighestWallTimeCommand()
     {
         using (GitProcessTelemetry.BeginRequest("test/slowest", NullLogger.Instance))

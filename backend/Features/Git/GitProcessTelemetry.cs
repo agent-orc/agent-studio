@@ -67,9 +67,10 @@ public static class GitProcessTelemetry
     /// no-op when nothing is measuring) and warns on a pathologically slow
     /// individual spawn.
     /// </summary>
-    internal static void Record(string command, long elapsedMs, int exitCode, bool timedOut = false)
+    internal static void Record(string command, long elapsedMs, int exitCode, bool timedOut = false,
+        string? processFailure = null)
     {
-        _current.Value?.Add(command, elapsedMs, timedOut);
+        _current.Value?.Add(command, elapsedMs, timedOut, processFailure);
         if (elapsedMs >= SlowSpawnWarnMs)
         {
             Logger?.LogWarning(
@@ -99,6 +100,9 @@ public static class GitProcessTelemetry
         => _current.Value is { } s ? (s.Spawns, s.GitMs, s.FileReads) : null;
 
     internal static int CurrentTimeouts() => _current.Value?.Timeouts ?? 0;
+
+    internal static (int Spawns, string Commands, string? ProcessFailure) CurrentRunEvidence()
+        => _current.Value is { } scope ? scope.RunEvidence() : (0, "", null);
 
     /// <summary>
     /// Diagnostic hook for a long-running scope (the git-state indexer's
@@ -270,6 +274,7 @@ public static class GitProcessTelemetry
         private readonly Stopwatch _wall = Stopwatch.StartNew();
         private readonly object _gate = new();
         private readonly Dictionary<string, (int Count, long Ms)> _byCommand = new(StringComparer.Ordinal);
+        private string? _processFailure;
 
         public int Spawns { get; private set; }
         public long GitMs { get; private set; }
@@ -300,21 +305,31 @@ public static class GitProcessTelemetry
             }
         }
 
-        public void Add(string command, long elapsedMs, bool timedOut)
+        public (int Spawns, string Commands, string? ProcessFailure) RunEvidence()
         {
-            AddLocal(command, elapsedMs, timedOut);
+            lock (_gate) return (Spawns, CommandBreakdown(), _processFailure);
+        }
+
+        private string CommandBreakdown() => string.Join(", ", _byCommand
+            .OrderByDescending(kv => kv.Value.Ms)
+            .Select(kv => $"{kv.Key}x{kv.Value.Count}={kv.Value.Ms}ms"));
+
+        public void Add(string command, long elapsedMs, bool timedOut, string? processFailure)
+        {
+            AddLocal(command, elapsedMs, timedOut, processFailure);
             for (var ancestor = _parent; ancestor != null; ancestor = ancestor._parent)
             {
-                if (ancestor._includeNested) ancestor.AddLocal(command, elapsedMs, timedOut);
+                if (ancestor._includeNested) ancestor.AddLocal(command, elapsedMs, timedOut, processFailure);
             }
         }
 
-        private void AddLocal(string command, long elapsedMs, bool timedOut)
+        private void AddLocal(string command, long elapsedMs, bool timedOut, string? processFailure)
         {
             lock (_gate)
             {
                 Spawns++;
                 if (timedOut) Timeouts++;
+                if (processFailure is not null) _processFailure ??= $"{command}: {processFailure}";
                 GitMs += elapsedMs;
                 var prev = _byCommand.TryGetValue(command, out var c) ? c : (0, 0L);
                 _byCommand[command] = (prev.Item1 + 1, prev.Item2 + elapsedMs);
@@ -350,9 +365,7 @@ public static class GitProcessTelemetry
                 spawns = Spawns;
                 gitMs = GitMs;
                 fileReads = FileReads;
-                breakdown = string.Join(", ", _byCommand
-                    .OrderByDescending(kv => kv.Value.Ms)
-                    .Select(kv => $"{kv.Key}x{kv.Value.Count}={kv.Value.Ms}ms"));
+                breakdown = CommandBreakdown();
             }
 
             // gitMs is the summed subprocess time; when a request fans its reads
