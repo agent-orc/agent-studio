@@ -75,18 +75,21 @@ public sealed class ServingGenerationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("attempt-authority.json", 8)]
-    [InlineData("attempt-authority.json.bak", 8)]
-    [InlineData("attempt-authority.archive-2026112913.json", 3)]
-    public void Candidate_rejects_incompatible_schema_without_migrating_any_files(string file, int schema)
+    [InlineData("attempt-authority.json", """{"schemaVersion":8}""")]
+    [InlineData("attempt-authority.json", """{"runAttempts":{},"SchemaVersion":"8"}""")]
+    [InlineData("attempt-authority.json.bak", """{"schemaVersion":8}""")]
+    [InlineData("attempt-authority.archive-2026112913.json", """{"schemaVersion":3}""")]
+    public void Candidate_rejects_incompatible_schema_without_migrating_any_files(string file, string snapshot)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(AttemptPath)!);
-        File.WriteAllText(AttemptPath, """{"schemaVersion":6,"authorityEpoch":1}""");
+        const string compatibleSnapshot = """{"schemaVersion":6,"authorityEpoch":1}""";
+        File.WriteAllText(AttemptPath, compatibleSnapshot);
+        File.WriteAllText(AttemptPath + ".bak", compatibleSnapshot);
         var candidate = new ServingGeneration(_workspace, SecondRelease);
         using (candidate.Acquire(1, () => StateRoot)) { }
         Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
 
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(AttemptPath)!, file), $$"""{"schemaVersion":{{schema}}}""");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(AttemptPath)!, file), snapshot);
         var files = SnapshotFiles();
         Assert.Contains("schema", (Record.Exception(() => candidate.VerifyCandidate(StateRoot))
             ?? throw new InvalidOperationException("The candidate accepted an incompatible schema.")).ToString(),
@@ -155,6 +158,28 @@ public sealed class ServingGenerationTests : IDisposable
             Assert.Equal(journaledRun.LastFence, attempts.GetRun(journaledRun.AttemptId)?.LastFence);
             Assert.Equal("{", File.ReadAllText(AttemptPath + ".bak"));
         }
+    }
+
+    [Fact]
+    public void Transfer_accepts_a_readable_primary_with_an_unreadable_backup()
+    {
+        var first = new ServingGeneration(_workspace, FirstRelease);
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        var now = new DateTime(2026, 11, 29, 13, 0, 0, DateTimeKind.Utc);
+        using (first.Acquire(1, () => StateRoot))
+        {
+            var attempts = OpenAttempts(now);
+            attempts.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 120, "acquire");
+            attempts.CheckpointForMigration();
+        }
+
+        var backupPath = AttemptPath + ".bak";
+        using var backup = File.Open(backupPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.True(File.Exists(backupPath));
+        Assert.Throws<IOException>(() => File.ReadAllText(backupPath));
+        Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
+        using (candidate.Acquire(2, () => StateRoot))
+            Assert.Null(OpenAttempts(now).RecoverySource);
     }
 
     [Fact]

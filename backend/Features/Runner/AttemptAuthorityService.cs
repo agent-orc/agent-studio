@@ -3049,11 +3049,17 @@ public sealed partial class AttemptAuthorityService
 
     private static AuthorityState ReadSnapshot(string text)
     {
-        var state = JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)
+        // Check the version before interpreting any version-specific fields.
+        var schema = JsonSerializer.Deserialize<SnapshotSchema>(text, JsonOptions)
             ?? throw new InvalidDataException("Attempt authority snapshot contained null.");
-        if (state.SchemaVersion < 0 || state.SchemaVersion > CurrentSchemaVersion)
-            throw new UnsupportedAuthoritySchemaException(state.SchemaVersion);
-        return state;
+        if (schema.SchemaVersion < 0 || schema.SchemaVersion > CurrentSchemaVersion)
+            throw new UnsupportedAuthoritySchemaException(schema.SchemaVersion);
+        return JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)!;
+    }
+
+    private sealed class SnapshotSchema
+    {
+        public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     }
 
     private sealed class UnsupportedAuthoritySchemaException(int schemaVersion)
@@ -3132,11 +3138,12 @@ public sealed partial class AttemptAuthorityService
             {
                 _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
             }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException
+                or IOException or UnauthorizedAccessException)
             {
                 // The primary and journal replayed successfully. Keep rejecting
-                // recognizable unsupported schemas, but tolerate a malformed spare.
-                _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
+                // recognizable unsupported schemas when the spare can be read.
+                _logger.LogDebug(ex, "Ignoring unreadable attempt authority backup after primary replay.");
             }
         }
         return state;
