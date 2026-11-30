@@ -22,7 +22,8 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 
 | Need | Command |
 |---|---|
-| Wake when a decision is needed; one watcher at a time | `studio-op watch` (watcher lease plus a local lock, decision stream with a saved cursor, exit code per event class) |
+| Monitor board and batch changes continuously | `studio-op watch` polls snapshots for lane changes, new escalations and newly red gates. It uses the first snapshot as its baseline and exits 0 on Ctrl-C or timeout. |
+| Wake on the next actionable decision-stream event | `studio-op watch --decisions` resumes from its saved cursor, prints the first actionable event and exits with that event's class code. |
 | Batch gate state, pending pushes, eject | `studio-op triage`, `studio-op eject <card>` |
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
@@ -33,11 +34,16 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Write down why | `studio-op log append`, `studio-op log` |
 | Know what it may do | `studio-op auth status` |
 
+Both watch modes use a local lock and the server's watcher lease. See the
+[decision watcher](setup/studio-op.md#decision-watcher) for resume options.
+
 Card writes take the attention lease and send `If-Match` as described below.
-`studio-op move` refuses the accepted lanes; acceptance goes through
-`studio-op accept`, which reads the card and
-`GET /api/tasks/{id}/review-projection` first and refuses red, missing or
-disputed evidence, decision cards and open decisions with exit 7.
+`studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
+card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
+before requesting completion. Red, missing or disputed evidence, decision
+cards and open decisions return `accept-refused` with exit 4. A missing card
+returns exit 3. Studio enforces its completion checks on the move. See the
+[CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
 
 ## Capacity
 
@@ -256,6 +262,53 @@ ends an operator lease and appends a `handoff` entry to the log. An operator
 cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
+
+## Decide one delivery from Needs you
+
+Read `POST /api/operator/attention/detail` for the live card occurrence.
+Submit one of the following actions to
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}` while
+the delivery is in Human Review.
+
+| Action | Effect |
+|---|---|
+| `accept` | Run normal Human Review acceptance. |
+| `accept-with-reason` | Request a completion override with at least eight characters of written reason. The current attempt and all later completion gates still apply. |
+| `send-back` | Save the supplied `instruction` as the next round's follow-up and try to queue the card in Ready. |
+
+Send the detail's `occurrenceId` and `revision` in the JSON body, together
+with a written `reason` and an `idempotencyKey` chosen by the caller. Send
+`If-Match` with the detail's `delivery.cardRevision`. Send a nonblank
+`instruction` with `send-back`. API tokens also need the card attention
+lease. Human sessions use their project review permission for accept and
+send-back and need the normal card override permission for an override.
+
+Operator sessions use the card move or continue permission for the chosen
+action. Acceptance uses the `gate.bypass` approval tier of a direct move
+into Completed. A reasoned override uses `card.accept-override` and a
+send-back uses the `card.steer` standing grant. A pending approval returns
+HTTP 202 with its `approvalId`. After the Owner approves, repeat the exact
+request with `X-Operator-Approval` set to that ID.
+
+Read the receipt with
+`GET /api/operator/attention/{project}/receipts/{receiptId}` using
+`project.read` in that project. The receipt records the actor, written
+reason, UTC time, source revision, target lane, and available approval,
+grant, audit and timeline references. Its status is `recorded` while an
+admitted command is in progress, `pending-approval` while it awaits the
+approval handoff, `applied` once its effect is known, or `refused` or
+`failed` with the owning operation's reason. An applied send-back reports
+the resulting lane, `queued` or `saved`, and the durable follow-up intent ID.
+An uncovered publication refusal includes `uncoveredPublication` and
+`proofRoute`, the project route for attaching a covering verification.
+
+After a lost response, repeat the same action with the same key, revisions
+and terms. The original actor gets the same receipt even if the card has
+since left Human Review. Receipt recovery retains the original send-back
+lane and follow-up status and finishes the corresponding review records.
+A saved follow-up can still require a Ready move. A key reused with different
+terms returns 409. A new submission against stale card or occurrence evidence
+returns 412.
 
 ## Magazine
 

@@ -40,7 +40,8 @@ internal static class RunnerCapabilityProbe
 
     internal static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
         RunnerOptions options,
-        IReadOnlyList<(string Provider, string Model)>? configured = null)
+        IReadOnlyList<(string Provider, string Model)>? configured = null,
+        bool includeUnlisted = false)
     {
         // The server supplies routed models, including pending review plans.
         // Only a host without configured routes needs the built-in catalogue.
@@ -69,7 +70,8 @@ internal static class RunnerCapabilityProbe
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
         var codex = CodingCliBinaries(options).FirstOrDefault(item => item.CliType == CliSelection.CodexCli);
         var installation = codex.Binary is null ? null : InspectCli(codex.Binary);
-        if (configured is null && installation is not null && CodexModels(installation) is { } catalogue)
+        var catalogue = installation is null ? null : CodexModels(installation);
+        if (configured is null && installation is not null && catalogue is not null)
             RunnerModelAcceptanceProbe.Shared.NoteCatalogueRefresh(
                 CliSelection.CodexCli, $"{installation.Version}:{string.Join(',', catalogue.Order(StringComparer.Ordinal))}");
         var offered = CodexCliRelease.VersionGatedModels
@@ -79,6 +81,8 @@ internal static class RunnerCapabilityProbe
                 || CodexCliRelease.MinimumVersionForModel(route.Model) is null || offered.Contains(route.Model))
             .Concat(CodexCliRelease.VersionGatedModels.Where(offered.Contains)
                 .Select(model => (CliSelection.CodexCli, model)))
+            .Where(route => includeUnlisted || route.Item1 != CliSelection.CodexCli || catalogue is null
+                || catalogue.Contains(route.Item2, StringComparer.OrdinalIgnoreCase))
             .Distinct().ToArray();
     }
 
@@ -87,15 +91,11 @@ internal static class RunnerCapabilityProbe
         {
             if (item.CliType == CliSelection.CodexCli)
             {
-                var installation = InspectCli(item.Binary);
                 string[] routes = [CodexRoutingPolicy.StandardModel, CodexRoutingPolicy.StrongModel,
                     "gpt-6-sol", CodexCliRelease.Gpt61Sol, "gpt-5.6-sol",
                     "gpt-5.5", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna",
                     "gpt-6-astra"];
-                var offered = installation is null ? null : CodexModels(installation);
-                return routes.Where(model => offered is null
-                        || offered.Contains(model, StringComparer.OrdinalIgnoreCase))
-                    .Select(model => (item.CliType, model));
+                return routes.Select(model => (item.CliType, model));
             }
             return new[] { "claude-opus-5", "claude-sonnet-5", "claude-opus-5-5",
                     "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-4-6",
@@ -113,7 +113,8 @@ internal static class RunnerCapabilityProbe
         ReviewRepositoryReadProbe? repositoryRead = null,
         TimeProvider? clock = null,
         string? hostBootId = null,
-        CodexReviewSandboxProbe? codexReviewSandbox = null)
+        CodexReviewSandboxProbe? codexReviewSandbox = null,
+        string? repositoryAccessRefusal = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -144,6 +145,9 @@ internal static class RunnerCapabilityProbe
             Capability($"platform:{Platform()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
             Capability($"platform:{PlatformClass()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
         };
+        if (options.Role is "coding" or "review")
+            list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
+                repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
         if (OperatingSystem.IsWindows())
         {
             AddToolchain(list, "toolchain:msbuild", "msbuild");
@@ -647,10 +651,18 @@ internal static class RunnerCapabilityProbe
                     StatusSessionActive = auth.StatusSessionActive,
                 });
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(
-                         cliType, ModelCandidates(options)
+                         cliType, ModelCandidates(options, includeUnlisted: true)
                              .Where(candidate => candidate.Provider == cliType)
                              .Select(candidate => candidate.Model).ToArray()))
-                capabilities.Add(modelCapability);
+                capabilities.Add(supportedModels is not null && modelCapability.Identity is { } identity
+                    && !supportedModels.Contains(identity[(cliType.Length + 1)..], StringComparer.OrdinalIgnoreCase)
+                    ? modelCapability with
+                    {
+                        Status = "unknown",
+                        Detail = "The signed-in CLI does not list this model.",
+                        ExpiresAt = null,
+                    }
+                    : modelCapability);
             if (cliType == CliSelection.CodexCli && installation is not null)
             {
                 foreach (var model in CodexCliRelease.VersionGatedModels)
@@ -752,32 +764,63 @@ internal static class RunnerCapabilityProbe
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
+        var result = ReadCliVersionOutput(path, 5_000);
+        if (result is null) return null;
+        var output = $"{result.StdOut} {result.StdErr}";
+        var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
+        return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+    }
+
+    // Host-owned metadata probe. The execution layer still owns all agent turns.
+    internal static ProcessResult? ReadCliVersionOutput(
+        string executable, int timeoutMilliseconds, string? workingDirectory = null,
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
+    {
         try
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = path,
+                    FileName = executable,
+                    WorkingDirectory = workingDirectory ?? string.Empty,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                 }
             };
+            if (environment is not null)
+            {
+                process.StartInfo.Environment.Clear();
+                foreach (var entry in environment)
+                    process.StartInfo.Environment[entry.Key] = entry.Value;
+            }
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(5_000))
+            Task<string> stdout;
+            Task<string>? stderr = null;
+            if (firstStdoutLineOnly)
+            {
+                // Drain both streams while the command runs. A descendant may keep either pipe open.
+                var firstLine = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                process.OutputDataReceived += (_, data) => firstLine.TrySetResult(data.Data ?? string.Empty);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                stdout = firstLine.Task;
+            }
+            else
+            {
+                stdout = process.StandardOutput.ReadToEndAsync();
+                stderr = process.StandardError.ReadToEndAsync();
+            }
+            if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
-            Task.WaitAll([stdout, stderr], 1_000);
-            var output = $"{stdout.Result} {stderr.Result}";
-            var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
-            return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
         catch
         {
@@ -790,38 +833,28 @@ internal static class RunnerCapabilityProbe
 
     private static IReadOnlyList<string>? CodexModels(CliInstallation installation)
     {
-        var cacheKey = $"{installation.Path}\0{installation.Version}";
+        var generation = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(CliSelection.CodexCli);
+        var cacheKey = installation.Path;
         if (CodexModelCatalogs.TryGetValue(cacheKey, out var cached)
-            && DateTime.UtcNow - cached.ObservedAt < TimeSpan.FromMinutes(60))
+            && cached.Version == installation.Version && cached.CredentialGeneration == generation
+            && DateTime.UtcNow - cached.ObservedAt < TimeSpan.FromMinutes(cached.Models is null ? 1 : 60))
             return cached.Models;
 
+        var models = ReadCodexModels(installation.Path);
+        CodexModelCatalogs[cacheKey] = new ModelCatalogCache(installation.Version, generation, DateTime.UtcNow, models);
+        return models;
+    }
+
+    private static IReadOnlyList<string>? ReadCodexModels(string binary)
+    {
         try
         {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = installation.Path,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                }
-            };
-            process.StartInfo.ArgumentList.Add("debug");
-            process.StartInfo.ArgumentList.Add("models");
-            if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(10_000))
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                return null;
-            }
-            Task.WaitAll([stdout, stderr], 1_000);
-            if (process.ExitCode != 0) return null;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var result = ProcessRunner.RunAsync(binary, ["debug", "models"], stdin: "",
+                isolateProcessGroup: OperatingSystem.IsLinux(), ct: deadline.Token).GetAwaiter().GetResult();
+            if (!result.Success) return null;
 
-            var output = stdout.Result;
+            var output = result.StdOut;
             var first = output.IndexOf('{');
             var last = output.LastIndexOf('}');
             if (first < 0 || last <= first) return null;
@@ -829,7 +862,7 @@ internal static class RunnerCapabilityProbe
             if (!document.RootElement.TryGetProperty("models", out var models)
                 || models.ValueKind != JsonValueKind.Array)
                 return null;
-            var result = models.EnumerateArray()
+            var offered = models.EnumerateArray()
                 .Where(item => item.ValueKind == JsonValueKind.Object
                                && item.TryGetProperty("visibility", out var visibility)
                                && string.Equals(visibility.GetString(), "list", StringComparison.OrdinalIgnoreCase))
@@ -838,9 +871,7 @@ internal static class RunnerCapabilityProbe
                 .Cast<string>()
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            if (result.Length == 0) return null;
-            CodexModelCatalogs[cacheKey] = new ModelCatalogCache(DateTime.UtcNow, result);
-            return result;
+            return offered.Length == 0 ? null : offered;
         }
         catch
         {
@@ -865,7 +896,8 @@ internal static class RunnerCapabilityProbe
     }
 
     private sealed record CliInstallation(string Version, string Path);
-    private sealed record ModelCatalogCache(DateTime ObservedAt, IReadOnlyList<string> Models);
+    private sealed record ModelCatalogCache(
+        string Version, string? CredentialGeneration, DateTime ObservedAt, IReadOnlyList<string>? Models);
 
     private static long? DiskFreeBytes()
     {

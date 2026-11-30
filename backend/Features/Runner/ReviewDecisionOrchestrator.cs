@@ -436,7 +436,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             return;
         }
 
-        var intervalSeconds = _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30);
         var bootDelaySeconds = _configuration.GetValue("ReviewDecisionOrchestrator:BootDelaySeconds", 5);
 
         // Brief warm-up so the scanner has indexed the lanes; then the
@@ -483,7 +482,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            intervalSeconds = _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30);
+            var intervalSeconds = Math.Max(1, _configuration.GetValue("ReviewDecisionOrchestrator:IntervalSeconds", 30));
             try { await Task.Delay(TimeSpan.FromSeconds(intervalSeconds), stoppingToken); }
             catch (OperationCanceledException) { break; }
 
@@ -837,6 +836,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             {
                 result = PostProcessingCardResult.Deferred(ex.FailureCode);
             }
+            catch (AspectCheckpointReadException ex)
+            {
+                _logger.LogWarning(ex, "ReviewDecisionOrchestrator deferred {Project}/{JobId}",
+                    entry.Name, pending.Job.Id);
+                result = PostProcessingCardResult.Deferred("aspect-checkpoint-unreadable");
+            }
             catch (Exception ex)
             {
                 // Isolate one card's failure from the rest of the parallel pool.
@@ -1093,6 +1098,11 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     {
                         _logger.LogInformation("ReviewDecisionOrchestrator deferred {Project}/{JobId}: {Reason}",
                             entry.Name, pending.Job.Id, ex.FailureCode);
+                    }
+                    catch (AspectCheckpointReadException ex)
+                    {
+                        _logger.LogWarning(ex, "ReviewDecisionOrchestrator deferred {Project}/{JobId}",
+                            entry.Name, pending.Job.Id);
                     }
                     catch (Exception ex)
                     {
@@ -2831,7 +2841,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 verdict.Aspect,
                 AspectVerdictParsing.StatusToken(verdict.Status),
                 verdict.Summary,
-                Finding: LocalAspectFinding(verdict),
+                EvidenceChecked: verdict.EvidenceChecked,
+                Finding: verdict.Missing,
                 Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
                 InfrastructureFailure: verdict.IsInfraFailure,
                 ReportBody: verdict.Body)),
@@ -2961,7 +2972,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             blockedAspects.Length > 0 ? "ProductFailure" : "Pass",
             report.Verdicts.Select(verdict => new ReviewFollowUpFinding(
                 verdict.Aspect, AspectVerdictParsing.StatusToken(verdict.Status), verdict.Summary,
-                Finding: LocalAspectFinding(verdict), Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
+                EvidenceChecked: verdict.EvidenceChecked, Finding: verdict.Missing,
+                Classification: verdict.ReviewClassification ?? verdict.ConcernTagId,
                 InfrastructureFailure: verdict.IsInfraFailure, ReportBody: verdict.Body)).ToArray(),
             ReviewConcernRoundStore.Read(current.FolderPath)?.Used ?? 0,
             ConfiguredMaxConcernRounds(entry.Name), cardBudget, roundSeed, localAttemptId,
@@ -3370,7 +3382,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         var findings = report.Verdicts.Where(verdict => verdict.Status == AspectStatus.Block)
             .Select(verdict => new ReviewFollowUpFinding(
                 verdict.Aspect, "block", verdict.Summary, verdict.EvidenceChecked,
-                LocalAspectFinding(verdict), verdict.ReviewClassification ?? verdict.ConcernTagId))
+                verdict.Missing, verdict.ReviewClassification ?? verdict.ConcernTagId))
             .ToArray();
         var followUp =
             $"# Review finding fix round ({attemptId})\n\n" +
@@ -3463,7 +3475,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: LocalAspectFinding(verdict))).ToArray();
+            Missing: verdict.Missing)).ToArray();
         ReviewConcernRoundStore.RecordFinding(
             folderPath,
             ConfiguredMaxConcernRounds(entry.Name),
@@ -3505,7 +3517,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             verdict.ReviewClassification ?? verdict.ConcernTagId ?? "local-aspect",
             verdict.Summary,
             EvidenceChecked: verdict.EvidenceChecked,
-            Missing: LocalAspectFinding(verdict))).ToArray();
+            Missing: verdict.Missing)).ToArray();
         if (!ReviewConcernRoundStore.TryConsume(
                 current.FolderPath,
                 maximum,
@@ -3760,10 +3772,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         return string.Join('\n', lines).TrimEnd();
     }
 
-    private static string? LocalAspectFinding(AspectVerdict verdict)
-        => MonolithTransitionAdapter.ReviewFollowUpPolicyExtractFindingSection(verdict.Body)
-           ?? AspectVerdictParsing.ParseVerdictField(verdict.Body, "missing");
-
     internal static AspectRunReport MarkRetryAspectAsInfrastructure(
         AspectRunReport report,
         ReviewFollowUpDecision decision)
@@ -3859,6 +3867,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                         : verdict.Classification)
                 {
                     EvidenceChecked = verdict.EvidenceChecked,
+                    Missing = verdict.Missing,
                     ReviewClassification = verdict.Classification,
                 })
             .ToArray();

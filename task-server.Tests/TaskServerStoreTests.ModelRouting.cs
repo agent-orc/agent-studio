@@ -7,6 +7,74 @@ namespace TaskServer.Tests;
 
 public sealed partial class TaskServerStoreTests
 {
+    [Fact]
+    public async Task Claims_forward_only_current_role_bindings_and_surface_a_typed_wait_before_the_fence()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var routing = new AccountRoutingAuthority(clock);
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock,
+            new ApplicationResultFinalizationSummaryGenerator(), null, null, modelRouteAdmission: routing);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId, new("claude", 0), "test", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId, new("claude-sonnet-5", 1), "test", default);
+        const string runner = "runner-a";
+        const string instance = "instance-a";
+        await store.RegisterRunnerAsync(runner, Runner(instance), "test", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime);
+
+        var digest = ProviderAccountDigest.Create("claude", "fixture-account");
+        var observation = new HostQuotaClaimRequest(instance, "claude", digest, new(digest, "native-cli-store:100"));
+        await store.ObserveProviderAccountAsync(runner, observation, default);
+        var revision = Assert.Single(await store.ListProviderAccountBindingsAsync(default)).Revision;
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await store.ObserveProviderAccountAsync(runner, observation, default);
+        Assert.Equal(revision, Assert.Single(await store.ListProviderAccountBindingsAsync(default)).Revision);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        await store.RegisterRunnerAsync(runner, Runner(instance), "test", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime, generation: 2);
+
+        var request = new ClaimRequest(runner, instance);
+        var wait = await store.ClaimAsync(request, runner, default);
+        Assert.Equal("empty", wait.Status);
+        Assert.Null(wait.Lease);
+        Assert.Equal(SelectionRules.AccountQuota, wait.PlacementReason);
+        Assert.Equal(SelectionOutcome.Wait, wait.ModelSelection?.Outcome);
+        Assert.Empty(routing.LastRequest!.AccountBindings!);
+
+        await store.ObserveProviderAccountAsync(runner, observation, default);
+        var claimed = await store.ClaimAsync(request, runner, default);
+        Assert.Equal("claimed", claimed.Status);
+        Assert.Equal(1, claimed.Lease?.Fence);
+        var binding = Assert.Single(routing.LastRequest!.AccountBindings!);
+        Assert.Equal(digest, binding.SubscriptionKey);
+        Assert.Equal(revision, binding.Revision);
+        Assert.Equal(binding, claimed.ModelSelection?.AccountQuota?.Binding);
+    }
+
+    private sealed class AccountRoutingAuthority(TimeProvider clock) : IModelRouteAdmission
+    {
+        public SelectionRequest? LastRequest { get; private set; }
+
+        public Task<SelectionResult> SelectAsync(ModelRouteAdmissionRequest request, CancellationToken ct)
+        {
+            LastRequest = request.Request;
+            var pins = request.Request.Pins;
+            var route = new SelectionRoute(pins.CliType!, pins.Model, pins.ThinkingLevel);
+            var binding = request.Request.AccountBindings?.SingleOrDefault();
+            var now = clock.GetUtcNow().UtcDateTime;
+            return Task.FromResult(new SelectionResult
+            {
+                Outcome = binding is null ? SelectionOutcome.Wait : SelectionOutcome.Primary,
+                Rule = binding is null ? SelectionRules.AccountQuota : SelectionRules.Pin,
+                Reason = "Fixture routing result.",
+                Primary = route, Route = route,
+                AccountQuota = binding is null ? null : new(binding, now, now.AddMinutes(10)),
+            });
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

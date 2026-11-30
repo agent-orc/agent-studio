@@ -9,6 +9,9 @@ public sealed record InstallationDutySnapshot(string Duty, string Principal, Mea
     string Trigger, string CoverageStatus, IReadOnlyList<string> CoverageGaps, DateTime NextRunUtc,
     IReadOnlyList<MeasurementSnapshot> Goals, IReadOnlyList<InstallationFinding> Findings)
 {
+    public WardenHosts? Hosts { get; init; }
+    public WardenSecurityBackup? SecurityBackup { get; init; }
+    public IReadOnlyList<WardenHandoff> Handoffs { get; init; } = [];
     public EfficiencyPeriod? Efficiency { get; init; }
     public IntegrationPeriod? Integration { get; init; }
     public IReadOnlyList<InstallationResearch> Research { get; init; } = [];
@@ -18,6 +21,7 @@ public sealed record InstallationDutySnapshot(string Duty, string Principal, Mea
 public sealed class InstallationDuties(InstallationModelWatch installation, AccessSecurityStore security,
     ProjectRegistry projects, TaskScannerService scanner, PersonaSchedulingService scheduling,
     InstallationSpendSources spend, InstallationQualitySources quality, InstallationResearchCards research,
+    InstallationOperationsDuty operations,
     TimeProvider clock, ILogger<InstallationDuties> logger)
 {
     private const string Daily = "daily";
@@ -27,6 +31,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
     {
         InstallationMeasurements.Efficiency => InstallationMeasurements.CostRole,
         InstallationMeasurements.Integration => InstallationMeasurements.QualityRole,
+        InstallationMeasurements.Hosts or InstallationMeasurements.SecurityBackup => InstallationMeasurements.OperationsRole,
         _ => null,
     };
 
@@ -34,7 +39,8 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
     {
         var role = Role(duty)!;
         var active = Active(role);
-        var rows = Receipts(duty).OrderByDescending(row => row.WindowEndUtc).ThenByDescending(row => row.CreatedAtUtc).ToArray();
+        var rows = Receipts(duty).OrderByDescending(row => row.WindowEndUtc).ThenByDescending(row => row.CreatedAtUtc)
+            .ThenBy(row => row.InstallationDuty!.Trigger == Daily).ToArray();
         return new
         {
             duty,
@@ -46,10 +52,14 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
             daily = rows.FirstOrDefault(row => row.InstallationDuty!.Trigger == Daily),
             recent = rows.Take(30).Select(row => new
             {
-                row.Key, row.WindowEndUtc, row.CreatedAtUtc, row.InstallationDuty!.CoverageStatus, row.InstallationDuty.Research,
+                row.Key, row.WindowEndUtc, row.CreatedAtUtc, row.InstallationDuty!.CoverageStatus, row.InstallationDuty.Research, row.InstallationDuty.Handoffs,
             }),
-            nextRunUtc = active is null ? (DateTime?)null : Next(MeasurementPeriod.DailyCutoff(clock.GetUtcNow().UtcDateTime)),
-            catalogue = InstallationMeasurements.Catalogue.Where(rule => rule.Owner == role),
+            nextRunUtc = active is null ? (DateTime?)null : duty == InstallationMeasurements.Hosts
+                ? InstallationOperationsDuty.Slot(clock.GetUtcNow().UtcDateTime).Add(InstallationOperationsDuty.Interval)
+                : Next(MeasurementPeriod.DailyCutoff(clock.GetUtcNow().UtcDateTime)),
+            catalogue = InstallationMeasurements.Catalogue.Where(rule => rule.Owner == role &&
+                (duty != InstallationMeasurements.Hosts || rule == InstallationMeasurements.HostCoverage) &&
+                (duty != InstallationMeasurements.SecurityBackup || rule != InstallationMeasurements.HostCoverage)),
             rollIn = "GP-D1 B, GP-D2 B, GP-D3 B, GP-D4 B, GP-D5 B, GP-D6 B",
         };
     }
@@ -59,6 +69,12 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
         if (!await _sweep.WaitAsync(0, ct)) return;
         try
         {
+            if (Active(InstallationMeasurements.OperationsRole) is { } warden)
+            {
+                try { await operations.SweepAsync(warden.Activation, warden.Principal, ct); }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                { logger.LogWarning(ex, "Installation Operations warden sweep failed"); }
+            }
             var cost = Active(InstallationMeasurements.CostRole);
             var tests = Active(InstallationMeasurements.QualityRole);
             research.RecoverStoppedReservations(cost?.Activation.ActivationRevision, tests?.Activation.ActivationRevision);

@@ -178,6 +178,35 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Empty((await GitAsync(_origin, "for-each-ref", "refs/heads/runner")).StdOut);
     }
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Git_past_its_termination_budget_keeps_the_repository_fenced_until_exit_is_confirmed()
+    {
+        PlatformGate.LinuxOnly("the fetch stalls inside a local upload-pack helper");
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await SeedOriginAsync();
+        var clone = Path.Combine(_root, "fenced");
+        await GitAsync(_root, "clone", _origin, clone);
+        var uploadPack = Path.Combine(_root, "upload-pack-fenced");
+        await WriteHookAsync(uploadPack, "sleep 15\n");
+        await GitAsync(clone, "config", "remote.origin.uploadpack", uploadPack);
+
+        // A zero termination budget gives up on the kill before exit is observed.
+        var deadlines = ShortGitDeadlines with
+        {
+            Network = TimeSpan.FromMilliseconds(500), Termination = TimeSpan.Zero,
+        };
+        Task? pending = null;
+        await Assert.ThrowsAsync<RunnerGitTimeoutException>(() => deadlines.RunAsync(
+            ["fetch", "origin"], clone, failSafe.Token, onTerminationPending: stopped => pending = stopped));
+
+        Assert.NotNull(pending);
+        var next = deadlines.RunAsync(["status", "--porcelain"], clone, failSafe.Token);
+        var first = await Task.WhenAny(pending, next);
+        Assert.Same(pending, first);
+        Assert.True((await next).Success);
+    }
+
     private static readonly RunnerGitDeadlines ShortGitDeadlines = new(
         Network: TimeSpan.FromSeconds(2), Local: TimeSpan.FromSeconds(10),
         Cleanup: TimeSpan.FromSeconds(2), Termination: TimeSpan.FromMilliseconds(250));
@@ -301,6 +330,46 @@ public sealed class GitWorkspaceTests : IDisposable
             await Task.Delay(25, ct);
     }
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Split_remote_verification_resolves_only_after_the_push_remote_has_the_retained_head()
+    {
+        PlatformGate.LinuxOnly("the push remote refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var pushRemote = Path.Combine(_root, "push.git");
+        await GitAsync(_root, "clone", "--bare", _origin, pushRemote);
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_split", fencingToken: 51, pushRemote: pushRemote);
+        var receipts = new List<ResultPushReceipt>();
+        workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
+        await workspace.PrepareAsync(CancellationToken.None);
+        await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
+        await FailPushesAsync(1, "remote: protected branch", origin: pushRemote);
+
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", CancellationToken.None));
+        var rejection = Assert.Single(receipts);
+        Assert.NotNull(rejection.Refusal);
+        Assert.NotEqual(rejection.Repository, rejection.Remote);
+        Assert.Equal(ResultPushReceipt.RepositoryKey(pushRemote), rejection.Remote);
+
+        await GitAsync(workspace.RepoPath, "push", _origin, $"HEAD:{rejection.Ref}");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.SecureForHandoffAsync("Done", "run_split", CancellationToken.None));
+        Assert.Single(receipts, receipt => receipt.Ref == rejection.Ref);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+
+        await GitAsync(workspace.RepoPath, "push", pushRemote, $"HEAD:{rejection.Ref}");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.SecureForHandoffAsync("Done", "run_split", CancellationToken.None));
+
+        var verification = Assert.Single(receipts, receipt => receipt.Ref == rejection.Ref && receipt.Refusal is null);
+        Assert.Equal(rejection.Repository, verification.Repository);
+        Assert.Equal(rejection.Remote, verification.Remote);
+        Assert.Equal(rejection.LocalSha, verification.LocalSha);
+        Assert.Equal(ResultPushCustody.IntendedRefVerified, verification.Custody);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+    }
+
     [Fact]
     public async Task Salvage_scans_staged_diff_and_next_claim_repairs_retained_worktree()
     {
@@ -387,7 +456,9 @@ public sealed class GitWorkspaceTests : IDisposable
                     delays.Add(delay);
                     return Task.CompletedTask;
                 }));
-        workspace.PushRetryRecorded = timeline.Add;
+        workspace.PushRefusalRecorded = timeline.Add;
+        var receipts = new List<ResultPushReceipt>();
+        workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await workspace.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(2, "remote: Internal Server Error");
@@ -398,10 +469,18 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.NotNull(secured.ImmutableResultRef);
         Assert.Equal(4, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Take(2), delays);
-        Assert.Equal(2, logs.Count(line => line.StartsWith("worktree-push-transient-retry ", StringComparison.Ordinal)));
-        Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-transient-retry", StringComparison.Ordinal)));
+        Assert.Equal(2, logs.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
+        Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-refused", StringComparison.Ordinal)));
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
         Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.Equal(new[] { $"refs/heads/{secured.Branch}", secured.ImmutableResultRef },
+            receipts.Select(receipt => receipt.Ref));
+        Assert.All(receipts, receipt =>
+        {
+            Assert.Null(receipt.Refusal);
+            Assert.Equal(ResultPushCustody.IntendedRefVerified, receipt.Custody);
+            Assert.Equal(secured.ResultSha, receipt.LocalSha);
+        });
     }
 
     [SkippableFact]
@@ -417,6 +496,8 @@ public sealed class GitWorkspaceTests : IDisposable
                     delays.Add(delay);
                     return Task.CompletedTask;
                 }));
+        var receipts = new List<ResultPushReceipt>();
+        first.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await first.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(first.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(int.MaxValue, "remote: fatal error in commit_refs");
@@ -425,11 +506,19 @@ public sealed class GitWorkspaceTests : IDisposable
             first.TeardownAsync("Done", "run_a", CancellationToken.None));
 
         Assert.Null(refused.PushProtection);
-        Assert.Contains("transient push retries exhausted after 4 retries", refused.InnerException?.Message);
+        Assert.Contains("failed after 5 push attempts", refused.InnerException?.Message);
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
         Assert.Equal(5, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.True(Directory.Exists(first.RepoPath));
         var retainedHead = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+
+        var receipt = Assert.Single(receipts);
+        Assert.Equal("run_a", receipt.AttemptId);
+        Assert.Equal($"refs/heads/{refused.Branch}", receipt.Ref);
+        Assert.Equal(retainedHead, receipt.LocalSha);
+        Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, receipt.Refusal);
+        Assert.Equal(ResultPushCustody.LocalWorktreeRetained, receipt.Custody);
+        Assert.Equal(4, receipt.Retries);
 
         // The credential is repaired; the card's next round needs no manual step.
         File.Delete(Path.Combine(_origin, "hooks", "pre-receive"));
@@ -443,6 +532,31 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.True(secured.SecuredWork);
         Assert.Contains("/run_b/fence-52/", secured.Branch, StringComparison.Ordinal);
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Legacy_teardown_retains_worktree_when_a_terminal_result_receipt_cannot_be_preserved()
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 51);
+        workspace.ResultPushRecorded = receipt => receipt.Refusal is null
+            ? Task.CompletedTask
+            : Task.FromException(new ResultPushReceiptPersistenceException(receipt, new IOException("Outbox unavailable.")));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
+        await FailPushesAsync(int.MaxValue, "remote: rejected", resultsOnly: true);
+
+        var refused = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_a", CancellationToken.None));
+
+        var pending = Assert.IsType<ResultPushReceiptPersistenceException>(refused.InnerException).Receipt;
+        Assert.Equal(ResultPushCustody.RemoteSalvageVerified, pending.Custody);
+        Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, pending.Refusal);
+        Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Count, pending.Retries);
+        Assert.True(workspace.HasUnretainedResultPushReceipt);
+        Assert.True(Directory.Exists(workspace.RepoPath));
     }
 
     [SkippableFact]
@@ -497,7 +611,7 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public async Task Exhausted_result_ref_push_names_the_retries_in_the_missing_envelope()
+    public async Task Exhausted_result_ref_push_retains_the_worktree_and_names_the_attempts()
     {
         PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
         await SeedOriginAsync();
@@ -512,13 +626,110 @@ public sealed class GitWorkspaceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(int.MaxValue, "remote: Internal Server Error", resultsOnly: true);
 
-        var secured = await workspace.TeardownAsync("Done", "run_a", CancellationToken.None);
+        var refused = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_a", CancellationToken.None));
 
-        Assert.Null(secured.ImmutableResultRef);
-        Assert.Contains("transient push retries exhausted after 4 retries", secured.ResultRefFailure);
+        var reason = RemoteTaskRunner.BuildUnsecuredWorktreeReason(refused);
+        Assert.Contains("failed after 5 push attempts", reason);
+        Assert.Contains("Internal Server Error", reason);
         Assert.Equal(5, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
-        Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.True(Directory.Exists(workspace.RepoPath));
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, int.MaxValue)]
+    [InlineData(true, int.MaxValue)]
+    public async Task Remote_refusals_wait_with_the_worktree_retained_and_log_each_attempt(
+        bool resultsOnly, int failureCount)
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var delays = new List<TimeSpan>();
+        var logs = new List<string>();
+        var workspace = CreateWorkspace(logs.Add, sourceRunAttemptId: "run_a", fencingToken: 56,
+            pushRecovery: new RepositoryPushRecovery((delay, _) =>
+            {
+                Assert.True(Directory.Exists(Path.Combine(_workDir, "worktrees", "AGT-2147")));
+                delays.Add(delay);
+                return Task.CompletedTask;
+            }));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
+        var secret = Guid.NewGuid().ToString("N");
+        var attempts = await FailPushesAsync(failureCount,
+            $"Create a pull request by visiting https://user:{secret}@example.invalid/repo\n" +
+            $"Remote diagnostic line two. https://{secret}@example.invalid/repo",
+            resultsOnly);
+
+        if (failureCount == 1)
+        {
+            var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
+            Assert.NotNull(secured.ImmutableResultRef);
+            Assert.Equal(secured.ResultSha, (await GitAsync(_origin, "rev-parse", secured.ImmutableResultRef!)).StdOut);
+            Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Take(1), delays);
+            Assert.Equal(resultsOnly ? "2" : "3", (await File.ReadAllTextAsync(attempts)).Trim());
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+                workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None));
+            var reason = RemoteTaskRunner.BuildUnsecuredWorktreeReason(error);
+            Assert.Contains("failed after 5 push attempts", reason);
+            Assert.Contains("Remote diagnostic line two.", reason);
+            Assert.DoesNotContain(secret, reason);
+            Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
+            Assert.Equal("5", (await File.ReadAllTextAsync(attempts)).Trim());
+        }
+
+        var refusals = logs.Where(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(failureCount == 1 ? 1 : 5, refusals.Length);
+        Assert.All(refusals, line =>
+        {
+            Assert.Contains("Create a pull request", line);
+            Assert.Contains("Remote diagnostic line two.", line);
+            Assert.Contains("[remote rejected]", line);
+            Assert.DoesNotContain(secret, line);
+        });
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Result_ref_that_landed_despite_a_refusal_is_verified_without_another_push()
+    {
+        PlatformGate.LinuxOnly("the fake remote uses executable POSIX hooks");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 57);
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
+        var count = Path.Combine(_root, "client-pushes");
+        var prePush = Path.Combine(workspace.SharedRepoPath, ".git", "hooks", "pre-push");
+        var preReceive = Path.Combine(_origin, "hooks", "pre-receive");
+        await File.WriteAllTextAsync(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
+        await File.WriteAllTextAsync(preReceive,
+            """
+            #!/bin/sh
+            read old new ref
+            case "$ref" in
+                refs/heads/agent-studio/results/*)
+                    # The preceding salvage push has already uploaded this commit.
+                    unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+                    git update-ref "$ref" "$new" "$old" || exit 2
+                    echo "Ref stored before the error response" >&2
+                    exit 1 ;;
+            esac
+            """);
+        foreach (var hook in new[] { prePush, preReceive })
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
+
+        Assert.NotNull(secured.ImmutableResultRef);
+        Assert.Equal(secured.ResultSha, (await GitAsync(_origin, "rev-parse", secured.ImmutableResultRef!)).StdOut);
+        Assert.Equal(new[] { "push", "push" }, await File.ReadAllLinesAsync(count));
     }
 
     [SkippableFact]
@@ -1449,6 +1660,49 @@ public sealed class GitWorkspaceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Review_fix_round_prepares_the_published_net_change_or_reports_a_conflict(bool targetChangedDelivery)
+    {
+        await SeedOriginAsync();
+        var (publishedRef, publishedSha) = await PublishReviewedResultAsync("reviewed.txt", "published delivery");
+        await GitAsync(_origin, "branch", "next-round", publishedRef);
+        var previousRound = await PublishRemoteCommitAsync("next-round", "reviewed.txt", "follow-up edits", "first follow-up");
+        await PublishRemoteCommitAsync("main", "reviewed.txt", "published delivery",
+            $"Integrate net change\n\nAgent-Studio-Net-Change-Of: {publishedSha}");
+        var target = targetChangedDelivery
+            ? await PublishRemoteCommitAsync("main", "reviewed.txt", "changed on target", "advance target")
+            : await PublishRemoteCommitAsync("main", "upstream.txt", "unrelated target edit", "advance target");
+        Assert.Equal(1, (await RunGitAsync(_origin, "merge-tree", "--write-tree", target, previousRound)).ExitCode);
+
+        var fixRound = CreateWorkspace(sourceRunAttemptId: "run_fix", fencingToken: 2,
+            continuationBaseRef: "refs/heads/next-round", continuationBaseSha: previousRound,
+            continuationBaseReason: ContinuationBaseReasons.ReviewFixRound);
+        if (targetChangedDelivery)
+        {
+            var failure = await Assert.ThrowsAsync<ContinuationMergePreparationException>(
+                () => fixRound.PrepareAsync(CancellationToken.None));
+            Assert.Equal(ContinuationMergePreparationOutcome.Aborted, failure.Preparation.Outcome);
+            Assert.Equal(target, failure.Preparation.IntegrationSha);
+            Assert.Contains("reviewed.txt", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(previousRound, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD")).StdOut);
+            Assert.Equal(string.Empty, (await GitAsync(fixRound.RepoPath, "status", "--porcelain")).StdOut);
+            Assert.Null(fixRound.BaseSha);
+            return;
+        }
+        await fixRound.PrepareAsync(CancellationToken.None);
+
+        Assert.Equal(ContinuationMergePreparationOutcome.Merged, fixRound.ContinuationPreparation?.Outcome);
+        Assert.Equal(previousRound, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD^1")).StdOut);
+        Assert.Equal(target, (await GitAsync(fixRound.RepoPath, "rev-parse", "HEAD^2")).StdOut);
+        Assert.Equal("follow-up edits", await File.ReadAllTextAsync(Path.Combine(fixRound.RepoPath, "reviewed.txt")));
+        Assert.Equal("unrelated target edit", await File.ReadAllTextAsync(Path.Combine(fixRound.RepoPath, "upstream.txt")));
+
+        await CommitFileAsync(fixRound.RepoPath, "reviewed.txt", "second follow-up", "second follow-up");
+        Assert.True((await RunGitAsync(fixRound.RepoPath, "merge-tree", "--write-tree", target, "HEAD")).Success);
+    }
+
+    [Theory]
     [InlineData(ContinuationBaseUnavailableException.Moved)]
     [InlineData(ContinuationBaseUnavailableException.Missing)]
     public async Task Review_fix_round_never_falls_back_to_the_integration_branch(string reasonCode)
@@ -1671,7 +1925,8 @@ public sealed class GitWorkspaceTests : IDisposable
         string? continuationBaseSha = null,
         string? continuationBaseReason = null,
         RepositoryPushRecovery? pushRecovery = null,
-        string? taskTitle = null)
+        string? taskTitle = null,
+        string? pushRemote = null)
         => new(new RunnerOptions
         {
             ServerUrl = "http://localhost",
@@ -1680,6 +1935,7 @@ public sealed class GitWorkspaceTests : IDisposable
             Hostname = "test-host",
             BackendName = "test",
             GitRemote = _origin,
+            GitPushRemote = pushRemote,
             WorkDir = _workDir,
             StateDir = Path.Combine(_workDir, ".runner-state"),
             BaseBranch = "main",
@@ -1697,10 +1953,11 @@ public sealed class GitWorkspaceTests : IDisposable
             PushRecovery = pushRecovery ?? new RepositoryPushRecovery((_, _) => Task.CompletedTask),
         };
 
-    private async Task<string> FailPushesAsync(int failures, string message, bool resultsOnly = false)
+    private async Task<string> FailPushesAsync(
+        int failures, string message, bool resultsOnly = false, string? origin = null)
     {
         var count = Path.Combine(_root, "push-attempts");
-        var hook = Path.Combine(_origin, "hooks", "pre-receive");
+        var hook = Path.Combine(origin ?? _origin, "hooks", "pre-receive");
         var filter = resultsOnly
             ? "case \"$ref\" in refs/heads/agent-studio/results/*) ;; *) exit 0 ;; esac\n"
             : "";

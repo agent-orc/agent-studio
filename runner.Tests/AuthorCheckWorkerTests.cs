@@ -12,6 +12,47 @@ namespace AgentRunner.Tests;
 
 public sealed class AuthorCheckWorkerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Withheld_oversized_output_counts_original_bytes(bool multiline)
+    {
+        var output = new AuthorCheckOutput();
+        var marker = string.Join('.', "api", Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        var label = "PRIVATE" + " KEY";
+        var key = multiline ? $"-----BEGIN {label}-----\n{Guid.NewGuid():N}\n-----END {label}----- " : "";
+        var oversized = Encoding.UTF8.GetBytes(key + new string('é', 16 * 1024 + 1) + " " + marker);
+        output.Add("build started\n"u8);
+        output.Add(oversized);
+        output.Add("\nbuild finished\n"u8);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[oversized line withheld]\nbuild finished\n", Encoding.UTF8.GetString(log));
+        Assert.Equal(oversized.Length, omitted);
+        Assert.True(redacted);
+    }
+
+    [Fact]
+    public void Truncated_output_masks_an_unterminated_key_and_counts_dropped_source_bytes()
+    {
+        var output = new AuthorCheckOutput();
+        var label = "PRIVATE" + " KEY";
+        var prefix = Encoding.UTF8.GetBytes($"build started\n-----BEGIN {label}-----\n{Guid.NewGuid():N}\n");
+        output.Add(prefix);
+        // The byte limit cuts through the final UTF-8 character on the unfinished line.
+        var tail = new byte[AuthorCheckProtocol.LogLimit - prefix.Length + 1];
+        Array.Fill(tail, (byte)'a');
+        "é"u8.CopyTo(tail.AsSpan(tail.Length - 2));
+        output.Add(tail);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[REDACTED_CREDENTIAL]", Encoding.UTF8.GetString(log));
+        Assert.Equal(tail.Length, omitted);
+        Assert.True(redacted);
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
@@ -26,7 +67,7 @@ public sealed class AuthorCheckWorkerTests
         await using var host = new AuthorCheckCommandHost(client, parent, root.Path, deadline.Token);
         foreach (var (input, error) in new[]
         {
-            (""" "name":"dotnet build" """, "approved check names"),
+            (""" "name":"dotnet build" """, "approved check name"),
             (""" "name":"test","testClass":{"fullyQualifiedName":"A.B|C.D"} """, "one fully qualified test class"),
             (""" "name":"build","environment":{"OTHER":"value"} """, "invalid or unsupported fields"),
         })
@@ -63,14 +104,15 @@ public sealed class AuthorCheckWorkerTests
     }
 
     [Theory]
-    [InlineData(false, false, null)]
-    [InlineData(true, false, null)]
-    [InlineData(true, true, null)]
-    [InlineData(false, false, "write")]
-    [InlineData(true, false, "write")]
-    [InlineData(true, false, "rename")]
+    [InlineData(false, false, null, false)]
+    [InlineData(true, false, null, false)]
+    [InlineData(true, true, null, false)]
+    [InlineData(false, false, "write", false)]
+    [InlineData(true, false, "write", false)]
+    [InlineData(true, false, "rename", false)]
+    [InlineData(false, false, null, true)]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
-        bool restart, bool settlementAlreadyCommitted, string? checkpointFailure)
+        bool restart, bool settlementAlreadyCommitted, string? checkpointFailure, bool namedPlan)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var root = new TemporaryDirectory();
@@ -96,12 +138,17 @@ public sealed class AuthorCheckWorkerTests
         await File.WriteAllTextAsync(solution, "dirty\n");
         var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
 
+        var token = $"sat.{Guid.NewGuid():N}.{Guid.NewGuid():N}";
+        var keyLabel = "PRIVATE" + " KEY";
+        var key = $"-----BEGIN {keyLabel}-----\n{Guid.NewGuid():N}\n{Guid.NewGuid():N}\n-----END {keyLabel}-----";
+        await File.WriteAllTextAsync(Path.Combine(root.Path, "output"), $"fixture build failed\n{token}\n{key}\n");
+        const string safeLog = "fixture build failed\n[REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\n";
         var runtime = Path.Combine(root.Path, "runtime");
         await File.WriteAllTextAsync(runtime, """
             #!/bin/sh
             cd "$(dirname "$0")"
             case "$1" in
-                run) printf 'start\n' >> starts; printf 'fixture build failed\n'; exit 1 ;;
+                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; cat output; exit 1 ;;
                 ps) if [ ! -e cleanup-retried ]; then touch cleanup-retried; exit 1; fi ;;
             esac
             """);
@@ -111,7 +158,9 @@ public sealed class AuthorCheckWorkerTests
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, now, now.AddSeconds(30), 1, 4);
         var work = new AuthorCheckWork(snapshot, new("repository", prerequisite, "check.sln", Options(runtime).Image!,
-            10, 4, 512), "plan", now.AddMinutes(2));
+            10, 4, 512, TypedPlan: namedPlan
+                ? new("revision", [new("dotnet-restore", "check.sln"), new("dotnet-format", "check.sln")]) : null),
+            "plan", now.AddMinutes(2));
         var reports = new List<AuthorCheckSettlement>();
         var contained = 0;
         using var shutdown = new CancellationTokenSource();
@@ -129,6 +178,15 @@ public sealed class AuthorCheckWorkerTests
                 case "settle":
                     Assert.False(Directory.Exists(workDirectory));
                     reports.Add((await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>())!);
+                    var savedPath = checkpointFailure switch
+                    {
+                        "write" => checkpoint + ".reserve",
+                        "rename" => checkpoint + ".tmp",
+                        _ => checkpoint,
+                    };
+                    var saved = JsonSerializer.Deserialize<AuthorCheckSettlement>(await File.ReadAllTextAsync(savedPath))!;
+                    Assert.Equal(safeLog, Encoding.UTF8.GetString(saved.Log));
+                    Assert.True(saved.LogRedacted);
                     if (reports.Count == 1)
                     {
                         if (restart) shutdown.Cancel();
@@ -176,6 +234,12 @@ public sealed class AuthorCheckWorkerTests
             await worker.RunAsync(work, "grant", lease, workDirectory, default);
 
         Assert.Equal(new[] { "start" }, await File.ReadAllLinesAsync(Path.Combine(root.Path, "starts")));
+        var args = await File.ReadAllLinesAsync(Path.Combine(root.Path, "argv"));
+        var expected = namedPlan
+            ? new[] { "dotnet-restore", "./check.sln", "dotnet-format", "./check.sln" }
+            : new[] { "dotnet-build", "./check.sln" };
+        Assert.Equal(expected, args[^expected.Length..]);
+        Assert.Contains("--network=none", args);
         Assert.Equal(2, reports.Count);
         Assert.Equal(reports[0].Authority, reports[1].Authority);
         Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
@@ -183,13 +247,67 @@ public sealed class AuthorCheckWorkerTests
         {
             Assert.Equal("failed", report.Status);
             Assert.Equal(1, report.ExitCode);
-            Assert.Equal("fixture build failed\n", Encoding.UTF8.GetString(report.Log));
+            Assert.Equal(safeLog, Encoding.UTF8.GetString(report.Log));
+            Assert.True(report.LogRedacted);
+            Assert.Equal(0, report.OmittedLogBytes);
         });
         Assert.Equal(settlementAlreadyCommitted ? 1 : 0, contained);
         Assert.False(Directory.Exists(workDirectory));
         Assert.Empty(Directory.GetFiles(staging, "*.settlement.json*"));
         if (obstruction is not null)
             Assert.True(Directory.Exists(obstruction));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Timeout_and_shutdown_stop_source_import_and_remove_grant_staging(bool shutdownDuringImport)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var root = new TemporaryDirectory();
+        var staging = Path.Combine(root.Path, "attempt-1");
+        var clock = new FakeTimeProvider();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
+            "host", 1, 1, now, now.AddSeconds(30), 1, 4);
+        var work = new AuthorCheckWork(new("base", "commit", "tree", "digest", 1),
+            new("repository", "base", "check.sln", Options("/bin/true").Image!, 1, 4, 512), "plan",
+            now.AddSeconds(30), now.AddSeconds(1));
+        var imports = 0;
+        var contained = 0;
+        AuthorCheckSettlement? result = null;
+        using var shutdown = new CancellationTokenSource();
+        using var http = new HttpClient(new Handler(async (request, ct) =>
+        {
+            switch (request.RequestUri!.Segments[^1])
+            {
+                case "source":
+                    imports++;
+                    if (shutdownDuringImport) shutdown.Cancel();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    throw new InvalidOperationException("Source import should have been interrupted.");
+                case "settle":
+                    Assert.False(Directory.Exists(staging));
+                    result = await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>(cancellationToken: ct);
+                    return JsonResponse(new AuthorCheckReceipt("ac_check", "timed-out", "tree", "plan", 1));
+                case "contained":
+                    Assert.False(Directory.Exists(staging));
+                    contained++;
+                    return JsonResponse(true);
+                default:
+                    throw new InvalidOperationException("Unexpected author-check request.");
+            }
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, "executor", usesDurableTaskServer: true);
+
+        var worker = new AuthorCheckWorker(client, Options("/bin/true"), root.Path, clock);
+        await worker.RunAsync(work, "grant", lease, staging, shutdown.Token);
+
+        Assert.Equal(1, imports);
+        Assert.False(Directory.Exists(staging));
+        Assert.Empty(Directory.GetFiles(root.Path));
+        Assert.Equal(shutdownDuringImport ? 1 : 0, contained);
+        Assert.Equal(shutdownDuringImport ? null : "timed-out", result?.Status);
     }
 
     [Theory]
@@ -239,14 +357,14 @@ public sealed class AuthorCheckWorkerTests
                 fi
                 shift
             done
-            shift 5
-            shell=$1 option=$2 script=$3 label=$4
-            shift 6
+            shift 7
+            script=$1 label=$2
+            shift 4
             if [ "${0##*/}" = slow-runtime ]; then
-                set -- "$shell" "$option" "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
+                set -- /bin/sh -ec "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
                 exec timeout 2s "$@"
             fi
-            exec "$shell" "$option" "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
+            exec /bin/sh -ec "$script" "$label" "$(dirname "$0")/work" "$snapshot" "$@"
             """);
         File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var options = Options(runtime);
@@ -289,7 +407,7 @@ public sealed class AuthorCheckWorkerTests
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, acquired, now.AddSeconds(30), 1, 4);
         var work = new AuthorCheckWork(snapshot, profile, AuthorCheckProtocol.PlanDigest(profile.PlanRevision!, name),
-            now.AddSeconds(AuthorCheckProtocol.WorkSeconds), new(name, AuthorCheckProtocol.ProfileDigest(profile), budget, planSteps, selector));
+            now.AddSeconds(AuthorCheckProtocol.WorkSeconds), Plan: new(name, AuthorCheckProtocol.ProfileDigest(profile), budget, planSteps, selector));
         AuthorCheckSettlement? settlement = null;
         using var http = new HttpClient(new Handler(async request =>
         {
@@ -302,7 +420,8 @@ public sealed class AuthorCheckWorkerTests
                         Content = new ByteArrayContent(await File.ReadAllBytesAsync(Path.Combine(capture, "source.bundle"))),
                     };
                 case "renew":
-                    return JsonResponse(lease);
+                    clock.Advance(TimeSpan.FromSeconds(1));
+                    return JsonResponse(lease with { ExpiresAt = clock.GetUtcNow().UtcDateTime.AddSeconds(30) });
                 case "settle":
                     settlement = await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>();
                     return JsonResponse(new AuthorCheckReceipt("ac_check", expectedStatus, snapshot.Tree, work.PlanDigest, snapshot.Bytes));
@@ -376,10 +495,12 @@ public sealed class AuthorCheckWorkerTests
     private static HttpResponseMessage JsonResponse<T>(T value)
         => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
 
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
+        public Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : this((request, _) => respond(request)) { }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            => respond(request);
+            => respond(request, ct);
     }
 
     private sealed class TemporaryDirectory(string parent = "/tmp") : IDisposable

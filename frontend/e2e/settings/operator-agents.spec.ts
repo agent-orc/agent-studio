@@ -138,6 +138,10 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof operato
   await page.route('**/api/projects', route => route.request().method() === 'GET'
     ? json(route, [{ id: 'PROJ-001', displayName: 'Website', shortCode: 'WEB', workspaceId: 'ws_main', storageLocation: '/w/website', sortOrder: 0 }])
     : route.continue());
+  await page.route('**/api/auth/iam/operator-batches', route => json(route, []));
+  await page.route('**/api/auth/iam/session-limits', route => json(route, {
+    defaultLifetimeHours: 168, ownerLifetimeHours: null, adminLifetimeHours: 168, idleHours: 24,
+  }));
   await page.route('**/api/auth/iam', route => json(route, {
     roles: [{ id: 'owner', displayName: 'Owner', description: 'Break-glass role.', permissions: [], bindableScopes: ['workspace'], serviceAccountBindable: false }],
     permissions: [], iamVersion: 1, groups: [], invitations: [],
@@ -524,6 +528,8 @@ test('owner issues, renews, and revokes a standing grant with a fresh second fac
   await section.getByTestId('access-grant-lifetime').selectOption('14');
   await section.getByTestId('access-grant-reason').fill('Requeue stalled cards overnight');
   await section.getByTestId('access-grant-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('access-grant-issue').click();
 
   const issued = section.getByTestId('access-grant-sgr_new');
@@ -538,6 +544,8 @@ test('owner issues, renews, and revokes a standing grant with a fresh second fac
   await shoot(page, 'section[aria-labelledby="access-grants-title"]', 'standing-grants');
 
   await section.getByTestId('access-grant-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('access-grant-renew-sgr_live').click();
   await expect.poll(() => grants.renewed).toEqual([{ id: 'sgr_live', days: 14 }]);
   expect(grants.stepUps).toHaveLength(2);
@@ -618,7 +626,7 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await page.goto('/#/workspace/settings/access?approval=apr_web', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   const access = page.getByTestId('access-area');
   await expect(access.getByRole('heading', { name: 'Approval requests' })).toBeVisible({ timeout: 30_000 });
-  const section = access.getByTestId('access-operator-approvals');
+  const section = page.getByTestId('operator-single-sheet').getByTestId('access-operator-approvals');
 
   const waiting = section.getByTestId('access-approval-apr_wait');
   await expect(waiting).toContainText('T2 high risk');
@@ -638,10 +646,12 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await expect(section.getByTestId('access-approval-parameters-apr_web')).toContainText('"value": "[masked]"');
   await expect(section.getByTestId('access-approval-reason-apr_web')).toHaveText('Not stated');
   await expect(section.getByTestId('access-approval-apr_done')).toContainText('Ran, answered 200');
-  await shoot(page, 'section[aria-labelledby="access-approvals-title"]', 'operator-approvals');
+  await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals');
 
   await section.getByTestId('access-approval-note-apr_wait').fill('Duplicate confirmed');
   await section.getByTestId('access-approval-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('access-approval-approve-apr_wait').click();
   await expect(section.getByTestId('access-approval-apr_wait')).toHaveAttribute('data-state', 'approved');
   await expect(section.getByTestId('access-approval-apr_wait')).toContainText('Waiting for the agent to run it');
@@ -653,12 +663,14 @@ test('owner reviews a T2 request with its digest and source, and approves or rej
   await expect(section.getByTestId('access-approval-code')).toHaveValue('');
 
   await section.getByTestId('access-approval-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('access-approval-reject-apr_web').click();
   await expect(section.getByTestId('access-approval-apr_web')).toHaveAttribute('data-state', 'rejected');
   await expect(section.getByTestId('access-approvals-empty')).toBeVisible();
   await expect(section.getByTestId('access-approval-linked')).toContainText('rejected: Change secrets');
   expect(approvals.stepUps).toHaveLength(2);
-  await shoot(page, 'section[aria-labelledby="access-approvals-title"]', 'operator-approvals-decided');
+  await shoot(page, '[data-testid="operator-single-sheet"]', 'operator-approvals-decided');
 });
 
 test('owner opens and closes a break-glass window with two fresh factor checks', async ({ page }) => {
@@ -681,6 +693,7 @@ test('owner opens and closes a break-glass window with two fresh factor checks',
       windows[0].reviewCardId = 'AGT-9000';
       return json(route, windows[0]);
     }
+    if (checks.length < 2) return json(route, { error: 'step-up-required' }, 403);
     const body = request.postDataJSON() as { credential: string; sessionIds: string[]; project: string; lifetimeHours: number };
     expect(body).toEqual({ credential: sealed, sessionIds: ['ses_morning'], project: 'PROJ-001', lifetimeHours: 2 });
     windows.push({ id: 'bgw_demo', sessionIds: body.sessionIds, project: body.project,
@@ -692,12 +705,20 @@ test('owner opens and closes a break-glass window with two fresh factor checks',
   await expect(section).toBeVisible();
   const code = String(100_000 + Math.floor(Math.random() * 899_999));
   await section.getByTestId('break-glass-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('break-glass-issue').click();
   await expect(section.getByTestId('break-glass-issued')).toContainText(sealed);
   await section.getByTestId('break-glass-credential').fill(sealed);
   await section.getByTestId('break-glass-sessions').fill('ses_morning');
   await section.getByTestId('break-glass-project').fill('PROJ-001');
+  await section.getByTestId('break-glass-open').click();
+  await expect(section.getByRole('alert')).toContainText('Verify again');
+  await expect(section.getByText('Verification completed.', { exact: true })).toHaveCount(0);
+  await shoot(page, 'section[aria-labelledby="access-break-glass-title"]', 'break-glass-verification-required');
   await section.getByTestId('break-glass-code').fill(code);
+  await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
   await section.getByTestId('break-glass-open').click();
   await expect(section.getByTestId('break-glass-windows')).toContainText('ses_morning');
   expect(checks).toEqual([{ code }, { code }]);

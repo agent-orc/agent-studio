@@ -133,7 +133,7 @@ public static class TestQuarantinePolicy
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return new TestQuarantineReadResult([], [$"{TestQuarantineFile.RelativePath} unreadable: {exception.Message}"]);
+            return new TestQuarantineReadResult([], [RepositoryReaderWarning.Describe(TestQuarantineFile.RelativePath, $"File unreadable: {exception.Message}")]);
         }
     }
 
@@ -146,14 +146,21 @@ public static class TestQuarantinePolicy
         }
         catch (JsonException exception)
         {
-            return new TestQuarantineReadResult([], [$"{TestQuarantineFile.RelativePath} is not valid JSON: {exception.Message}"]);
+            return new TestQuarantineReadResult([], [RepositoryReaderWarning.Describe(TestQuarantineFile.RelativePath, $"File is not valid JSON: {exception.Message}")]);
         }
 
         var entries = new List<TestQuarantineEntry>();
         var issues = new List<string>();
+        void WarnUnknown(Dictionary<string, JsonElement>? fields, string location)
+        {
+            if (fields is not { Count: > 0 }) return;
+            issues.Add($"{location} ignores unknown fields {string.Join(", ", fields.Keys)}.");
+        }
+        WarnUnknown(raw?.Other, "Root");
         foreach (var (item, index) in (raw?.Tests ?? []).Select((item, index) => (item, index)))
         {
             var at = $"tests[{index}]";
+            WarnUnknown(item?.Other, at);
             if (item is null || string.IsNullOrWhiteSpace(item.Test)) { issues.Add($"{at}: test is required"); continue; }
             if (string.IsNullOrWhiteSpace(item.Card)) { issues.Add($"{at} {item.Test}: card is required"); continue; }
             if (!TryDate(item.ExpiresOn, out var expires))
@@ -174,21 +181,29 @@ public static class TestQuarantinePolicy
             entries.Add(new TestQuarantineEntry(
                 item.Test.Trim(), item.Card.Trim(), expires, resolved, item.Reason));
         }
-        return new TestQuarantineReadResult(entries, issues);
+        return new TestQuarantineReadResult(entries, issues.Select(issue =>
+            RepositoryReaderWarning.Describe(TestQuarantineFile.RelativePath, issue)).ToArray());
     }
 
     private static bool TryDate(string? value, out DateOnly date)
         => DateOnly.TryParseExact(
             value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
-    private sealed record RawFile([property: JsonPropertyName("tests")] List<RawEntry>? Tests);
+    private sealed record RawFile([property: JsonPropertyName("tests")] List<RawEntry>? Tests,
+        [property: JsonPropertyName("_comment")] JsonElement? Comment)
+    {
+        [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
+    }
 
     private sealed record RawEntry(
         string? Test,
         string? Card,
         string? ExpiresOn,
         string? ResolvedOn,
-        string? Reason);
+        string? Reason)
+    {
+        [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
+    }
 
 }
 

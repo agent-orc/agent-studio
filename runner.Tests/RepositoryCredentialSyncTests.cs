@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -33,10 +34,8 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
     private RepositoryCredential Credential(string url, string token, string access = RepositoryAccess.Write)
         => new(url, GitHubAppBroker.CredentialUsername, token, _clock.GetUtcNow().UtcDateTime.AddHours(1), access);
 
-    private (RepositoryCredentialSync Sync, StubServer Server) Build(string role, string? keyFile = null)
-    {
-        var server = new StubServer();
-        var options = new RunnerOptions
+    private RunnerOptions Options(string role, string? keyFile = null) =>
+        new()
         {
             ServerUrl = "http://127.0.0.1:5030",
             RunnerId = "runner-1",
@@ -49,8 +48,13 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
             Role = role,
             RepositoryKeyFile = keyFile,
         };
+
+    private (RepositoryCredentialSync Sync, StubServer Server) Build(string role, string? keyFile = null, Action<string>? log = null)
+    {
+        var server = new StubServer();
+        var options = Options(role, keyFile);
         var client = new TaskServerClient(new HttpClient(server) { BaseAddress = new Uri(options.ServerUrl) }, options.RunnerId);
-        return (new RepositoryCredentialSync(options, client, _ => { }, _clock), server);
+        return (new RepositoryCredentialSync(options, client, log ?? (_ => { }), _clock), server);
     }
 
     [Theory]
@@ -68,6 +72,141 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         Assert.Equal("/api/v1/runners/runner-1/repository-credentials", server.LastPath);
         using var body = JsonDocument.Parse(server.LastBody!);
         Assert.Equal(access, body.RootElement.GetProperty("access").GetString());
+    }
+
+    [Theory]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, "Check RUNNER_REPOSITORY_KEY_FILE", null)]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.NoAccess, "has no repository access", "read and push")]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, "has read-only repository access", "read and push")]
+    [InlineData("review", HttpStatusCode.Forbidden, RepositoryCredentialErrors.NoAccess, "has no repository access", "read")]
+    [InlineData("review", HttpStatusCode.Unauthorized, null, "Check this host's runner credential", null)]
+    public async Task Repository_refusals_report_the_right_fix_and_recover_after_a_success(
+        string role, HttpStatusCode status, string? errorCode, string message, string? expectedGrant)
+    {
+        var log = new List<string>();
+        var (sync, server) = Build(role, log: log.Add);
+        server.Respond(status, errorCode);
+        await sync.SyncOnceAsync(default);
+
+        var refusalLog = Assert.Single(log);
+        Assert.Contains($"refused status={(int)status}", refusalLog, StringComparison.Ordinal);
+        Assert.Contains(message, refusalLog, StringComparison.Ordinal);
+        if (expectedGrant is not null)
+        {
+            Assert.DoesNotContain("RUNNER_REPOSITORY_KEY_FILE", refusalLog, StringComparison.Ordinal);
+            Assert.Contains($"Access > Runners, issue a new credential with repository access to {expectedGrant},", refusalLog, StringComparison.Ordinal);
+            Assert.Equal($"repository-credentials refused status={(int)status}. {sync.AccessRefusal}", refusalLog);
+        }
+        else
+            Assert.Null(sync.AccessRefusal);
+
+        server.Respond(HttpStatusCode.NoContent);
+        await sync.SyncOnceAsync(default);
+        Assert.Null(sync.AccessRefusal);
+    }
+
+    [Theory]
+    [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, true, false, true)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, false, false, false)]
+    [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, null, true, true)]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.HostKeyWriteDenied, null, true, true)]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, null, true, true)]
+    public async Task A_local_key_refusal_blocks_readiness_when_the_host_uses_app_credentials(
+        string role, HttpStatusCode status, string error, bool? appConnected, bool hasKey, bool blocksReadiness)
+    {
+        var keyFile = hasKey ? Path.Combine(_root, "host.key") : null;
+        string? key = null;
+        if (keyFile is not null)
+        {
+            key = NewToken();
+            File.WriteAllText(keyFile, key);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        var log = new List<string>();
+        var (sync, server) = Build(role, keyFile, log.Add);
+        var options = Options(role, keyFile);
+        var repository = Credential("https://github.com/owner/site.git", NewToken(),
+            role == "coding" ? RepositoryAccess.Write : RepositoryAccess.Read);
+        server.Respond([repository]);
+        await sync.SyncOnceAsync(default);
+
+        server.Respond(status, error, appConnected);
+        await sync.SyncOnceAsync(default);
+
+        Assert.Equal(key is null ? null : $"Bearer {key}", server.LastAuthorization);
+        var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
+            repositoryAccessRefusal: sync.AccessRefusal), item => item.Key == CapabilityProtocol.RepositoryCredentialAccess);
+        Assert.Equal(blocksReadiness ? "unavailable" : "ready", capability.Status);
+        Assert.False(File.Exists(RepositoryCredentialPaths.GitStore(StateDir, role)));
+        Assert.Contains("Check RUNNER_REPOSITORY_KEY_FILE", log[^1], StringComparison.Ordinal);
+        if (blocksReadiness)
+        {
+            Assert.Contains(error == RepositoryCredentialErrors.HostKeyRequired
+                ? "requires a valid repository host key" : "may only read repositories", capability.Detail, StringComparison.Ordinal);
+            Assert.Equal($"repository-credentials refused status={(int)status}. {capability.Detail}", log[^1]);
+        }
+        else
+            Assert.Null(capability.Detail);
+
+        server.Respond([repository]);
+        await sync.SyncOnceAsync(default);
+
+        var recovered = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
+            repositoryAccessRefusal: sync.AccessRefusal), item => item.Key == CapabilityProtocol.RepositoryCredentialAccess);
+        Assert.Equal("ready", recovered.Status);
+        Assert.Null(recovered.Detail);
+        Assert.True(File.Exists(RepositoryCredentialPaths.GitStore(StateDir, role)));
+    }
+
+    [Fact]
+    public async Task A_service_credential_refusal_uses_the_bearer_sent_by_the_reloading_handler()
+    {
+        var keyFile = Path.Combine(_root, "host.key");
+        File.WriteAllText(keyFile, NewToken());
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var options = Options("coding", keyFile);
+        var server = new StubServer();
+        var serviceCredential = NewToken();
+        using var http = new HttpClient(new ReloadingPrincipalCredentialHandler(() => serviceCredential, server))
+        {
+            BaseAddress = new Uri(options.ServerUrl),
+        };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var log = new List<string>();
+        var sync = new RepositoryCredentialSync(options, client, log.Add, _clock);
+        server.Respond(HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied);
+
+        await sync.SyncOnceAsync(default);
+
+        Assert.Equal($"Bearer {serviceCredential}", server.LastAuthorization);
+        Assert.Contains("In Studio, open Access > Runners", sync.AccessRefusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("RUNNER_REPOSITORY_KEY_FILE", Assert.Single(log), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Standalone_scope_refusal_reports_the_coding_enrollment_workflow()
+    {
+        var options = Options("coding");
+        var server = new StubServer();
+        using var client = new TaskServerClient(
+            new HttpClient(server) { BaseAddress = new Uri(options.ServerUrl) }, options.RunnerId, options: options);
+        server.RespondRaw(JsonSerializer.Serialize(new
+        {
+            supported = true,
+            server = new { current = RunnerOptions.ProtocolVersion, capabilities = new[] { "coding-plane", "management-plane" } },
+        }));
+        await client.EnsureCompatibleAsync(default);
+        var log = new List<string>();
+        var sync = new RepositoryCredentialSync(options, client, log.Add, _clock);
+        server.Respond(HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied);
+
+        await sync.SyncOnceAsync(default);
+
+        const string detail = "This runner's credential has read-only repository access. " +
+            "Re-enroll this host with a Task Server coding enrollment that grants repository write access, then install the new credential.";
+        Assert.Equal(detail, sync.AccessRefusal);
+        Assert.Equal($"repository-credentials refused status=403. {detail}", Assert.Single(log));
     }
 
     [Fact]
@@ -539,10 +678,12 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         public string? LastBody { get; private set; }
         public string? LastAuthorization { get; private set; }
 
-        public void Respond(HttpStatusCode status)
+        public void Respond(HttpStatusCode status, string? error = null, bool? appConnected = null)
         {
             _status = status;
-            _body = null;
+            _body = error is null ? null : appConnected is null
+                ? JsonSerializer.Serialize(new { error })
+                : JsonSerializer.Serialize(new { error, appConnected });
         }
 
         public void RespondRaw(string body)

@@ -107,7 +107,9 @@ public sealed record ReviewCommandDto(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     SelectionResult? ModelSelection = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    bool? RequiresCheckoutReads = null);
+    bool? RequiresCheckoutReads = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReviewTestSelectionDto? RequiredTests = null);
 
 public sealed record ReviewPlanDto(
     IReadOnlyList<ReviewCommandDto> Commands,
@@ -202,6 +204,39 @@ public sealed record ReviewSubjectDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? OpenFindings { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewDeliveryRange? DeliveryRange { get; init; }
+}
+
+/// <summary>The delivery base attested by a fenced handoff or an accepted review of this subject.</summary>
+public sealed record ReviewDeliveryRange(string BaseSha, string? ReviewAttemptId = null, string? ReviewedTargetTipSha = null)
+{
+    public const string Unavailable = "DeliveryRangeUnavailable";
+
+    public static bool MissingFromContainedReview(ReviewReportRequest report)
+        => report.Outcome == "ReviewInfra" && report.FailureClassification == Unavailable
+           && report.Workspace.MergeBaseSha is { Length: 40 or 64 } sha
+           && string.Equals(sha, report.Workspace.ExpectedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    public static ReviewDeliveryRange? FromHandoff(ReviewSubjectDto subject, ImmutableResultEnvelope? envelope)
+        => envelope is not null && envelope.SourceRunAttemptId == subject.SourceRunId
+           && envelope.RepositoryId == subject.RepositoryId
+           && string.Equals(envelope.ResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && envelope.ImmutableRemoteRef == subject.ResultRef
+           && string.Equals(envelope.SourceBundleDigest, subject.SourceBundleSha256, StringComparison.OrdinalIgnoreCase)
+            ? new(envelope.BaseSha) : null;
+
+    public static ReviewDeliveryRange? FromReviewedWorkspace(
+        ReviewSubjectDto subject, string attemptId, ReviewWorkspaceProofDto workspace)
+        => workspace.RepositoryId == subject.RepositoryId && workspace.IntegrationRef == subject.Plan.IntegrationRef
+           && !workspace.DirtyBefore && !workspace.DirtyAfter
+           && string.Equals(workspace.ExpectedResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && string.Equals(workspace.ActualHead, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && workspace.IntegrationTipSha is { Length: 40 or 64 } tip && tip.All(Uri.IsHexDigit)
+           && workspace.MergeBaseSha is { Length: 40 or 64 } sha && sha.All(Uri.IsHexDigit)
+           && !string.Equals(sha, workspace.ActualHead, StringComparison.OrdinalIgnoreCase)
+            ? new(sha, attemptId, tip) : null;
 }
 
 public sealed record ReviewAttemptDto(
@@ -239,7 +274,8 @@ public sealed record ReviewClaimRequest(
     string InstanceId,
     int RequestedTtlSeconds = 120,
     int AvailableSlots = 1,
-    IReadOnlyList<string>? RequiredCapabilities = null);
+    IReadOnlyList<string>? RequiredCapabilities = null,
+    long? RuntimeCapacityAppliedVersion = null);
 
 /// <summary>
 /// An empty review claim always carries <see cref="Reason"/> (AGT-2987). When
@@ -260,7 +296,8 @@ public sealed record ReviewClaimResponse(
     IReadOnlyList<ReviewUnclaimableAttemptDto>? UnclaimableAttempts = null,
     string? AdmissionReason = null,
     // AGT-3840: capability keys the operator asked this executor to re-probe.
-    IReadOnlyList<string>? ReprobeCapabilities = null);
+    IReadOnlyList<string>? ReprobeCapabilities = null,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 /// <summary>Typed cause of an empty review claim (AGT-2987).</summary>
 public static class ReviewClaimEmptyReasons
@@ -489,7 +526,17 @@ public sealed record ReviewCommandEvidenceDto(
     public IReadOnlyList<TestQuarantineHit> QuarantinedFailures { get; init; } = [];
     /// <summary>Bounded exact-test controls for candidate-only assertions in a mixed failing run.</summary>
     public IReadOnlyList<ReviewAssertionEvidenceDto> AssertionEvidence { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewTestRunEvidenceDto? TestRun { get; init; }
 }
+
+public sealed record ReviewTestSelectionDto(string Filter, IReadOnlyList<string> Classes);
+
+public sealed record ReviewTestCaseEvidenceDto(string Class, string Name, string Outcome);
+
+public sealed record ReviewTestRunEvidenceDto(
+    string Filter, string Head, string Tree, string? TrxSha256,
+    IReadOnlyList<ReviewTestCaseEvidenceDto> Cases, string? IncompleteReason);
 
 /// <summary>
 /// Evidence levels for a passing clean repeat (AGT-3650). A test-name proof
@@ -612,7 +659,15 @@ public sealed record ReviewWorkspaceProofDto(
     string? IntegrationRef = null,
     string? MergeBaseSha = null,
     string? IntegrationTipSha = null,
-    IReadOnlyList<string>? ChangedPaths = null);
+    IReadOnlyList<string>? ChangedPaths = null)
+{
+    // ChangedPaths retains the target-baseline scope for deterministic diagnosis.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? DeliveryChangedPaths { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string>? ReviewedPaths => DeliveryChangedPaths ?? ChangedPaths;
+}
 
 public sealed record ReviewEnvironmentDto(
     string HostId,
@@ -690,6 +745,7 @@ public sealed record ReviewVerdictDto(
     DeliveryFailureDiagnosisResult? Diagnosis = null,
     string? CarriedOverFrom = null)
 {
+    /// <summary>On a settled block, null permits aspect-level fallback and an empty list records that no structured claim qualified.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -844,6 +900,22 @@ public sealed record ReviewReportRequest(
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingRound? FindingRound { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
+}
+
+public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)
+{
+    public string Summary() => $"The delivery conflicts with the integration branch in these files: {string.Join(", ", Files)}. Integration tip {IntegrationTipSha}.";
+
+    public static bool IsValid(ReviewReportRequest report, ReviewPlanDto? plan)
+        => !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
+           && string.Equals(plan.IntegrationRef, report.Workspace.IntegrationRef, StringComparison.Ordinal)
+           && report.TargetMergeConflict is { IntegrationTipSha: { Length: 40 or 64 } tip, Files.Count: > 0 } conflict
+           && tip.All(Uri.IsHexDigit)
+           && string.Equals(tip, report.Workspace.IntegrationTipSha, StringComparison.OrdinalIgnoreCase)
+           && conflict.Files.All(file => !string.IsNullOrEmpty(file) && !file.Contains('\0'))
+           && report.Commands.Count == 0 && report.Verdicts.Count == 0;
 }
 
 /// <summary>

@@ -115,6 +115,7 @@
 /api/model-selection/policy	free	-	-	-
 /api/model-selection/policy/pace	free	-	-	-
 /api/model-selection/events	free	-	-	-
+/api/model-selection/plan	free	-	-	-
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
@@ -130,6 +131,7 @@
 /api/git/project-commit/diff	reachable	frozen	AGT-3017 route ownership	AGT-3017 project views and maintenance
 /api/git/project-commit/files	reachable	frozen	AGT-3017 route ownership	AGT-3017 project views and maintenance
 /api/git/summary	reachable	measured-zero	-	-
+/api/host-model-acceptance	free	-	-	-
 /api/host/filesystems	free	-	-	-
 /api/hosts/{id}/operations/{attemptId}	free	-	-	-
 /api/instance/deploy/reporter-tokens/	free	-	-	-
@@ -138,6 +140,7 @@
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
 /api/operator/attention	free	-	-	-
+/api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-
@@ -356,6 +359,7 @@
 /api/projects/{project}/publish-status	reachable	frozen	Publishing	Publishing background projection
 /api/projects/{project}/publish/{targetId}/panel	reachable	frozen	Publishing	Publishing background projection
 /api/projects/{project}/publish/{targetId}/run	reachable	gap	Publishing	Publishing background projection
+/api/projects/{project}/review-capability-blockers	free	-	-	-
 /api/projects/{project}/secret-bindings/{environment}	reachable	frozen	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store

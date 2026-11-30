@@ -46,7 +46,8 @@ internal static class TaskLayoutTransition
     /// <see cref="TaskStates.All"/>.</param>
     /// <param name="logger">Structured-log sink.</param>
     public static TransitionResult ChangeState(
-        string projectRoot, string taskKey, string newState, ILogger logger)
+        string projectRoot, string taskKey, string newState, ILogger logger, string? readyOperationId = null,
+        IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
     {
         if (string.IsNullOrWhiteSpace(taskKey))
             return TransitionResult.NotFound(taskKey, newState);
@@ -71,7 +72,18 @@ internal static class TaskLayoutTransition
         // stop before the derived index or any caller's lane-change effects.
         try
         {
-            TaskJsonFile.UpdateFieldOrThrow(jobDir, "state", newState);
+            if (readyOperationId is null && acceptedResearchFields is not { Count: > 0 })
+                TaskJsonFile.UpdateFieldOrThrow(jobDir, "state", newState);
+            else
+            {
+                var fields = acceptedResearchFields is null
+                    ? new Dictionary<string, object>()
+                    : new Dictionary<string, object>(acceptedResearchFields);
+                fields["state"] = newState;
+                if (readyOperationId is not null) fields[TaskStateMachine.ReadyOperationField] = readyOperationId;
+                if (!TaskJsonFile.UpdateFields(jobDir, fields, logger))
+                    throw new IOException("Could not save the lane and its transition metadata.");
+            }
         }
         catch (Exception ex)
         {

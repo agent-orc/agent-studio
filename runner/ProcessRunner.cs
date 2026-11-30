@@ -10,6 +10,8 @@ public sealed record ProcessResult(
     int? Signal = null)
 {
     public bool Success => ExitCode == 0;
+    internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
+    internal string? ReviewTestReportPath { get; init; }
 }
 
 /// <summary>
@@ -18,6 +20,9 @@ public sealed record ProcessResult(
 /// </summary>
 public static class ProcessRunner
 {
+    internal static Task<ProcessResult> InitializeGitRepositoryAsync(string directory, CancellationToken ct)
+        => RunAsync("git", ["init", "-q"], workingDirectory: directory, ct: ct);
+
     // A single agent run can stream unbounded output (full-file dumps, large
     // diffs). The daemon lives for days across many such runs, so the retained
     // copy must be capped: keep only the tail of each stream under a hard byte
@@ -44,19 +49,9 @@ public static class ProcessRunner
         Action<Task>? onTerminationPending = null)
     {
         ct.ThrowIfCancellationRequested();
-        var actualFileName = fileName;
-        IReadOnlyList<string> actualArguments = arguments;
-        if (isolateProcessGroup && OperatingSystem.IsLinux())
-        {
-            var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
-                : File.Exists("/bin/setsid") ? "/bin/setsid"
-                : throw new InvalidOperationException("Process-group isolation requires the Linux 'setsid' utility.");
-            actualFileName = setsid;
-            actualArguments = [fileName, .. arguments];
-        }
         var psi = new ProcessStartInfo
         {
-            FileName = actualFileName,
+            FileName = fileName,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = stdin != null,
@@ -65,7 +60,9 @@ public static class ProcessRunner
             WorkingDirectory = workingDirectory ?? Environment.CurrentDirectory,
         };
         if (clearEnvironment) psi.Environment.Clear();
-        foreach (var arg in actualArguments) psi.ArgumentList.Add(arg);
+        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+        if (isolateProcessGroup && OperatingSystem.IsLinux())
+            IsolateLinuxProcessGroup(psi);
         if (environment != null)
             foreach (var (key, value) in environment)
                 psi.Environment[key] = value;
@@ -153,6 +150,15 @@ public static class ProcessRunner
         {
             if (disposeOnReturn) process.Dispose();
         }
+    }
+
+    internal static void IsolateLinuxProcessGroup(ProcessStartInfo start)
+    {
+        var setsid = File.Exists("/usr/bin/setsid") ? "/usr/bin/setsid"
+            : File.Exists("/bin/setsid") ? "/bin/setsid"
+            : throw new InvalidOperationException("Process-group isolation requires the Linux 'setsid' utility.");
+        start.ArgumentList.Insert(0, start.FileName);
+        start.FileName = setsid;
     }
 
     private static async Task StopAsync(Process process, int pid, bool isolatedProcessGroup, bool confirmGroupExit)
@@ -312,7 +318,11 @@ internal sealed record SignalCapturingInvocation(
     IReadOnlyList<string> Arguments,
     string StatusPath);
 
-internal sealed class SignalRecordingCliSpawner(IReadOnlyList<string>? extraArguments = null)
+internal sealed class SignalRecordingCliSpawner(
+    IReadOnlyList<string>? extraArguments = null,
+    Action<ProcessStartInfo>? prepare = null,
+    Action? started = null,
+    Action<CodingAgentRunner.Model.RunStopReason>? stop = null)
     : CodingAgentRunner.Abstractions.ICliProcessSpawner, IDisposable
 {
     private string? _statusPath;
@@ -325,14 +335,17 @@ internal sealed class SignalRecordingCliSpawner(IReadOnlyList<string>? extraArgu
         startInfo.FileName = wrapped.FileName;
         startInfo.ArgumentList.Clear();
         foreach (var argument in wrapped.Arguments) startInfo.ArgumentList.Add(argument);
+        prepare?.Invoke(startInfo);
 
         var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
         process.Start();
+        started?.Invoke();
         return new CodingAgentRunner.Abstractions.CliSpawn(
             process,
             startInfo.RedirectStandardInput ? process.StandardInput.BaseStream : Stream.Null,
             process.StandardOutput,
-            process.StandardError);
+            process.StandardError,
+            stop);
     }
 
     /// <summary>

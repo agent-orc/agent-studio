@@ -1,4 +1,7 @@
-
+using System.Text.Json;
+using AgentStudio.Magazine;
+using MagazinePublication = AgentStudio.TaskServer.Contracts.MagazinePublication;
+using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
 
 namespace AgentStudio.Tasks;
 
@@ -205,7 +208,10 @@ public sealed class TaskTransitionService
         string? batchWithdrawalId = null,
         DateTime? expectedSourceEnteredLaneAt = null,
         long? expectedSourceTaskJsonWriteTicks = null,
-        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null)
+        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
+        string? operationId = null,
+        bool requireCoveringPublicationProof = false,
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
@@ -327,7 +333,8 @@ public sealed class TaskTransitionService
             && fromState == TaskStates.HumanReview
             && targetState == TaskStates.Completed;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
-            acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct);
+            acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
+            requireCoveringPublicationProof: requireCoveringPublicationProof);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -375,23 +382,55 @@ public sealed class TaskTransitionService
             && ReportDeliverable.DeliverySummaryNotice(info) is { } summaryNotice
                 ? string.IsNullOrWhiteSpace(reason) ? summaryNotice : $"{reason} {summaryNotice}"
                 : reason;
+        var magazinePublisher = (targetState is TaskStates.HumanReview or TaskStates.Completed)
+            && MagazineDeliverableContract.IsResearch(info.Mode, info.Kind)
+            ? _services?.GetService<AcceptedResearchArticlePublisher>() : null;
+        var magazineFields = magazinePublisher is null ? null : new Dictionary<string, object>();
+        MagazinePublication? magazinePublication = null;
         MoveJobOutcome MoveCore()
         {
             MoveJobOutcome? EnsureResultAfterAdmission(TaskInfo admitted)
             {
                 if (!ResultRequiredStates.Contains(targetState)) return null;
-                return TryEnsureResultDocument(admitted, targetState,
+                if (!TryEnsureResultDocument(admitted, targetState,
                     operatorBackfill: false, refreshOwnedScaffold: true,
                     atUtc: _time.GetUtcNow().UtcDateTime, integrationReferenceOverride: null,
-                    out var resultError)
-                    ? null
-                    : new MoveJobOutcome(MoveJobStatus.Failure,
+                    out var resultError))
+                    return new MoveJobOutcome(MoveJobStatus.Failure,
                         $"Cannot move task to {targetState} because status.md could not be ensured: {resultError}");
+
+                if (magazinePublisher is null || !MagazineDeliverableContract.IsResearch(admitted.Mode, admitted.Kind))
+                    return null;
+                try
+                {
+                    if (targetState == TaskStates.HumanReview)
+                        magazineFields![AcceptedResearchArticlePublisher.ReviewField] = magazinePublisher.CaptureReview(admitted);
+                    else if (targetState == TaskStates.Completed && admitted.State == TaskStates.HumanReview
+                        && admitted.MagazineDeliverable is { } declaration)
+                    {
+                        if (fromState != admitted.State || info.EnteredLaneAt != admitted.EnteredLaneAt)
+                            return new(MoveJobStatus.SourceStateMismatch, "The card entered a new Human Review generation.");
+                        magazinePublication = magazinePublisher.StageAcceptance(admitted, declaration);
+                        magazineFields![AcceptedResearchArticlePublisher.PublicationField] =
+                            JsonSerializer.SerializeToElement(magazinePublication, AcceptedResearchArticlePublisher.Json);
+                    }
+                }
+                catch (MagazineException ex)
+                {
+                    return new(MoveJobStatus.MagazinePublicationRefused, $"{admitted.Key ?? admitted.Id}: {ex.Message}", admitted.FolderPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    _logger.LogWarning(ex, "Could not stage Magazine evidence for {TaskKey}", admitted.Key ?? admitted.Id);
+                    return new(MoveJobStatus.Failure, $"{admitted.Key ?? admitted.Id}: Magazine evidence could not be staged.",
+                        admitted.FolderPath);
+                }
+                return null;
             }
             var moved = _states.MoveJob(
                 jobId,
                 targetState,
-                watchPath,
+                magazineFields is null ? watchPath : info.WatchPath,
                 cause,
                 authorityWrite,
                 expectedSourceState,
@@ -403,7 +442,8 @@ public sealed class TaskTransitionService
                 beforeMove: EnsureResultAfterAdmission,
                 expectedSourceEnteredLaneAt: expectedSourceEnteredLaneAt,
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
-                recutArchive: recutArchive);
+                recutArchive: recutArchive, operationId: operationId,
+                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -465,6 +505,7 @@ public sealed class TaskTransitionService
             : boundCompletionClaim with
             {
                 RecordedAtUtc = _time.GetUtcNow().UtcDateTime,
+                OperationId = operationId,
                 // AGT-3621: only a system actor accepts automatically.
                 AcceptedAutomaticallyBy = TimelineActors.IsHuman(cause) || string.IsNullOrWhiteSpace(automaticAcceptanceBy)
                     ? null
@@ -472,6 +513,11 @@ public sealed class TaskTransitionService
             };
         var completionClaimStaged = stampedCompletionClaim is not null
             && _mutations.SetCompletionClaimOnFolder(info.FolderPath, stampedCompletionClaim);
+        if (operationId is not null && stampedCompletionClaim is not null && !completionClaimStaged)
+        {
+            if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
+            return new MoveJobOutcome(MoveJobStatus.Failure, "The correlated completion claim could not be staged.");
+        }
         var acceptanceWrite = operatorAcceptance is null
             ? new IntegrationRecordWriteResult(true, false)
             : _mutations.AppendIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance);
@@ -508,6 +554,9 @@ public sealed class TaskTransitionService
             ? MoveWithTerminalLifecycle()
             : await occurrenceStore.WithCardMoveAsync(projectName, info.Id, fromState, targetState,
                 () => Task.FromResult(MoveWithTerminalLifecycle()), ct);
+        if (outcome.Status == MoveJobStatus.Success && magazinePublication is not null)
+            magazinePublisher!.Complete(magazinePublication);
+
         if (engineContinuationBase is not null && outcome.Status != MoveJobStatus.Success)
         {
             if (priorContinuationBase is null)
@@ -1759,6 +1808,7 @@ public sealed class TaskTransitionService
         string? cause,
         bool preview,
         CancellationToken ct,
+        bool requireCoveringPublicationProof = false,
         bool previewQueuedRound = false)
     {
         var fromState = info.State;
@@ -1823,7 +1873,7 @@ public sealed class TaskTransitionService
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview) is { } integrationRefusal)
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
                 integrationRefusal);
@@ -1980,7 +2030,8 @@ public sealed class TaskTransitionService
         ProjectSettings settings,
         bool operatorOverride,
         AcceptanceLineageDecision? lineage,
-        bool preview)
+        bool preview,
+        bool requireCoveringPublicationProof)
     {
         // A lineage refusal is a decision about this card, never a server
         // fault: it answers 409 with the reason.
@@ -1999,10 +2050,11 @@ public sealed class TaskTransitionService
             // AGT-3002: a contained delivery whose tree never passed a gate is
             // not accepted on containment alone. The operator may still take
             // that responsibility explicitly with an override.
+            if ((!operatorOverride || requireCoveringPublicationProof) && verification?.UncoveredPublication is { } uncovered)
+                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath)
+                { UncoveredPublication = uncovered };
             if (operatorOverride || IntegrationVerificationStates.PermitsCompletion(verification))
                 return null;
-            if (verification?.UncoveredPublication is not null)
-                return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath);
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,
                 AgentStudio.Pipeline.VerifyDefinitionPolicy.DescribesMissingDefinition(verification?.Reason)

@@ -107,6 +107,8 @@ public static class GitPushProbe
             var workflowProbeRef = pendingProbe.Reference;
             var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"],
                 probePath, ct, onTerminationPending: pendingProbe.RecordTermination);
+            // Only an answered push proves the remote will not create the ref later.
+            pendingProbe.RecordPublishAnswered();
             if (!workflowPush.Success)
             {
                 if (IsWorkflowScopeFailure(workflowPush))
@@ -275,9 +277,12 @@ internal sealed class PendingGitProbeCleanup(
             FileStream file;
             try { file = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) { continue; } // Owned by a live probe or already removed.
-            using var lease = new ProbeLease(refPrefix + id, marker, file);
+            // A record without an answered publish only proves absence once the
+            // remote has had a full network deadline since the publisher stopped.
+            var settled = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
+            using var lease = new ProbeLease(refPrefix + id, marker, file, settled);
             var repair = await DeleteAsync(lease, cleanup.Token, ct);
-            if (!repair.Success) return repair;
+            if (!repair.Success && settled) return repair;
         }
         return null;
     }
@@ -302,6 +307,13 @@ internal sealed class PendingGitProbeCleanup(
                 // A killed or rejected publish may have left no ref to delete.
                 var check = await git(["ls-remote", "--exit-code", "--refs", pushRemote, lease.Reference], token);
                 if (check.ExitCode != 2) return result;
+                if (!lease.PublishSettled)
+                {
+                    // A timed-out push may still be applied by the remote. Keep the
+                    // record and restart its settle period from this observation.
+                    lease.Touch();
+                    return new(1, result.StdOut, "probe ref absent but its publication was never answered");
+                }
             }
             lease.Complete();
             return new(0, result.StdOut, result.StdErr);
@@ -328,13 +340,17 @@ internal sealed class PendingGitProbeCleanup(
         }
     }
 
-    internal sealed class ProbeLease(string reference, string marker, FileStream file) : IDisposable
+    internal sealed class ProbeLease(string reference, string marker, FileStream file, bool publishSettled = false)
+        : IDisposable
     {
         private Task _stopped = Task.CompletedTask;
 
         public string Reference { get; } = reference;
         public bool PublisherStopped => _stopped.IsCompletedSuccessfully;
+        public bool PublishSettled { get; private set; } = publishSettled;
         public void RecordTermination(Task stopped) => _stopped = stopped;
+        public void RecordPublishAnswered() => PublishSettled = true;
+        public void Touch() => File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
 
         public void Complete()
         {
