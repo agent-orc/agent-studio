@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -30,6 +31,7 @@ class AgentCheckTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.results = Path(directory.name)
+        self.fixture_script = self.copy_wrapper(self.results / "wrapper")
         dotnet = self.results / "dotnet"
         dotnet.write_text(
             "#!/bin/sh\n"
@@ -42,7 +44,7 @@ class AgentCheckTests(unittest.TestCase):
         fixture = self.results / "fixture"
         fixture.write_text(output)
         return subprocess.run(
-            [SCRIPT, *args],
+            [self.fixture_script, *args],
             cwd=self.results,
             env={
                 **os.environ, "JOB_RESULTS_DIR": str(self.results),
@@ -90,6 +92,128 @@ class AgentCheckTests(unittest.TestCase):
             "Failed SampleTests.First | Assert.Equal() Failure: Values differ",
             'Failed SampleTests.Second(text: "value") | Assert.True() Failure',
         ])
+
+    @staticmethod
+    def copy_wrapper(checkout):
+        scripts = checkout / "scripts"
+        scripts.mkdir(parents=True)
+        for filename in ("agent-check.sh", "agent-check.py", "agent_check_scope.py"):
+            shutil.copy2(SCRIPT.with_name(filename), scripts)
+        return scripts / "agent-check.sh"
+
+    def make_author_checkout(self):
+        checkout = self.results / "checkout"
+        script = self.copy_wrapper(checkout)
+        script.with_name("npm-frontend.sh").write_text(
+            '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then touch sample/Source.cs; fi\n'
+        )
+        projects = [
+            *agent_check.PROJECTS.values(),
+            "sample/Sample.csproj",
+            "consumer/Consumer.csproj",
+            "unrelated/Unrelated.csproj",
+        ]
+        config = "Debug|Any CPU"
+        entries, mappings = [], []
+        for index, path in enumerate(projects):
+            identifier = f"{{project-{index}}}"
+            entries.append(f'Project("{{type}}") = "Project{index}", "{path}", "{identifier}"\nEndProject')
+            mappings.extend(f"{identifier}.{config}.{key} = {config}" for key in ("ActiveCfg", "Build.0"))
+            project = checkout / path
+            project.parent.mkdir()
+            refs = '<ProjectReference Include="../sample/Sample.csproj" />' if path.startswith("consumer/") else ""
+            project.write_text(f"<Project><ItemGroup>{refs}</ItemGroup></Project>")
+        (checkout / "agent-taskboard.sln").write_text("\n".join([*entries, *mappings]) + "\n")
+        (checkout / "sample/Source.cs").write_text("// Base source.\n")
+        (checkout / ".gitignore").write_text("__pycache__/\n")
+        git = ["git", "-C", checkout]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "-c", "user.name=Agent check fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                        "commit", "-qm", "Pin author-check fixture"], check=True)
+        (checkout / "sample/Source.cs").write_text("// Changed source.\n")
+        dotnet = self.results / "dotnet"
+        dotnet.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            "args = sys.argv[1:]\n"
+            "if args[0] == 'build':\n"
+            "    if args[1].endswith('.slnf'):\n"
+            "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
+            "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
+            "if 'NoMatch' not in args[args.index('--filter') + 1]:\n"
+            "    directory = pathlib.Path(args[args.index('--results-directory') + 1])\n"
+            "    directory.mkdir()\n"
+            "    (directory / 'fixture.trx').write_text('<TestRun><ResultSummary><Counters total=\"2\"/>"
+            "</ResultSummary></TestRun>')\n"
+        )
+        return checkout
+
+    def run_author_fixture(self, checkout, *args, **overrides):
+        results = Path(tempfile.mkdtemp(dir=self.results))
+        completed = subprocess.run(
+            [checkout / "scripts/agent-check.sh", "verify", "--base", "HEAD", *args],
+            cwd=checkout, env={
+                **os.environ, "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+                "JOB_RESULTS_DIR": str(results), **overrides,
+            }, capture_output=True, text=True, timeout=35,
+        )
+        receipts = list((results / "agent-check").glob("*.json"))
+        self.assertEqual(len(receipts), 1, completed.stderr)
+        receipt = json.loads(receipts[0].read_text())
+        self.assertEqual(completed.returncode, receipt["exitCode"])
+        return receipt
+
+    def test_author_builds_reverse_dependencies_and_runs_every_required_check(self):
+        checkout = self.make_author_checkout()
+        receipt = self.run_author_fixture(checkout, "--test", "backend", "FixtureTests")
+        self.assertEqual(receipt["exitCode"], 0)
+        self.assertEqual(receipt["buildScope"], "project-graph")
+        self.assertIn("consumer/Consumer.csproj", receipt["projects"])
+        self.assertNotIn("unrelated/Unrelated.csproj", receipt["projects"])
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", *(["test"] * 5), "lint"])
+        self.assertEqual([step["matchedTests"] for step in receipt["steps"][1:-1]], [2] * 5)
+        self.assertTrue(all("--no-build" in step["command"] for step in receipt["steps"][1:-1]))
+        solution = checkout / "agent-taskboard.sln"
+        solution.write_text(solution.read_text() + "\n")
+        fallback = self.run_author_fixture(checkout)
+        self.assertEqual(fallback["exitCode"], 0)
+        self.assertEqual(fallback["buildScope"], "solution")
+        self.assertIn("unrelated/Unrelated.csproj", fallback["projects"])
+
+    def test_author_failed_build_skips_tests_but_runs_lint(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")
+        self.assertEqual(receipt["exitCode"], 7)
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint"])
+
+    def test_author_requires_a_match_for_each_focused_filter(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")
+        self.assertEqual(receipt["exitCode"], 1)
+        self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
+        self.assertEqual([step["matchedTests"] for step in receipt["steps"][2:-1]], [2] * 4)
+
+    def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
+        checkout = self.make_author_checkout()
+        stale = self.run_author_fixture(checkout, EDIT_INPUT="1")
+        self.assertEqual(stale["exitCode"], 1)
+        self.assertTrue(any("changed during verification" in detail for detail in stale["diagnostics"]))
+        retry = self.run_author_fixture(checkout)
+        self.assertEqual(retry["exitCode"], 0)
+        self.assertEqual(retry["buildScope"], "solution")
+        self.assertIn("--no-incremental", retry["steps"][0]["command"])
+        clean = self.run_author_fixture(checkout)
+        self.assertEqual(clean["buildScope"], "project-graph")
+
+    def test_author_requires_filters_for_changed_tests(self):
+        checkout = self.make_author_checkout()
+        test_dir = checkout / "runner.Tests"
+        (test_dir / "AddedTests.cs").write_text("// New test source.\n")
+        missing = self.run_author_fixture(checkout)
+        self.assertEqual(missing["exitCode"], 1)
+        self.assertEqual(missing["steps"], [])
+        selected = self.run_author_fixture(checkout, "--test", "runner", "AddedTests")
+        self.assertEqual(selected["exitCode"], 0)
 
     def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
         self.assertEqual(agent_check.failure_details([
@@ -296,7 +420,7 @@ class AgentCheckTests(unittest.TestCase):
             open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
             open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
         ):
-            with subprocess.Popen([SCRIPT, "build"], env=env, stdout=subprocess.PIPE) as owner:
+            with subprocess.Popen([self.fixture_script, "build"], env=env, stdout=subprocess.PIPE) as owner:
                 try:
                     self.assertTrue(select.select([started], [], [], 10)[0], "check did not start")
                     self.assertEqual(started.read(1), b"R")

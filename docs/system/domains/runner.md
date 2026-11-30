@@ -1330,8 +1330,20 @@ unreported claim expires with its lease and is queued again.
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
   `commands.test` entries and coverage runs stay with the gates. Managed coding
-  runs use `scripts/agent-check.sh` for supported worktree checks. The command
-  returns a bounded summary with the full log path for targeted diagnostics.
+  runs use `scripts/agent-check.sh verify --base <integration-ref-or-SHA>` for
+  local author verification. Repeat `--test <project> <class>` for each required
+  .NET class, using a test alias or a solution test project path. With changes
+  confined to identifiable C# projects, the wrapper builds the affected projects,
+  their downstream consumers, and all projects required by the tests and guards
+  in one MSBuild solution-filter invocation. Configuration and ambiguous changes
+  select the full solution. `--full` also selects the full solution. Focused
+  tests and guards use `--no-build` and must match tests for each filter. The
+  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  selected projects, per-step timing and test counts, alongside the log. Changes
+  to tracked or non-ignored source inputs during the run invalidate the receipt.
+  Interrupted checks and checks that observe input changes leave a recovery
+  marker so the next run rebuilds the solution. Local wrapper .NET commands
+  coordinate access to build outputs within the checkout.
   Project commands cover unsupported checks and hosts or worktrees without
   a usable wrapper. Concept, planning and research framing omit it. Failure
   continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
