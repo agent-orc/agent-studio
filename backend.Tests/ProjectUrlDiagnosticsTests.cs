@@ -474,6 +474,22 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task ProbeAsync_ResolverRejectsHostnameAsOutOfRange()
+    {
+        var connector = new ProjectUrlDestinationConnector(
+            (_, _) => throw new ArgumentOutOfRangeException("hostNameOrAddress"),
+            (_, _) => throw new InvalidOperationException("The socket factory should not be called."));
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new UnusedHttpClientFactory(), connector);
+
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
+
+        Assert.Equal(ProjectUrlDiagnosisClasses.NotStarted, result.Classification);
+        Assert.False(result.PortReachable);
+        Assert.Null(result.HttpStatus);
+    }
+
+    [Fact]
     public void Detection_FindsAgentStudioWebsiteReadmeRuleWithCwdAndPort()
     {
         File.WriteAllText(Path.Combine(_root, "README.md"), """

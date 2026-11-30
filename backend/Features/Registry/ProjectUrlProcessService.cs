@@ -809,7 +809,7 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
             using var connection = await _destinationConnector.ConnectAsync(target, permission, timeout.Token);
             return true;
         }
-        catch (Exception ex) when (ex is SocketException
+        catch (Exception ex) when (ex is SocketException or ArgumentOutOfRangeException
             || ex is HttpRequestException and not ProjectUrlDestinationDeniedException
             || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
