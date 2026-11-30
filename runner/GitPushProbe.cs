@@ -44,7 +44,8 @@ public static class GitPushProbe
         var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
             $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
             deadlines, (args, token) => deadlines.RunAsync(args, probePath, token));
-        string? pendingProbe = null;
+        PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
+        var deleteAttempted = false;
         CancellationTokenSource? cleanup = null;
         FileStream? cloneLease = null;
         try
@@ -102,14 +103,14 @@ public static class GitPushProbe
                 ct);
             if (!commit.Success) return Failed("workflow-commit", commit);
 
-            var workflowProbeRef = pendingProbe = probes.Track();
-            var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"], probePath, ct);
+            pendingProbe = probes.Track();
+            var workflowProbeRef = pendingProbe.Reference;
+            var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"],
+                probePath, ct, onTerminationPending: pendingProbe.RecordTermination);
             if (!workflowPush.Success)
             {
                 if (IsWorkflowScopeFailure(workflowPush))
                 {
-                    probes.Forget(workflowProbeRef);
-                    pendingProbe = null;
                     return new(
                         ReadyNoWorkflowScope,
                         WorkflowScopeFix(
@@ -118,9 +119,9 @@ public static class GitPushProbe
                 return Failed("workflow-push", workflowPush);
             }
 
-            pendingProbe = null;
+            deleteAttempted = true;
             cleanup = deadlines.BeginCleanup();
-            var delete = await probes.DeleteAsync(workflowProbeRef, cleanup.Token);
+            var delete = await probes.DeleteAsync(pendingProbe, cleanup.Token);
             if (!delete.Success) return Failed("workflow-probe-cleanup", delete);
 
             return new(
@@ -138,13 +139,24 @@ public static class GitPushProbe
         finally
         {
             using var budget = cleanup ?? deadlines.BeginCleanup();
-            if (pendingProbe is not null)
-                await probes.DeleteAfterFailureAsync(pendingProbe, log, budget.Token);
+            using (pendingProbe)
+            {
+                if (pendingProbe is not null && !deleteAttempted)
+                    await probes.DeleteAfterFailureAsync(pendingProbe, log, budget.Token);
+            }
 
             // Schedule deletion even if remote cleanup used the entire wait budget.
             // The worker owns the lease until deletion finishes.
             if (cloneLease is { } lease)
-                await WaitForCloneCleanupAsync(Task.Run(() => DeleteProbeClone(cloneMarker, lease, log)),
+                await WaitForCloneCleanupAsync(Task.Run(async () =>
+                    {
+                        using (lease)
+                        {
+                            await GitWorkspace.WaitForGitTerminationAsync(
+                                GitWorkspace.SharedGitDirectory(probePath), CancellationToken.None);
+                            DeleteProbeClone(cloneMarker, lease, log);
+                        }
+                    }),
                     probePath, log, budget.Token);
         }
     }
@@ -240,15 +252,14 @@ internal sealed class PendingGitProbeCleanup(
     private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
 
-    public string Track()
+    public ProbeLease Track()
     {
         var reference = refPrefix + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(_pending);
-        using var file = File.Open(Marker(reference), FileMode.CreateNew, FileAccess.Write);
-        return reference;
+        var marker = Path.Combine(_pending, reference[refPrefix.Length..] + ".pending");
+        var file = File.Open(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        return new ProbeLease(reference, marker, file);
     }
-
-    public void Forget(string reference) => File.Delete(Marker(reference));
 
     public async Task<ProcessResult?> RepairAsync(CancellationToken ct)
     {
@@ -258,31 +269,41 @@ internal sealed class PendingGitProbeCleanup(
         {
             var id = Path.GetFileNameWithoutExtension(marker);
             if (!Guid.TryParseExact(id, "N", out _)) continue;
-            var repair = await DeleteAsync(refPrefix + id, cleanup.Token, ct);
+            ct.ThrowIfCancellationRequested();
+            if (cleanup.IsCancellationRequested)
+                throw deadlines.CleanupTimeout("repair probe refs", new OperationCanceledException(cleanup.Token));
+            FileStream file;
+            try { file = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { continue; } // Owned by a live probe or already removed.
+            using var lease = new ProbeLease(refPrefix + id, marker, file);
+            var repair = await DeleteAsync(lease, cleanup.Token, ct);
             if (!repair.Success) return repair;
         }
         return null;
     }
 
-    public async Task<ProcessResult> DeleteAsync(string reference)
+    public async Task<ProcessResult> DeleteAsync(ProbeLease lease)
     {
         using var cleanup = deadlines.BeginCleanup();
-        return await DeleteAsync(reference, cleanup.Token);
+        return await DeleteAsync(lease, cleanup.Token);
     }
 
-    public async Task<ProcessResult> DeleteAsync(string reference, CancellationToken token,
+    public async Task<ProcessResult> DeleteAsync(ProbeLease lease, CancellationToken token,
         CancellationToken caller = default)
     {
         try
         {
-            var result = await git(["push", "origin", $":{reference}"], token);
+            if (!lease.PublisherStopped)
+                return new(1, "", "probe publisher has not exited");
+
+            var result = await git(["push", "origin", $":{lease.Reference}"], token);
             if (!result.Success)
             {
                 // A killed or rejected publish may have left no ref to delete.
-                var check = await git(["ls-remote", "--exit-code", "--refs", pushRemote, reference], token);
+                var check = await git(["ls-remote", "--exit-code", "--refs", pushRemote, lease.Reference], token);
                 if (check.ExitCode != 2) return result;
             }
-            Forget(reference);
+            lease.Complete();
             return new(0, result.StdOut, result.StdErr);
         }
         catch (OperationCanceledException ex) when (!caller.IsCancellationRequested && token.IsCancellationRequested)
@@ -291,21 +312,50 @@ internal sealed class PendingGitProbeCleanup(
         }
     }
 
-    public async Task DeleteAfterFailureAsync(string reference, Action<string> log, CancellationToken? token = null)
+    public async Task DeleteAfterFailureAsync(ProbeLease lease, Action<string> log, CancellationToken? token = null)
     {
         try
         {
             var result = token is { } budget
-                ? await DeleteAsync(reference, budget)
-                : await DeleteAsync(reference);
+                ? await DeleteAsync(lease, budget)
+                : await DeleteAsync(lease);
             if (!result.Success)
-                log($"runner-git-probe-cleanup-pending ref={reference} error={result.StdErr.Trim()}");
+                log($"runner-git-probe-cleanup-pending ref={lease.Reference} error={result.StdErr.Trim()}");
         }
         catch (Exception ex)
         {
-            log($"runner-git-probe-cleanup-pending ref={reference} error={ex.Message}");
+            log($"runner-git-probe-cleanup-pending ref={lease.Reference} error={ex.Message}");
         }
     }
 
-    private string Marker(string reference) => Path.Combine(_pending, reference[refPrefix.Length..] + ".pending");
+    internal sealed class ProbeLease(string reference, string marker, FileStream file) : IDisposable
+    {
+        private Task _stopped = Task.CompletedTask;
+
+        public string Reference { get; } = reference;
+        public bool PublisherStopped => _stopped.IsCompletedSuccessfully;
+        public void RecordTermination(Task stopped) => _stopped = stopped;
+
+        public void Complete()
+        {
+            file.Dispose();
+            // Windows requires the exclusive handle to be closed before unlink.
+            // Another repair can only repeat an idempotent delete at this point.
+            File.Delete(marker);
+        }
+
+        public void Dispose()
+        {
+            if (PublisherStopped)
+                file.Dispose();
+            else
+                _ = CloseAfterExitAsync();
+        }
+
+        private async Task CloseAfterExitAsync()
+        {
+            await _stopped;
+            file.Dispose();
+        }
+    }
 }

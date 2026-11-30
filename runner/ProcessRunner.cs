@@ -40,7 +40,8 @@ public static class ProcessRunner
         bool isolateProcessGroup = false,
         Action<int>? onStarted = null,
         CancellationToken ct = default,
-        TimeSpan? terminationBudget = null)
+        TimeSpan? terminationBudget = null,
+        Action<Task>? onTerminationPending = null)
     {
         ct.ThrowIfCancellationRequested();
         var actualFileName = fileName;
@@ -75,7 +76,8 @@ public static class ProcessRunner
         // value can re-enable a reusable build node that outlives the run.
         WorkerBuildServerHygiene.ApplyTo(psi.Environment);
 
-        using var process = new Process { StartInfo = psi };
+        var process = new Process { StartInfo = psi };
+        var disposeOnReturn = true;
         // Each stream has one reader. WaitForExitAsync waits for redirected EOF
         // as well as process exit, so only a completed wait can read the buffers.
         var outBuf = new BoundedOutputBuffer(StdOutBudgetChars);
@@ -94,17 +96,17 @@ public static class ProcessRunner
             onStdErr?.Invoke(e.Data);
         };
 
-        if (!process.Start())
-            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        // Handed out before the first await so a caller-owned watchdog can watch
-        // the whole tree from the moment it exists.
-        onStarted?.Invoke(process.Id);
-
         try
         {
+            if (!process.Start())
+                throw new InvalidOperationException($"Failed to start process '{fileName}'.");
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            // Handed out before the first await so a caller-owned watchdog can watch
+            // the whole tree from the moment it exists.
+            onStarted?.Invoke(process.Id);
+
             if (stdin != null)
             {
                 try
@@ -120,28 +122,95 @@ public static class ProcessRunner
             }
 
             await process.WaitForExitAsync(ct);
+            return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
         }
         catch (OperationCanceledException)
         {
             using var cleanup = new CancellationTokenSource(
                 terminationBudget ?? TimeSpan.FromSeconds(3));
             var pid = process.Id;
-            var kill = Task.Run(() => TryKill(process, pid, isolateProcessGroup));
+            var stopped = Task.Run(() => StopAsync(process, pid, isolateProcessGroup,
+                confirmGroupExit: onTerminationPending is not null));
             try
             {
-                await kill.WaitAsync(cleanup.Token);
+                await stopped.WaitAsync(cleanup.Token);
                 await process.WaitForExitAsync(cleanup.Token);
             }
             catch (OperationCanceledException) when (cleanup.IsCancellationRequested)
             {
-                // An escaped descendant can keep the pipes open after exit.
+                // Keep the process handle alive for exit observation. Pipe EOF
+                // can lag exit and must never extend the caller's wait budget.
                 process.CancelOutputRead();
                 process.CancelErrorRead();
+                disposeOnReturn = false;
+                _ = Task.Run(() => DisposeAfterStopAsync(process, stopped));
+                if (!stopped.IsCompletedSuccessfully)
+                    onTerminationPending?.Invoke(stopped);
             }
             throw;
         }
+        finally
+        {
+            if (disposeOnReturn) process.Dispose();
+        }
+    }
 
-        return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
+    private static async Task StopAsync(Process process, int pid, bool isolatedProcessGroup, bool confirmGroupExit)
+    {
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        process.Exited += (_, _) => exited.TrySetResult();
+        process.EnableRaisingEvents = true;
+        TryKill(process, pid, isolatedProcessGroup);
+        if (!process.HasExited)
+            await exited.Task;
+
+        if (confirmGroupExit && isolatedProcessGroup && OperatingSystem.IsLinux())
+        {
+            while (!IsProcessGroupStopped(pid))
+                await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
+    }
+
+    private static bool IsProcessGroupStopped(int group)
+    {
+        try { return !HasLiveGroupMember(group); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Keep the repository fenced while procfs cannot confirm exit.
+            return false;
+        }
+    }
+
+    private static bool HasLiveGroupMember(int group)
+    {
+        if (!ProcessSignalGuard.TrySignalProcessGroup(group, 0, "process-runner-group-check"))
+            return false;
+
+        // Orphaned zombies may stay in the group until reaped by the host.
+        // They can no longer run Git or change refs.
+        foreach (var directory in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(directory), out _)) continue;
+            try
+            {
+                var stat = File.ReadAllText(Path.Combine(directory, "stat"));
+                var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ', 4);
+                if (fields.Length >= 3 && fields[0] is not ("Z" or "X")
+                    && int.TryParse(fields[2], out var processGroup) && processGroup == group)
+                    return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Process exited during enumeration or belongs to another user.
+            }
+        }
+        return false;
+    }
+
+    private static async Task DisposeAfterStopAsync(Process process, Task stopped)
+    {
+        try { await stopped; }
+        finally { process.Dispose(); }
     }
 
     private static void TryKill(Process process, int pid, bool isolatedProcessGroup)

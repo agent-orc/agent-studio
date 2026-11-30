@@ -2291,6 +2291,8 @@ an integer from 1 through 86400 seconds. An unset or invalid value uses the
 documented default. Preparation, result handoff, project chat, attachment
 exclusions, and the salvage ref sweep share a gate per canonical Git common
 directory. Git commands in unrelated clones use independent gates.
+If the termination wait expires, the caller returns within its budget and
+the runner keeps the affected clone fenced until Git has stopped.
 
 Look for `runner-git-timeout` in the runner journal. The detail identifies
 the operation as `Network`, `Local`, or `Cleanup` and names the Git verb or
@@ -2308,8 +2310,9 @@ it can check the remote and enforce the attempt fence.
   `.git-probe-cleanup/<scope-hash>/` before pushing each probe ref. Project
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The
   startup probe stores them under `$RUNNER_WORKDIR/`. The next matching
-  probe retries deletion using the same runner identity and remote, then
-  clears the record after the delete succeeds or Git confirms the ref is absent.
+  probe skips records held by an active publisher and retries abandoned
+  records using the same runner identity and remote. It clears a record after
+  the delete succeeds or Git confirms the ref is absent.
 - **Disposable startup clones.** A sibling
   `.git-push-probe-<id>.clone-pending` file under `$RUNNER_WORKDIR/`
   tracks each clone from creation through deletion. Startup retries

@@ -25,6 +25,51 @@ public sealed class GitPushProbeTests : IDisposable
     }
 
     [Fact]
+    public async Task Repair_preserves_the_record_until_the_probe_publisher_has_exited()
+    {
+        Directory.CreateDirectory(_root);
+        var commands = new List<string>();
+        var deadlines = new RunnerGitDeadlines(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
+            (args, _) =>
+            {
+                commands.Add(args[0]);
+                return Task.FromResult(new ProcessResult(args[0] == "push" ? 1 : 2, "", ""));
+            });
+
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            using (var publisher = probes.Track())
+            {
+                Assert.Null(await probes.RepairAsync(CancellationToken.None));
+                Assert.Empty(commands);
+                publisher.RecordTermination(stopped.Task);
+                var cleanup = await probes.DeleteAsync(publisher);
+                Assert.False(cleanup.Success);
+                Assert.Empty(commands);
+            }
+
+            Assert.Null(await probes.RepairAsync(CancellationToken.None));
+            Assert.Empty(commands);
+            Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            stopped.TrySetResult();
+        }
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories).Any())
+        {
+            Assert.Null(await probes.RepairAsync(deadline.Token));
+            await Task.Delay(10, deadline.Token);
+        }
+        Assert.Equal(new[] { "push", "ls-remote" }, commands);
+    }
+
+    [Fact]
     public async Task Workflow_probe_repairs_abandoned_clones_and_deletes_its_throwaway_branch()
     {
         var source = Path.Combine(_root, "source");

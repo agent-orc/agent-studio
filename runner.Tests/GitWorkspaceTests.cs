@@ -182,6 +182,54 @@ public sealed class GitWorkspaceTests : IDisposable
         Network: TimeSpan.FromSeconds(2), Local: TimeSpan.FromSeconds(10),
         Cleanup: TimeSpan.FromSeconds(2), Termination: TimeSpan.FromMilliseconds(250));
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Symlinked_worktree_metadata_resolves_relative_common_directory_before_taking_gate()
+    {
+        PlatformGate.LinuxOnly("the fixture creates a symlink to linked worktree metadata");
+        var main = Path.Combine(_root, "main");
+        var common = Path.Combine(main, ".git");
+        var metadata = Path.Combine(common, "worktrees", "linked");
+        Directory.CreateDirectory(metadata);
+        await File.WriteAllTextAsync(Path.Combine(metadata, "commondir"), "../..\n");
+
+        var linked = Path.Combine(_root, "linked");
+        Directory.CreateDirectory(linked);
+        var alias = Path.Combine(linked, "metadata");
+        Directory.CreateSymbolicLink(alias, metadata);
+        await File.WriteAllTextAsync(Path.Combine(linked, ".git"), "gitdir: metadata\n");
+
+        Assert.Equal(GitWorkspace.SharedGitDirectory(main), GitWorkspace.SharedGitDirectory(linked));
+    }
+
+    [Fact]
+    public async Task Pending_git_exit_fences_gate_and_git_commands_until_termination_is_confirmed()
+    {
+        Directory.CreateDirectory(_root);
+        var gitDirectory = GitWorkspace.SharedGitDirectory(_root);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlines = ShortGitDeadlines with { Local = TimeSpan.FromMilliseconds(200) };
+        var owner = await GitWorkspace.EnterRepositoryAsync(_root, deadlines, CancellationToken.None);
+        GitWorkspace.RecordPendingGitTermination(gitDirectory, stopped.Task);
+        owner.Release();
+        try
+        {
+            var gateTimeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() =>
+                GitWorkspace.EnterRepositoryAsync(_root, deadlines, CancellationToken.None));
+            Assert.Equal("repository gate", gateTimeout.Command);
+
+            var commandTimeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() =>
+                deadlines.RunAsync(["version"], _root, CancellationToken.None));
+            Assert.Equal("version", commandTimeout.Command);
+        }
+        finally
+        {
+            stopped.TrySetResult();
+        }
+        var reopened = await GitWorkspace.EnterRepositoryAsync(_root, ShortGitDeadlines, CancellationToken.None);
+        reopened.Release();
+    }
+
     [Fact]
     public async Task Project_chat_waits_for_the_same_clone_gate_before_cloning()
     {

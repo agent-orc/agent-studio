@@ -14,6 +14,8 @@ public sealed partial class GitWorkspace
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RepositoryGates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, Task> PendingGitTerminations =
+        new(RepositoryGates.Comparer);
     private readonly RunnerOptions _options;
     private readonly Action<string> _log;
     private readonly string _safeTaskKey;
@@ -631,19 +633,22 @@ public sealed partial class GitWorkspace
         var sharedRepoPath = Path.Combine(projectPath, "repo");
         Directory.CreateDirectory(projectPath);
 
-        Task<ProcessResult> ProjectGit(IReadOnlyList<string> args, string directory, CancellationToken token)
+        Task<ProcessResult> ProjectGit(IReadOnlyList<string> args, string directory, CancellationToken token,
+            Action<Task>? onTerminationPending = null)
         {
             var (selected, environment) = RunnerFirstRunGitCredentials.ForProjectGit(
                 options.StateDir, expected, args);
             var command = args[0] == "fetch"
                 ? (IReadOnlyList<string>)["-c", "fetch.writeCommitGraph=false", "-c", "maintenance.auto=false", .. selected]
                 : selected;
-            return deadlines.RunAsync(args, directory, token, command, environment);
+            return deadlines.RunAsync(args, directory, token, command, environment,
+                repository: sharedRepoPath, onTerminationPending: onTerminationPending);
         }
         var probes = new PendingGitProbeCleanup(projectPath, expected,
             $"refs/heads/runner/{SafeSegment(options.RunnerId)}/delivery-preflight-", deadlines,
             (args, token) => ProjectGit(args, sharedRepoPath, token));
-        string? pendingProbe = null;
+        PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
+        var deleteAttempted = false;
 
         SemaphoreSlim? gate = null;
         try
@@ -689,13 +694,15 @@ public sealed partial class GitWorkspace
                     fetchUrl,
                     pushUrl,
                     $"target branch '{defaultBranch.Trim()}' does not exist on the registered repository");
-            var probeRef = pendingProbe = probes.Track();
-            var writable = await ProjectGit(["push", "origin", $"{sourceRef}:{probeRef}"], sharedRepoPath, ct);
+            pendingProbe = probes.Track();
+            var probeRef = pendingProbe.Reference;
+            var writable = await ProjectGit(["push", "origin", $"{sourceRef}:{probeRef}"], sharedRepoPath, ct,
+                pendingProbe.RecordTermination);
             if (!writable.Success)
                 return Failed("write probe", writable, fetchUrl, pushUrl);
 
-            pendingProbe = null;
-            var cleanup = await probes.DeleteAsync(probeRef);
+            deleteAttempted = true;
+            var cleanup = await probes.DeleteAsync(pendingProbe);
             return cleanup.Success
                 ? new(
                     true,
@@ -716,8 +723,11 @@ public sealed partial class GitWorkspace
         {
             try
             {
-                if (pendingProbe is not null)
-                    await probes.DeleteAfterFailureAsync(pendingProbe, log);
+                using (pendingProbe)
+                {
+                    if (pendingProbe is not null && !deleteAttempted)
+                        await probes.DeleteAfterFailureAsync(pendingProbe, log);
+                }
             }
             finally
             {
@@ -1708,7 +1718,8 @@ public sealed partial class GitWorkspace
                 _options.StateDir, _gitRemote, selected);
         if (args.Count > 0 && args[0] == "fetch")
             selected = ["-c", "fetch.writeCommitGraph=false", "-c", "maintenance.auto=false", .. selected];
-        return GitDeadlines.RunAsync(args, workingDirectory, ct, selected, environment, onStdOut);
+        return GitDeadlines.RunAsync(args, workingDirectory, ct, selected, environment, onStdOut,
+            repository: SharedRepoPath);
     }
 
     private async Task<ProcessResult> Git(IReadOnlyList<string> args, string workingDirectory, CancellationToken ct)
@@ -1768,14 +1779,56 @@ public sealed partial class GitWorkspace
     {
         ct.ThrowIfCancellationRequested();
         var gate = RepositoryGates.GetOrAdd(gitDirectory, _ => new SemaphoreSlim(1, 1));
-        if (!await gate.WaitAsync(deadlines.Local, ct))
-            throw new RunnerGitTimeoutException(RunnerGitOperation.Local, "repository gate", deadlines.Local);
-        return gate;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(deadlines.Local);
+        try
+        {
+            await gate.WaitAsync(deadline.Token);
+            try
+            {
+                await WaitForGitTerminationAsync(gitDirectory, deadline.Token);
+                return gate;
+            }
+            catch
+            {
+                gate.Release();
+                throw;
+            }
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new RunnerGitTimeoutException(RunnerGitOperation.Local, "repository gate", deadlines.Local, ex);
+        }
+    }
+
+    internal static Task WaitForGitTerminationAsync(string gitDirectory, CancellationToken ct)
+        => PendingGitTerminations.TryGetValue(gitDirectory, out var stopped)
+            ? stopped.WaitAsync(ct)
+            : Task.CompletedTask;
+
+    internal static void RecordPendingGitTermination(string gitDirectory, Task stopped)
+    {
+        var pending = PendingGitTerminations.AddOrUpdate(gitDirectory, stopped,
+            (_, existing) => Task.WhenAll(existing, stopped));
+        _ = ClearAfterGitTerminationAsync(gitDirectory, pending);
+    }
+
+    private static async Task ClearAfterGitTerminationAsync(string gitDirectory, Task stopped)
+    {
+        try
+        {
+            await stopped;
+            PendingGitTerminations.TryRemove(new KeyValuePair<string, Task>(gitDirectory, stopped));
+        }
+        catch
+        {
+            // Exit could not be confirmed. Keep the repository fenced.
+        }
     }
 
     internal static string SharedGitDirectory(string repository)
     {
-        var git = Path.Combine(Path.GetFullPath(repository), ".git");
+        var git = Path.Combine(ResolveDirectory(new DirectoryInfo(repository)), ".git");
         if (File.Exists(git) && !Directory.Exists(git))
         {
             const string prefix = "gitdir: ";
@@ -1783,6 +1836,7 @@ public sealed partial class GitWorkspace
             if (pointer.StartsWith(prefix, StringComparison.Ordinal))
                 git = Path.GetFullPath(pointer[prefix.Length..], Path.GetDirectoryName(git)!);
         }
+        git = ResolveDirectory(new DirectoryInfo(git));
         var common = Path.Combine(git, "commondir");
         if (File.Exists(common))
             git = Path.GetFullPath(File.ReadAllText(common).TrimEnd(), git);
@@ -1851,6 +1905,7 @@ internal sealed record RunnerGitDeadlines(TimeSpan Network, TimeSpan Local, Time
         deadline.CancelAfter(Local);
         try
         {
+            await GitWorkspace.WaitForGitTerminationAsync(GitWorkspace.SharedGitDirectory(repository), deadline.Token);
             await new ProjectCacheGitLockGuard().EnsureWritableAsync(repository, log, deadline.Token);
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -1863,7 +1918,9 @@ internal sealed record RunnerGitDeadlines(TimeSpan Network, TimeSpan Local, Time
         IReadOnlyList<string> args, string workingDirectory, CancellationToken ct,
         IReadOnlyList<string>? routedArgs = null,
         IReadOnlyDictionary<string, string?>? environment = null,
-        Action<string>? onStdOut = null)
+        Action<string>? onStdOut = null,
+        string? repository = null,
+        Action<Task>? onTerminationPending = null)
     {
         var index = 0;
         while (index + 2 < args.Count && args[index] == "-c") index += 2;
@@ -1875,9 +1932,17 @@ internal sealed record RunnerGitDeadlines(TimeSpan Network, TimeSpan Local, Time
         deadline.CancelAfter(budget);
         try
         {
+            // Clone runs from the parent directory, but its mutation fence belongs to the destination.
+            repository ??= verb == "clone" ? Path.GetFullPath(args[^1], workingDirectory) : workingDirectory;
+            var gitDirectory = GitWorkspace.SharedGitDirectory(repository);
+            await GitWorkspace.WaitForGitTerminationAsync(gitDirectory, deadline.Token);
             return await ProcessRunner.RunAsync("git", routedArgs ?? args, workingDirectory,
                 onStdOut: onStdOut, environment: environment, isolateProcessGroup: true,
-                ct: deadline.Token, terminationBudget: StopBudget);
+                ct: deadline.Token, terminationBudget: StopBudget, onTerminationPending: stopped =>
+                {
+                    GitWorkspace.RecordPendingGitTermination(gitDirectory, stopped);
+                    onTerminationPending?.Invoke(stopped);
+                });
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         {
