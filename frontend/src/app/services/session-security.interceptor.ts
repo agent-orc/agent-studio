@@ -1,6 +1,7 @@
 import { inject } from '@angular/core';
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { catchError, throwError } from 'rxjs';
+import { stepUpErrorCode } from './step-up-error';
 import { AuthSessionState } from './auth.service';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -24,8 +25,13 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
       setHeaders: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
     });
   return next(secured).pipe(catchError((error: unknown) => {
-    if (error instanceof HttpErrorResponse
+    const code = stepUpErrorCode(error);
+    if (code === 'step-up-required') {
+      auth.stepUpRequired.next();
+    } else if (error instanceof HttpErrorResponse
         && error.status === 401
+        && !(req.url.endsWith('/auth/step-up') && ['totp-already-used', 'invalid-second-factor', 'second-factor-required',
+          'invalid-passkey', 'passkey-challenge-expired'].includes(code ?? ''))
         && !req.url.endsWith('/api/v1/studio/auth/login')
         && !req.url.endsWith('/api/v1/studio/auth/bootstrap')
         && !req.url.endsWith('/api/auth/login')

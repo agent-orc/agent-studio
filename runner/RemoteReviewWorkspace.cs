@@ -35,6 +35,7 @@ public sealed class RemoteReviewWorkspace
     private readonly Dictionary<(string Sha, string Step), ReviewBaselineCacheKey> _baselineKeys = new();
 
     private string? _baselineSha;
+    private string? _deliveryBaseSha;
     private string? _integrationHeadSha;
     private string? _reviewedIntegrationTipSha;
     private readonly HashSet<string> _measuredBaselineCachePaths = new(StringComparer.Ordinal);
@@ -368,6 +369,7 @@ public sealed class RemoteReviewWorkspace
         var candidateDependencyRemovers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? lastCandidateStep = null;
         string? reviewMaterial = null;
+        var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
         // AGT-3971: the lead aspect's first streamed usage releases its siblings.
         var firstUsageObservers = new System.Collections.Concurrent.ConcurrentDictionary<string, Action<RemoteAgentUsage>>(
             StringComparer.Ordinal);
@@ -445,14 +447,45 @@ public sealed class RemoteReviewWorkspace
                 .ToArray();
             if (pendingAspects.Length > 0)
             {
-                reviewMaterial = await BuildReviewMaterialAsync(
-                    ReviewMaterialMaximumFiles,
-                    ReviewMaterialMaximumLines,
-                    ct);
+                try
+                {
+                    var material = await LoadReviewMaterialAsync(
+                        ReviewMaterialMaximumFiles, ReviewMaterialMaximumLines, ct);
+                    reviewMaterial = RenderReviewMaterial(material);
+                    containedDeliveryPaths = null;
+                    if (string.Equals(_baselineSha, material.HeadSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var paths = material.TotalFiles == material.ChangedFiles.Count
+                            ? material.ChangedFiles
+                            : await DeliveryChangedPathsAsync(ct);
+                        if (paths.Count != material.TotalFiles)
+                            throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
+                                $"The verified delivery range {material.BaseSha}..{material.HeadSha} "
+                                + "could not supply the complete changed-file list.");
+                        containedDeliveryPaths = paths;
+                    }
+                }
+                catch (ReviewInfrastructureException exception) when (exception.Classification == ReviewDeliveryRange.Unavailable)
+                {
+                    // Preserve completed measurements for the ordinary report
+                    // validator, including independently diagnosed product failures.
+                    throw new ReviewInfrastructureException(exception.Classification, exception.Message,
+                        evidence: new("ReviewInfra", await CurrentProofAsync(ct),
+                            commands.ToArray(), artifacts.ToArray(), verdicts.ToArray()));
+                }
                 await RunAspectsAsync(pendingAspects);
             }
             RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
             RestorePlanOrder(verdicts, plannedCommands, command => command.Aspect, item => item.Aspect);
+        }
+        catch (ReviewInfrastructureException exception) when (commands.Count > 0 || verdicts.Count > 0)
+        {
+            // All aspect workers have joined and merged their local ledgers here.
+            RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
+            RestorePlanOrder(verdicts, plannedCommands, command => command.Aspect, item => item.Aspect);
+            var proofAtFailure = exception.Evidence?.Workspace ?? await CurrentProofAsync(ct);
+            throw new ReviewInfrastructureException(exception.Classification, exception.Message, exception,
+                new ReviewExecutionEvidence("ReviewInfra", proofAtFailure, commands, artifacts, verdicts));
         }
         finally
         {
@@ -571,8 +604,7 @@ public sealed class RemoteReviewWorkspace
                     authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
                 var input = ReviewAspectInputBudget.Compose(
                     authored,
-                    reviewMaterial ??= await BuildReviewMaterialAsync(
-                        ReviewMaterialMaximumFiles, ReviewMaterialMaximumLines, ct),
+                    reviewMaterial!,
                     screenshots);
                 var prompt = input.Prompt;
                 if (input.Report != "No review input omitted.")
@@ -968,6 +1000,7 @@ public sealed class RemoteReviewWorkspace
 
             BaselineComparison? comparison = null;
             CommandExecution? cleanRepeat = null;
+            CommandExecution? confirmation = null;
             ReviewCommandEvidenceDto? firstRequiredFailure = null;
             if (command.RequiredTests is not null && !execution.Process.Success)
             {
@@ -986,6 +1019,7 @@ public sealed class RemoteReviewWorkspace
                     commands,
                     artifacts,
                     ct);
+                var baselinePassed = comparison is { BaselineExitCode: 0, BaselineHostAborted: false };
                 comparison = ApplyDeclaredQuarantine(comparison);
                 RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
                 if (execution.Signal != "timeout"
@@ -1022,6 +1056,18 @@ public sealed class RemoteReviewWorkspace
                          (ReferenceEquals(repeatCommand, command) ? "full" : "failed-classes"));
                     cleanRepeat = await RunCleanRepeatAsync(
                         command, repeatCommand, failedTests, commands, artifacts, ct);
+                    if (baselinePassed && comparison.BaselineFailures.Count == 0
+                        && failedTests.Count > 0 && execution.Signal is null && execution.Process.ExitCode is > 0 and < 124
+                        && cleanRepeat is { Signal: null, Process.Success: true }
+                        && !ReviewTestReportPolicy.Missing(command, cleanRepeat.Process)
+                        && !ReviewTestFailureAttribution.TestHostAborted(cleanRepeat.Process.StdOut + cleanRepeat.Process.StdErr)
+                        && !ReviewTestFailureAttribution.TestHostAborted(execution.Process.StdOut + execution.Process.StdErr))
+                    {
+                        // Resolve a split on the same delivery tree with one more isolated measurement.
+                        confirmation = await RunCleanRepeatAsync(command, repeatCommand, failedTests,
+                            commands, artifacts, ct, ReviewRepeatFilterPolicy.ConfirmationRole);
+                        cleanRepeat = confirmation;
+                    }
                     if (MissingToolchain(cleanRepeat.Process))
                     {
                         commands.Add(await AddCommandEvidenceAsync(
@@ -1139,6 +1185,18 @@ public sealed class RemoteReviewWorkspace
                             artifacts,
                             ct);
                     }
+                    if (confirmation is not null
+                        && (ReviewTestFailureAttribution.TestHostAborted(confirmation.Process.StdOut + confirmation.Process.StdErr)
+                            || ReviewTestReportPolicy.Missing(command, confirmation.Process)))
+                    {
+                        commands.Add(await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName,
+                            command.Arguments, headBefore, treeBefore, execution.Process, execution.StartedAt,
+                            execution.FinishedAt, execution.Signal, command.TimeoutSeconds, "verification", "candidate",
+                            comparison.BaselineSha, comparison, true, false, null, artifacts, ct, command,
+                            envelope: execution.Envelope));
+                        throw await InfrastructureFailureAsync("CleanRepeatUnavailable",
+                            $"Confirmation of {command.StepId} produced no completed test measurement.", commands, artifacts, ct);
+                    }
                     comparison = comparison.Reclassify(
                         QuarantinePartition(SubjectFailures(command, cleanRepeat.Process)).Blocking,
                         reviewFlakyTests,
@@ -1199,6 +1257,28 @@ public sealed class RemoteReviewWorkspace
                             : await DiagnoseFailureAsync(
                                 command, requiredComparison, execution, cleanRepeat, ct)),
                     };
+                if (confirmation is not null && comparison.Diagnosis?.ChargesCard == true)
+                {
+                    var repeatedFailures = requiredComparison.InitialFailures.Intersect(
+                        ParsedTestFailures(confirmation.Process), StringComparer.Ordinal).ToArray();
+                    comparison = comparison with
+                    {
+                        Diagnosis = repeatedFailures.Length == 0
+                            ? new(DeliveryFailureDiagnosis.FirstOccurrence, 0.2,
+                                ["The confirmation did not reproduce an original candidate failure."])
+                            : comparison.Diagnosis with { Evidence = comparison.Diagnosis.Evidence.Append(
+                                $"2/3 candidate runs failed {string.Join(", ", repeatedFailures)} (initial and confirmation). " +
+                                "The first clean repeat and 1/1 baseline runs passed.").ToArray() },
+                    };
+                }
+                else if (confirmation is { Signal: null, Process.Success: true } &&
+                    commands.Count(item => item.StepId == command.StepId && item.Phase == "clean-repeat"
+                        && item.RepeatObservation is not null && item.ExitCode == 0) == 2)
+                {
+                    comparison = comparison with { Diagnosis = new(DeliveryFailureDiagnosis.Environment, 1,
+                        [ReviewUnattributedTestFailurePolicy.EvidencePrefix +
+                         "1/3 candidate runs failed; both repeats observed the tests passing and 1/1 baseline runs passed."]) };
+                }
                 if (assertionProofs.Count > 0)
                     comparison = comparison with
                     {
@@ -1216,6 +1296,7 @@ public sealed class RemoteReviewWorkspace
                         _integrationHeadSha, comparison.BaselineExitCode, execution.Process.ExitCode))
                     comparison = await MeasureRepairedTargetAsync(command, comparison, commands, artifacts, ct);
                 if (comparison.Diagnosis?.Classification == DeliveryFailureDiagnosis.Environment
+                    && confirmation is not { Signal: null, Process.Success: true }
                     && candidateCache is not null)
                 {
                     // The diagnosis invalidates the cache entry, but later
@@ -1272,9 +1353,11 @@ public sealed class RemoteReviewWorkspace
                 ct,
                 command,
                 execution.AgentUsage, envelope: execution.Envelope));
-            var verdict = comparison is null
-                ? ParseVerdict(command, execution.Process)
-                : BaselineVerdict(command, comparison);
+            var verdict = comparison is not null ? BaselineVerdict(command, comparison)
+                : execution.Signal is null && ReviewTestReportPolicy.EmptySelectionFilter(command, execution.Process) is { } filter
+                    ? new ReviewVerdictDto(command.Aspect, "not-applicable", "EmptyTestSelection",
+                        $"No tests matched the filter `{filter}`.", $"command:{command.StepId}", "none")
+                    : ParseVerdict(command, execution.Process);
             if (ConceptRemoteReviewPolicy.IsMaterialUnavailable(verdict))
                 throw await InfrastructureFailureAsync(
                     ConceptRemoteReviewPolicy.MaterialUnavailable, ConceptRemoteReviewPolicy.MaterialFailureSummary(verdict),
@@ -1282,7 +1365,7 @@ public sealed class RemoteReviewWorkspace
             if (string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase))
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
-                    await ChangedPathsAgainstBaselineAsync(ct),
+                    containedDeliveryPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
@@ -1305,80 +1388,61 @@ public sealed class RemoteReviewWorkspace
         {
             using var ledgerGate = new SemaphoreSlim(1, 1);
             var parallelism = _options.ReviewAspectParallelism;
-            try
+            // Codex receives the stable prefix on stdin, but lead scheduling
+            // remains Claude-only until usage receipt cohorts confirm reads.
+            var lead = aspects.FirstOrDefault(candidate =>
+                string.Equals(candidate.CliType, "claude", StringComparison.OrdinalIgnoreCase)
+                && _agentCommands.SharesReviewPrefix(candidate)
+                && aspects.Any(sibling => !ReferenceEquals(candidate, sibling)
+                    && CompatibleCacheGroup(candidate, sibling)
+                    && _agentCommands.SharesReviewPrefix(sibling)));
+            TaskCompletionSource? released = null;
+            if (lead is not null)
             {
-                // Codex receives the stable prefix on stdin, but lead scheduling
-                // remains Claude-only until usage receipt cohorts confirm reads.
-                var lead = aspects.FirstOrDefault(candidate =>
-                    string.Equals(candidate.CliType, "claude", StringComparison.OrdinalIgnoreCase)
-                    && _agentCommands.SharesReviewPrefix(candidate)
-                    && aspects.Any(sibling => !ReferenceEquals(candidate, sibling)
-                        && CompatibleCacheGroup(candidate, sibling)
-                        && _agentCommands.SharesReviewPrefix(sibling)));
-                TaskCompletionSource? released = null;
-                if (lead is not null)
+                // AGT-3971: the lead writes the shared prefix to the provider
+                // cache; a cache entry is readable once its response streams.
+                // Its siblings start on the lead's first streamed usage, when
+                // it ends, or after MaximumLead, whichever comes first.
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                released = gate;
+                var leadStarted = DateTime.UtcNow;
+                firstUsageObservers[lead.StepId] = usage =>
                 {
-                    // AGT-3971: the lead writes the shared prefix to the provider
-                    // cache; a cache entry is readable once its response streams.
-                    // Its siblings start on the lead's first streamed usage, when
-                    // it ends, or after MaximumLead, whichever comes first.
-                    var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    released = gate;
-                    var leadStarted = DateTime.UtcNow;
-                    firstUsageObservers[lead.StepId] = usage =>
-                    {
-                        var seconds = (DateTime.UtcNow - leadStarted).TotalSeconds;
-                        _log(usage.CacheCreationTokens == 0 && usage.CacheReadTokens == 0
-                            ? $"review-aspect-cache-unconfirmed step={lead.StepId} leadSeconds={seconds:0.0}; siblings start without a confirmed cache entry"
-                            : $"review-aspect-cache-lead step={lead.StepId} leadSeconds={seconds:0.0} " +
-                              $"cacheCreationTokens={usage.CacheCreationTokens} cacheReadTokens={usage.CacheReadTokens}");
-                        gate.TrySetResult();
-                    };
-                    _ = Task.Delay(ClaudeSharedPrefixLaunch.MaximumLead, ct)
-                        .ContinueWith(_ => gate.TrySetResult(), TaskScheduler.Default);
-                }
-                await ReviewAspectFanOut.RunAsync(
-                    aspects,
-                    parallelism,
-                    async (aspect, aspectCt) =>
-                    {
-                        try
-                        {
-                            await RunAspectAsync(aspect, aspectCt);
-                        }
-                        finally
-                        {
-                            if (released is not null && ReferenceEquals(aspect, lead))
-                            {
-                                firstUsageObservers.TryRemove(lead.StepId, out _);
-                                released.TrySetResult();
-                            }
-                        }
-                    },
-                    ct,
-                    released?.Task,
-                    // Only a compatible evidence group waits. Other models,
-                    // settings, overrides and activity scopes start immediately.
-                    aspect => lead is not null && !ReferenceEquals(aspect, lead)
-                        && CompatibleCacheGroup(lead, aspect)
-                        && _agentCommands.SharesReviewPrefix(aspect));
+                    var seconds = (DateTime.UtcNow - leadStarted).TotalSeconds;
+                    _log(usage.CacheCreationTokens == 0 && usage.CacheReadTokens == 0
+                        ? $"review-aspect-cache-unconfirmed step={lead.StepId} leadSeconds={seconds:0.0}; siblings start without a confirmed cache entry"
+                        : $"review-aspect-cache-lead step={lead.StepId} leadSeconds={seconds:0.0} " +
+                          $"cacheCreationTokens={usage.CacheCreationTokens} cacheReadTokens={usage.CacheReadTokens}");
+                    gate.TrySetResult();
+                };
+                _ = Task.Delay(ClaudeSharedPrefixLaunch.MaximumLead, ct)
+                    .ContinueWith(_ => gate.TrySetResult(), TaskScheduler.Default);
             }
-            catch (ReviewInfrastructureException exception) when (exception.Evidence is not null)
-            {
-                // The failing aspect reported its own evidence only. The attempt
-                // reports the tool commands and every aspect that ran, as the
-                // serial loop did.
-                RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
-                throw new ReviewInfrastructureException(
-                    exception.Classification,
-                    exception.Message,
-                    exception.InnerException,
-                    exception.Evidence with
+            await ReviewAspectFanOut.RunAsync(
+                aspects,
+                parallelism,
+                async (aspect, aspectCt) =>
+                {
+                    try
                     {
-                        Commands = commands.ToArray(),
-                        Artifacts = artifacts.ToArray(),
-                    });
-            }
+                        await RunAspectAsync(aspect, aspectCt);
+                    }
+                    finally
+                    {
+                        if (released is not null && ReferenceEquals(aspect, lead))
+                        {
+                            firstUsageObservers.TryRemove(lead.StepId, out _);
+                            released.TrySetResult();
+                        }
+                    }
+                },
+                ct,
+                released?.Task,
+                // Only a compatible evidence group waits. Other models,
+                // settings, overrides and activity scopes start immediately.
+                aspect => lead is not null && !ReferenceEquals(aspect, lead)
+                    && CompatibleCacheGroup(lead, aspect)
+                    && _agentCommands.SharesReviewPrefix(aspect));
             PurgeStepTemp("agent-aspects");
 
             async Task RunAspectAsync(ReviewCommandDto aspect, CancellationToken aspectCt)
@@ -1427,7 +1491,8 @@ public sealed class RemoteReviewWorkspace
                     DateTime.UtcNow,
                     commands.ToArray(),
                     artifacts.ToArray(),
-                    verdicts.ToArray()),
+                    verdicts.ToArray(),
+                    containedDeliveryPaths),
                 ct);
         }
 
@@ -1435,16 +1500,29 @@ public sealed class RemoteReviewWorkspace
             .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
             .Select(command => command.Aspect)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        IReadOnlyList<string> changedPaths = [];
-        if (verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
-                                   && ReviewGradingPolicy.IsBlockingToken(verdict.Status)))
+        var hasBlockingSemanticVerdict = verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
+                                                                && ReviewGradingPolicy.IsBlockingToken(verdict.Status));
+        var changedPaths = containedDeliveryPaths
+            ?? (hasBlockingSemanticVerdict ? await DeliveryChangedPathsAsync(ct) : []);
+        if (hasBlockingSemanticVerdict && _deliveryBaseSha is not null
+            && string.Equals(_baselineSha, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+            containedDeliveryPaths ??= changedPaths;
+        if (hasBlockingSemanticVerdict)
         {
-            changedPaths = await ChangedPathsAgainstBaselineAsync(ct);
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
                     verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
         }
-        var proof = (await CurrentProofAsync(ct)) with { ChangedPaths = changedPaths };
+        // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
+        var missingCheckpointMaterial = resume is not null && reviewMaterial is null
+            && !hasBlockingSemanticVerdict && commands.Any(command => semanticAspects.Contains(command.Aspect));
+        var currentProof = await CurrentProofAsync(ct);
+        var proof = currentProof with
+        {
+            MergeBaseSha = currentProof.MergeBaseSha ?? (containedDeliveryPaths is null ? null : _subject.ExpectedResultSha),
+            ChangedPaths = containedDeliveryPaths is not null ? [] : missingCheckpointMaterial ? null : changedPaths,
+            DeliveryChangedPaths = containedDeliveryPaths,
+        };
         // AGT-2749: a lone "concerns" verdict is a reservation, not a refusal
         // (AGT-2706 settled ProductFailure with every aspect pass and one
         // documentation-impact concern). ReviewGradingPolicy is the single
@@ -1495,17 +1573,21 @@ public sealed class RemoteReviewWorkspace
             .Select(command => command.StepId)
             .ToArray();
 
-    private async Task<IReadOnlyList<string>> ChangedPathsAgainstBaselineAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<string>> DeliveryChangedPathsAsync(CancellationToken ct)
     {
         try
         {
-            var baseline = await ResolveBaselineShaAsync(ct);
+            var baseline = await ResolveDeliveryBaseAsync(ct);
+            var paths = new List<string>();
             var result = await ProcessRunner.RunAsync(
-                "git", ["diff", "--name-only", baseline, _subject.ExpectedResultSha],
-                RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
-            return result.Success
-                ? result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                : [];
+                "git", MergeBaseDiffMaterial.ChangedFileArguments(baseline, _subject.ExpectedResultSha),
+                RepositoryPath,
+                onStdOut: line =>
+                {
+                    if (line.Length > 0) paths.Add(line);
+                },
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            return result.Success ? paths : [];
         }
         catch (ReviewInfrastructureException exception)
         {
@@ -2792,7 +2874,7 @@ public sealed class RemoteReviewWorkspace
         IReadOnlyList<string> failedTests,
         ICollection<ReviewCommandEvidenceDto> commands,
         ICollection<ReviewArtifactEvidenceDto> artifacts,
-        CancellationToken ct)
+        CancellationToken ct, string role = "clean-repeat")
     {
         var hash = CommandHash(plannedCommand);
         var path = Path.Combine(AttemptRoot, $"clean-repeat-{hash[..12]}-{Guid.NewGuid():N}");
@@ -2810,9 +2892,10 @@ public sealed class RemoteReviewWorkspace
             if (!checkedOut.Success)
                 throw new ReviewInfrastructureException(
                     "CleanRepeatUnavailable", $"Clean repeat subject could not be checked out: {checkedOut.StdErr.Trim()}");
-            var environment = BaselineProcessEnvironment("clean-" + hash, _candidateDeclaration!);
+            var runtimeKey = role == "clean-repeat" ? "clean-" + hash : HashText(path);
+            var environment = BaselineProcessEnvironment(runtimeKey, _candidateDeclaration!);
             await ExecutePreparationAsync(
-                path, "clean-repeat", _subject.ExpectedResultSha, environment,
+                path, role, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
             var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
             var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
@@ -2821,9 +2904,9 @@ public sealed class RemoteReviewWorkspace
             if (isolatedBuild is { Execution.Process.Success: false })
             {
                 if (!commands.Any(item => item.StepId == isolatedBuild.Build.StepId
-                    && item.Phase == "clean-repeat" && item.WorkspaceRole == "clean-repeat"))
+                    && item.Phase == "clean-repeat" && item.WorkspaceRole == role))
                     await AddIsolatedBuildEvidenceAsync(
-                        isolatedBuild, head, tree, "clean-repeat", _baselineSha,
+                        isolatedBuild, head, tree, role, _baselineSha,
                         "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
             }
@@ -2883,7 +2966,7 @@ public sealed class RemoteReviewWorkspace
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId, command.Aspect, plannedCommand.FileName, plannedCommand.Arguments,
                 head, tree, execution.Process, execution.StartedAt, execution.FinishedAt,
-                execution.Signal, command.TimeoutSeconds, "clean-repeat", "clean-repeat",
+                execution.Signal, command.TimeoutSeconds, "clean-repeat", role,
                 _baselineSha, comparison: null, retryPerformed: true,
                 dependencyCacheHit: false, dependencyCache: null, artifacts, ct,
                 plannedCommand, execution.AgentUsage,
@@ -3802,10 +3885,42 @@ public sealed class RemoteReviewWorkspace
         return _baselineSha;
     }
 
+    private async Task<string> ResolveDeliveryBaseAsync(CancellationToken ct)
+    {
+        if (_deliveryBaseSha is not null) return _deliveryBaseSha;
+        var mergeBase = await ResolveBaselineShaAsync(ct);
+        if (!string.Equals(mergeBase, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+            return _deliveryBaseSha = mergeBase;
+
+        var range = _subject.DeliveryRange;
+        if (range?.BaseSha is { Length: 40 or 64 } sha && sha.All(Uri.IsHexDigit))
+        {
+            // The handoff must name an ancestor. A review receipt must also
+            // reproduce its original merge base against its recorded target tip.
+            var target = range.ReviewAttemptId is null ? sha : range.ReviewedTargetTipSha;
+            if (target is { Length: 40 or 64 } && target.All(Uri.IsHexDigit))
+            {
+                var proof = await ProcessRunner.RunAsync("git", ["merge-base", target, _subject.ExpectedResultSha],
+                    RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+                if (proof.Success && string.Equals(proof.StdOut.Trim(), sha, StringComparison.OrdinalIgnoreCase))
+                    return _deliveryBaseSha = sha.ToLowerInvariant();
+            }
+        }
+        throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
+            $"Target {_subject.Plan.IntegrationRef} at {_integrationHeadSha} contains result {_subject.ExpectedResultSha}. "
+            + $"Original delivery range unavailable for subject {_subject.SubjectId}, source run {_subject.SourceRunId} "
+            + $"(recorded base: {range?.BaseSha ?? "missing"}).");
+    }
+
+    internal async Task<string> BuildReviewMaterialAsync(
+        int maximumFiles,
+        int maximumLines,
+        CancellationToken ct)
+        => RenderReviewMaterial(await LoadReviewMaterialAsync(maximumFiles, maximumLines, ct));
+
     /// <summary>
-    /// Builds the immutable delivery material appended to every semantic aspect
-    /// prompt. The comparison base is always the merge-base between the exact
-    /// Result-SHA and a freshly fetched integration ref. Both Git streams are
+    /// Loads the immutable delivery material appended to every semantic aspect
+    /// prompt. A contained result uses its attested delivery range. Both Git streams are
     /// counted while only their bounded heads are retained, so exceeding either
     /// budget can never look like a complete diff.
     ///
@@ -3816,7 +3931,7 @@ public sealed class RemoteReviewWorkspace
     /// and the miss is recorded as a demand. Either way the read time is
     /// reported for the review material p95.</para>
     /// </summary>
-    internal async Task<string> BuildReviewMaterialAsync(
+    private async Task<MergeBaseDiffMaterial> LoadReviewMaterialAsync(
         int maximumFiles,
         int maximumLines,
         CancellationToken ct)
@@ -3824,7 +3939,7 @@ public sealed class RemoteReviewWorkspace
         if (maximumFiles <= 0) throw new ArgumentOutOfRangeException(nameof(maximumFiles));
         if (maximumLines <= 0) throw new ArgumentOutOfRangeException(nameof(maximumLines));
 
-        var baselineSha = await ResolveBaselineShaAsync(ct);
+        var baselineSha = await ResolveDeliveryBaseAsync(ct);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var (stored, missReason) = await ReadStoredReviewMaterialAsync(baselineSha, maximumFiles, maximumLines, ct);
         MergeBaseDiffMaterial material;
@@ -3860,7 +3975,7 @@ public sealed class RemoteReviewWorkspace
             $"lines={material.DiffLines.Count}/{material.TotalDiffLines} truncated={material.Truncated.ToString().ToLowerInvariant()} " +
             $"source={(stored is null ? SourceReviewMaterialSources.Fallback : SourceReviewMaterialSources.Object)} " +
             $"elapsedMs={elapsed} digest={material.ContentSha256}");
-        return RenderReviewMaterial(_subject.Plan.IntegrationRef!, material);
+        return material;
     }
 
     private async Task<(MergeBaseDiffMaterial? Material, string? MissReason)> ReadStoredReviewMaterialAsync(
@@ -3877,6 +3992,13 @@ public sealed class RemoteReviewWorkspace
                 SourceDiffObjectOptions.RendererVersion,
                 ct);
             if (stored is null) return (null, "object-missing");
+            if (stored.RepositoryId != _subject.RepositoryId
+                || !string.Equals(stored.BaseSha, baselineSha, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(stored.HeadSha, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                || stored.Options != SourceDiffObjectOptions.Review(maximumFiles, maximumLines)
+                || stored.RendererVersion != SourceDiffObjectOptions.RendererVersion
+                || stored.MaximumFiles != maximumFiles || stored.MaximumLines != maximumLines)
+                return (null, "object-key-mismatch");
             var material = MergeBaseDiffMaterial.FromObject(stored);
             // A stored body that no longer matches its digest is not evidence.
             return string.Equals(material.ContentSha256, stored.ContentSha256, StringComparison.Ordinal)
@@ -3920,11 +4042,9 @@ public sealed class RemoteReviewWorkspace
     internal const string SharedMaterialMarker = "<!-- remote-review-shared-material-v1 -->";
 
     /// <summary>
-    /// Renders the prompt section from a diff object. The text depends only on
-    /// the integration ref name and the object, so an object read from the Task
-    /// Server and a fallback computation of the same key render byte-identically.
+    /// Renders the same prompt for a stored or locally computed delivery diff.
     /// </summary>
-    internal static string RenderReviewMaterial(string integrationRef, MergeBaseDiffMaterial material)
+    private string RenderReviewMaterial(MergeBaseDiffMaterial material)
     {
         var baselineSha = material.BaseSha;
         var resultSha = material.HeadSha;
@@ -3938,10 +4058,17 @@ public sealed class RemoteReviewWorkspace
         var text = new StringBuilder();
         text.AppendLf("## Authoritative delivery review material");
         text.AppendLf();
-        text.AppendLf($"- Integration ref: `{integrationRef}` (freshly fetched)");
-        text.AppendLf($"- Merge base: `{baselineSha}`");
+        var contained = string.Equals(_baselineSha, resultSha, StringComparison.OrdinalIgnoreCase);
+        text.AppendLf($"- Integration ref: `{_subject.Plan.IntegrationRef}` at `{_integrationHeadSha}` (freshly fetched)");
+        text.AppendLf($"- Target merge base: `{_baselineSha}`");
+        text.AppendLf($"- Target contains the result: {(contained ? "yes" : "no")}");
+        var source = !contained ? "target merge base" : _subject.DeliveryRange?.ReviewAttemptId is { } prior
+            ? $"accepted review {prior}" : $"source run {_subject.SourceRunId}";
+        text.AppendLf($"- Delivery base: `{baselineSha}` ({source})");
         text.AppendLf($"- Delivery Result-SHA: `{resultSha}`");
         text.AppendLf($"- Changed files: {totalFiles}");
+        text.AppendLf("Judge the implementation against this delivery range. Target containment records integration status. "
+            + "A failure reproduced on the baseline alone supplies no evidence of a coding defect. Cite independent delivery findings.");
         text.AppendLf();
         text.AppendLf("### Changed-file list");
         text.AppendLf();
@@ -4990,7 +5117,8 @@ internal sealed record ReviewExecutionCheckpoint(
     DateTime UpdatedAtUtc,
     IReadOnlyList<ReviewCommandEvidenceDto>? Commands = null,
     IReadOnlyList<ReviewArtifactEvidenceDto>? Artifacts = null,
-    IReadOnlyList<ReviewVerdictDto>? Verdicts = null);
+    IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
+    IReadOnlyList<string>? ContainedDeliveryPaths = null);
 
 internal sealed record CommandExecution(
     ProcessResult Process,
