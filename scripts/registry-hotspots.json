@@ -288,6 +288,13 @@
       "strategy": "Split workspace tests into partial fixtures for semantic aspects and verdict parsing, baseline comparison and retries, and checkout and dependency preparation. Share the repository and workspace fixture builders.",
       "lines": 4687,
       "bytes": 235606
+    },
+    {
+      "path": "task-server/TaskServerEndpoints.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
+      "lines": 1708,
+      "bytes": 109418
     }
   ]
 }
