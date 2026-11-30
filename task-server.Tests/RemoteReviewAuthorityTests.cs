@@ -1870,6 +1870,42 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(expectedOutcome, report.Outcome);
     }
 
+    [Theory]
+    [InlineData(true, "ProductFailure")]
+    [InlineData(false, "ReviewInfra")]
+    public async Task Split_candidate_run_needs_the_same_failure_on_confirmation(bool reproduced, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var plan = new ReviewPlanDto([new("tests", "build-tests", "sh", ["tests.sh"],
+            CompareToBaseline: true, BaselineMode: ReviewBaselineModes.TestFailures)], ["build-tests"],
+            IntegrationRef: "refs/heads/develop");
+        await SeedReviewSubjectAsync(store, plan: plan);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        var request = PassingReport(claim);
+        var pass = request.Commands[0];
+        var baseline = new string('c', 40);
+        const string test = "Product.Tests.Candidate";
+        var diagnosis = new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.Product, 1, [test]);
+        var candidate = pass with
+        {
+            ExitCode = 1, BaselineSha = baseline, BaselineExitCode = 0, InitialFailures = [test],
+            NewFailures = [test], PreExistingFailures = [], RetryPerformed = true, Diagnosis = diagnosis,
+        };
+        var receipt = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request with
+        {
+            Outcome = "ProductFailure",
+            Commands = [candidate, pass with { HeadBefore = baseline, BaselineSha = baseline, WorkspaceRole = "baseline-control" },
+                pass with { Phase = "clean-repeat", WorkspaceRole = "clean-repeat" },
+                pass with { Phase = "clean-repeat", WorkspaceRole = ReviewRepeatFilterPolicy.ConfirmationRole,
+                    ExitCode = 1, InitialFailures = [reproduced ? test : "Product.Tests.Other"] }],
+            Verdicts = [new("build-tests", "block", DeliveryFailureDiagnosis.Product, test, "command:tests", test, diagnosis)],
+        }, "review-a", default);
+        Assert.Equal(expected, receipt.Outcome);
+    }
+
     [Fact]
     public async Task Unattributed_test_concern_settles_pass_and_has_matching_delivery_admission()
     {

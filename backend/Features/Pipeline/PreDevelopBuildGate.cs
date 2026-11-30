@@ -189,6 +189,8 @@ public sealed class PreDevelopBuildGate
         {
             var result = await _runner.RunAsync(request, changedFiles, profile,
                 PostStepMode.Fail, timeout, ct).ConfigureAwait(false);
+            if (request.BackendGuardTree is { } tree)
+                result = IntegrationBackendGuardCheck.RequireEvidence(result, request.ExpectedSha!, tree);
             gateAttempts += result.GateAttempts;
             stages = GateStageTimings.Sum(stages, result.StageDurationsMs);
             retryReasons.AddRange(result.GateRetryReasons);

@@ -3096,8 +3096,8 @@ comparison before Quality Studio's verdict contract can decide a review.
   boundary.
 - `backend/Features/Pipeline/TaskSpawnerPostStepRunner.cs` (+ `TaskSpawnerDecision.cs`,
   `TaskSpawnerModelSelector.cs`, `SpawnedTaskLedger.cs`): the opt-in
-  `post-task-spawner` step (AGT-2028). After a task settles it asks the best
-  available model whether the change set is relevant to a configured target
+  `post-task-spawner` step (AGT-2028). After the aspect reviews it asks the
+  synthesis model whether the change set is relevant to a configured target
   project and, on a conservative yes, creates a follow-up card there via
   `TaskMutationService.CreateJob` with a `relatedTo` back-reference. Generic (not
   website-hardwired): target project, relevance question, and spawn lane come from
@@ -3269,9 +3269,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   parsing, the bounded per-finding council policy, targeted follow-up rendering,
   and the reaction sidecar stored beside each automatic grade artifact.
 - `backend/Features/Review/CodeReviewGradeModelSelector.cs`: resolves the grade
-  model/CLI from `CodeReviewStep:DefaultModel` / `CodeReviewStep:DefaultCli`,
-  defaulting to Codex's live-discovered flagship (gpt-5.5 fallback) at its top
-  advertised reasoning level.
+  route from `CodeReviewStep:DefaultModel`, `CodeReviewStep:DefaultCli`, and
+  `CodeReviewStep:DefaultThinkingLevel`. It takes the built-in Codex route
+  (`gpt-6.2-sol` at `medium`) from `PipelineStepModelDefaults`.
+  With only a non-Codex CLI configured, the selector looks up that CLI's
+  registry model default and leaves the thinking default to the normal
+  resolver.
 - `backend/Features/Cli/Routing/OneShot/PromptLoggingCliOneShot.cs`: the
   central-dispatch decorator over `ICliOneShot.RunAsync` that captures the raw
   final prompt of every one-shot step-call. `backend/Host/Program.cs` registers
@@ -4029,15 +4032,16 @@ operator changes cause the step to fail before its writer runs.
   A D records a `Failed` step row so it stands out in the Overview, and A-C
   record `Passed`. Named findings from that review are inputs to the separate
   council decision above and can therefore start a bounded round. The grade
-  model is quality-first: it defaults to the
-  live-discovered Codex flagship with the top supported reasoning level
-  (`CodeReviewStep:DefaultModel`, CLI `CodeReviewStep:DefaultCli`), while the four
-  bounded aspect reviews use Codex's gpt-mini compatibility family (`gpt-5.6-luna`,
-  resolved through `ModelFamilyResolver` rather than a pinned literal - see
-  [model-routing-policy.md](model-routing-policy.md#model-families-and-migrations))
-  at `high`. Opt out per deployment
-  with `CodeReviewStep:AutoGrade=false`. An
-  unparseable reply degrades to grade C, never silently A.
+  and unconfigured Codex aspects use the shared quality route from
+  `PipelineStepModelDefaults`: Codex `gpt-6.2-sol` at `medium`. The grade's
+  deployment defaults are configurable through `CodeReviewStep:DefaultModel`,
+  `CodeReviewStep:DefaultCli`, and `CodeReviewStep:DefaultThinkingLevel`.
+  Aspects use `ReviewDecisionOrchestrator:Cli` and
+  `ReviewDecisionOrchestrator:AspectModel` for their host defaults, with
+  `ReviewDecisionOrchestrator:Model` as the model fallback setting.
+  Project orchestrator model and thinking settings and per-step model, CLI,
+  and thinking overrides still apply. Opt out per deployment with
+  `CodeReviewStep:AutoGrade=false`. An unparseable reply degrades to grade C.
 - The grade is reporting evidence, not a success gate. It therefore runs before
   the red build/test-gate reissue branch and before the aspect-infrastructure
   escalation branch. A grade transport/runtime failure records `Failed` with its
@@ -4398,11 +4402,16 @@ operator changes cause the step to fail before its writer runs.
   target - a project must both enable the step (`PipelineSteps["post-task-spawner"]`)
   and configure a target project before it fires. It runs in the reporting bracket
   (after the aspects, before the pipeline `Complete` mark) and is reporting-only:
-  it NEVER changes the source task's lane decision. The relevance + prompt-generation
-  model is quality-first (the live-discovered Codex flagship at its top effort via
-  `TaskSpawnerModelSelector`, layered under the per-project step override), while the
-  spawned card is left to the target project's default model. It is conservative and
-  spam-safe by three guards: a run whose aspects `Block` does not spawn (it is about
+  it NEVER changes the source task's lane decision. For relevance and prompt
+  synthesis, `TaskSpawnerModelSelector` uses the shared quality route from
+  `PipelineStepModelDefaults` (Codex `gpt-6.2-sol` at `medium`). Deployments can
+  set `TaskSpawnerStep:DefaultModel`, `TaskSpawnerStep:DefaultCli`, and
+  `TaskSpawnerStep:DefaultThinkingLevel`. Project orchestrator model and
+  thinking settings and per-step model, CLI, and thinking overrides still apply.
+  The create request leaves the CLI, model, and thinking level unset. When it
+  creates the follow-up card in the target project, `CreateJob` resolves those
+  fields using the owner client's defaults and the model registry. Three guards
+  limit spawning: a run whose aspects `Block` does not spawn (it is about
   to be reissued); an unparseable / not-relevant / prompt-less verdict spawns nothing;
   and the per-source `.metadata/spawned-tasks.jsonl` ledger caps spawns at
   `MaxPerSourceTask` (default 1) so the reissue loop can never double-spawn. Spawn
@@ -4669,13 +4678,16 @@ new fact even when its operator-facing summary is unchanged.
 - Review and abort-review changes need `ReviewDecisionOrchestrator*Tests`,
   `PostAbortReviewDeciderTests`, and `PostAbortReviewStepServiceTests`.
 - Quality-grade step changes need `CodeReviewStepServiceTests` (grade parsing,
-  tagging, MD render), `CodeReviewGradeModelSelectorTests` (live Codex flagship
-  default vs bounded aspect model), `CodeReviewGradeParsingTests` (sentinel
-  grammar), and `ReviewDecisionOrchestratorGradeStepTests` (end-to-end: the step
-  executes on normal, red build-gate, and aspect-infrastructure paths; invokes the
-  Codex flagship; records runtime errors as `Failed`; and stamps only authoritative
-  `code-review:grade-*` tags). `PipelineExecutionRestartTests` pins completed-row
-  terminalization plus deferred/stub preservation and legacy-read projection.
+  tagging, Markdown rendering), `CodeReviewGradeModelSelectorTests` (Codex
+  `gpt-6.2-sol` and `medium` defaults, plus explicit model and CLI values),
+  and `CodeReviewGradeParsingTests` (sentinel grammar).
+  `ReviewDecisionOrchestratorGradeStepTests` asserts that the grade and aspect
+  calls select `gpt-6.2-sol`, the grade row records `medium`, and the configured
+  grade model override reaches the call. It also covers grading on normal,
+  failed build-gate, and aspect-infrastructure failure paths, `Failed` rows
+  for runtime errors, and authoritative `code-review:grade-*` tags.
+  `PipelineExecutionRestartTests` pins completed-row terminalization plus
+  deferred/stub preservation and legacy-read projection.
 - Raw step-prompt capture changes need `StepPromptLogTests` (writer/reader
   round-trip with provenance, dedup for main-run shape, capture-before-failure)
   and the `overview-pane.component.spec.ts` step-prompt read-model assertion.
@@ -4684,13 +4696,15 @@ new fact even when its operator-facing summary is unchanged.
   the AGENTS.md pointer verify / self-heal) plus the `PipelineCatalogueTests`
   step-shape pin (opt-in Tool step, after wiki-learnings and before the decision
   in the standard pipeline, omitted from the lightweight report pipeline).
-- Task-spawner changes need `TaskSpawnerPostStepTests` (relevance sentinel parse
-  yes/no/unparseable, dedup-ledger budget + same-target block, best-available-model
-  default, and the end-to-end runner writing the follow-up card into a target
-  project's flat store with a `relatedTo` back-reference) plus the
+- Task-spawner changes need `TaskSpawnerPostStepTests` (relevance sentinel
+  parsing, ledger budget and same-target deduplication, the selector's Codex
+  `gpt-6.2-sol`/`medium` default and explicit CLI/model/thinking override,
+  and a runner test that checks the created card's default Codex
+  `gpt-6.2-sol`/`medium` route in the fixture, target lane, and `relatedTo`
+  back-reference in the target store) plus the
   `PipelineCatalogueTests` step-shape pin (opt-in Orchestrator step, after aspects
-  and before the decision in the standard pipeline, omitted from the lightweight
-  report pipeline).
+  and before the decision in the standard pipeline, omitted from the read-only
+  pipeline and the git step set).
 - Frontend pipeline rendering changes need Playwright or component coverage plus
   screenshots when the user-facing view changes.
 - Pipeline health changes need `PipelineHealthNightReplayTests`, the
@@ -5408,6 +5422,33 @@ ancestry or mechanical replay alone does not invalidate identical tree proof.
 A changed or missing tree still requires one check on the final candidate.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
+
+The AGT-4484 pilot is off by default. An owner can set
+`Pipeline__FastIntegrationBackendGuards=true` on the integration coordinator
+and restart it to enable the two backend scanner classes in the Fast
+post-merge strategy. Unset the variable or set it to `false` to revert. The
+gate workers need the same release. The exact publication diff selects the
+pilot for backend, backend test, or shared .NET input changes. If that diff
+cannot be resolved, the gate refuses publication. The existing post-merge
+verification schedule continues to apply.
+
+The pre-develop gate runs both classes on its checked-out tree with
+`--no-build`. A train can supply the build outputs only inside the worker's
+leased warm checkout, with the same tree, toolchain and all currently owed
+build commands. A missing artifact takes the build path in that gate. The
+worker discards an unreadable build marker. If the marker cannot be removed,
+the gate uses an isolated checkout, including when the pilot is off. The
+existing verdict cache can reuse a result when the tree, resolved command
+plan and toolchain match and the receipt proves both scanner classes
+completed. The integration rollback journal requires that evidence for its
+current publication attempt. A failed scanner or missing result refuses
+publication.
+
+The numbered pre-develop receipt includes `backend-guards.json` with the
+filter, selected case counts, failed cases, test wall time and the artifact
+path classification (`train`, `warm`, `rebuilt` or `cold`). The receipt also
+records queue, restore and build timings separately. Reused results retain
+their original case counts and mark the current verdict as a cache hit.
 
 The SSH merge bundle freezes its ref in a temporary shared local clone, using
 Git alternates only while writing the self-contained transfer bundle. This
