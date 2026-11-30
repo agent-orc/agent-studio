@@ -46,6 +46,63 @@ public class TokenPricingEndpointsTests
         Assert.Equal(2.5m, rows[0].RecordedCostUsd);
     }
 
+    [Theory]
+    [InlineData(272_000, 0.10, 10, null)]
+    [InlineData(272_001, 0.20, 15, 272_001L)]
+    public void CalculateItems_uses_the_inclusive_request_threshold_and_dated_cache_tariff(
+        int prompt, double cachedRate, int outputRate, long? tierMin)
+    {
+        var cutoff = new DateTime(2026, 10, 20, 0, 0, 0, DateTimeKind.Utc);
+        var at = cutoff.AddMilliseconds(1);
+        var item = new TokenPriceCalculationItem("gpt-6.1-sol", 1, 100, prompt - 101, 100, at,
+            PromptTokens: prompt, CallEvidence: new("standard", cutoff, "12h"));
+        var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new([
+            item with { CallEvidence = item.CallEvidence! with { RequestStartedAt = cutoff.AddTicks(-1) } }, item,
+        ]));
+        Assert.Equal(TokenEconomy.PriceStatus.UnsupportedCacheRetention, rows[0].Estimate.Status);
+        var estimate = rows[1].Estimate;
+        Assert.True(estimate.ModelKnown);
+        var basis = estimate.PriceBasis!;
+        Assert.Equal(cutoff, basis.ValidFrom);
+        Assert.Equal(cutoff, basis.PricedAt);
+        Assert.Equal("request-start", basis.DateBasis);
+        Assert.Equal("standard", basis.ServiceTier);
+        Assert.Equal("12h", basis.CacheWritePolicy);
+        Assert.Equal(prompt, basis.PromptTokens);
+        Assert.Equal(tierMin, basis.PromptTierMinTokens);
+        Assert.Equal((decimal)cachedRate, basis.CacheReadPerMillion);
+        Assert.Equal(outputRate, basis.OutputPerMillion);
+        Assert.Equal(tierMin.HasValue ? 10m : 5m, basis.CacheWritePerMillion);
+        Assert.Equal(basis.CacheWritePerMillion / 10_000m, estimate.CacheWriteUsd);
+        Assert.Equal(estimate.InputUsd + estimate.CacheReadUsd + estimate.CacheWriteUsd + estimate.OutputUsd, estimate.Total);
+        Assert.StartsWith("https://", basis.EvidenceUrl);
+    }
+
+    [Fact]
+    public void CalculateItems_preserves_call_evidence_gaps_and_known_zero()
+    {
+        var released = new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
+        var zero = new TokenPriceCalculationItem("gpt-6.2-sol", 0, 0, 0, 0, released, PromptTokens: 0,
+            CallEvidence: new("standard"));
+        var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new([
+            zero with { Model = "unknown-model" },
+            zero with { InputTokens = 272_001, PromptTokens = 272_001 },
+            zero with { CacheReadTokens = null },
+            zero with { CallEvidence = new(null) },
+            zero with { CallEvidence = new("priority") },
+            zero with { RecordedAt = released.AddTicks(-1) },
+            zero,
+        ]));
+        Assert.Equal(new[] { "unknown-model", "unsupported-long-context", "missing-cache-split",
+            "unknown-service-tier", "unsupported-service-tier", "NoPriceForDate" },
+            rows.Take(6).Select(row => row.Estimate.IncompleteReason));
+        Assert.All(rows.Take(6), row => Assert.False(row.Estimate.ModelKnown));
+        Assert.Null(rows[2].CacheReadTokens);
+        Assert.True(rows[6].Estimate.ModelKnown);
+        Assert.Equal(0, rows[6].Estimate.Total);
+        Assert.Equal("response-time-fallback", rows[6].Estimate.PriceBasis!.DateBasis);
+    }
+
     [Fact]
     public void Week_list_excludes_old_calls_and_priced_calls_of_the_same_model()
     {

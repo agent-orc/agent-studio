@@ -30,7 +30,17 @@ public sealed record TokenPriceBasis(
     DateTime ValidFrom,
     string? Source,
     string? Note,
-    bool Unconfirmed);
+    bool Unconfirmed,
+    DateTime? ValidTo = null,
+    string? ValidFromBasis = null,
+    long? PromptTierMinTokens = null,
+    string? CatalogRevision = null,
+    string? ServiceTier = null,
+    string? CacheWritePolicy = null,
+    long? PromptTokens = null,
+    DateTime? PricedAt = null,
+    string? DateBasis = null,
+    string? EvidenceUrl = null);
 
 /// <summary>
 /// Pricing seam owned by Studio. Provider packages implement this without
@@ -44,6 +54,10 @@ public interface ITokenPriceProvider
     TokenCostEstimate EstimateRequest(string? modelId, long inputTokens, long outputTokens,
         long cacheReadTokens, long cacheCreationTokens, long promptTokens, DateTime recordedAt)
         => Estimate(modelId, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, recordedAt);
+
+    TokenCostEstimate EstimateCall(TokenCallPricingRequest call)
+        => new(0, 0, 0, 0, 0, call.Model ?? "", false, EconomyPricing.PriceStatus.UsageUnavailable,
+            null, "call-pricing-unavailable");
 }
 
 public interface ITokenPricing
@@ -54,5 +68,9 @@ public interface ITokenPricing
     TokenCostEstimate EstimateRequest(string? modelId, long inputTokens, long outputTokens,
         long cacheReadTokens, long cacheCreationTokens, long promptTokens, DateTime recordedAt)
         => Estimate(modelId, inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, recordedAt);
+
+    TokenCostEstimate EstimateCall(TokenCallPricingRequest call)
+        => new(0, 0, 0, 0, 0, call.Model ?? "", false, EconomyPricing.PriceStatus.UsageUnavailable,
+            null, "call-pricing-unavailable");
 }
 

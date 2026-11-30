@@ -260,6 +260,27 @@ public sealed class CodexSessionCaptureTests
         return (outbox, launch, reader, file, root, started, clock);
     }
 
+    [Fact]
+    public void Cache_write_counter_survives_capture_with_unknown_policy_and_semantics()
+    {
+        var at = new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
+        var thread = Guid.NewGuid().ToString("D");
+        var turn = Guid.NewGuid().ToString("D");
+        var launch = new CodexCallLaunch(new string('a', 64), "project", "run", "lease", "instance", "host",
+            1, at.ToUnixTimeMilliseconds(), null, null);
+        using var frame = JsonDocument.Parse(Frame(at, "token_usage_record", new
+        {
+            thread_id = thread, turn_id = turn, response_id = "resp_cache_write",
+            usage = new { input_tokens = 300, cached_input_tokens = 100, output_tokens = 40, cache_write_input_tokens = 25 },
+        }));
+
+        CodexResponseParser.Read(frame.RootElement, new(Thread: thread, Turn: turn, Model: "gpt-6.1-sol"),
+            launch, 0, 1, out var call, out var rejected);
+
+        Assert.False(rejected);
+        Assert.Equal(new ModelCallCacheWrite(25, null, null), call!.PricingFacts!.CacheWrite);
+    }
+
     private static string Frame(DateTimeOffset at, string type, object payload)
         => JsonSerializer.Serialize(new { timestamp = at, type, payload }) + "\n";
 

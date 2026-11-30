@@ -156,7 +156,7 @@ public sealed partial class ModelCallEndpointTests
             Assert.Equal(new long?[] { null, 112, 250, 24, 5, 0, 11, 9, 0 }, rows.Select(row => row.KnownTokens));
             Assert.Equal(new long?[] { null, null, 250, null, null, null, null, null, null }, rows.Select(row => row.Tokens));
             Assert.Equal("incomplete-usage", rows[1].PriceStatus);
-            Assert.Equal("incomplete-usage", rows[2].PriceStatus);
+            Assert.Equal("missing-cache-split", rows[2].PriceStatus);
             partialId = rows[1].Id;
             var reasoningOnly = (await owner.GetFromJsonAsync<ModelCallDetail>($"{reads}/{rows[7].Id}"))!;
             Assert.Equal(9, reasoningOnly.Reasoning);

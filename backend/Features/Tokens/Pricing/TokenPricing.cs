@@ -8,6 +8,9 @@ public sealed class TokenPricingService(ITokenPriceProvider provider) : ITokenPr
         => provider.Estimate(ModelIdentity.Resolve(modelId)?.ModelId ?? modelId,
             inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, recordedAt);
 
+    public TokenCostEstimate EstimateCall(TokenCallPricingRequest call)
+        => provider.EstimateCall(call with { Model = ModelIdentity.Resolve(call.Model)?.ModelId ?? call.Model });
+
     public TokenCostEstimate EstimateRequest(string? modelId, long inputTokens, long outputTokens,
         long cacheReadTokens, long cacheCreationTokens, long promptTokens, DateTime recordedAt)
         => provider.EstimateRequest(ModelIdentity.Resolve(modelId)?.ModelId ?? modelId,

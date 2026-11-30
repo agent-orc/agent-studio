@@ -46,8 +46,10 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note and not priced, as for
-GPT-6.1 Sol. Ultrafast service tiers (3x the standard rate until 2027-02-28)
+16 / 0.80 / 20 / 60) is recorded in the local price note. An explicit GPT-6.2 request above
+272K remains `unsupported-long-context` while the catalog lacks a
+structured tariff. TokenEconomy carries structured standard long-context
+rates for GPT-6.1 Sol, beginning at 272,001 inclusive prompt tokens. Ultrafast service tiers (3x the standard rate until 2027-02-28)
 are not inferred from a model id. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
@@ -179,6 +181,36 @@ no-price behavior, selection by run timestamp, and the configured provider
 identity. The adapter also preserves the four effective rates, source, and
 effective date returned to the shared calculation modal. Aggregator tests cover
 the shared consumers.
+
+## Model call pricing and repair
+
+The Model Calls ledger and the shared pricing calculation use
+`ITokenPricing.EstimateCall` for observed responses. To calculate the
+breakdown of one request, supply `recordedAt`, the inclusive `promptTokens`,
+the disjoint input/output/cache counters and `callEvidence` with the
+observed `serviceTier`. An optional `requestStartedAt` in that evidence
+takes precedence over the response timestamp. `cacheWritePolicy` uses the
+native duration, such as `30m` or `12h`. A null cache read counter is distinct
+from an explicit zero. The existing scalar calculation is still available for
+aggregate receipts.
+
+Resolved call evidence includes the dated tariff interval, date basis,
+inclusive prompt size and applied tier, catalog revision, service tier, and
+the effective component rates and exact decimal amounts. The ledger sums
+fixed-scale USD. Reasoning is already included in output. List-price totals
+are separate from observed response-attributable provider points and their
+native units. A response without point evidence has status `unknown`.
+
+The Task Server accepts price repair at
+`POST /api/v1/management/model-calls/{project}/{id}/repair-price`. The operator
+or an unattended model-call importer submits `usageRevision` and
+`expectedPriceRevision`. The server recalculates the saved counters through
+its installed catalog. It appends a changed price and advances the pointer in
+one transaction. An identical recalculation leaves the revision unchanged,
+and retrying a committed repair returns its recorded revision. The scoped
+detail route accepts both `usageRevision` and `priceRevision` to retrieve the
+price used by a published view. The initial price for a usage revision is
+number 1.
 
 ## Updating the exact package pin
 

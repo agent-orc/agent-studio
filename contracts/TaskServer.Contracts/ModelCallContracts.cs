@@ -11,7 +11,20 @@ public sealed record HistoricalModelCall(
     string Kind, string? Model, string? ReasoningLevel,
     long? PromptTokens, long? CachedInput, long? Output, long? Reasoning,
     string? ResponseAlias = null, string? ServiceTier = null,
-    ModelCallWaitEvidence? WaitEvidence = null);
+    ModelCallWaitEvidence? WaitEvidence = null, ModelCallPricingFacts? PricingFacts = null);
+
+/// <summary>Source-reported evidence for a single response.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ModelCallPricingFacts(
+    long? RequestStartedAtMs = null, ModelCallCacheWrite? CacheWrite = null, ModelCallProviderPoints? ProviderPoints = null);
+
+/// <summary>Cache writes within the inclusive prompt. A subset is included in the uncached input counter.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ModelCallCacheWrite(long Tokens, string? Policy, string? Semantics);
+
+/// <summary>Provider-reported points attributable to this response, in the provider's native unit.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ModelCallProviderPoints(decimal Amount, string Unit);
 
 /// <summary>Exact producer evidence for a response that only read status or logs.
 /// The step digest includes the observed job and step identity.</summary>
@@ -42,12 +55,23 @@ public sealed record ModelCallDetail(
     long? PromptTokens, long? FreshInput, long? CachedInput, long? Output, long? Reasoning,
     string PriceStatus, decimal? ListUsd, ModelCallPriceEvidence? Price,
     bool HasResponseAlias, int UsageRevision, string Fingerprint, string? SourceCardUrl,
-    ModelCallWaitEvidence? WaitEvidence = null, CodexCallSource? LiveSource = null);
+    ModelCallWaitEvidence? WaitEvidence = null, CodexCallSource? LiveSource = null,
+    ModelCallPricingFacts? PricingFacts = null, int PriceRevision = 1,
+    string ProviderPointsStatus = "unknown", string? PricingCatalogRevision = null);
 
 public sealed record ModelCallPriceEvidence(
     string CatalogRevision, string DateBasis, string Currency, DateTime ValidFrom, string? Source,
     decimal InputPerMillion, decimal CacheReadPerMillion, decimal OutputPerMillion,
-    decimal InputUsd, decimal CacheReadUsd, decimal OutputUsd);
+    decimal InputUsd, decimal CacheReadUsd, decimal OutputUsd,
+    DateTime? ValidTo = null, string? ValidFromBasis = null, long? PromptTierMinTokens = null,
+    string? ServiceTier = null, string? CacheWritePolicy = null, long? PromptTokens = null,
+    long? PricedAtMs = null, decimal? CacheWritePerMillion = null, decimal? CacheWriteUsd = null,
+    decimal? PreciseTotalUsd = null, string? PromptSizeBasis = null, string? EvidenceUrl = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ModelCallPriceRepair(int UsageRevision, int ExpectedPriceRevision);
+
+public sealed record ModelCallPriceRepairAck(int UsageRevision, int PriceRevision, bool Revised);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CodexCallLaunch(
@@ -58,7 +82,9 @@ public sealed record CodexCallLaunch(
 public sealed record CodexCallEvent(
     long Sequence, string EventKey, string? ResponseAlias, string SessionRef, long HappenedAtMs,
     string Kind, string ClassificationReason, string? Model, string? ReasoningLevel,
-    long? PromptTokens, long? CachedInput, long? Output, long? Reasoning);
+    long? PromptTokens, long? CachedInput, long? Output, long? Reasoning,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ServiceTier = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelCallPricingFacts? PricingFacts = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CodexCaptureProgress(
