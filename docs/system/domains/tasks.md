@@ -2516,8 +2516,11 @@ their authoritative checks; display state never grants permission to mutate.
   header, `[data-testid="git-state-stamp"]`) and converges on it through the
   existing SignalR job hub via a `gitStateChanged` push, the same convergence
   pattern as `jobsBulkChanged`.
-- **Telemetry.** Every run logs `git-index-run repository=... spawns=... ms=...
-  trigger=...`; a run over `GitStateIndex:SlowRunWarnMs` (default 5 s) also
+- **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
+  outcome, elapsed time, and total and per-command Git spawn counts. It includes
+  the attempted input version if captured, distinct process runner failures,
+  and the index error if one occurred. A run over
+  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
   logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per

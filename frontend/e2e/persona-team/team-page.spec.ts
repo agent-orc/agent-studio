@@ -119,7 +119,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       windows: [{ window: '30 days', activationRevision: null, raised: 6, accepted: 4, rejected: 2,
         duplicate: 0, open: 0, acceptance: { numerator: 4, denominator: 6, percent: 66.7 },
         cards: { promoted: 1, completed: 0, open: 1, rejectedInReview: 0, archivedWithoutDelivery: 0 },
-        tokens: 1200, pricedCostUsd: .34, unknownPriceSessions: 1, costPerAcceptedUsd: null,
+        tokens: 1200, pricedCostUsd: .493824, unknownPriceSessions: 0, costPerAcceptedUsd: .123456,
         medianResponseHours: 1.2, p90ResponseHours: 2.8,
         punctuality: { numerator: 5, denominator: 6, percent: 83.3 }, calibration: 4, misses: 0,
         tooFewDecisions: false }], revisions: [
@@ -136,7 +136,14 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
             pricedCostUsd: .17, unknownPriceSessions: 0, costPerAcceptedUsd: null,
             medianResponseHours: 1.1, p90ResponseHours: 2.5,
             punctuality: { numerator: 3, denominator: 3, percent: null }, calibration: null, misses: 0,
-            tooFewDecisions: true }] } });
+            tooFewDecisions: true },
+          { window: 'lifetime', activationRevision: null, raised: 5, accepted: 0, rejected: 5,
+            duplicate: 0, open: 0, tokens: 0, acceptance: { numerator: 0, denominator: 5, percent: 0 },
+            cards: { promoted: 0, completed: 0, open: 0, rejectedInReview: 0, archivedWithoutDelivery: 0 },
+            pricedCostUsd: 0, unknownPriceSessions: 0, costPerAcceptedUsd: null,
+            medianResponseHours: null, p90ResponseHours: null,
+            punctuality: { numerator: 0, denominator: 5, percent: 0 }, calibration: null, misses: 2,
+            tooFewDecisions: false }] } });
     if (path.endsWith('/attributes') && route.request().method() === 'PUT') return route.fulfill({ json: {} });
     if (path.endsWith('/reports/ratings')) return route.fulfill({ json: ratings });
     if (path.endsWith('/reports/r1/rating') && route.request().method() === 'POST') {
@@ -344,25 +351,47 @@ test('Ask opens the in-app chat for the persona', async ({ page }) => {
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
 });
 
-test('sheet shows denominators, revision split and light and dark captures', async ({ page }) => {
+test('character sheet shows distinct time-window and revision statistics in both themes', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await setup(page);
   await openPersona(page);
   await openTab(page, 'Sheet');
   const sheet = page.getByTestId('persona-sheet');
-  await expect(sheet).toContainText('66.7%');
-  await expect(sheet).toContainText('(4 / 6)');
-  await expect(sheet).toContainText('Revision 1');
-  await expect(sheet).toContainText('Revision 2');
-  await expect(sheet).toContainText('too few decisions');
+  const derivedRecord = sheet.getByRole('heading', { name: 'Derived record', exact: true });
+  await expect(derivedRecord).toBeVisible();
+  await expect(sheet.getByRole('heading', { name: 'Before and after by activation revision', exact: true })).toBeVisible();
+  const statsCard = (heading: string) => sheet.getByRole('article').filter({
+    has: page.getByRole('heading', { name: heading, exact: true }),
+  });
+  const recent = statsCard('30 days');
+  await expect(recent.getByText('66.7% (4 / 6)', { exact: true })).toBeVisible();
+  await expect(recent.getByText('83.3% (5 / 6 reports due)', { exact: true })).toBeVisible();
+  await expect(recent.getByText('1,200', { exact: true })).toBeVisible();
+  await expect(recent.getByText('$0.493824 priced · 0 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(recent.getByText('$0.123456 (4 accepted)', { exact: true })).toBeVisible();
+
+  const firstRevision = statsCard('Revision 1');
+  await expect(firstRevision.getByText('too few decisions (2 / 3)', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('too few decisions (2 / 3 reports due)', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('$0.17 priced · 1 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('too few decisions (2 accepted)', { exact: true })).toBeVisible();
+  await expect(statsCard('Revision 2').getByText('No adjustments', { exact: true })).toBeVisible();
+
+  const legacy = statsCard('Revision legacy');
+  await expect(legacy.getByText('0% (0 / 5)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('0% (0 / 5 reports due)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('$0.00 priced · 0 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('Unavailable (0 accepted)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('Median Unavailable h · p90 Unavailable h', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('2 recorded', { exact: true })).toBeVisible();
   await expect(sheet.getByText('Focus weights · 100 / 100')).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(resultDir, `persona-sheet-${theme}--mocked.png`), fullPage: true });
-    await sheet.getByText('Derived record').scrollIntoViewIfNeeded();
+    await derivedRecord.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(resultDir, `persona-sheet-stats-${theme}--mocked.png`), fullPage: true });
-    await sheet.locator('.team-sheet-window').last().scrollIntoViewIfNeeded();
+    await legacy.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(resultDir, `persona-sheet-revisions-${theme}--mocked.png`), fullPage: true });
     await sheet.getByText('Character sheet').scrollIntoViewIfNeeded();
   }

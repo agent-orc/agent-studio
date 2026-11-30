@@ -340,6 +340,54 @@ public sealed class CredentialRegistryTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Replacement_instance_needs_account_evidence_to_reuse_confirmed_quota_key(
+        bool confirmedAlias, bool registryIdentifiesAccount)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
+        var options = Options.Create(new TaskServerOptions { DataDirectory = temp.Path });
+        var store = new TaskServerStore(options, clock);
+        await store.InitializeAsync();
+        await RegisterSourceAsync(store, "instance-a");
+        var alias = confirmedAlias ? ProviderAccountDigest.Create("claude", "fixture-alias") : null;
+        var canonical = ProviderAccountDigest.Create("claude", "fixture-original");
+        var fallback = ProviderAccountDigest.Create("claude", null);
+        var claim = new HostQuotaClaimRequest("instance-a", "claude", fallback,
+            new(alias, "native-cli-store:100", confirmedAlias));
+        await store.ObserveProviderAccountAsync("credential-source", claim, default);
+        var pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
+        var (session, _) = await StepUpOwnerAsync(store, clock);
+        await store.ConfirmProviderAccountAsync("credential-source", "claude",
+            new(pending.Revision, canonical), session, default);
+
+        await RegisterSourceAsync(store, "instance-b");
+        var replacement = claim with { InstanceId = "instance-b", Account = new(null, "native-cli-store:200") };
+        if (registryIdentifiesAccount)
+        {
+            var record = Fixture("claude_native_login") with
+            {
+                Provider = "claude", Generation = replacement.Account.Generation!, AccountRef = canonical,
+            };
+            await store.UpsertCredentialRegistryAsync(new(record, "instance-b", null, clock.GetUtcNow().UtcDateTime),
+                "test", default);
+        }
+        var expectedKey = registryIdentifiesAccount ? canonical : fallback;
+        Assert.Equal(expectedKey, await store.ObserveProviderAccountAsync("credential-source", replacement, default));
+        var reopened = new TaskServerStore(options, clock);
+        await reopened.InitializeAsync();
+        Assert.Equal(expectedKey, await reopened.ReadBoundProviderQuotaKeyAsync("credential-source", "instance-b",
+            "claude", default));
+        Assert.Equal(registryIdentifiesAccount ? "owner-confirmed" : "unknown",
+            Assert.Single(await reopened.ListProviderAccountBindingsAsync(default)).Confidence);
+        Assert.Equal(expectedKey, await reopened.ObserveProviderAccountAsync("credential-source", replacement, default));
+        Assert.Equal(canonical, await reopened.ObserveProviderAccountAsync("credential-source",
+            replacement with { Account = new(canonical, replacement.Account.Generation) }, default));
+    }
+
+    [Theory]
     [InlineData("native-cli-store:200", true)]
     [InlineData("native-cli-store:50", false)]
     public async Task First_registry_record_reconciles_a_registry_less_confirmed_login_in_generation_order(
@@ -472,8 +520,12 @@ public sealed class CredentialRegistryTests
         }
         else
         {
+            var matched = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
+            Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source",
+                claim with { Account = new(null, null) }, default));
             Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source",
                 claim with { Account = new(null, "native-cli-store:50") }, default));
+            Assert.Equal(matched, Assert.Single(await store.ListProviderAccountBindingsAsync(default)));
         }
         var (session, _) = await StepUpOwnerAsync(store, clock);
         var pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));

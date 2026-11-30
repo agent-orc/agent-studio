@@ -24,6 +24,7 @@ public sealed record ModelSelectionEvent
     public string Kind { get; init; } = "switched";
     public string Consumer { get; init; } = "";
     public string? Host { get; init; }
+    public string? ExecutorId { get; init; }
     public string? Project { get; init; }
     public string? PipelineType { get; init; }
     public string? StepId { get; init; }
@@ -54,10 +55,14 @@ public sealed record ProviderRoutingUsage(string Provider, int Executions, int S
 public sealed record ModelSelectionDailySummary(DateOnly Day, string Provider, string Rule, string Consumer, int Count);
 public sealed record ModelSelectionEventPage(IReadOnlyList<ModelSelectionEvent> Events, string? NextCursor);
 
+internal enum ModelSelectionExecutionStatus { Rejected, Duplicate, Recorded }
+
 /// <summary>One synchronized writer for workspace model selection receipts.</summary>
 public sealed class ModelSelectionLedger
 {
+    private const string ExecutionIdPrefix = "executed:";
     public static string NewId() => ModelSelectionEventId.New();
+    internal static bool IsExecutionEventId(string id) => id.StartsWith(ExecutionIdPrefix, StringComparison.OrdinalIgnoreCase);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -124,8 +129,16 @@ public sealed class ModelSelectionLedger
             _events.Add(sanitized);
             _ids.Add(sanitized.Id);
             Project(sanitized);
-            WriteSummary(DateOnly.FromDateTime(sanitized.At.UtcDateTime));
-            Prune();
+            try
+            {
+                WriteSummary(DateOnly.FromDateTime(sanitized.At.UtcDateTime));
+                Prune();
+            }
+            catch (Exception ex) when (sanitized.Kind == "executed" && ex is IOException or UnauthorizedAccessException)
+            {
+                // The execution is already durable. Derived files must not suppress its health sample.
+                SilentCatch.Note(ex, "ModelSelectionLedger: execution summary maintenance failed");
+            }
             return true;
         }
     }
@@ -133,18 +146,54 @@ public sealed class ModelSelectionLedger
     public bool RecordExecution(string selectionId, bool providerFailure = false)
     {
         lock (_sync)
+            return FindLaunchSelection(selectionId) is { ExecutorId: null } selected
+                && AppendExecution(selected, providerFailure);
+    }
+
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelRouteExecutionReport report, out string? provider)
+    {
+        lock (_sync)
         {
-            var selected = _events.FirstOrDefault(entry => entry.Id == selectionId);
-            return selected is not null && selected.Kind is "selected" or "switched" or "returned" && Append(selected with
-            {
-                Id = "executed:" + selectionId, ExecutionId = selectionId,
-                From = selected.Kind == "returned" ? selected.To : selected.From,
-                Kind = "executed", At = _time.GetUtcNow(), Count = 1,
-                ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
-                ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
-            });
+            provider = null;
+            var assignment = report.Assignment;
+            if (assignment is null || string.IsNullOrWhiteSpace(assignment.SelectionId)
+                || string.IsNullOrWhiteSpace(assignment.DecisionId) || string.IsNullOrWhiteSpace(assignment.AttemptId)
+                || assignment.AttemptId == assignment.DecisionId || string.IsNullOrWhiteSpace(assignment.ExecutorId)
+                || string.IsNullOrWhiteSpace(assignment.Host) || string.IsNullOrWhiteSpace(assignment.Project)
+                || string.IsNullOrWhiteSpace(assignment.TaskKey) || assignment.Route is null)
+                return ModelSelectionExecutionStatus.Rejected;
+
+            var selected = FindLaunchSelection(assignment.SelectionId);
+            if (selected?.To?.CliType is null || selected.AttemptId != assignment.DecisionId
+                || selected.ExecutorId != assignment.ExecutorId || selected.Host != assignment.Host
+                || !string.Equals(selected.Project, assignment.Project, StringComparison.OrdinalIgnoreCase)
+                || selected.TaskKey != assignment.TaskKey || selected.StepId != assignment.StepId
+                || selected.To != new ModelSelectionRoute(assignment.Route.CliType, assignment.Route.Model, assignment.Route.ThinkingLevel))
+                return ModelSelectionExecutionStatus.Rejected;
+
+            var existing = _events.FirstOrDefault(entry => entry.Id == ExecutionIdPrefix + selected.Id);
+            if (existing is not null)
+                return existing.AttemptId == assignment.AttemptId && existing.ProviderFailure == report.ProviderFailure
+                    ? ModelSelectionExecutionStatus.Duplicate : ModelSelectionExecutionStatus.Rejected;
+
+            if (!AppendExecution(selected with { AttemptId = assignment.AttemptId }, report.ProviderFailure))
+                return ModelSelectionExecutionStatus.Rejected;
+            provider = selected.To.CliType;
+            return ModelSelectionExecutionStatus.Recorded;
         }
     }
+
+    private ModelSelectionEvent? FindLaunchSelection(string selectionId) =>
+        _events.FirstOrDefault(entry => entry.Id == selectionId && entry.Kind is ("selected" or "switched" or "returned"));
+
+    private bool AppendExecution(ModelSelectionEvent selected, bool providerFailure) => Append(selected with
+    {
+        Id = ExecutionIdPrefix + selected.Id, ExecutionId = selected.Id,
+        From = selected.Kind == "returned" ? selected.To : selected.From,
+        Kind = "executed", At = _time.GetUtcNow(), Count = 1,
+        ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
+        ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
+    });
 
     public IReadOnlyList<ProviderRoutingUsage> ExecutionUsage(DateTimeOffset since,
         IReadOnlySet<string> projects, bool includeUnscoped = false)
