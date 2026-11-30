@@ -176,7 +176,9 @@ internal sealed class QueueEvidenceProjection(
     {
         var root = configuration["TaskRepository"];
         var (cases, records) = ReadReceipts(root, now);
-        var byCase = records.Where(record => record.CaseId is not null).ToLookup(record => record.CaseId!, StringComparer.Ordinal);
+        var visibleRecords = records.Where(record => visible(record.Project)).ToArray();
+        var byCase = visibleRecords.Where(record => record.CaseId is not null)
+            .ToLookup(record => record.CaseId!, StringComparer.Ordinal);
         var reviewStalls = stalls.Select(stall => (Stall: stall, Task: find(stall.TaskKey)))
             .Where(row => row.Task is not null).ToArray();
 
@@ -189,29 +191,32 @@ internal sealed class QueueEvidenceProjection(
             .DistinctBy(repair => repair.Id, StringComparer.Ordinal)
             .Where(repair => repair.At is null || repair.At >= now - ReviewQueueEvidence.History)
             .ToLookup(repair => repair.AttemptId, StringComparer.Ordinal);
+        var repairClaims = MatchRepairClaims(recovery, visibleRecords, claims);
         var review = reviewStalls.Select(row =>
         {
             var (stall, task) = row;
             var repairs = recovery[stall.AttemptId].Where(repair => InEpisode(repair.At, stall));
             return new QueueStallEpisode($"review:{stall.AttemptId}:{stall.ObservedAt.Ticks}", task!.ProjectName,
                 task.TaskKey, stall.AttemptId, stall.StartedAt, stall.ObservedAt, stall.EndedAt, stall.Cause, stall.EndedAt is null ? "open" : "resolved",
-                RepairEffects(repairs, claims));
+                repairs.OrderByDescending(repair => repair.At).Take(MaxRepairs)
+                    .Select(repair => CheckoutRepair(repair, repairClaims)).ToArray());
         });
         var receiptOnly = recovery.SelectMany(group => group).Where(repair => !reviewStalls.Any(row =>
                 row.Stall.AttemptId == repair.AttemptId && InEpisode(repair.At, row.Stall)))
             .Select(repair => new QueueStallEpisode($"repair:{repair.Id}", repair.Project,
-                repair.TaskKey, repair.AttemptId, null, repair.At ?? now, null, null, null, RepairEffects([repair], claims)));
+                repair.TaskKey, repair.AttemptId, null, repair.At ?? now, null, null, null,
+                [CheckoutRepair(repair, repairClaims)]));
 
         var watcher = cases.Where(item => visible(item.Project) && item.Subject is not null
                 && (item.LastSeenUtc >= now - ReviewQueueEvidence.History
                     || item.State is WatcherCaseStates.Open or WatcherCaseStates.DecisionRequired))
             .OrderByDescending(item => item.LastSeenUtc).Take(limit + 1)
             .Select(item => new QueueStallEpisode(item.Id, item.Project, null, null, Known(item.SinceUtc), item.LastSeenUtc,
-                null, item.DetectorClass, item.State, byCase[item.Id].Where(record => visible(record.Project)
-                        && string.Equals(record.Project, item.Project, StringComparison.OrdinalIgnoreCase)
+                null, item.DetectorClass, item.State, byCase[item.Id].Where(record =>
+                        string.Equals(record.Project, item.Project, StringComparison.OrdinalIgnoreCase)
                         && record.Subject == item.Subject && (Known(item.SinceUtc) is not { } since || record.DecidedAtUtc >= since))
                     .OrderByDescending(record => record.DecidedAtUtc).DistinctBy(record => record.Id).Take(MaxRepairs)
-                    .Select(record => WatcherRepair(record, claims)).ToArray()));
+                    .Select(record => WatcherRepair(record, repairClaims)).ToArray()));
 
         return review.Concat(receiptOnly).Concat(watcher).OrderByDescending(row => row.ObservedAt)
             .ThenBy(row => row.Id, StringComparer.Ordinal).Take(limit + 1).ToArray();
@@ -277,36 +282,52 @@ internal sealed class QueueEvidenceProjection(
         => at is { } known && known >= (stall.StartedAt ?? stall.ObservedAt)
             && (stall.EndedAt is null || known < stall.EndedAt);
 
-    private static QueueRepairEffect[] RepairEffects(IEnumerable<ReviewQueueRepair> repairs,
+    private static Dictionary<(string Action, string Id), ReviewClaimDelivery> MatchRepairClaims(
+        ILookup<string, ReviewQueueRepair> checkoutRepairs, IEnumerable<StallInterventionRecord> records,
         (ReviewClaimDelivery Claim, TaskInfo? Task)[] claims)
     {
-        var newest = repairs.OrderByDescending(repair => repair.At).Take(MaxRepairs).ToArray();
-        return newest.Select(repair =>
+        var restarts = records.Where(record => record.Action == StallInterventionActions.RestartService
+                && record.EffectObserved == true && Known(record.RestartObservedAtUtc) is not null)
+            .ToLookup(record => record.Host, StringComparer.Ordinal);
+        var matches = new Dictionary<(string Action, string Id), ReviewClaimDelivery>();
+        foreach (var (claim, task) in claims)
         {
-            var nextRepair = newest.Where(other => other.At > repair.At && other.Executors.Intersect(repair.Executors).Any())
-                .Min(other => other.At);
-            var next = claims.Select(row => row.Claim).FirstOrDefault(claim =>
-                claim.AttemptId == repair.AttemptId
-                && repair.Executors.Contains(claim.ExecutorId, StringComparer.Ordinal)
-                && claim.DeliveredAt >= repair.At && (nextRepair is null || claim.DeliveredAt < nextRepair));
-            return new QueueRepairEffect(repair.Id, TimelineEventKinds.ReviewClaimPauseScoped, repair.At, repair.Summary,
-                repair.Executors, next is null ? "unconfirmed" : "claim-observed", next);
-        }).ToArray();
+            var repairs = checkoutRepairs[claim.AttemptId].Where(repair => repair.At <= claim.DeliveredAt
+                    && repair.Executors.Contains(claim.ExecutorId, StringComparer.Ordinal))
+                .Select(repair => (Action: TimelineEventKinds.ReviewClaimPauseScoped, repair.Id, repair.At))
+                .Concat(restarts[claim.HostId].Where(record => record.RestartObservedAtUtc <= claim.DeliveredAt
+                        && MatchesRestartScope(record, claim, task!))
+                    .Select(record => (Action: record.Action, record.Id, At: record.RestartObservedAtUtc)))
+                .ToArray();
+            // Consider superseding receipts before applying episode and display limits.
+            var latest = repairs.Max(repair => repair.At);
+            foreach (var repair in repairs.Where(repair => repair.At == latest))
+                matches.TryAdd((repair.Action, repair.Id), claim);
+        }
+        return matches;
+    }
+
+    private static bool MatchesRestartScope(StallInterventionRecord record, ReviewClaimDelivery claim, TaskInfo task)
+        => (record.Project == QuotaProbeSignalProbe.WorkspaceProject
+                || string.Equals(task.ProjectName, record.Project, StringComparison.OrdinalIgnoreCase))
+            && (record.ReviewAttemptId is { } attempt ? claim.AttemptId == attempt
+                : record.AffectedCards.Any(key => string.Equals(key, claim.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(key, task.Key, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(key, task.Id, StringComparison.OrdinalIgnoreCase)));
+
+    private static QueueRepairEffect CheckoutRepair(ReviewQueueRepair repair,
+        Dictionary<(string Action, string Id), ReviewClaimDelivery> claims)
+    {
+        var next = claims.GetValueOrDefault((TimelineEventKinds.ReviewClaimPauseScoped, repair.Id));
+        return new(repair.Id, TimelineEventKinds.ReviewClaimPauseScoped, repair.At, repair.Summary,
+            repair.Executors, next is null ? "unconfirmed" : "claim-observed", next);
     }
 
     private static QueueRepairEffect WatcherRepair(StallInterventionRecord record,
-        (ReviewClaimDelivery Claim, TaskInfo? Task)[] claims)
+        Dictionary<(string Action, string Id), ReviewClaimDelivery> claims)
     {
         var at = Known(record.RestartObservedAtUtc);
-        var next = record.Action == StallInterventionActions.RestartService && record.EffectObserved == true
-            ? claims.FirstOrDefault(row => row.Claim.DeliveredAt >= at && row.Claim.HostId == record.Host
-                && (record.Project == QuotaProbeSignalProbe.WorkspaceProject
-                    || string.Equals(row.Task!.ProjectName, record.Project, StringComparison.OrdinalIgnoreCase))
-                && (record.ReviewAttemptId is { } attempt ? row.Claim.AttemptId == attempt
-                    : record.AffectedCards.Any(key => string.Equals(key, row.Claim.TaskKey, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(key, row.Task!.Key, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(key, row.Task!.Id, StringComparison.OrdinalIgnoreCase)))).Claim
-            : null;
+        var next = claims.GetValueOrDefault((record.Action, record.Id));
         return new(record.Id, record.Action, at ?? Known(record.DecidedAtUtc), record.Status,
             [], next is null ? "unconfirmed" : "claim-observed", next);
     }

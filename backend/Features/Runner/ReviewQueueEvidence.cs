@@ -76,7 +76,9 @@ public sealed class ReviewQueueEvidence(TimeProvider time)
         {
             if (snapshot.ObservedAt < _lastSnapshot) return;
             _lastSnapshot = snapshot.ObservedAt;
-            if (_open is not null && (!snapshot.ReviewClaimStagnant || _open.StartedAt != startedAt))
+            if (_open is not null && (!snapshot.ReviewClaimStagnant || _open.StartedAt != startedAt
+                || _open.AttemptId != snapshot.OldestPendingAttemptId
+                || !string.Equals(_open.TaskKey, snapshot.OldestPendingTaskKey, StringComparison.OrdinalIgnoreCase)))
             {
                 _stalls.Enqueue(_open with { EndedAt = snapshot.ObservedAt });
                 if (_stalls.Count > Limit) _stalls.Dequeue();

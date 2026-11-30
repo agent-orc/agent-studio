@@ -260,8 +260,10 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Queue_projection_links_a_replayed_repair_to_the_first_delivered_claim_after_restart()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Queue_projection_links_the_claim_to_the_latest_matching_checkout_repair(bool laterReceipt)
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
         SeedTask("AGT-7");
@@ -294,6 +296,19 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
             Details = new() { ["receiptId"] = "historical-receipt" },
             Ts = default,
         }));
+        const string supersedingId = "later-checkout-repair";
+        if (laterReceipt)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            var boundary = time.GetUtcNow().UtcDateTime;
+            services.GetRequiredService<ReviewQueueEvidence>().ObserveStall(
+                new AutoReviewQueueSnapshot { ObservedAt = boundary }, null);
+            Assert.True(timeline.Append(folder, receipt with
+            {
+                Details = new(receipt.Details!) { ["receiptId"] = supersedingId },
+                Ts = boundary,
+            }));
+        }
 
         var before = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
         Assert.All(before!.WaitingWork, row => Assert.Null(row.LaneEntryAt));
@@ -307,13 +322,103 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         watchdog.Refresh(time.GetUtcNow().UtcDateTime);
 
         var after = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
-        var repaired = Assert.Single(after!.StallEpisodes.SelectMany(row => row.Repairs), repair => repair.Id == original.Id);
+        var repairedEpisode = Assert.Single(after!.StallEpisodes, episode =>
+            episode.Repairs.Any(repair => repair.Id == (laterReceipt ? supersedingId : original.Id)));
+        var repaired = Assert.Single(repairedEpisode.Repairs);
+        if (laterReceipt)
+        {
+            Assert.Equal($"repair:{supersedingId}", repairedEpisode.Id);
+            var older = Assert.Single(after.StallEpisodes.SelectMany(row => row.Repairs), repair => repair.Id == original.Id);
+            Assert.Equal("unconfirmed", older.Outcome);
+            Assert.Null(older.NextDeliveredClaim);
+        }
         Assert.Equal("claim-observed", repaired.Outcome);
         Assert.Equal(restarted, repaired.NextDeliveredClaim!.InstanceId);
         Assert.Equal(receipt.RunId, repaired.NextDeliveredClaim.AttemptId);
         Assert.Equal(repaired.NextDeliveredClaim, Assert.Single(after.WaitingWork).LastDeliveredClaim);
-        Assert.All(after.StallEpisodes.Where(row => row.StartedAt is null).SelectMany(row => row.Repairs),
+        Assert.All(after.StallEpisodes.Where(row => row.StartedAt is null && row.Id != repairedEpisode.Id).SelectMany(row => row.Repairs),
             repair => Assert.Equal("unconfirmed", repair.Outcome));
+    }
+
+    [Fact]
+    public async Task Queue_projection_attributes_a_claim_to_the_latest_scoped_restart_even_across_cases()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        SeedTask("AGT-7");
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        services.GetRequiredService<TaskScannerService>().ScanAllJobs();
+        CreatePendingReviewAttempt(services.GetRequiredService<AttemptAuthorityService>(),
+            "AGT-7", new string('7', 40), DotNetPlan());
+        SaveRestart("older", affectedCard: "AGT-7");
+        SaveRestart("latest-match", affectedCard: "AGT-7");
+        SaveRestart("unrelated", affectedCard: "AGT-8");
+        await RegisterAsync(http, RunnerId, "review-host", Instance, hasTools: true);
+        var claim = await ClaimAsync(http);
+        Assert.Equal("claimed", claim.Status);
+
+        var response = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var effects = response!.StallEpisodes.ToDictionary(episode => episode.Id, episode => Assert.Single(episode.Repairs));
+        Assert.Equal("unconfirmed", effects["older"].Outcome);
+        Assert.Null(effects["older"].NextDeliveredClaim);
+        Assert.Equal("claim-observed", effects["latest-match"].Outcome);
+        Assert.Equal(claim.Attempt!.AttemptId, effects["latest-match"].NextDeliveredClaim!.AttemptId);
+        Assert.Equal("unconfirmed", effects["unrelated"].Outcome);
+
+        void SaveRestart(string id, string affectedCard)
+        {
+            var now = time.GetUtcNow().UtcDateTime;
+            var subject = $"stall:review-host:review:{id}";
+            services.GetRequiredService<WatcherCaseStore>().Save(_workspace, new WatcherCase
+            {
+                Id = id, Fingerprint = id, DetectorClass = "stall", Project = ProjectName,
+                Subject = subject, SinceUtc = now, LastSeenUtc = now,
+            });
+            services.GetRequiredService<StallInterventionStore>().Save(new StallInterventionRecord
+            {
+                Id = $"si-{id}", WriteKey = id, CaseId = id, Subject = subject, Kind = "stall",
+                Project = ProjectName, Host = "review-host", AffectedCards = [affectedCard],
+                Action = StallInterventionActions.RestartService, Autonomy = "A1", Disposition = "Act",
+                ReasonCode = "stalled", Status = StallInterventionStatuses.Verified, DecidedAtUtc = now,
+                RestartObservedAtUtc = now, EffectObserved = true,
+            });
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Watchdog_evidence_rolls_over_when_the_oldest_pending_attempt_changes(bool knownStart)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        var evidence = new ReviewQueueEvidence(time);
+        var now = time.GetUtcNow().UtcDateTime;
+        DateTime? startedAt = knownStart ? now.AddMinutes(-30) : null;
+        var first = new AutoReviewQueueSnapshot
+        {
+            ReviewClaimStagnant = true, OldestPendingAttemptId = "review-1",
+            OldestPendingTaskKey = "AGT-7", ObservedAt = now,
+        };
+        evidence.ObserveStall(first, startedAt);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var next = first with { OldestPendingAttemptId = "review-2", ObservedAt = time.GetUtcNow().UtcDateTime };
+        evidence.ObserveStall(next, startedAt);
+
+        Assert.Collection(evidence.Read(next.ObservedAt).Stalls,
+            closed =>
+            {
+                Assert.Equal(first.OldestPendingAttemptId, closed.AttemptId);
+                Assert.Equal(startedAt, closed.StartedAt);
+                Assert.Equal(next.ObservedAt, closed.EndedAt);
+            },
+            open =>
+            {
+                Assert.Equal(next.OldestPendingAttemptId, open.AttemptId);
+                Assert.Equal(startedAt, open.StartedAt);
+                Assert.Null(open.EndedAt);
+            });
     }
 
     [Fact]
