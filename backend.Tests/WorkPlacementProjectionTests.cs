@@ -92,10 +92,96 @@ public sealed class WorkPlacementProjectionTests
         Assert.Equal("coding-main", coding.RunnerId);
     }
 
+    [Fact]
+    public void A_fresh_gate_adapter_on_the_selected_machine_is_evidence_of_that_role_only()
+    {
+        var gate = Report("gate-kori", "gate-container", 0, 5, GateCapabilities.Executor, CapabilityProtocol.HostAgentAdapter);
+        gate = gate with { Capabilities = gate.Capabilities.Select(cap => cap.Key == CapabilityProtocol.HostAgentAdapter
+            ? cap with { Identity = "gate" } : cap).ToArray() };
+        var nodes = new[] { Machine("main"), Machine("kori", kind: "vm"),
+            Machine("gate-container", kind: "container") with { ParentId = "machine:kori" } };
+
+        var view = Build(nodes, [gate], hostId: "machine:kori");
+        Assert.Equal("machine:kori", view.Host);
+        Assert.Equal(("in-use", true, "gate-adapter-observed"), Facts(view, "host-agent"));
+        Assert.Equal(("unknown", true, "registration-observed"), Facts(view, "enroll"));
+        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(Build(nodes, [gate]), "host-agent"));
+
+        gate = gate with { Capabilities = gate.Capabilities.Select(cap => cap with { FreshUntil = Now.AddSeconds(-1) }).ToArray() };
+        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(Build(nodes, [gate], hostId: view.Host), "host-agent"));
+    }
+
+    [Fact]
+    public void Canonical_account_evidence_does_not_make_admission_account_aware()
+    {
+        var account = new ProviderAccountBindingDto("main", "coding-main", "codex", null, null, "owner-confirmed",
+            ProviderAccountDigest.Create("codex", "fixture-account"), true, "revision", Now);
+        var settings = Claimed with { AccountAwareAdmission = false };
+        var view = Build([Machine("main"), Machine("kori")], [Coding("coding-main", "main")],
+            settings, projects: [StudioProject], projectId: StudioProject.Id, evidence: new([account], null));
+
+        Assert.Equal(("off", false, "account-binding-observed"), Facts(view, "account-access"));
+        Assert.Equal("account-admission-unavailable", Block(view, "account-access").Explanation);
+        Assert.Equal("account-binding-unreported", Block(Build([Machine("main")], [Coding("coding-main", "main")], settings,
+            evidence: new([account with { ObservedAt = Now.AddHours(-1) }], null)), "account-access").Observation);
+        Assert.Equal(("unknown", null, "account-binding-unreported"),
+            Facts(Build([Machine("main")], [Coding("coding-main", "main")]), "account-access"));
+    }
+
+    [Theory]
+    [InlineData("on", "main", "off", "placement-unsupported", "claimed", "claim-shadow-difference")]
+    [InlineData("shadow", "main", "off", "placement-shadow", "claimed", "claim-shadow-difference")]
+    [InlineData("canary", "kori", "off", "placement-outside-canary", "claimed", "claim-shadow-difference")]
+    [InlineData("canary", "main", "in-use", "placement-canary", "empty", "claim-placement-refused")]
+    public void Coding_mode_and_the_observed_claim_outcome_are_independent(string mode, string namedHost,
+        string state, string explanation, string claimStatus, string observation)
+    {
+        var settings = Claimed with { PlacementMode = mode, PlacementCanaryHosts = [namedHost] };
+        var receipt = new PlacementShadowReceipt(1, "task", "coding-main", "main", claimStatus, "rejected",
+            [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
+        var view = Build([Machine("main")], [Coding("coding-main", "main")], settings,
+            projects: [StudioProject], projectId: StudioProject.Id, evidence: new(null, [receipt]));
+        var block = Block(view, "load-placement");
+        Assert.Equal((state, mode, explanation, observation), (block.State, block.Mode, block.Explanation, block.Observation));
+    }
+
+    [Fact]
+    public void A_canary_requires_a_current_role_and_ignores_receipts_for_other_scopes()
+    {
+        var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
+        var runner = Coding("coding-main", "main") with { RegisteredAt = Now.AddMinutes(-10) };
+        var receipt = new PlacementShadowReceipt(1, "task", runner.RunnerId, runner.HostId, "empty", "rejected",
+            [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
+        var view = Build([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
+            evidence: new(null, [receipt with { ProjectId = "elsewhere" }, receipt with { HostId = "another-host" },
+                receipt with { ObservedAt = Now.AddMinutes(-2) }]));
+        Assert.Equal(("in-use", true, "claim-unreported"), Facts(view, "load-placement"));
+        var stale = Build([Machine("main")], [runner with { LastSeenAt = Now.AddMinutes(-4) }], settings,
+            projects: [StudioProject], projectId: StudioProject.Id, evidence: new(null, [receipt]));
+        Assert.Equal(("unknown", true, "claim-unreported"), Facts(stale, "load-placement"));
+        Assert.Equal("registration-unreported", Block(stale, "enroll").Observation);
+        var missing = Build([Machine("main")], [runner], settings with { PlacementCanaryHosts = null });
+        Assert.Equal("unknown", Block(missing, "load-placement").State);
+        var excluded = Build([Machine("main")], [runner], settings, projects: [StudioProject with { Location = "another-runner" }],
+            projectId: StudioProject.Id, evidence: new(null, [receipt]));
+        Assert.Equal("placement-project-excluded", Block(excluded, "load-placement").Explanation);
+        Assert.Equal("claim-unreported", Block(excluded, "load-placement").Observation);
+    }
+
+    private static WorkPlacementBlock Block(WorkPlacementView view, string id) =>
+        Assert.Single(view.Blocks, block => block.Id == id);
+
+    private static (string State, bool? Delivered, string? Observation) Facts(WorkPlacementView view, string id)
+    {
+        var block = Block(view, id);
+        return (block.State, block.Delivered, block.Observation);
+    }
+
     private static WorkPlacementView Build(StructureNode[] nodes, RunnerCapabilitySnapshotDto[] reports,
         WorkPlacementSettings? settings = null, StructureLink[]? links = null, WorkPlacementProject[]? projects = null,
-        string? projectId = null) =>
-        WorkPlacementProjection.Build(new(nodes, links ?? []), reports, "main", projects ?? [], projectId, settings ?? Claimed, Now);
+        string? projectId = null, string? hostId = null, WorkPlacementEvidence? evidence = null) =>
+        WorkPlacementProjection.Build(new(nodes, links ?? []), reports, "main", projects ?? [], projectId, settings ?? Claimed, Now,
+            hostId, evidence);
 
     private static WorkPlacementCell Cell(WorkPlacementHost host, string work) => Assert.Single(host.Cells, cell => cell.Work == work);
 

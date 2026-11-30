@@ -52,8 +52,10 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Null(evidence.LimitedUntil);
     }
 
-    [Fact]
-    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities(bool hostAdapter)
     {
         var options = new RunnerOptions
         {
@@ -63,6 +65,7 @@ public sealed class RunnerCapabilityProbeTests
             Hostname = "host-a",
             BackendName = "test",
             Role = "gate",
+            HostAdapter = hostAdapter,
             WorkDir = Path.GetTempPath(),
             BaseBranch = "main",
         };
@@ -73,6 +76,8 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Contains(GateCapabilities.PostMerge, registered);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.PostMerge);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.Executor);
+        Assert.Equal(hostAdapter, advertised.Any(item => item.Key == CapabilityProtocol.HostAgentAdapter
+            && item.Identity == "gate" && item.Status == "ready"));
         Assert.Contains(advertised, item => item.Key == GateCapabilities.GitMaterialization);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.BundleMaterialization);
         Assert.DoesNotContain(advertised, item => item.Key == CapabilityProtocol.ReviewExecutor);

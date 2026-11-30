@@ -248,6 +248,9 @@ internal static class RunnerCapabilityProbe
             list.Add(zonePolicy);
         list.Add(WorkContainers.AttemptContainmentCapability.Describe(
             WorkContainers.AttemptContainmentCapability.Decide(options, clock: clock)));
+        if (options.HostAdapter)
+            list.Add(Capability(CapabilityProtocol.HostAgentAdapter, "executor", null, options.Role));
+
         return list;
     }
 

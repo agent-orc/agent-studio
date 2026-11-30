@@ -43,4 +43,5 @@ public sealed record PlacementShadowReceipt(
     string? LeaseId,
     long? Fence,
     long AuthorityEpoch,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? ProjectId = null);

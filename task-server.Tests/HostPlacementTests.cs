@@ -47,24 +47,41 @@ public sealed class HostPlacementTests
         Assert.False(aged.WarmPreferenceActive);
     }
 
-    [Fact]
-    public async Task Shadow_receipt_preserves_existing_claim_and_records_difference()
+    [Theory]
+    [InlineData("shadow", "host", "claimed")]
+    [InlineData("on", "host", "claimed")]
+    [InlineData("canary", "outside-canary", "claimed")]
+    [InlineData("canary", "host", "empty")]
+    public async Task Only_a_named_canary_enforces_the_placement_decision(string mode, string hostId, string expectedStatus)
     {
         using var temp = new TempDirectory();
-        var store = Store(temp.Path, "shadow");
+        var store = Store(temp.Path, mode);
         await store.InitializeAsync();
         var project = await ReadyProjectAsync(store);
-        await RegisterAsync(store);
+        await RegisterAsync(store, hostId);
         var claim = await store.ClaimAsync(Acknowledged(), "runner", default);
-        Assert.Equal("claimed", claim.Status);
-        var receipt = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default));
-        Assert.Equal("claimed", receipt.ActualStatus);
+        Assert.Equal(expectedStatus, claim.Status);
+        var receipt = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default, project.ProjectId));
+        Assert.Empty(await store.ListPlacementShadowReceiptsAsync(null, 10, default, "other-project"));
+        var byName = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default, "registry-id", project.Name));
+        Assert.Equal(receipt.Id, byName.Id);
+        Assert.Equal(project.ProjectId, receipt.ProjectId);
+        Assert.Equal(hostId, receipt.HostId);
+        Assert.Equal(expectedStatus, receipt.ActualStatus);
         Assert.Equal("rejected", receipt.ShadowStatus);
         Assert.Contains("host-advertisement-missing", receipt.RejectedReasons);
-        Assert.Equal(project.ProjectId, claim.Task!.ProjectId);
-        Assert.Equal(claim.Lease!.LeaseId, receipt.LeaseId);
-        Assert.Equal(claim.Lease.Fence, receipt.Fence);
-        Assert.Equal(claim.Lease.Fence, receipt.AuthorityEpoch);
+        if (expectedStatus == "claimed")
+        {
+            Assert.Equal(project.ProjectId, claim.Task!.ProjectId);
+            Assert.Equal(claim.Lease!.LeaseId, receipt.LeaseId);
+            Assert.Equal(claim.Lease.Fence, receipt.Fence);
+            Assert.Equal(claim.Lease.Fence, receipt.AuthorityEpoch);
+        }
+        else
+        {
+            Assert.Null(receipt.LeaseId);
+            Assert.Contains("host-advertisement-missing", claim.PlacementReason);
+        }
     }
 
     [Fact]

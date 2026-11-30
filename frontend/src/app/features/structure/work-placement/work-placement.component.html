@@ -22,7 +22,7 @@
       <button type="button" class="btn btn--secondary" (click)="refreshUnlessBusy()">{{ t.retry }}</button>
     </p>
   }
-  @if (busy() && (!data() || project() !== (data()?.project ?? ''))) {
+  @if (busy() && (!data() || selectionPending())) {
     <p role="status" class="placement-feedback">{{ t.loading }}</p>
   }
   @if (data(); as result) {
@@ -104,15 +104,32 @@
       <section class="placement-section" aria-labelledby="placement-progress">
         <h3 id="placement-progress">{{ t.progress }}</h3>
         <p class="placement-note">{{ t.specialNote }}</p>
-        <ul class="placement-blocks">
-          @for (block of result.blocks; track block.id) {
-            <li>
-              <strong>{{ t[block.id] }}</strong>
-              <sui-status-indicator [tone]="blockTone[block.state]" [wrap]="true" [label]="t[block.state]" />
-              <small>{{ block.id === 'enroll' ? t.enrollmentSource : block.source }}@if (block.mode) { · {{ block.mode }} }</small>
-            </li>
-          }
-        </ul>
+        @if (result.host) {
+          <label class="placement-project placement-readiness-host">
+            {{ t.readinessHost }}
+            <select [value]="host()" (change)="read(project(), $any($event.target).value)">
+              @for (item of result.hosts; track item.id) {
+                <option [value]="item.id" [selected]="host() === item.id">{{ item.name }}</option>
+              }
+            </select>
+          </label>
+        }
+        @if (!selectionPending()) {
+          <ul class="placement-blocks">
+            @for (block of result.blocks; track block.id) {
+              <li>
+                <strong>{{ t[block.id] }}</strong>
+                <sui-status-indicator [tone]="blockTone[block.state]" [wrap]="true" [label]="t[block.state]" />
+                <small>
+                  @if (block.delivered === true || block.delivered === false) { {{ block.delivered ? t.delivered : t.unavailable }} · }
+                  {{ block.id === 'enroll' ? t.enrollmentSource : block.source }}@if (block.mode) { · {{ t.configuredMode }} {{ block.mode }} }
+                </small>
+                @if (block.explanation) { <small>{{ t[block.explanation] }}</small> }
+                @if (block.observation) { <small>{{ t[block.observation] }}</small> }
+              </li>
+            }
+          </ul>
+        }
       </section>
 
       @if (result.enrollOnHost || pinned()) {

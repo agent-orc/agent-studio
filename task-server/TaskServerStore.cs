@@ -1785,9 +1785,8 @@ public sealed partial class TaskServerStore
                 task.ProjectId, placementRequirements, task.CreatedAt,
                 adoption.ConfirmsDesired,
                 grantAvailable: true, ct);
-            if (string.Equals(_options.DynamicPlacementMode, "canary", StringComparison.Ordinal)
-                && _options.DynamicPlacementCanaryHostIds.Contains(
-                    capabilityRunner.HostId, StringComparer.Ordinal)
+            if (WorkPlacementModesDto.EnforcesCodingPlacement(_options.DynamicPlacementMode,
+                    _options.DynamicPlacementCanaryHostIds, capabilityRunner.HostId)
                 && (!shadowPlacement.Eligible || shadowPlacement.WarmPreferenceActive))
             {
                 await RecordPlacementShadowAsync(connection, transaction, task.TaskId,

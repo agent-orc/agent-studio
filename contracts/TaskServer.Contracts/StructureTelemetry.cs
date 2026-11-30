@@ -9,7 +9,13 @@ public sealed record HostStructureReading(DateTime ObservedAt, string ObservedBy
     IReadOnlyList<HostUnitReading> PostMergeUnits, int? SlotLimit = null, int? EffectiveSlotLimit = null);
 
 /// <summary>Non-secret settings that explain the Task Server's current work placement.</summary>
-public sealed record WorkPlacementModesDto(string DynamicPlacementMode, string GateAdmissionMode, bool AttemptCredentialCanaryEnabled);
+public sealed record WorkPlacementModesDto(string? DynamicPlacementMode, string? GateAdmissionMode,
+    bool? AttemptCredentialCanaryEnabled, IReadOnlyList<string>? DynamicPlacementCanaryHostIds = null,
+    IReadOnlyList<string>? GateGrantCanaryHostIds = null, bool? AccountAwareAdmission = null)
+{
+    public static bool EnforcesCodingPlacement(string? mode, IReadOnlyList<string> canaryHosts, string hostId) =>
+        mode == "canary" && canaryHosts.Contains(hostId, StringComparer.Ordinal);
+}
 
 public sealed record HostBlockDevice(string Device, long? SizeBytes, string? RaidLevel, IReadOnlyList<string> Members,
     IReadOnlyList<HostFilesystemUsageDto> Filesystems);

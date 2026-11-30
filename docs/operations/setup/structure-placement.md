@@ -263,7 +263,10 @@ while open. The optional `?project={id}` selects a non-archived project by
 its exact registry ID. The selection applies the project's coding location,
 runner project policy and gate canary route while retaining the workspace
 host list. An absent or unmatched ID returns the workspace view with
-`project: null`. If the workspace Structure snapshot is unavailable, the
+`project: null`. The optional `?host={id}` scopes the readiness blocks to
+one execution machine, including the roles reported by its containers.
+The first machine in display order is selected when no host ID matches.
+If the workspace Structure snapshot is unavailable, the
 endpoint returns a 503 problem response with its error detail.
 
 | Response field | Meaning |
@@ -271,7 +274,8 @@ endpoint returns a 503 problem response with its error detail.
 | `hosts[]` | Each entry has `id` (an execution host ID in the Structure namespace), `name`, `taskServer`, `publicWeb`, `load` (one-minute load average), `cores`, `cpu` (percent), `observedAt` and `pressure`. The entry's `cells[]` lists its work types. |
 | `projects[]` | Non-archived projects with `id`, `name`, effective coding `location` (`local`, `class:{platform}` or a runner ID or name) and `claimedGate` (whether that project's merge gate resolves to the claimed transport). |
 | `project` | Selected project ID or null. |
-| `blocks[]` | Each readiness block has a stable `id`, a `state` (`in-use`, `off`, `missing` or `unknown`), a `source` (setting, capability, enrolment surface or card) and a nullable `mode`. An `in-use` block can represent canary use. |
+| `host` | Selected execution machine ID or null. |
+| `blocks[]` | Each readiness block has a stable `id`, a `state` (`in-use`, `off`, `missing` or `unknown`), a `source` and a nullable configured `mode`. When available, `delivered` gives capability availability, `explanation` describes the effect of the configuration and `observation` identifies recent evidence or its absence. |
 | `enrollOnHost` | Name of the first idle host with a runner registration and a missing coding role, or null when there is no such suggestion. |
 | `sshHost` | Structure host label for the fixed gate route when SSH applies and the target resolves to a host in the view, otherwise null. |
 | `unevenLoad` | True when the snapshot contains both a full and an idle host. |
@@ -315,13 +319,25 @@ parameters and returns the following configured values as JSON with HTTP 200.
 | Field | Setting and default |
 |---|---|
 | `dynamicPlacementMode` | `TaskServer:DynamicPlacementMode`, default `shadow`. |
+| `dynamicPlacementCanaryHostIds` | Host IDs where Coding enforces placement in `canary` mode. Coding records shadow comparisons in other modes, including an unsupported value such as `on`. |
+| `gateGrantCanaryHostIds` | Host IDs where claimed gates use grants in `canary` mode. |
+| `accountAwareAdmission` | Whether the Task Server delivers admission by provider account. The current authority reports `false`. |
 | `gateAdmissionMode` | `TaskServer:GateAdmissionMode`, default `slot`. `canary` reserves host grants for the configured cohort and `grant` uses host grants across the fleet. |
 | `attemptCredentialCanaryEnabled` | Boolean from `TaskServer:AttemptCredentialCanaryEnabled`, default `false`. |
 
-Studio calls this route through its configured Task Server client with a
-four-second deadline. If the older server lacks the route, or the request
-fails, times out or returns unreadable JSON, the matrix still returns the
-workspace projection with the affected modes marked `unknown`. When Studio
-has no standalone Task Server configured, it uses `off` for dynamic placement,
-`slot` for gate admission and `false` for the credential canary. Work
-container mode comes separately from fresh runner containment advertisements.
+Studio gives its configured Task Server four seconds to read the modes,
+provider account bindings and, when a remote project is selected, its
+recent placement receipts. Absent authorities and older responses leave
+the affected facts unknown. Runner containment mode and host-agent
+adapter evidence come from fresh capability advertisements. A connected
+runner proves a current registration, while the enrollment method remains
+unknown. A canonical binding proves account identity for the reporting role.
+It has no effect on coding admission in the current Task Server.
+
+The snapshot accepts a placement receipt from the last 90 seconds for the
+selected project and a current coding role on the selected host. It describes
+that decision, while each new job goes through admission independently. The
+Task Server's `GET /api/v1/hosts/placement-shadow` endpoint accepts an optional
+`projectId` filter with an optional `projectName` fallback for Studio registry
+IDs. Filtered responses identify the canonical project when receipts are
+present. Each receipt includes the project ID when its task still exists.

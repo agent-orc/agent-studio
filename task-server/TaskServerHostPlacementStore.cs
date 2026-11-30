@@ -155,17 +155,23 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<IReadOnlyList<PlacementShadowReceipt>> ListPlacementShadowReceiptsAsync(
-        string? taskId, int limit, CancellationToken ct)
+        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT id, task_id, runner_id, host_id, actual_status, shadow_status,
-                   matched_json, rejected_json, allocation_version, grant_half_cores,
-                   lease_id, fence, authority_epoch, observed_at
-              FROM placement_shadow_receipts
-             WHERE $task IS NULL OR task_id = $task
-             ORDER BY id DESC LIMIT $limit;
-            """, ("$task", taskId), ("$limit", Math.Clamp(limit, 1, 500)));
+            SELECT p.id, p.task_id, p.runner_id, p.host_id, p.actual_status, p.shadow_status,
+                   p.matched_json, p.rejected_json, p.allocation_version, p.grant_half_cores,
+                   p.lease_id, p.fence, p.authority_epoch, p.observed_at, t.project_id
+              FROM placement_shadow_receipts p
+              LEFT JOIN tasks t ON t.id = p.task_id
+             WHERE ($task IS NULL OR p.task_id = $task)
+               AND ($project IS NULL OR t.project_id = (
+                   SELECT id FROM projects
+                    WHERE id = $project OR name = $projectName COLLATE NOCASE
+                    ORDER BY CASE WHEN id = $project THEN 0 ELSE 1 END
+                    LIMIT 1))
+             ORDER BY p.id DESC LIMIT $limit;
+            """, ("$task", taskId), ("$project", projectId), ("$projectName", projectName), ("$limit", Math.Clamp(limit, 1, 500)));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<PlacementShadowReceipt>();
         while (await reader.ReadAsync(ct))
@@ -176,7 +182,7 @@ public sealed partial class TaskServerStore
                 reader.GetInt64(8), reader.GetInt32(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
                 reader.IsDBNull(11) ? null : reader.GetInt64(11), reader.GetInt64(12),
-                Parse(reader.GetString(13))));
+                Parse(reader.GetString(13)), reader.IsDBNull(14) ? null : reader.GetString(14)));
         return result;
     }
 
