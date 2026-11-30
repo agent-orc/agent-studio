@@ -9,7 +9,7 @@
  */
 
 /** Discrete tab kinds the editor area can host. */
-export type StudioTabKind = 'board' | 'feed' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
+export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
 
 /** Sidebar panel kinds reachable from the ActivityBar. */
 export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
@@ -19,6 +19,8 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
 export interface FeedTab { kind: 'feed'; }
+export interface DecisionDeskTab { kind: 'decision-desk' }
+
 export interface MagazineLocation {
   scope: string;
   slug?: string;
@@ -144,7 +146,7 @@ export interface TeamTab { kind: 'team'; personaId: string | null; }
 /** Welcome screen — no real tab, no key. */
 export interface WelcomeTab { kind: 'welcome'; }
 
-export type StudioTab = BoardTab | FeedTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
+export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 
 /**
  * Build the stable target identity for a tab. Replaceable substate is omitted:
@@ -155,6 +157,7 @@ export function studioTabKey(tab: StudioTab): string {
   switch (tab.kind) {
     case 'board':    return `board:${tab.projectName}`;
     case 'feed':     return 'feed';
+    case 'decision-desk': return 'decision-desk';
     case 'magazine': return `magazine:${tab.scope}`;
     case 'task':     return `task:${tab.taskKey}`;
     case 'hub': {

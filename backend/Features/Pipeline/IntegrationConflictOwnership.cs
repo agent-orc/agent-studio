@@ -16,7 +16,8 @@ internal sealed record LinkedIntegrationConflict(
     string Id, string OriginalCardId, string? RepairCardId, ReviewSubjectRecord Delivery,
     string Target, string TargetTip, IReadOnlyList<string> Paths,
     ConflictOwner? Owner = null, ContinuationBaseRecord? Resolution = null,
-    ConflictPublication? Candidate = null, ConflictPublication? Publication = null);
+    ConflictPublication? Candidate = null, ConflictPublication? Publication = null,
+    string? SupersededBy = null);
 
 /// <summary>Shares the original card's quarantine across its explicit repair link.</summary>
 public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
@@ -38,12 +39,24 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         // Attach the repair to the existing record, including any owner
         // admitted while only the original card was claimable.
         if (Seed(original, quarantine) is { RepairCardId: { } repairId } linked)
-            Update(ConflictPath(original.FolderPath, linked.Id), linked,
-                current => current.RepairCardId == repairId ? current : current with
-                {
-                    RepairCardId = repairId,
-                    Paths = current.Paths.Union(linked.Paths, StringComparer.Ordinal).ToArray(),
-                });
+        {
+            // Follow the supersession chain so a newer conflict for the same
+            // delivery is shared with the repair as well.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var next = linked;
+            while (next is not null && seen.Add(next.Id))
+            {
+                var updated = Update(ConflictPath(original.FolderPath, next.Id), next,
+                    current => current.RepairCardId == repairId ? current : current with
+                    {
+                        RepairCardId = repairId,
+                        Paths = current.Id == linked.Id
+                            ? current.Paths.Union(linked.Paths, StringComparer.Ordinal).ToArray() : current.Paths,
+                    });
+                next = updated.SupersededBy is { } successor
+                    ? Read<LinkedIntegrationConflict>(ConflictPath(original.FolderPath, successor)) : null;
+            }
+        }
         Write(Path.Combine(original.FolderPath, QuarantineFile), quarantine);
     }
 
@@ -139,7 +152,8 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     {
         foreach (var entry in ReadConflicts(card))
         {
-            if ((entry.Conflict.OriginalCardId == card.Id || entry.Conflict.RepairCardId == card.Id)
+            if (entry.Conflict.SupersededBy is null
+                && (entry.Conflict.OriginalCardId == card.Id || entry.Conflict.RepairCardId == card.Id)
                 && matches(entry.Conflict))
                 return entry;
         }
@@ -160,8 +174,9 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     private string? PrepareConflict(TaskInfo card, ReviewSubjectRecord subject, string branch,
         IntegrationConflictReport? report, GitService? git)
     {
-        var conflict = Find(card, conflict => conflict.Target == TargetOf(branch)
-            && Matches(subject, conflict.Delivery))?.Conflict;
+        var found = Find(card, conflict => conflict.Target == TargetOf(branch)
+            && Matches(subject, conflict.Delivery));
+        var conflict = found?.Conflict;
         if (report is not null && ReviewSubjectStore.IsValidResultSha(report.IntegrationTipSha)
             && (string.IsNullOrEmpty(report.DeliverySha) || SameSha(report.DeliverySha, subject.ResultSha))
             && (conflict is null ? !IsRepair(card)
@@ -174,8 +189,18 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
             var original = Original(card)!;
             var seed = Seed(original, subject, branch, conflict?.RepairCardId,
                 report.IntegrationTipSha, report.ConflictedFiles);
-            if (seed is not null)
+            if (seed is not null && seed.Id == conflict?.Id)
                 conflict = Update(ConflictPath(original.FolderPath, seed.Id), seed, current => current);
+            else if (seed is not null)
+            {
+                // The newer conflict replaces the older one for both linked
+                // cards. An unpublished owner keeps ownership so only one
+                // resolver runs; its stale resolution cannot publish.
+                if (conflict is { Publication: null, Owner: { } owner }) seed = seed with { Owner = owner };
+                conflict = Update(ConflictPath(original.FolderPath, seed.Id), seed, current => current);
+                if (found is { } previous)
+                    Update(previous.Path, previous.Conflict, current => current with { SupersededBy = seed.Id });
+            }
         }
         if (conflict is null) return null;
         if (HoldReason(conflict, card) is { } hold) return hold;

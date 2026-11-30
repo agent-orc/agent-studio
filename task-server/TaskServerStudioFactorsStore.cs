@@ -203,7 +203,7 @@ public sealed partial class TaskServerStore
         {
             var session = await ResolveStudioSessionAsync(connection, transaction, sessionToken, ct)
                 ?? throw new StudioAuthenticationException("authentication-required", "A studio session is required.");
-            await VerifyStudioFactorAsync(connection, transaction, session.User.Id, code, ct);
+            await VerifyStudioFactorAsync(connection, transaction, session.User.Id, code, ct, stepUp: true);
             await MarkStudioStepUpAsync(connection, transaction, session.SessionId, ct);
         }, ct);
     }
@@ -235,7 +235,7 @@ public sealed partial class TaskServerStore
     }
 
     private async Task VerifyStudioFactorAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string userId, string? code, CancellationToken ct)
+        string userId, string? code, CancellationToken ct, bool stepUp = false)
     {
         await using var command = Command(connection,
             "SELECT totp_secret, recovery_hashes_json, last_accepted_totp_step FROM studio_factors WHERE user_id = $user;",
@@ -247,7 +247,8 @@ public sealed partial class TaskServerStore
         var hashes = JsonSerializer.Deserialize<List<string>>(reader.GetString(1)) ?? [];
         var lastAcceptedStep = reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2);
         await reader.DisposeAsync();
-        if (secret is not null && SecondFactorCodes.MatchTotpStep(secret, code, UtcNow) is { } acceptedStep
+        var matchedStep = secret is null ? null : SecondFactorCodes.MatchTotpStep(secret, code, UtcNow);
+        if (matchedStep is { } acceptedStep
             && (lastAcceptedStep is null || acceptedStep > lastAcceptedStep))
         {
             await ExecuteAsync(connection,
@@ -256,6 +257,8 @@ public sealed partial class TaskServerStore
             return;
         }
         var matched = code is null ? null : hashes.FirstOrDefault(hash => SecondFactorCodes.VerifyRecoveryCode(code, hash));
+        if (matched is null && stepUp && matchedStep is not null)
+            throw new StudioAuthenticationException("totp-already-used", "This authenticator code has already been used. Wait for the next code.");
         if (matched is null)
             throw new StudioAuthenticationException(string.IsNullOrWhiteSpace(code) ? "second-factor-required" : "invalid-second-factor",
                 "A valid second factor is required.");

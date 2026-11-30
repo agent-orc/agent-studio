@@ -148,6 +148,37 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.ForDelivery(_repair, "develop")!.Candidate);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(nameof(BuildTestGateVerdict.Ok), true)]
+    public void Shared_receipt_for_a_contained_resolution_requires_a_passing_gate(string? verdict, bool approved)
+    {
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance,
+            new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance), utcNow: null, ownership);
+        var lease = Claim(leases, _repair).Lease!;
+        var resolution = ResolveConflict(lease);
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
+        var conflict = ownership.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!;
+        IntegrationVerificationStore.Write(_repair.FolderPath, new IntegrationVerificationRecord
+        {
+            State = IntegrationVerificationStates.Verified, Sha = resolution.CommitSha, IntegrationBranch = "develop",
+            DeliveryShas = [resolution.CommitSha], GateVerdict = verdict, Evidence = "projection",
+            Reason = "Contained.", RecordedAtUtc = DateTimeOffset.UnixEpoch,
+        });
+        var runner = new MergeIntoDevelopRunner(git,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<MergeIntoDevelopRunner>.Instance, taskScanner: _scanner);
+
+        var approval = runner.ConflictGateApproval(_repair.FolderPath, _root, "develop", resolution.CommitSha,
+            gate: null, conflict);
+
+        Assert.Equal(approved, approval is not null);
+    }
+
     private (ReviewSubjectRecord Delivery, string Target) CreateConflict()
     {
         var origin = Path.Combine(_root, "remote.git");
@@ -236,7 +267,10 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(afterPushRestart.QueueHold(_original, delivery, "develop",
             new IntegrationConflictReport { IntegrationTipSha = changedTip, ConflictedFiles = [changedPath] }, git));
         Assert.Null(afterPushRestart.ReadPublication(_original, "develop"));
+        // The repair follows the same newer conflict instead of the older receipt.
+        Assert.Null(afterPushRestart.ReadPublication(_repair, "develop"));
         Assert.True(Claim(leases, _original).Granted);
+        Assert.False(Claim(leases, _repair).Granted);
 
         ReviewSubjectStore.Write(_original.FolderPath, delivery with { RunAttemptId = "new-delivery", ResultSha = Sha('d') });
         Assert.Null(afterPushRestart.ReadPublication(_original, "develop"));

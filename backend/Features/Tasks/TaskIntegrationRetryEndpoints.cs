@@ -65,6 +65,9 @@ public static class TaskIntegrationRetryEndpoints
                     deliverySha = result.DeliverySha,
                     integrationBranch = result.IntegrationBranch,
                     reviewReused = true,
+                    latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 GateEnvironmentRetryStatus.AlreadyRunning => Results.Conflict(new
                 {
@@ -73,6 +76,8 @@ public static class TaskIntegrationRetryEndpoints
                     code = result.Code,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 GateEnvironmentRetryStatus.NoPassedReview => Results.Conflict(new
                 {
@@ -82,6 +87,8 @@ public static class TaskIntegrationRetryEndpoints
                     deliverySha = result.DeliverySha,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 _ => Results.Conflict(new
                 {
@@ -91,6 +98,8 @@ public static class TaskIntegrationRetryEndpoints
                     state = job.State,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
             };
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);

@@ -10,12 +10,16 @@ import math
 import os
 from pathlib import Path
 import re
+import resource
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
+
+import agent_check_scope as scope
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +49,7 @@ TEST_FAILURE = re.compile(r"(?:FAIL\s+|(?:FAIL|ERROR):\s+)(.+)")
 PLAYWRIGHT_FAILURE = re.compile(r"\d+\)\s+(\[.+?\]\s+›\s+.+)")
 TEST_ERROR = re.compile(r"(?:\w*Error|expect)\b")
 MAX_SUMMARY_LINES = 20
+VERIFY_TEMP_ROOT = Path("/tmp")
 
 
 def parse_check(argv=None):
@@ -52,6 +57,11 @@ def parse_check(argv=None):
     checks = parser.add_subparsers(dest="check", required=True)
     for name in (*CHECKS, "guards", "docs"):
         checks.add_parser(name)
+    verify = checks.add_parser("verify", help="build once, then run required local checks")
+    verify.add_argument("--base", required=True, help="integration ref or SHA to compare with")
+    verify.add_argument("--test", nargs=2, action="append", default=[], metavar=("PROJECT", "CLASS"),
+                        help="required test class in a named or solution test project (repeatable)")
+    verify.add_argument("--full", action="store_true", help="build the full solution")
     test = checks.add_parser("test", help="run a .NET test class or VSTest filter")
     test.add_argument("filter")
     test.add_argument("--project", choices=PROJECTS)
@@ -89,9 +99,19 @@ def check_commands(args):
         if re.fullmatch(r"[\w.]+", test_filter):
             test_filter = f"FullyQualifiedName~{test_filter}"
     return 300 * len(projects), [
-        ["dotnet", "test", project, "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
-        for project in projects
+        dotnet_test(project, test_filter) for project in projects
     ]
+
+
+def dotnet_test(project, test_filter):
+    return ["dotnet", "test", str(project), "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
+
+
+def author_request(args, results):
+    # Resolve the ref as a commit before passing it to any other Git command.
+    base = scope.git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").decode().strip()
+    _, _, fingerprint, _, _ = scope.snapshot(base, results)
+    return {"base": base, "fingerprint": fingerprint, "full": args.full, "tests": args.test}
 
 
 def host_timeout(base_seconds):
@@ -104,10 +124,10 @@ def host_timeout(base_seconds):
 
 
 @contextmanager
-def check_flight(key):
+def check_flight(key, temp_root=None):
     # The gate protects the active file's name. Followers keep its descriptor,
     # so a new invocation can start immediately without replacing their result.
-    state = Path(tempfile.gettempdir()) / f"agent-check-{os.getuid()}"
+    state = (temp_root or Path(tempfile.gettempdir())) / f"agent-check-{os.getuid()}"
     state.mkdir(mode=0o700, exist_ok=True)
     active = state / key
     with ExitStack() as stack:
@@ -151,14 +171,17 @@ def stop_if_running(process):
         process.wait()
 
 
-def run_command(command, log, deadline, flight):
+def run_command(command, log, deadline, flight, output_lock=None):
     # The supervisor keeps the flight locked and enforces the timeout if the
     # worker is killed. Build servers and other descendants never inherit it.
     log_fd = log.fileno()
     request = json.dumps([command, log_fd, deadline])
+    descriptors = (flight.fileno(), log_fd)
+    if output_lock is not None:
+        descriptors += (output_lock.fileno(),)
     supervisor = subprocess.Popen(
         [sys.executable, "-B", __file__, "--command", request],
-        pass_fds=(flight.fileno(), log_fd), stdout=subprocess.PIPE, start_new_session=True,
+        pass_fds=descriptors, stdout=subprocess.PIPE, start_new_session=True,
     )
     try:
         output, _ = supervisor.communicate()
@@ -166,7 +189,7 @@ def run_command(command, log, deadline, flight):
         stop_if_running(supervisor)
     if supervisor.returncode:
         log.write(b"Error: check command supervisor was interrupted\n")
-        return 1, False
+        return 1, False, 0.0
     return json.loads(output)
 
 
@@ -249,7 +272,7 @@ def failure_details(lines):
     return list(diagnostics) or list(tail)
 
 
-def run_check(commands, base_seconds, results, label, check, flight):
+def run_check(commands, base_seconds, results, label, check, flight, output_lock=None):
     started = time.monotonic()
     budget = host_timeout(base_seconds)
     deadline = started + budget
@@ -263,7 +286,7 @@ def run_check(commands, base_seconds, results, label, check, flight):
         log_path = Path(log.name)
         for command in commands:
             start = log.tell()
-            code_for_command, timed_out = run_command(command, log, deadline, flight)
+            code_for_command, timed_out, *_ = run_command(command, log, deadline, flight, output_lock)
             end = log.tell()
             if check == "test" and not code_for_command:
                 test_matched |= any(line.startswith(("Passed!", "Skipped!")) for line in log_lines(start, end, log_path))
@@ -277,6 +300,10 @@ def run_check(commands, base_seconds, results, label, check, flight):
     if check == "test" and not code and not test_matched:
         code = 1
         details.append("No test results matched the filter in the selected projects.")
+    return check_summary(label, code, timed_out, budget, started, log_path, details)
+
+
+def check_summary(label, code, timed_out, budget, started, log_path, details):
     duration = time.monotonic() - started
     if timed_out:
         status = f"TIMEOUT after {budget}s"
@@ -292,19 +319,226 @@ def run_check(commands, base_seconds, results, label, check, flight):
     return code, "\n".join([summary, *(line[:500] for line in details)])
 
 
+@contextmanager
+def lock_outputs(check):
+    # Keep tests on the outputs from the same build, even when another wrapper
+    # command is started with different arguments or a different results path.
+    if check not in {"verify", "build", "test", "guards", "release-build", "frontend-e2e"}:
+        yield None
+        return
+    info = ROOT.stat()
+    checkout = hashlib.sha256(os.fsencode(ROOT) + f":{info.st_dev}:{info.st_ino}".encode()).hexdigest()
+    # Use one lock namespace even if callers have different TMPDIR values.
+    locks = Path("/tmp") / f"agent-check-outputs-{os.getuid()}"
+    locks.mkdir(mode=0o700, exist_ok=True)
+    with (locks / checkout).open("a+b") as lock:
+        mode = fcntl.LOCK_SH if check in {"test", "guards"} else fcntl.LOCK_EX
+        fcntl.flock(lock, mode)
+        yield lock
+
+
+def matched_tests(directory):
+    total = 0
+    for report in directory.glob("*.trx"):
+        counters = ET.parse(report).find("./{*}ResultSummary/{*}Counters")
+        if counters is None:
+            raise ValueError(f"Missing VSTest counters in {report.name}")
+        total += int(counters.attrib["total"])
+    return total
+
+
+def author_tests(request, projects, changed, solution):
+    focused = set()
+    for name, test_class in request["tests"]:
+        project = Path(PROJECTS.get(name, name))
+        if project not in projects or not project.stem.endswith(".Tests"):
+            raise ValueError(f"Unknown solution test project: {name}")
+        if not re.fullmatch(r"[\w.]+", test_class):
+            raise ValueError(f"Expected a test class name: {test_class}")
+        focused.add((project, f"FullyQualifiedName~{test_class}"))
+
+    test_projects = {project for project in projects if project.stem.endswith(".Tests")}
+    changed_tests = scope.source_owners(
+        {path for path in changed if path.suffix == ".cs" and any(part.endswith(".Tests") for part in path.parts[:-1])},
+        test_projects,
+    )
+    selected = {project for project, _ in focused}
+    if changed_tests is None or changed_tests - selected:
+        missing = ", ".join(map(str, sorted(changed_tests - selected))) if changed_tests else "unmapped tests"
+        raise ValueError(f"Supply required --test filters for changed test projects: {missing}")
+    guards = [(Path(project), GUARD_FILTER) for project in PROJECTS.values()]
+    required_projects = selected | {project for project, _ in guards}
+    for project in sorted(required_projects):
+        if not scope.default_test_build(solution, project):
+            raise ValueError(f"The solution must build {project} in Debug|Any CPU for --no-build tests")
+    return sorted(focused) + guards, required_projects
+
+
+def mark_outputs_dirty(output_lock):
+    output_lock.seek(0)
+    output_lock.write(b"1")
+    output_lock.flush()
+
+
+@contextmanager
+def author_log(results):
+    with ExitStack() as stack:
+        with scope.artifact_records(results) as records:
+            log = stack.enter_context(tempfile.NamedTemporaryFile(
+                mode="wb", buffering=0, dir=results, prefix="verify-", suffix=".log", delete=False,
+            ))
+            log_path = Path(log.name)
+            try:
+                scope.record_artifact(records, log_path.name, os.fstat(log.fileno()))
+            except OSError:
+                log_path.unlink()
+                raise
+        yield log
+
+
+def run_author(request, results, flight, output_lock):
+    started = time.monotonic()
+    steps = []
+    details = []
+    code = 1
+    timed_out = False
+    budget = host_timeout(1800 + 300 * (len(request["tests"]) + len(PROJECTS)) + CHECKS["frontend-lint"][0])
+    deadline = started + budget
+    receipt = {"inputFingerprint": request["fingerprint"], "steps": steps}
+    with (
+        tempfile.TemporaryDirectory(dir=VERIFY_TEMP_ROOT, prefix="agent-check-verify-") as scratch,
+        author_log(results) as log,
+    ):
+        log_path = Path(log.name)
+        scratch = Path(scratch)
+        try:
+            head, base, fingerprint, changed, inputs = scope.snapshot(request["base"], results)
+            if fingerprint != request["fingerprint"]:
+                raise ValueError("Worktree inputs changed before verification started.")
+            solution = scope.SOLUTION.read_text(encoding="utf-8-sig")
+            projects = scope.solution_projects(solution)
+            tests, test_projects = author_tests(request, projects, changed, solution)
+            output_lock.seek(0)
+            recovery = bool(output_lock.read(1))
+            build_scope, selected = scope.build_scope(
+                solution, projects, changed, inputs, test_projects, request["full"] or recovery,
+            )
+            receipt.update(head=head, mergeBase=base, buildScope=build_scope, projects=list(map(str, sorted(selected))))
+            target = scope.SOLUTION if build_scope == "solution" else scope.write_filter(scratch, ROOT, selected)
+            build = ["dotnet", "build", str(target), "--no-restore", "--disable-build-servers"]
+            if recovery:
+                build.append("--no-incremental")
+            checks = [("build", build, None)]
+            for i, (project, test_filter) in enumerate(tests):
+                reports = scratch / str(i)
+                command = dotnet_test(project, test_filter) + [
+                    "--logger", "trx", "--results-directory", str(reports),
+                ]
+                checks.append(("test", command, reports))
+            checks.append(("lint", CHECKS["frontend-lint"][1], None))
+            build_failed = False
+            # If this worker is killed or inputs drift during the check, the
+            # next verification must replace potentially mixed build outputs.
+            if not recovery:
+                mark_outputs_dirty(output_lock)
+            code = 0
+            for name, command, reports in checks:
+                if build_failed and reports is not None:
+                    continue
+                start, step_started = log.tell(), time.monotonic()
+                exit_code, timed_out, cpu_seconds = run_command(command, log, deadline, flight, output_lock)
+                step = {"name": name, "command": command,
+                        "wallSeconds": round(time.monotonic() - step_started, 3), "cpuSeconds": round(cpu_seconds, 3)}
+                if reports is not None:
+                    try:
+                        step["matchedTests"] = matched_tests(reports)
+                    except (ET.ParseError, ValueError, KeyError) as error:
+                        details.append(f"Invalid VSTest report for {command[2]}: {error}")
+                        step["matchedTests"] = 0
+                    if not exit_code and step["matchedTests"] <= 0:
+                        exit_code = 1
+                        details.append(f"No tests matched in {command[2]} for {command[5]}")
+                step["exitCode"] = exit_code
+                steps.append(step)
+                if exit_code:
+                    code = exit_code
+                    build_failed |= name == "build"
+                    details.extend(failure_details(log_lines(start, log.tell(), log_path)))
+                if timed_out:
+                    break
+            if scope.snapshot(request["base"], results)[2] != fingerprint:
+                raise ValueError("Worktree inputs changed during verification. Run verification again.")
+            if not timed_out and (not recovery or not build_failed):
+                output_lock.truncate(0)
+        except (ValueError, OSError, subprocess.CalledProcessError, ET.ParseError) as error:
+            details.append(str(error))
+            code = code or 1
+
+    receipt.update(exitCode=code, timedOut=timed_out, wallSeconds=round(time.monotonic() - started, 3))
+    return {"receipt": receipt, "details": details, "log": str(log_path), "started": started, "budget": budget}
+
+
+def finish_author(author, result, results, label):
+    receipt = result["receipt"]
+    details = result["details"]
+    if not receipt["exitCode"]:
+        try:
+            if scope.snapshot(author["base"], results)[2] != author["fingerprint"]:
+                raise ValueError("Worktree inputs changed before the result was returned.")
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            details.append(str(error))
+            receipt["exitCode"] = 1
+            with lock_outputs("verify") as output_lock:
+                mark_outputs_dirty(output_lock)
+
+    # Callers share the build and log. Each caller publishes its own receipt
+    # after validating inputs, since followers can receive the result later.
+    receipt["diagnostics"] = details[:MAX_SUMMARY_LINES]
+    log_path = Path(result["log"])
+    with scope.artifact_records(results) as records:
+        with tempfile.NamedTemporaryFile(mode="w", dir=results, prefix=f".{log_path.stem}-", suffix=".tmp",
+                                        delete=False) as pending:
+            pending_path = Path(pending.name)
+            receipt_path = results / f"{pending_path.stem[1:]}.json"
+            try:
+                info = os.fstat(pending.fileno())
+                scope.record_artifact(records, pending_path.name, info)
+                json.dump(receipt, pending, indent=2)
+                scope.record_artifact(records, receipt_path.name, info)
+                pending.close()
+                pending_path.replace(receipt_path)
+            finally:
+                pending_path.unlink(missing_ok=True)
+                if records is not None:
+                    (records / pending_path.name).unlink(missing_ok=True)
+    return check_summary(label, receipt["exitCode"], receipt["timedOut"], result["budget"],
+                         result["started"], log_path,
+                         [f"Receipt: {receipt_path}", *details])
+
+
 def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def run_worker(flight, commands, seconds, results, label, check):
+def author_environment():
+    env = os.environ.copy()
+    # Build and test tools also create temporary files. Keep their scratch
+    # outside the snapshot when callers supply an in-checkout temp directory.
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        if env.get(name) and Path(env[name]).resolve().is_relative_to(ROOT):
+            env[name] = str(VERIFY_TEMP_ROOT)
+    return env
+
+
+def run_worker(flight, commands, seconds, results, label, check, author=None):
     # Share the locked descriptor with the worker. If this invocation is
     # killed, the worker still enforces the deadline and publishes the result.
     with flight:
         fd = flight.fileno()
-        request = json.dumps([commands, seconds, str(results), label, check])
+        request = json.dumps([commands, seconds, str(results), label, check, author])
         worker = subprocess.Popen(
             [sys.executable, "-B", __file__, "--worker", str(fd), request],
-            pass_fds=(fd,), start_new_session=True,
+            pass_fds=(fd,), start_new_session=True, env=author_environment() if author is not None else None,
         )
     try:
         worker.wait()
@@ -313,17 +547,22 @@ def run_worker(flight, commands, seconds, results, label, check):
 
 
 def worker_main(fd, request):
-    commands, seconds, results, label, check = json.loads(request)
+    commands, seconds, results, label, check, author = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
-    with os.fdopen(int(fd), "wb") as flight:
-        code, summary = run_check(commands, seconds, Path(results), label, check, flight)
-        flight.write(json.dumps([code, summary]).encode())
+    with os.fdopen(int(fd), "wb") as flight, lock_outputs(check) as output_lock:
+        if author is None:
+            result = run_check(commands, seconds, Path(results), label, check, flight, output_lock)
+        else:
+            result = run_author(author, Path(results), flight, output_lock)
+        flight.write(json.dumps(result).encode())
 
 
 def command_main(request):
     command, log_fd, deadline = json.loads(request)
     with os.fdopen(log_fd, "wb", buffering=0) as log:
         result = wait_for_command(command, log, deadline)
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        result = (*result, usage.ru_utime + usage.ru_stime)
     try:
         os.write(sys.stdout.fileno(), json.dumps(result).encode())
     except BrokenPipeError:
@@ -331,10 +570,10 @@ def command_main(request):
         pass
 
 
-def shared_result(key, commands, seconds, results, label, check):
-    with check_flight(key) as (writer, flight):
+def shared_result(key, commands, seconds, results, label, check, author=None):
+    with check_flight(key, VERIFY_TEMP_ROOT if author is not None else None) as (writer, flight):
         if writer is not None:
-            run_worker(writer, commands, seconds, results, label, check)
+            run_worker(writer, commands, seconds, results, label, check, author)
         fcntl.flock(flight, fcntl.LOCK_SH)
         try:
             return json.load(flight)
@@ -344,19 +583,35 @@ def shared_result(key, commands, seconds, results, label, check):
 
 def main():
     args = parse_check()
-    seconds, commands = check_commands(args)
-    # The managed attempt supplies its own results directory. The fallback is
-    # useful for local contributors and stays scoped to the current checkout.
     result_root = Path(os.environ.get("JOB_RESULTS_DIR") or ROOT / "results").resolve()
     results = result_root / "agent-check"
-    results.mkdir(parents=True, exist_ok=True)
     os.chdir(ROOT)
-    identity = [str(ROOT), str(result_root), args.check, commands, os.environ.get("SKIP_BILLABLE")]
+    author = None
+    if args.check == "verify":
+        try:
+            author = author_request(args, results)
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"agent-check verify | FAIL | Cannot snapshot inputs: {error}", file=sys.stderr)
+            return 1
+        seconds, commands = 0, []
+    else:
+        seconds, commands = check_commands(args)
+    # The managed attempt supplies its own results directory. The fallback is
+    # useful for local contributors and stays scoped to the current checkout.
+    results.mkdir(parents=True, exist_ok=True)
+    identity = [str(ROOT), str(result_root), args.check, commands, author, os.environ.get("SKIP_BILLABLE")]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     label = shlex.join(["agent-check", *sys.argv[1:]]).replace("\n", "\\n").replace("\r", "\\r")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, interrupted)
-    code, summary = shared_result(key, commands, seconds, results, label, args.check)
+    result = shared_result(key, commands, seconds, results, label, args.check, author)
+    if author is not None and isinstance(result, dict):
+        try:
+            result = finish_author(author, result, results, label)
+        except OSError as error:
+            print(f"{label} | FAIL | Cannot finalize verification: {error}", file=sys.stderr)
+            return 1
+    code, summary = result
     print(summary)
     return code
 

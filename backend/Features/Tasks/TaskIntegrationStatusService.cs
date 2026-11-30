@@ -715,10 +715,15 @@ public sealed class TaskIntegrationStatusService
                 : IntegrationVerificationStore.Read(job.FolderPath);
             bool Published(string sha) => branchHistory?.Invoke(sha) == true && root is not null
                 && currentIntegrationSha is not null && VerificationGraph(root, currentIntegrationSha).IsPublication(sha);
+            var subject = CurrentReviewSubject(job);
+            var records = job.IntegrationRecords.Where(record => !record.IsSupersedingRepair
+                || subject is not null && record.DeliveryEpoch == subject.RunAttemptId
+                && ReviewSubjectStore.IsValidResultSha(record.IntegrationSha)
+                && Published(record.IntegrationSha!)).ToArray();
             var projected = IntegrationVerificationProjection.Resolve(
                 ownRecord,
                 ReadLatestMergeStep(job),
-                job.IntegrationRecords,
+                records,
                 currentIntegrationSha,
                 currentIntegrationBranch,
                 currentDeliverySha,
@@ -1257,6 +1262,10 @@ public sealed class TaskIntegrationStatusService
         return job.IntegrationRecords.Where(record =>
                 (record.Classification == IntegrationRecordClasses.CuratedMapping
                     && string.Equals(record.SourceSha, sourceSha, StringComparison.OrdinalIgnoreCase)
+                    || record.IsSupersedingRepair && subject is not null
+                    && string.Equals(record.SourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)
+                    && (string.Equals(sourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)
+                        || record.CommitShas.Contains(sourceSha, StringComparer.OrdinalIgnoreCase))
                     || includeOperatorCandidates
                     && record.Classification == IntegrationRecordClasses.IntegratedVerified
                     && record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
@@ -1551,12 +1560,14 @@ public sealed class TaskIntegrationStatusService
             // same kind of host fault and waits on the same bounded replay.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
-                or AcceptedIntegrationFailureCodes.GitCredentialUnavailable)
+                or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
+                    AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };
                 return new TaskIntegrationStatus

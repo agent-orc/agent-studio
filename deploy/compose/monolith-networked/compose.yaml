@@ -58,6 +58,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       TaskRepository: /data/workspace
+      ServingGeneration__Requested: ${STUDIO_SERVING_GENERATION:-}
       HOME: /data/home
       Security__Profile: networked
       Security__RunnerCredentialRenewalEnabled: ${STUDIO_RUNNER_CREDENTIAL_RENEWAL_ENABLED:-true}

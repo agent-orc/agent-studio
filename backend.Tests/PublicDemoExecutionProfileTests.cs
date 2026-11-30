@@ -243,7 +243,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // Like the run-target routes they serve host work, so public demo denies both.
         // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
         // and send-back on Continue.
-        Assert.Equal(174, routes.Count);
+        // AGT-4499 adds replanning of a queued review attempt on Review.
+        Assert.Equal(175, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -258,6 +259,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         foreach (var (routePath, path) in new[]
         {
             ("/api/tasks/{jobId}/content-review", ExecutionAdmissionPath.Review),
+            ("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
             ("/api/tasks/{jobId}/human-review/accept", ExecutionAdmissionPath.Start),
             ("/api/tasks/{jobId}/human-review/send-back", ExecutionAdmissionPath.Continue),
         })
@@ -378,7 +380,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 42,
                 [ExecutionAdmissionPath.Continue] = 40,
-                [ExecutionAdmissionPath.Review] = 10,
+                [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
                 [ExecutionAdmissionPath.PostStep] = 25,

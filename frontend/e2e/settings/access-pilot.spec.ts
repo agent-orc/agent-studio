@@ -578,16 +578,21 @@ for (const mode of ['light', 'dark'] as const) {
       await panel.getByTestId('sidesheet-close').click();
       const code = access.getByTestId('access-enrollment-enr_3');
       await expect(code).toContainText('Read repositories');
+      const codeCapture = size === 'phone' ? code : access.getByTestId('access-enrollments');
+      await codeCapture.screenshot({ path: join(folder, `codes-${size}-${mode}.png`) });
       await rowOpen(access, 'access-enrollment-enr_3').click();
       await expect(panel.getByTestId('access-enrollment-detail')).toContainText('Read repositories');
       await panel.getByTestId('sidesheet-close').click();
 
       const runner = access.getByTestId('access-runner-runner_review');
       await expect(runner).toContainText('No repository access');
+      const runnerCapture = size === 'phone' ? runner : access.getByTestId('access-enrolled-runners');
+      await runnerCapture.screenshot({ path: join(folder, `runners-${size}-${mode}.png`) });
       await rowOpen(access, 'access-runner-runner_review').click();
       await expect(panel).toContainText('No repository access');
       await panel.getByTestId('access-runner-new-credential').click();
       await panel.getByTestId('access-runner-credential-access').selectOption('read');
+      await panel.getByTestId('access-runner-credential-form').screenshot({ path: join(folder, `credential-form-${size}-${mode}.png`) });
       await panel.getByTestId('access-runner-issue-credential').click();
       const reveal = panel.getByTestId('access-runner-credential-reveal');
       await expect(reveal.locator('..')).toBeFocused();
