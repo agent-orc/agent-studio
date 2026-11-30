@@ -277,6 +277,7 @@ public static class ReviewClaimEmptyReasons
     public const string HostModelUnavailable = "host-model-unavailable";
     public const string CapabilityAdmission = "capability-admission";
     public const string UnclaimablePlanRequirements = "unclaimable-plan-requirements";
+    public const string PlanReaderIncompatible = "plan-reader-incompatible";
     public const string CheckoutRetryDifferentHostRequired = "checkout-retry-different-host-required";
     public const string DifferentHostRequired = "different-review-host-required";
     public const string DifferentHostPreferred = "different-review-host-preferred";

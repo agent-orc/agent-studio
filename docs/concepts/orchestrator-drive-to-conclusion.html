@@ -3787,6 +3787,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4511-review-plan-reader-hold">
+          <td>2026-11-29</td>
+          <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
+          <td>Deploy 67 logged 428 retry-fire failures for three terminal review attempts. The same error could interrupt claim hand-out after reservation.</td>
+          <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
+          <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims until the Task Server can read the current inventory.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

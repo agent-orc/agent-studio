@@ -80,6 +80,7 @@ public sealed partial class RemoteReviewPlanBuilder
     private readonly ReviewObservationStore? _observations;
     private readonly PostMergeModeService? _postMergeMode;
     private readonly AgentStudio.Projects.ProjectRepositoryVisibility? _visibility;
+    private readonly int _reviewBaseReaderVersion;
 
     public RemoteReviewPlanBuilder(
         AspectRunnerService aspects,
@@ -93,7 +94,8 @@ public sealed partial class RemoteReviewPlanBuilder
         ModelRoutingPolicyRegistry? routing = null,
         ReviewObservationStore? observations = null,
         PostMergeModeService? postMergeMode = null,
-        AgentStudio.Projects.ProjectRepositoryVisibility? visibility = null)
+        AgentStudio.Projects.ProjectRepositoryVisibility? visibility = null,
+        int reviewBaseReaderVersion = ReviewBaseChecks.ReaderVersion)
     {
         _aspects = aspects;
         _configuration = configuration;
@@ -107,6 +109,28 @@ public sealed partial class RemoteReviewPlanBuilder
         _observations = observations;
         _postMergeMode = postMergeMode;
         _visibility = visibility;
+        _reviewBaseReaderVersion = reviewBaseReaderVersion;
+    }
+
+    internal bool MayBuild(ReviewPlanReaderHold? hold, string? repositoryPath)
+        => hold is null || MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
+            hold, _reviewBaseReaderVersion, ReviewBaseChecks.InputRevision(repositoryPath));
+
+    internal Contract.ReviewPlanDto BuildForReviewAttempt(
+        ReviewAttemptDto review, TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings,
+        string? integrationRef, IReadOnlyList<string>? changedFiles = null, string? immutableResultRef = null)
+    {
+        var hold = review.PlanReaderHold;
+        var inputRevision = hold is null ? null : ReviewBaseChecks.InputRevision(repositoryPath);
+        if (hold is not null && !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
+                hold, _reviewBaseReaderVersion, inputRevision))
+            throw new ReviewPlanInputUnconfirmedException();
+
+        var plan = Build(task, repositoryPath, projectSettings, integrationRef,
+            review.Subject.ExpectedResultSha, changedFiles, immutableResultRef);
+        if (hold is not null && inputRevision != ReviewBaseChecks.InputRevision(repositoryPath))
+            throw new ReviewPlanInputUnconfirmedException();
+        return plan;
     }
 
     /// <summary>
@@ -947,7 +971,18 @@ public sealed partial class RemoteReviewPlanBuilder
         // bindings must come from the immutable result, including renamed files.
         var frontendTree = FrontendWorkPackagePlanner.TouchesFrontend(changedPaths)
             ? FrontendTree(repositoryPath, resultSha) : null;
-        var selected = PerCardVerifyPlanner.WithReviewBase(repositoryPath, verify, selection, changedPaths, frontendTree);
+        StagedVerifyPlan selected;
+        try
+        {
+            selected = PerCardVerifyPlanner.WithReviewBase(repositoryPath, verify, selection, changedPaths, frontendTree,
+                _reviewBaseReaderVersion);
+        }
+        catch (ReviewPlanReaderIncompatibleException failure)
+        {
+            _logger?.LogDebug("remote-review-plan-reader-incompatible task={TaskKey} readerVersion={ReaderVersion} detail={Detail}",
+                task.TaskKey ?? task.Id, _reviewBaseReaderVersion, failure.Message);
+            throw;
+        }
         if (selected.Commands.Any(command => command.TestScope == ReviewBaseChecks.Scope))
             _logger?.LogInformation(
                 "remote-review-fixed-checks task={TaskKey} selection={Digest} selected={Selected} attempted={Attempted} awaitingExecution={AwaitingExecution}",

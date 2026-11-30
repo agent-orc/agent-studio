@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -10,19 +12,22 @@ internal static class ReviewBaseChecks
 {
     internal const string InventoryPath = ".agent-studio/review-base.json";
     internal const string Scope = "review-base";
+    internal const int ReaderVersion = 2;
 
     private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes,
         string[]? RequiredClasses);
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, int readerVersion = ReaderVersion)
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
         var path = Path.Combine(repositoryPath, InventoryPath);
         if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition) return selection;
         if (new FileInfo(path).Length > 64_000)
             throw new InvalidDataException($"{InventoryPath} exceeds 64000 bytes.");
-        var checks = JsonSerializer.Deserialize<Check[]>(File.ReadAllText(path), new JsonSerializerOptions
+        var inventory = File.ReadAllText(path);
+        CheckReaderContract(inventory, readerVersion);
+        var checks = JsonSerializer.Deserialize<Check[]>(inventory, new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -158,6 +163,48 @@ internal static class ReviewBaseChecks
         });
     }
 
+    internal static string? InputRevision(string? repositoryPath)
+    {
+        if (repositoryPath is null) return null;
+        var path = Path.Combine(repositoryPath, InventoryPath);
+        try
+        {
+            if (new FileInfo(path).Length > 64_000) return null;
+            return Revision(File.ReadAllText(path));
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // A missing checkout or an unreadable inventory supplies no compatibility proof.
+            return null;
+        }
+    }
+
+    private static string Revision(string inventory)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(inventory)));
+
+    private static void CheckReaderContract(string inventory, int readerVersion)
+    {
+        using var document = JsonDocument.Parse(inventory);
+        if (document.RootElement.ValueKind != JsonValueKind.Array) return;
+        foreach (var check in document.RootElement.EnumerateArray())
+        {
+            if (check.ValueKind != JsonValueKind.Object) continue;
+            foreach (var member in check.EnumerateObject())
+            {
+                var name = member.Name.ToLowerInvariant();
+                var minimumVersion = name switch
+                {
+                    "suite" or "paths" or "category" or "classes" => 1,
+                    "requiredclasses" => 2,
+                    _ => int.MaxValue,
+                };
+                if (minimumVersion == int.MaxValue || minimumVersion > readerVersion)
+                    throw new ReviewPlanReaderIncompatibleException(readerVersion, Revision(inventory),
+                        $"review-base:{name}");
+            }
+        }
+    }
+
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
         => (command.WorkingSubdir, ExistingFilter.Replace(command.Command, string.Empty).Trim(), command.Shell);
 
@@ -209,4 +256,19 @@ internal static class ReviewBaseChecks
 
     private static readonly Regex ProjectArgument = new(
         @"(?:^|\s)(?:""[^""]+\.csproj""|'[^']+\.csproj'|[^\s""']+\.csproj)(?=\s|$)", RegexOptions.CultureInvariant);
+}
+
+internal sealed class ReviewPlanReaderIncompatibleException(
+    int readerVersion, string inputRevision, string requiredCapability)
+    : JsonException($"The Task Server review plan reader requires capability '{requiredCapability}' to read {ReviewBaseChecks.InventoryPath}.")
+{
+    internal string RequiredCapability => requiredCapability;
+
+    internal AgentStudio.OrchestrationDecisions.ReviewPlanReaderHold ToHold(DateTime now)
+        => new(readerVersion, inputRevision, requiredCapability, now);
+}
+
+internal sealed class ReviewPlanInputUnconfirmedException()
+    : IOException("The review plan inventory changed or became unavailable while checking reader compatibility.")
+{
 }

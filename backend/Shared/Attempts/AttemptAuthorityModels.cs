@@ -75,7 +75,10 @@ public sealed record ReviewAttemptDto(
     string? FailureClassification,
     string? TestedResultSha,
     string? TerminalReason,
-    IReadOnlyList<ReviewReportDeliveryDto> Reports);
+    IReadOnlyList<ReviewReportDeliveryDto> Reports)
+{
+    internal AgentStudio.OrchestrationDecisions.ReviewPlanReaderHold? PlanReaderHold { get; init; }
+}
 
 /// <summary>One leased attempt an executor still runs; Kind is <c>coding</c> or <c>review</c>.</summary>
 public sealed record ExecutorActiveAttempt(string Kind, string AttemptId, string TaskKey, DateTime AcquiredAt);
@@ -133,7 +136,10 @@ public sealed record CreateReviewAttemptRequest(
     string? SourceReviewAttemptId = null,
     string? RepositoryUrl = null,
     string? ResultRef = null,
-    AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan = null);
+    AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan = null)
+{
+    internal string? ExpectedScheduledRetryAttemptId { get; init; }
+}
 
 public sealed record ClaimReviewAttemptRequest(
     string AttemptId,
