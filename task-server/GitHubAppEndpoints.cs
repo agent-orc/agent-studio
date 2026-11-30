@@ -16,27 +16,43 @@ public sealed class AttemptRootGitHubAppVault(IAttemptRootSecretStore roots) : I
     private const string SecretsName = "github-app-secrets";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<GitHubAppConnection?> LoadConnectionAsync(CancellationToken ct)
-        => await roots.ReadAsync(ConnectionName, ct) is { } text
-            ? JsonSerializer.Deserialize<GitHubAppConnection>(text, Json)
-            : null;
+    private async Task<T?> ReadRecordAsync<T>(string name, CancellationToken ct) where T : class
+    {
+        if (await roots.ReadAsync(name, ct) is not { } text) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(text, Json)
+                ?? throw new InvalidDataException($"The encrypted {name} record is empty. Restore it from backup.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"The encrypted {name} record is invalid. Restore it from backup.", exception);
+        }
+    }
+
+    public Task<GitHubAppConnection?> LoadConnectionAsync(CancellationToken ct)
+        => ReadRecordAsync<GitHubAppConnection>(ConnectionName, ct);
 
     public Task SaveConnectionAsync(GitHubAppConnection connection, CancellationToken ct)
         => roots.WriteAsync(ConnectionName, JsonSerializer.Serialize(connection, Json), ct);
 
     public Task DeleteConnectionAsync(CancellationToken ct) => roots.DeleteAsync(ConnectionName, ct);
 
-    public async Task<GitHubAppSecrets?> ReadSecretsAsync(CancellationToken ct)
-        => await roots.ReadAsync(SecretsName, ct) is { } text
-            ? JsonSerializer.Deserialize<GitHubAppSecrets>(text, Json)
-            : null;
+    public Task<GitHubAppSecrets?> ReadSecretsAsync(CancellationToken ct)
+        => ReadRecordAsync<GitHubAppSecrets>(SecretsName, ct);
 
     public Task WriteSecretsAsync(GitHubAppSecrets secrets, string actor, CancellationToken ct)
         => roots.WriteAsync(SecretsName, JsonSerializer.Serialize(secrets, Json), ct);
 
     public Task DeleteSecretsAsync(string actor, CancellationToken ct) => roots.DeleteAsync(SecretsName, ct);
 
-    public Task EnsureWritableAsync(CancellationToken ct) => roots.EnsureWritableAsync(ct);
+    public async Task EnsureWritableAsync(CancellationToken ct)
+    {
+        await roots.EnsureWritableAsync(ct);
+        // An interrupted registration may already have stored the private key.
+        // Check that record before offering another manifest.
+        _ = await ReadSecretsAsync(ct);
+    }
 }
 
 /// <summary>The repository each project registered with this Task Server.</summary>
@@ -166,7 +182,7 @@ public static class GitHubAppEndpoints
                                               or CryptographicException or IOException or UnauthorizedAccessException)
         {
             return Error(StatusCodes.Status503ServiceUnavailable, "root-store-unavailable",
-                "The Task Server's encrypted root store is unavailable. Configure TaskServer:AttemptCredentialWrappingKeyFile.");
+                "Check Task Server access to the encrypted root store and its key file (TaskServer:AttemptCredentialWrappingKeyFile). Restore the original key for an existing store.");
         }
     }
 

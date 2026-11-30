@@ -14,6 +14,16 @@ public static class MonolithTransitionAdapter
         bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
         => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
 
+    internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
+        => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
+
+    internal static Contract.ReviewCapabilityBlockerDto DescribeReviewCapabilityBlocker(
+        string attemptId, string taskKey, DateTime since, IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Describe(attemptId, taskKey, since, missing);
+
+    internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Reason(missing);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 

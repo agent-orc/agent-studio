@@ -97,6 +97,37 @@ public sealed record AuthorCheckPlan(
 
 public sealed record AuthorCheckStepResult(string Id, int? ExitCode, bool? TestsMatched = null);
 
+public static class AuthorCheckPlanEvidence
+{
+    public static bool MatchesStep(AuthorCheckPlanStep expected, AuthorCheckStepResult? observed)
+        => observed is not null && expected.Id == observed.Id
+            && observed.ExitCode is not (< 0 or > 255)
+            && (observed.TestsMatched is null || expected.TestProject is not null && observed.ExitCode is not null)
+            && (observed.TestsMatched != true || observed.ExitCode == 0);
+
+    public static bool IsConsistent(AuthorCheckPlan plan, string status, int? exitCode,
+        IReadOnlyList<AuthorCheckStepResult>? steps)
+    {
+        var count = steps?.Count ?? 0;
+        if (count > plan.Steps.Count) return false;
+        for (var i = 0; i < count; i++)
+        {
+            if ((i > 0 && steps![i - 1].ExitCode != 0) || !MatchesStep(plan.Steps[i], steps![i]))
+                return false;
+        }
+
+        var lastExitCode = steps?.LastOrDefault()?.ExitCode;
+        return status switch
+        {
+            "passed" => exitCode == 0 && count == plan.Steps.Count && lastExitCode == 0
+                && (plan.TestClass is null || steps!.Any(step => step.TestsMatched == true)),
+            "failed" => lastExitCode is not (null or 0) && lastExitCode == exitCode,
+            "timed-out" or "unavailable" => true,
+            _ => false,
+        };
+    }
+}
+
 public sealed record AuthorCheckWork(
     AuthorCheckSnapshot Snapshot, AuthorCheckProfile Profile, string PlanDigest, DateTime DeadlineUtc,
     DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null);

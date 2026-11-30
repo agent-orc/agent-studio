@@ -106,7 +106,8 @@ internal static class CarWorkerExecution
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
-                capture is null ? null : start => capture.Register(start, captureResume)),
+                capture is null ? null : start => capture.Register(
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume)),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
@@ -465,7 +466,7 @@ internal static class CarWorkerExecution
                 }
             }
             WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(startInfo.Environment, cliType);
-            statusGuard?.Apply(startInfo, cliType);
+            statusGuard?.AddHookArguments(startInfo.ArgumentList, cliType);
             if (testEnvironmentOverrides is not null)
                 foreach (var pair in testEnvironmentOverrides) startInfo.Environment[pair.Key] = pair.Value;
             beforeSpawn?.Invoke(startInfo);

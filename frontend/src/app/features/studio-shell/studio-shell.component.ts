@@ -12,6 +12,7 @@ import {
   signal,
   Type,
   untracked,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { NgComponentOutlet } from '@angular/common';
@@ -74,7 +75,7 @@ import { GlobalSearchComponent } from './components/global-search/global-search.
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
-import { OperatorAttentionService } from '../operator-attention';
+import { DecisionDeskComponent, OperatorAttentionService } from '../operator-attention';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell/components/account-control/account-control';
@@ -104,7 +105,7 @@ import { cliColorFor, normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, StatusIndicatorComponent, StudioTabOverflowComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, StatusIndicatorComponent, StudioTabOverflowComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -151,6 +152,8 @@ export class StudioShellComponent {
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
+  readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);
@@ -1129,6 +1132,8 @@ export class StudioShellComponent {
     switch (tab.kind) {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
+      case 'decision-desk':
+        return 'Decision Desk';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':
@@ -1225,6 +1230,7 @@ export class StudioShellComponent {
       if (area) return area === 'Deploy' ? 'send' : 'activity';
       return this.railItemForSection(tab.section).railIcon ?? null;
     }
+    if (tab.kind === 'decision-desk') return 'bell';
     if (tab.kind === 'url-preview') return 'link';
     if (tab.kind === 'workbenches') return 'eye';
     if (tab.kind === 'workbench') return 'eye';

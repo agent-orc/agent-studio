@@ -936,6 +936,73 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Assert.Contains("other evidence", RunGitCapture(_root, "show", "HEAD:README.md"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_SweepPreservesPublishedHistoryWhenReplacementDirectoryIsMissing(bool removeProject)
+    {
+        const int limit = 128;
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        var project = Path.Combine(_root, "projects", "missing-directory");
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var index = Relative(Path.Combine(directory, OrchestratorLog.IndexName));
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        var summary = new string('x', limit * 3);
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = summary }));
+        Assert.True(service.TryCommitTrackedSweep(_root).DidCommit);
+        var published = RunGitCapture(_root, "ls-tree", "-r", "HEAD", "--", Relative(directory));
+        Assert.NotEmpty(published);
+
+        RunGit(_root, "rm", "-qr", "--", Relative(directory));
+        if (removeProject && Directory.Exists(project)) Directory.Delete(project, recursive: true);
+        if (!removeProject) Directory.CreateDirectory(project);
+        File.AppendAllText(Path.Combine(_root, "README.md"), "other evidence\n");
+
+        var result = service.TryCommitTrackedSweep(_root);
+        Assert.True(result.DidCommit, result.Error);
+        Assert.True(result.EvidenceDurabilityIncomplete);
+        Assert.Equal(index, Assert.Single(result.RefusedEvidencePaths));
+        Assert.Equal(published, RunGitCapture(_root, "ls-tree", "-r", "HEAD", "--", Relative(directory)));
+        Assert.Contains("other evidence", RunGitCapture(_root, "show", "HEAD:README.md"));
+        Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+
+        var inventories = logger.Messages.Count(message => message.Contains("workspace-artifact-journal-inventory"));
+        var retry = service.TryCommitTrackedSweep(_root);
+        Assert.False(retry.DidCommit);
+        Assert.Equal(index, Assert.Single(retry.RefusedEvidencePaths));
+        Assert.Equal(inventories, logger.Messages.Count(message => message.Contains("workspace-artifact-journal-inventory")));
+
+        RunGit(_root, "restore", "--worktree", "--", Relative(directory));
+        Assert.Equal(summary, Assert.Single(journal.Read(project)).Summary);
+        Assert.False(service.TryCommitTrackedSweep(_root).EvidenceDurabilityIncomplete);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void OrchestratorJournal_ReadFallsBackToLegacyWhenActiveCompactIndexPartHasWrongLength(int partLength)
+    {
+        var project = Path.Combine(_root, "projects", "invalid-compact-index");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, ["local history"]);
+        var source = File.ReadAllBytes(legacy);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(1));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "fresh entry" }));
+
+        File.WriteAllBytes(legacy, source);
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var selector = File.ReadAllText(Path.Combine(directory, OrchestratorLog.IndexName));
+        var part = Path.Combine(directory, $"index-v1-{selector}-0");
+        var valid = File.ReadAllBytes(part);
+        File.WriteAllBytes(part, new byte[partLength]);
+
+        Assert.Equal("local history", Assert.Single(journal.Read(project)).Summary);
+        File.WriteAllBytes(part, valid);
+        Assert.Equal(new[] { "local history", "fresh entry" }, journal.Read(project).Select(entry => entry.Summary));
+    }
+
     [Fact]
     public void OrchestratorJournal_OneByteLimitPublishesIndexAndFreshEvents()
     {
