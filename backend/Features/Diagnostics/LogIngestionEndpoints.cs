@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+
 namespace AgentStudio.Diagnostics;
 
 /// <summary>
@@ -28,10 +30,26 @@ public static class LogIngestionEndpoints
             RunLeaseService leases,
             AttemptAuthorityService authority,
             AgentStudio.Docs.WikiAgentReadService wikiReads,
-            AgentStudio.Secrets.SecretValueScrubber secretValues) =>
+            AgentStudio.Secrets.SecretValueScrubber secretValues,
+            ResultPushJournal resultPushes) =>
         {
             if (!RunnerLeaseAuthorization.IsCurrent(context, leases, req.TaskKey, req.RunnerId, req.LeaseId, req.FencingToken))
                 return Results.Conflict(new LogIngestResponse(req.TaskKey, 0, "The authenticated Runner does not hold the current fenced lease."));
+            if (req.ResultPush is { } receipt)
+            {
+                if (req.AttemptId is not { } attemptId || req.Fence != req.FencingToken
+                    || !req.AuthorityEpoch.HasValue || string.IsNullOrWhiteSpace(req.IdempotencyKey)
+                    || !receipt.IsValidFor(attemptId))
+                    return Results.BadRequest(new { error = "A result push receipt requires a matching fenced attempt." });
+
+                var task = ResolveTask(scanner, req.TaskKey);
+                if (task is null) return Results.NotFound();
+                var result = Authorize(req, authority, () =>
+                    resultPushes.Record(task.WatchPath, task.Key ?? task.Id, receipt));
+                return result?.Status is AttemptWriteStatus.Accepted or AttemptWriteStatus.Duplicate
+                    ? Results.Ok(new LogIngestResponse(req.TaskKey, 0, "result push receipt"))
+                    : Results.Conflict(result);
+            }
             if (req.Lines is null || req.Lines.Count == 0)
                 return Results.Ok(new LogIngestResponse(req.TaskKey, 0, "no lines"));
 
@@ -154,10 +172,13 @@ public static class LogIngestionEndpoints
     private static string? ResolveFolder(ITaskScanner scanner, string taskKey)
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
-        var task = scanner.ScanAllJobs().FirstOrDefault(t =>
+        var task = ResolveTask(scanner, taskKey);
+        return string.IsNullOrWhiteSpace(task?.FolderPath) ? null : task!.FolderPath;
+    }
+
+    private static TaskInfo? ResolveTask(ITaskScanner scanner, string taskKey) =>
+        scanner.ScanAllJobs().FirstOrDefault(t =>
             string.Equals(t.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
             || string.Equals(t.Id, taskKey, StringComparison.OrdinalIgnoreCase)
             || string.Equals(t.Key, taskKey, StringComparison.OrdinalIgnoreCase));
-        return string.IsNullOrWhiteSpace(task?.FolderPath) ? null : task!.FolderPath;
-    }
 }

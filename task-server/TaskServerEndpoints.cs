@@ -17,6 +17,13 @@ public static class TaskServerEndpoints
 
         var api = app.MapGroup("/api/v1")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        api.MapGet("/studio/projects/{project}/result-push-events", async (
+            HttpContext context, string project, long? after, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (context.TaskServerPrincipal() is { Kind: not TaskServerPrincipalKinds.Studio })
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
+        });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
         api.MapPost("/one-shot-jobs", async (OneShotJobRequest request, TaskServerStore store,
             CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct)))

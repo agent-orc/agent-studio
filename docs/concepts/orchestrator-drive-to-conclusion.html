@@ -600,6 +600,13 @@
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
         </tr>
+        <tr id="case-agt-4593-result-push-rejections">
+          <td>2026-11-29</td>
+          <td><code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4376</code><br><span class="small">result-push-rejections (fix <code>AGT-4593</code>)</span></td>
+          <td>No CLI crashed. Three salvage pushes received terminal rejections at 19:27:12, 19:34:12, and 19:47:20 UTC. Seven other pushes succeeded. The three cards reached <code>worktree-blocked</code> with local work retained.</td>
+          <td>The per-card gates carried the failure but Operations had no project-level view of the refused deliveries. Deploy 68 preceded the failures and is recorded as context.</td>
+          <td>Operations shows the first unsecured delivery. Two distinct attempts within ten minutes open one incident for the repository and push remote. The incident remains open until every affected ref is verified at its retained commit or receives an explicit disposition. Replayed receipts retain the same identities.</td>
+        </tr>
         <tr id="case-github-transient-push-failures">
           <td>2026-11-04</td>
           <td><code>AGT-3497</code>, <code>AGT-3495</code>, <code>AGT-3500</code>, <code>AGT-3476</code>, <code>AGT-3474</code>, <code>AGT-3501</code><br><span class="small">transient-github-push-failures (fix <code>AGT-3504</code>)</span></td>

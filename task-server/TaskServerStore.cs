@@ -2852,6 +2852,14 @@ public sealed partial class TaskServerStore
         if (Encoding.UTF8.GetByteCount(request.PayloadJson) > _options.MaximumEventPayloadBytes)
             throw new ArgumentException(
                 $"Event payload exceeds the {_options.MaximumEventPayloadBytes}-byte limit.");
+        if (request.Kind == ResultPushReceipt.EventKind)
+        {
+            ResultPushReceipt? receipt;
+            try { receipt = JsonSerializer.Deserialize<ResultPushReceipt>(request.PayloadJson, OutcomeJson); }
+            catch (JsonException ex) { throw new ArgumentException("Invalid result push receipt.", ex); }
+            if (receipt is null || !receipt.IsValidFor(runId))
+                throw new ArgumentException("Result push receipt does not match the fenced run.");
+        }
         EventDto? result = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
@@ -2912,6 +2920,27 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<EventDto>();
         while (await reader.ReadAsync(ct)) result.Add(ReadEvent(reader));
+        return result;
+    }
+
+    public async Task<IReadOnlyList<ProjectResultPushEvent>> ListProjectResultPushEventsAsync(
+        string project, long after, CancellationToken ct)
+    {
+        await using var connection = await OpenReadyAsync(ct);
+        await using var command = Command(connection, $"""
+            SELECT e.cursor, t.task_key, e.payload_json
+              FROM events e JOIN tasks t ON t.id = e.task_id
+             WHERE t.project_id = {ProjectIdentityToIdSql}
+               AND e.kind = $kind AND e.cursor > $after
+             ORDER BY e.cursor LIMIT 1000;
+            """, ("$project", project), ("$kind", ResultPushReceipt.EventKind), ("$after", after));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var result = new List<ProjectResultPushEvent>();
+        while (await reader.ReadAsync(ct))
+        {
+            var receipt = JsonSerializer.Deserialize<ResultPushReceipt>(reader.GetString(2), OutcomeJson)!;
+            result.Add(new(reader.GetInt64(0), reader.GetString(1), receipt));
+        }
         return result;
     }
 
@@ -4455,6 +4484,8 @@ public sealed partial class TaskServerStore
                 occurred_at TEXT NOT NULL,
                 sequence INTEGER
             );
+            CREATE INDEX IF NOT EXISTS ix_events_result_push_cursor
+                ON events(cursor) WHERE kind = 'runner.result-push-receipt';
             CREATE TABLE IF NOT EXISTS task_mechanical_deltas(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

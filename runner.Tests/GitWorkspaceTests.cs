@@ -105,6 +105,8 @@ public sealed class GitWorkspaceTests : IDisposable
                     return Task.CompletedTask;
                 }));
         workspace.PushRetryRecorded = timeline.Add;
+        var receipts = new List<ResultPushReceipt>();
+        workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await workspace.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(2, "remote: Internal Server Error");
@@ -119,6 +121,14 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-transient-retry", StringComparison.Ordinal)));
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
         Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.Equal(new[] { $"refs/heads/{secured.Branch}", secured.ImmutableResultRef },
+            receipts.Select(receipt => receipt.Ref));
+        Assert.All(receipts, receipt =>
+        {
+            Assert.Null(receipt.Refusal);
+            Assert.Equal(ResultPushCustody.IntendedRefVerified, receipt.Custody);
+            Assert.Equal(secured.ResultSha, receipt.LocalSha);
+        });
     }
 
     [SkippableFact]
@@ -134,6 +144,8 @@ public sealed class GitWorkspaceTests : IDisposable
                     delays.Add(delay);
                     return Task.CompletedTask;
                 }));
+        var receipts = new List<ResultPushReceipt>();
+        first.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await first.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(first.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(int.MaxValue, "remote: fatal error in commit_refs");
@@ -147,6 +159,14 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Equal(5, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.True(Directory.Exists(first.RepoPath));
         var retainedHead = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+
+        var receipt = Assert.Single(receipts);
+        Assert.Equal("run_a", receipt.AttemptId);
+        Assert.Equal($"refs/heads/{refused.Branch}", receipt.Ref);
+        Assert.Equal(retainedHead, receipt.LocalSha);
+        Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, receipt.Refusal);
+        Assert.Equal(ResultPushCustody.LocalWorktreeRetained, receipt.Custody);
+        Assert.Equal(4, receipt.Retries);
 
         // The credential is repaired; the card's next round needs no manual step.
         File.Delete(Path.Combine(_origin, "hooks", "pre-receive"));

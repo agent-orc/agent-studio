@@ -155,6 +155,16 @@ public static class TaskServerPlaneProxy
             return;
         }
 
+        // Result push history is consumed by Pipeline Health with the Studio
+        // service credential and exposed through the project-scoped Operations feed.
+        if (context.Request.Path.StartsWithSegments("/api/v1/studio/projects", out var projectPath)
+            && projectPath.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, var projectResource]
+            && Uri.UnescapeDataString(projectResource).Equals("result-push-events", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
         var configuration = context.RequestServices.GetRequiredService<IConfiguration>();
         var actingRole = ActingRole(context, configuration);
         // A bearer is always forwarded as its own principal, even alongside a

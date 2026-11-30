@@ -510,6 +510,7 @@ public sealed class RemoteTaskRunner
             outbox,
             authority);
         workspace.PushRetryRecorded = line => shipper.Add("system", line);
+        workspace.ResultPushRecorded = receipt => RecordResultPushAsync(lease, outbox, receipt);
         var shipperTask = shipper.RunAsync(TimeSpan.FromSeconds(5), stopRun.Token);
         var artifactLimits = await _client.GetArtifactTransferLimitsAsync(taskKey, stopRun.Token);
         _log(
@@ -2789,6 +2790,25 @@ public sealed class RemoteTaskRunner
 
     private static bool IsManifestDigest(string? value) =>
         value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    private async Task RecordResultPushAsync(
+        RunLeaseInfoDto lease, DurableRunOutbox? outbox, ResultPushReceipt receipt)
+    {
+        if (outbox is not null)
+        {
+            outbox.RecordResultPush(receipt);
+            return;
+        }
+
+        if (_client.UsesDurableTaskServer || lease.AttemptId is null) return;
+        var identity = WireDigest.Hash(
+            $"{receipt.AttemptId}\n{receipt.Repository}\n{receipt.Remote}\n{receipt.Ref}\n{receipt.LocalSha}\n{receipt.Refusal is null}");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await _client.IngestLogsAsync(new LogIngestRequest(
+            lease.TaskKey, [], lease.RunnerId, lease.LeaseId, lease.FencingToken,
+            lease.AttemptId, lease.FencingToken, lease.AuthorityEpoch,
+            $"result-push:{identity}", receipt), timeout.Token);
+    }
 
     private async Task ReportUnsecuredWorktreeAsync(
         string taskKey,
