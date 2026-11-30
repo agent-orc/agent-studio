@@ -79,6 +79,20 @@ public class TokenPricingEndpointsTests
     }
 
     [Fact]
+    public void CalculateItems_keeps_the_observed_cache_policy_when_no_cache_was_written()
+    {
+        var at = new DateTime(2026, 10, 21, 0, 0, 0, DateTimeKind.Utc);
+        var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new([
+            new("gpt-6.1-sol", 1_000, 100, 0, 0, at, PromptTokens: 1_000, CallEvidence: new("standard", at, "12h")),
+            new("gpt-6.1-sol", 1_000, 100, 0, 0, at, PromptTokens: 1_000, CallEvidence: new("standard", at, null)),
+        ]));
+        Assert.Equal(TokenEconomy.PriceStatus.Resolved, rows[0].Estimate.Status);
+        Assert.Equal("12h", rows[0].Estimate.PriceBasis!.CacheWritePolicy);
+        Assert.Equal("30m", rows[1].Estimate.PriceBasis!.CacheWritePolicy);
+        Assert.Equal(rows[1].Estimate.Total, rows[0].Estimate.Total);
+    }
+
+    [Fact]
     public void CalculateItems_preserves_call_evidence_gaps_and_known_zero()
     {
         var released = new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);

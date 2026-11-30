@@ -159,7 +159,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         {
             PriceBasis = basis with
             {
-                ServiceTier = call.ServiceTier, CacheWritePolicy = call.CacheWrite > 0 ? call.CacheWritePolicy : defaultPolicy,
+                ServiceTier = call.ServiceTier, CacheWritePolicy = call.CacheWritePolicy ?? defaultPolicy,
                 PromptTokens = prompt, PricedAt = at,
                 DateBasis = call.RequestStartedAt.HasValue ? "request-start" : "response-time-fallback",
             },
