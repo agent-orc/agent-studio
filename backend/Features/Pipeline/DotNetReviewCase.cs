@@ -6,7 +6,7 @@ namespace AgentStudio.Pipeline;
 
 /// <summary>Source estimate of xUnit cases. Runtime data sources count as one row per attribute.</summary>
 internal sealed record DotNetReviewCase(string Class, string Method, int Rows, int DynamicSources,
-    IReadOnlyList<string> ClassCategories, IReadOnlyList<string> MethodCategories)
+    IReadOnlyList<string?> Categories)
 {
     internal string Name { get; } = Class + "." + Method;
 
@@ -31,7 +31,7 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
             var inline = attributes.Count(attribute => AttributeName(attribute) == "InlineData");
             var dynamic = attributes.Count(attribute => AttributeName(attribute) is "MemberData" or "ClassData");
             cases.Add(new(string.Join('.', owners), method.Identifier.ValueText, Math.Max(1, inline + dynamic),
-                dynamic, Categories(type.AttributeLists), Categories(method.AttributeLists)));
+                dynamic, ReadCategories(type.AttributeLists).Concat(ReadCategories(method.AttributeLists)).ToArray()));
         }
         return cases;
     }
@@ -42,10 +42,17 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
         return name.EndsWith("Attribute", StringComparison.Ordinal) ? name[..^"Attribute".Length] : name;
     }
 
-    private static string[] Categories(SyntaxList<AttributeListSyntax> lists)
-        => lists.SelectMany(list => list.Attributes)
-            .Where(attribute => AttributeName(attribute) == "Trait" && attribute.ArgumentList?.Arguments is
-                [{ Expression: LiteralExpressionSyntax { Token.Value: "Category" } },
-                 { Expression: LiteralExpressionSyntax { Token.Value: string } }])
-            .Select(attribute => attribute.ArgumentList!.Arguments[1].Expression.GetFirstToken().ValueText).ToArray();
+    private static IEnumerable<string?> ReadCategories(SyntaxList<AttributeListSyntax> lists)
+    {
+        foreach (var attribute in lists.SelectMany(list => list.Attributes))
+        {
+            if (AttributeName(attribute) != "Trait" || attribute.ArgumentList?.Arguments is not [var key, var value])
+                continue;
+            if (key.Expression is LiteralExpressionSyntax { Token.Value: string name } && name != "Category")
+                continue;
+            // A nonliteral key or Category value needs semantic binding against the project.
+            yield return key.Expression is LiteralExpressionSyntax { Token.Value: "Category" }
+                && value.Expression is LiteralExpressionSyntax { Token.Value: string category } ? category : null;
+        }
+    }
 }

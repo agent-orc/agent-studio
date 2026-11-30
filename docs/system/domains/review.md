@@ -93,7 +93,9 @@ filters against the pinned test sources and counts overlapping selections
 once per project. It counts `InlineData` rows and uses one row per dynamic
 data source. Custom or inherited tests, generated or linked sources and
 conditional compilation can differ from runtime discovery. An unavailable
-inventory or unsupported filter is visible in the estimate. These events
+inventory or unsupported filter is visible in the estimate. If a
+nonliteral trait leaves filter membership uncertain, the affected estimate
+reports the limitation and counts only cases with a confirmed match. These events
 are planning evidence. Review and release continue to require their
 existing execution receipts.
 

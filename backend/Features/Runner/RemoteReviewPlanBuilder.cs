@@ -993,8 +993,9 @@ public sealed partial class RemoteReviewPlanBuilder
                 try
                 {
                     var baseline = reference.IndexMemo!(project, () => DotNetIndexAtBase(repositoryPath, baseSha!, project));
-                    var directory = Path.GetDirectoryName(project)?.Replace('\\', '/') + "/";
-                    var changed = paths.Where(path => path.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
+                    var directory = Path.GetDirectoryName(project)?.Replace('\\', '/') ?? "";
+                    var prefix = directory.Length == 0 ? "" : directory + "/";
+                    var changed = paths.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                         && DotNetReferenceSelectionPlanner.IsTestIndexPath(path)).ToArray();
                     var overlay = ReadDotNetOverlay(repositoryPath, resultSha!, changed);
                     if (overlay.Failure is not null || changed.Any(path => !overlay.Files.ContainsKey(path)))
@@ -1059,8 +1060,9 @@ public sealed partial class RemoteReviewPlanBuilder
 
     private DotNetTestIndex DotNetIndexAtBase(string repositoryPath, string baseSha, string project)
     {
-        var directory = Path.GetDirectoryName(project)!.Replace('\\', '/');
-        var listing = Git(repositoryPath, "ls-tree", "-r", "--name-only", "-z", baseSha, "--", directory)
+        var directory = Path.GetDirectoryName(project)?.Replace('\\', '/');
+        var listing = Git(repositoryPath, "ls-tree", "-r", "--name-only", "-z", baseSha, "--",
+            string.IsNullOrEmpty(directory) ? "." : directory)
             ?? throw new InvalidDataException($"Cannot list .NET test sources at {baseSha} for {project}.");
         var paths = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Where(DotNetReferenceSelectionPlanner.IsTestIndexPath).ToArray();

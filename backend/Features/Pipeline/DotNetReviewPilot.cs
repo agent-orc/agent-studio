@@ -84,16 +84,31 @@ internal static class DotNetReviewPilot
             var methods = new Dictionary<string, int>(StringComparer.Ordinal);
             var dynamicSources = 0;
             var optionalRows = 0;
+            var unknownCategory = false;
             foreach (var test in index.Files.Values.SelectMany(file => file.ReviewSource.Cases))
             {
-                var included = filters.Where(filter => filter.Match?.Invoke(test) == true).ToArray();
-                if (included.Length == 0) continue;
+                var included = false;
+                var required = false;
+                var onlyOptional = true;
+                foreach (var filter in filters)
+                {
+                    if (filter.Match is null) continue;
+                    var matches = filter.Match(test);
+                    unknownCategory |= matches is null;
+                    if (matches != true) continue;
+                    included = true;
+                    required = required || filter.Command.RequiredTests?.Classes.Contains(test.Class, StringComparer.Ordinal) == true;
+                    onlyOptional &= filter.Command.TestScope == OptionalScope;
+                }
+                if (!included) continue;
                 classes[test.Class] = classes.GetValueOrDefault(test.Class) + test.Rows;
-                if (included.Any(filter => filter.Command.RequiredTests?.Classes.Contains(test.Class, StringComparer.Ordinal) == true))
+                if (required)
                     methods[test.Name] = methods.GetValueOrDefault(test.Name) + test.Rows;
-                if (included.All(filter => filter.Command.TestScope == OptionalScope)) optionalRows += test.Rows;
+                if (onlyOptional) optionalRows += test.Rows;
                 dynamicSources += test.DynamicSources;
             }
+            if (unknownCategory)
+                problems.Add($"category membership could not be determined for some cases in {project.Key}");
             projects.Add(new(project.Key, classes.Values.Sum(), optionalRows, dynamicSources, classes, methods));
         }
         return new(projects.Sum(project => project.Cases), projects.Sum(project => project.OptionalCases), projects, problems);
