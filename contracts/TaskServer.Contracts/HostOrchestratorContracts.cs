@@ -129,7 +129,8 @@ public sealed record WorkPermitAcceptanceDto(
     string? ContinuationBaseReason = null,
     FollowUpDeliveryDto? FollowUp = null,
     PhysicalHostGrant? PhysicalGrant = null,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null,
+    SelectionResult? ModelSelection = null);
 
 public sealed record RunReconcileRequest(
     string SchemaVersion,

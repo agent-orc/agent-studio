@@ -1,0 +1,20 @@
+@if (rows().length || readFailed() || error()) {
+  <section class="review-blockers" aria-label="Review blockers" data-testid="review-capability-blockers">
+    @if (readFailed()) { <p role="alert">Review blockers could not be loaded. The list will retry automatically.</p> }
+    @for (row of rows(); track row.attemptId) {
+      <div class="review-blockers__row">
+        <div>
+          <sui-status-indicator tone="warning" label="Review blocked" />
+          @if (taskKey() === undefined) { <strong>{{ row.taskKey }}</strong> }
+          <p>{{ row.reason }}</p>
+          <small>Blocked since {{ row.blockedSince | date:'short' }}</small>
+        </div>
+        <button type="button" class="review-blockers__action" data-testid="review-replan"
+                [disabled]="mutationsBlocked() || readFailed() || !!pending()"
+                [appPendingButton]="pending() === row.attemptId"
+                pendingLabel="Replanning…" (click)="replan(row)">Replan with current routes</button>
+      </div>
+    }
+    @if (error(); as message) { <p role="alert">{{ message }}</p> }
+  </section>
+}

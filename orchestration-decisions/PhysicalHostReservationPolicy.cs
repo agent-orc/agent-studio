@@ -2,7 +2,7 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.OrchestrationDecisions;
 
-public enum ReservationRole { Coding, Review, Post, Gate }
+public enum ReservationRole { Coding, Review, Post, Gate, AuthorCheck }
 
 public sealed record HostReservationOccupancy(
     int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores, bool HasActiveMergeGate,
@@ -103,7 +103,7 @@ public static class PhysicalHostReservationPolicy
         {
             ReservationRole.Coding => profile.CodingHalfCores,
             ReservationRole.Review => profile.ReviewHalfCores,
-            ReservationRole.Post => requestedHalfCores ?? profile.PostHalfCores,
+            ReservationRole.Post or ReservationRole.AuthorCheck => requestedHalfCores ?? profile.PostHalfCores,
             ReservationRole.Gate => profile.GateHalfCores,
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         };
@@ -111,8 +111,13 @@ public static class PhysicalHostReservationPolicy
             return Refuse("host-capacity-full",
                 $"Coding slots are full ({occupied.Coding}/{capacity.MaxParallelism}).");
 
-        var mergeReserve = reserveForMerge ? profile.GateHalfCores : 0;
-        if (occupied.HalfCores + profile.BridgeGateHalfCores + charge + mergeReserve > profile.CpuHalfCores)
+        var protectedReserve = role switch
+        {
+            ReservationRole.AuthorCheck => Math.Max(profile.ReviewHalfCores, profile.GateHalfCores),
+            ReservationRole.Gate when reserveForMerge => profile.GateHalfCores,
+            _ => 0,
+        };
+        if (occupied.HalfCores + profile.BridgeGateHalfCores + charge + protectedReserve > profile.CpuHalfCores)
             return Refuse("host-grant-full", $"Physical host '{capacity.HostId}' has insufficient CPU half-cores.");
 
         PhysicalLaunchLimits? limits = null;
@@ -139,7 +144,8 @@ public static class PhysicalHostReservationPolicy
         if (physicalEnrolment is null) return HostEnvelopeAdmission.Open;
         if (physicalEnrolment.Status == HostEnrolmentStatuses.Removed)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.HostRemoved, "Physical host was removed.");
-        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates + (reserveForMerge ? 1 : 0);
+        var reservedSlots = reserveForMerge || role == ReservationRole.AuthorCheck ? 1 : 0;
+        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates + reservedSlots;
         if (slots >= physicalEnrolment.Envelope.TotalSlots)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.SlotBudgetFull,
                 reserveForMerge

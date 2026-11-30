@@ -3596,6 +3596,14 @@ move-error dialog.
   retries the gate on its next pass instead of returning the card to an
   operator or spending a rebase-recovery steer round - a toolchain crash is
   never a product failure and the delivery cannot fix it (CAC-18).
+- For a review that admitted integration with findings routed to a linked
+  follow-up, the gate-environment sweep and Retry integration reuse the
+  completed decision, delivery settlement and follow-up routing receipt.
+  These records must match the current review, delivery and target branch.
+  A pending decision, obsolete admission or outstanding follow-up prevents
+  replay. Legacy passed reviews remain reusable. The retry response includes
+  the admission receipt, refusal reason when applicable and replay state.
+  The existing retry ledger and host budget apply across restarts (AGT-4513).
 - AGT-2912: Windows platform verify commands use Git Bash with `-lc`. When Git
   Bash is unavailable, convention-derived commands run with direct process
   arguments: `dotnet` starts directly and `npm` runs through Node with its

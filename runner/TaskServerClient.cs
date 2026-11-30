@@ -543,6 +543,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             acceptance.Lease.InstanceId);
         if (!string.IsNullOrWhiteSpace(acceptance.Task.Body))
             _v1TaskBodies[acceptance.Task.TaskKey] = acceptance.Task.Body;
+        var route = ModelSelectionPlanner.ClaimRoute(
+            acceptance.MechanicalFreshRoute, null, null, acceptance.ModelSelection);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             acceptance.Task.TaskKey,
@@ -557,9 +559,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             PreviousSession: acceptance.PreviousSession,
             MechanicalDelta: acceptance.MechanicalDelta,
             // AGT-3061: a permit carries the review fix round like a claim.
-            RunSpec: acceptance.MechanicalFreshRoute is { } hostRoute
-                ? new RunSpecDto(hostRoute.CliType, hostRoute.Model, hostRoute.ThinkingLevel,
-                    ContextMode: CodingAgentRunner.Model.CliContextModes.Clean,
+            RunSpec: route.HasRoute
+                ? new RunSpecDto(route.CliType, route.Model, route.ThinkingLevel,
+                    ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
@@ -1287,7 +1289,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         {
             var body = await response.Content.ReadAsStringAsync(ct);
             var error = TryReadError<RepositoryCredentialError>(body);
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
+            var code = error?.Error;
+            // Older local servers use the same write refusal as the service credential route.
+            // The reloading service handler can replace the host key before sending the request.
+            if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
+                && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
+                    hostKey, StringComparison.Ordinal))
+                code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code)
             {
                 RepositoryAppConnected = error?.AppConnected,
             };
@@ -1863,7 +1872,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             FromContract(response?.StopRequest));
     }
 
-    public async Task<Contract.LeaseDto> ReconcileOutboxAuthorityAsync(
+    internal async Task<RunLeaseInfoDto> ReconcileOutboxAuthorityAsync(
         RunOutboxAuthority authority,
         int requestedTtlSeconds,
         CancellationToken ct)
@@ -1894,22 +1903,20 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             throw new InvalidDataException(
                 $"Task Server renewed mismatched outbox authority for run '{authority.RunId}'.");
         }
-        _v1Leases[authority.TaskKey] = (
-            authority.RunId,
-            new RunLeaseInfoDto(
-                authority.TaskKey,
-                authority.RunnerId,
-                authority.RunnerId,
-                _options?.Hostname ?? "recovery",
-                Environment.ProcessId,
-                _options?.BackendName ?? "task-server",
-                authority.LeaseId,
-                authority.Fence,
-                lease.AcquiredAt,
-                lease.ExpiresAt,
-                authority.RunId),
-            authority.InstanceId);
-        return lease;
+        var restored = new RunLeaseInfoDto(
+            authority.TaskKey,
+            authority.RunnerId,
+            authority.RunnerId,
+            _options?.Hostname ?? "recovery",
+            Environment.ProcessId,
+            _options?.BackendName ?? "task-server",
+            authority.LeaseId,
+            authority.Fence,
+            lease.AcquiredAt,
+            lease.ExpiresAt,
+            authority.RunId);
+        _v1Leases[authority.TaskKey] = (authority.RunId, restored, authority.InstanceId);
+        return restored;
     }
 
     /// <summary>

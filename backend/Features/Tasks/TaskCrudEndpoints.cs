@@ -1271,7 +1271,10 @@ public static class TaskCrudEndpoints
                     ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
                 if (resolved.Refusal is { } refusal) return refusal;
                 declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
-                    magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow);
+                    magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
+                {
+                    ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
+                };
             }
             var jobId = mutations.CreateJobWithMagazineDeclaration(req, declaration);
             if (jobId is not null) autoTag.Wake();

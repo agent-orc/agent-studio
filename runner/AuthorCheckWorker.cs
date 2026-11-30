@@ -106,8 +106,7 @@ internal sealed class AuthorCheckWorker(
                     _ => "failed",
                 };
                 if (work.Plan is { } completedPlan && exit == 0
-                    && (steps.Count != completedPlan.Steps.Count || steps.Any(step => step.ExitCode != 0)
-                        || (completedPlan.TestClass is not null && !steps.Any(step => step.TestsMatched == true))))
+                    && !AuthorCheckPlanEvidence.IsConsistent(completedPlan, status, exit, steps))
                     throw new InvalidDataException("The named check finished without complete step evidence.");
             }
             catch (PhysicalLaunchException exception)
