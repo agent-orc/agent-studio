@@ -99,6 +99,33 @@ public sealed class ResultPushReplayTests : IDisposable
     }
 
     [Fact]
+    public void Later_verification_with_an_earlier_timestamp_resolves_only_the_matching_delivery()
+    {
+        var journal = new ResultPushJournal();
+        var first = Receipt("one", Start.AddMinutes(1), rejected: true);
+        var second = Receipt("two", Start.AddMinutes(2), rejected: true);
+        var earlierVerification = Receipt("two", Start.AddMinutes(-1));
+        journal.Record(_path, "two", earlierVerification, cursor: 1);
+        journal.Record(_path, "one", first, cursor: 2);
+        journal.Record(_path, "two", second, cursor: 3);
+        journal.Record(_path, "two", earlierVerification, cursor: 4);
+        journal.Record(_path, "one", Receipt("one", Start), cursor: 5);
+
+        var replayed = new ResultPushJournal().Project(_path);
+        Assert.Equal(first.AtUtc, replayed.Deliveries.Single(delivery => delivery.TaskKey == "one").ResolvedAtUtc);
+        Assert.True(replayed.Deliveries.Single(delivery => delivery.TaskKey == "two").IsOpen);
+        var incident = Assert.Single(replayed.Incidents);
+        Assert.Null(incident.ClosedAtUtc);
+
+        journal.Record(_path, "two", Receipt("two", Start), cursor: 6);
+        replayed = new ResultPushJournal().Project(_path);
+        Assert.All(replayed.Deliveries, delivery => Assert.False(delivery.IsOpen));
+        var closed = Assert.Single(replayed.Incidents);
+        Assert.Equal(incident.Id, closed.Id);
+        Assert.Equal(second.AtUtc, closed.ClosedAtUtc);
+    }
+
+    [Fact]
     public void Distinct_attempts_must_share_the_repository_and_remote_within_ten_minutes()
     {
         var journal = new ResultPushJournal();
