@@ -516,8 +516,8 @@ after lease loss. The canary defaults off (`TaskServer:AttemptCredentialCanaryEn
 Working decisions are AGT-3171 D1 option A (host pull with bounded warm
 preference), D2 option A (one physical host identity), and D5 option A (the
 existing versioned host capacity record). The approved target executor is D3
-option A; this slice does not launch containers. The new
-`PUT /api/v1/hosts/{hostId}/placement-advertisement` stores one versioned
+option A; this slice does not launch containers.
+`GET/PUT /api/v1/hosts/{hostId}/placement-advertisement` exposes one versioned
 advertisement per physical host, bound to a registered runner instance. It
 describes roles, OS, architecture, executor, toolchain digests, provider
 bindings, tested project repository access, and warm mirrors. The default
@@ -529,18 +529,12 @@ to 30 and is clamped to five minutes.
 The coding daemon publishes this record after registration on standalone
 authorities that advertise `host-placement-observation`. A supervised host
 uses its coding adapter for placement. Review and other adapters retain
-their own registration and capability reporting. Publication uses the
-registered host ID, runner ID and instance ID. Retrying a committed write
-with the same body and expected version returns the same version and
-observation time. A superseded runner instance cannot publish.
+their own registration and capability reporting.
 
 The coding daemon reports repository access after its origin read/write probe.
 For warmth, the shared project clone must also point at the registered origin
 and contain the integration commit fetched by that probe. The observation
-does not create or fetch into the clone. The authority removes warmth from
-daemon observations after three minutes without a refresh, or when the
-admitted probe expires after five minutes, fails, or belongs to an older
-instance.
+does not create or fetch into the clone.
 
 The coding claim transaction computes typed eligibility against the existing
 project capability requirements and the current runtime capacity version.
@@ -561,6 +555,43 @@ column after the version-37 retired-schema cleanup. Release suite verdicts
 use schema version 38, and the additive placement tables and column use
 version 39. The additive DP-S8 post-work tables use version 40. Version-36
 binaries still reject stores whose retired task fields have been removed.
+
+#### Placement advertisement API compatibility (AGT-4542)
+
+- `runnerObserved` is an optional boolean on the PUT request and a boolean in
+  GET and PUT responses. Omitting it on PUT or loading a stored advertisement
+  without it defaults to `false`. With `true`, `roles` must be exactly
+  `["coding"]`. The runner uses its registered host, runner and instance IDs.
+  A replaced instance receives HTTP 409 `runner-instance-stale` even if it has
+  the current version.
+- For an advertised project with a registered repository, membership in
+  `repositoryIds` still requires an admitted probe for the runner. Membership
+  in `warmRepositoryIds` now also requires the latest probe to be admitted,
+  less than five minutes old, and tied to the active instance on that host.
+  This applies whether `runnerObserved` is `true` or `false`. Legacy ads
+  (`runnerObserved: false`) may still list existing projects without a
+  repository registration as warm. A new PUT without the required proof
+  receives HTTP 409 `repository-proof-required`.
+- To publish warmth for a registered repository, include the current
+  `instanceId` when posting to
+  `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`, then PUT the
+  advertisement. The probe endpoint still accepts requests without
+  `instanceId` for repository access. Those receipts and receipts stored
+  before the upgrade provide no warmth evidence. A new instance must submit
+  its own probe after registering.
+- GET returns the current version and `updatedAt` with a filtered
+  `warmRepositoryIds` list. Proof must have been recorded no later than the
+  advertisement. Expired, failed, replaced or later probe receipts can
+  therefore remove warmth without changing the version. A `runnerObserved`
+  advertisement also loses warmth when `updatedAt` reaches three minutes old.
+  Clients refreshing warmth publish a new advertisement after probing.
+- Start with `expectedVersion: 0` when GET returns HTTP 404. Otherwise use
+  the version from GET. A successful new PUT increments the version. After
+  a lost response, retry the same `runnerObserved: true` request with the
+  original `expectedVersion`. If it still matches the committed advertisement
+  and passes runner, host, and repository access checks, the server returns
+  the same version and `updatedAt` with the current warmth filter applied.
+  Other version mismatches receive HTTP 409 `resource-version-mismatch`.
 
 ### Post-work subjects (DP-S8, AGT-3334)
 
