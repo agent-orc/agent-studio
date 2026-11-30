@@ -76,7 +76,8 @@ internal static class ReviewBaseChecks
         foreach (var check in checks) RoutineSuite(definition, check);
     }
 
-    private sealed class InventorySnapshot(string content)
+    /// <summary>The inventory bytes and the project definition that resolves its suites.</summary>
+    internal sealed class InventorySnapshot(string content)
     {
         internal string Content { get; } = content;
         internal string Revision { get; } = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
@@ -84,29 +85,33 @@ internal static class ReviewBaseChecks
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, int readerVersion = ReaderVersion,
-        List<Warning>? diagnostics = null)
+        InventorySnapshot? heldInventory = null, List<Warning>? diagnostics = null)
     {
         var touchesDotNet = changedFiles is null || DotNetWorkPackagePlanner.TouchesDotNet(changedFiles);
-        if (!touchesDotNet) return selection;
+        if (heldInventory is null && !touchesDotNet) return selection;
         var warnings = new List<Warning>();
         void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
+        InventorySnapshot? inventory = heldInventory;
         try
         {
             if (declared.Source != VerifyPlan.SourceProjectDefinition)
             {
+                if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
                 if (File.Exists(Path.Combine(repositoryPath, InventoryPath)))
                     throw new InvalidDataException("Fixed checks require a valid project definition.");
                 return PruneClassSelections(repositoryPath, selection);
             }
-            var inventory = ReadInventory(repositoryPath);
+            inventory ??= ReadInventory(repositoryPath);
             if (inventory is null) return PruneClassSelections(repositoryPath, selection);
             CheckReaderContract(inventory, readerVersion);
             var checks = Parse(inventory.Content, Warn);
-            selection = Select(repositoryPath, declared, selection, changedFiles, checks);
+            selection = Select(repositoryPath, declared, selection, changedFiles, checks, touchesDotNet, heldInventory);
         }
         catch (Exception ex) when (ex is (JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
             and not ReviewPlanReaderIncompatibleException and not ReviewPlanInputUnconfirmedException)
         {
+            // A declared required check that this reader cannot resolve is a hold,
+            // never a warning that drops the check from a green plan.
             selection = PruneClassSelections(repositoryPath, selection);
             warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
         }
@@ -118,20 +123,24 @@ internal static class ReviewBaseChecks
     }
 
     private static StagedVerifyPlan Select(string repositoryPath, VerifyPlan declared,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, Check[] checks)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, Check[] checks, bool touchesDotNet,
+        InventorySnapshot? heldInventory)
     {
         if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { } definition)
+        {
+            if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
             throw new InvalidDataException($"{InventoryPath} requires a valid project definition.");
+        }
         var fixedFilters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var requiredClasses = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var fixedClasses = new List<string>();
         foreach (var check in checks)
         {
             var suite = RoutineSuite(definition, check);
-            if (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
-                    && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix))))
+            if (!touchesDotNet || (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
+                    && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix)))))
                 continue;
             if (!fixedFilters.TryGetValue(suite.Command, out var filters))
                 fixedFilters[suite.Command] = filters = [];
@@ -186,6 +195,9 @@ internal static class ReviewBaseChecks
                 SelectionReason = "fast review: applicable guards and repository fixed checks",
             };
         }).ToArray();
+        if (heldInventory is not null && requiredClasses.Keys.Any(command => !coverage.Any(replacement =>
+                replacement.Invocation.Command == command && replacement.RequiredClasses.Length > 0)))
+            throw new ReviewPlanInputUnconfirmedException();
         var commands = selection.Commands.Where(command => command.Kind != VerifyCommandKind.Test).ToList();
         commands.AddRange(requiredCommands);
         commands.AddRange(bounded);
@@ -242,15 +254,16 @@ internal static class ReviewBaseChecks
         });
     }
 
-    internal static string? InputRevision(string? repositoryPath)
+    internal static InventorySnapshot? TryReadInventory(string? repositoryPath)
     {
         if (repositoryPath is null) return null;
         try
         {
-            return ReadInventory(repositoryPath)?.Revision;
+            return ReadInventory(repositoryPath);
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidDataException)
         {
+            // A missing checkout or an unreadable inventory supplies no compatibility proof.
             return null;
         }
     }
@@ -276,7 +289,8 @@ internal static class ReviewBaseChecks
             throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision, "review-base:inventory");
         foreach (var check in rows.EnumerateArray())
         {
-            if (check.ValueKind != JsonValueKind.Object) continue;
+            if (check.ValueKind != JsonValueKind.Object)
+                throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision, "review-base:check");
             foreach (var member in check.EnumerateObject())
             {
                 var name = member.Name.ToLowerInvariant();
@@ -286,12 +300,18 @@ internal static class ReviewBaseChecks
                     "requiredclasses" => 2,
                     _ => int.MaxValue,
                 };
-                if (minimumVersion == int.MaxValue || minimumVersion > readerVersion)
+                if (minimumVersion == int.MaxValue || minimumVersion > readerVersion || !SupportsMemberShape(name, member.Value))
                     throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
                         $"review-base:{name}");
             }
         }
     }
+
+    private static bool SupportsMemberShape(string name, JsonElement value)
+        => value.ValueKind == JsonValueKind.Null || (name is "suite" or "category"
+            ? value.ValueKind == JsonValueKind.String
+            : value.ValueKind == JsonValueKind.Array
+                && value.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String));
 
     private static StagedVerifyPlan PruneClassSelections(string repositoryPath, StagedVerifyPlan selection)
     {
@@ -419,6 +439,6 @@ internal sealed class ReviewPlanReaderIncompatibleException(
 }
 
 internal sealed class ReviewPlanInputUnconfirmedException()
-    : IOException("The review plan inventory changed or became unavailable while checking reader compatibility.")
+    : IOException("The review plan could not confirm enforcement of the current inventory.")
 {
 }
