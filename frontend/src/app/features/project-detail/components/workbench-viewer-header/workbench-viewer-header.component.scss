@@ -358,6 +358,7 @@
   // popovers span the header instead of growing left from their trigger.
   .viewer-head { position: relative; flex-wrap: wrap; row-gap: var(--studio-spacing-1); padding-inline: var(--studio-spacing-3); }
   .viewer-head > app-copyable-task-key { flex: 0 0 auto; }
+  .viewer-head > app-workbench-review-tag { min-height: var(--studio-target-coarse-min); }
   .viewer-head h1 {
     display: -webkit-box; flex: 1 1 12rem; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
     overflow-wrap: anywhere; white-space: normal;
