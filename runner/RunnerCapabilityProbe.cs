@@ -764,32 +764,49 @@ internal static class RunnerCapabilityProbe
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
+        var result = ReadCliVersionOutput(path, 5_000);
+        if (result is null) return null;
+        var output = $"{result.StdOut} {result.StdErr}";
+        var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
+        return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+    }
+
+    // Host-owned metadata probe. The execution layer still owns all agent turns.
+    internal static ProcessResult? ReadCliVersionOutput(
+        string executable, int timeoutMilliseconds, string? workingDirectory = null,
+        IDictionary<string, string?>? environment = null)
+    {
         try
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = path,
+                    FileName = executable,
+                    WorkingDirectory = workingDirectory ?? string.Empty,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                 }
             };
+            if (environment is not null)
+            {
+                process.StartInfo.Environment.Clear();
+                foreach (var entry in environment)
+                    process.StartInfo.Environment[entry.Key] = entry.Value;
+            }
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(5_000))
+            if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
             if (!Task.WaitAll([stdout, stderr], 1_000)) return null;
-            var output = $"{stdout.Result} {stderr.Result}";
-            var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
-            return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+            return new ProcessResult(process.ExitCode, stdout.Result, stderr.Result);
         }
         catch
         {

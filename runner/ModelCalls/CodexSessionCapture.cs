@@ -24,15 +24,15 @@ internal sealed partial class CodexSessionCapture(
     private CodexReaderState? state;
     private int capacityBand;
 
-    public void Register(ProcessStartInfo start, string? resume)
+    public void Register(string executable, string workingDirectory, IDictionary<string, string?> environment, string? resume)
     {
         try
         {
-            start.Environment.TryGetValue("HOME", out var home);
-            start.Environment.TryGetValue("CODEX_HOME", out var codexHome);
+            environment.TryGetValue("HOME", out var home);
+            environment.TryGetValue("CODEX_HOME", out var codexHome);
             home ??= Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var sessions = Path.GetFullPath(Path.Combine(codexHome ?? Path.Combine(home, ".codex"), "sessions"),
-                start.WorkingDirectory);
+                workingDirectory);
             var resumeId = CodexResponseParser.ThreadId(resume);
             var baseline = new Dictionary<string, CodexFileCursor>(StringComparer.Ordinal);
             if (resumeId is not null && Directory.Exists(sessions) && !IsLink(sessions))
@@ -52,7 +52,7 @@ internal sealed partial class CodexSessionCapture(
             }
 
             using var worker = Process.GetCurrentProcess();
-            var version = ReadVersion(start);
+            var version = ReadVersion(executable, workingDirectory, environment);
             var started = Now();
             var manifest = new CodexCallLaunch(CodexResponseParser.Hash(Guid.NewGuid().ToByteArray()),
                 registration.ProjectId, registration.RunId, registration.LeaseId, registration.InstanceId,
@@ -425,28 +425,14 @@ internal sealed partial class CodexSessionCapture(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? ReadVersion(ProcessStartInfo cli)
+    private static string? ReadVersion(string executable, string workingDirectory, IDictionary<string, string?> environment)
     {
-        var start = new ProcessStartInfo(cli.FileName) { UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = cli.WorkingDirectory };
-        foreach (var key in start.Environment.Keys.ToArray())
-            if (!cli.Environment.ContainsKey(key)) start.Environment.Remove(key);
-        foreach (var item in cli.Environment) start.Environment[item.Key] = item.Value;
-        start.ArgumentList.Add("--version");
-        try
-        {
-            using var process = Process.Start(start);
-            if (process is null) return null;
-            if (!process.WaitForExit(8000))
-            {
-                process.Kill(entireProcessTree: true);
-                return null;
-            }
-            var line = process.StandardOutput.ReadLine();
-            return process.ExitCode == 0 && line is { Length: <= 64 } && CliVersion().Match(line) is { Success: true } version
-                ? version.Groups[1].Value : null;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+        var result = RunnerCapabilityProbe.ReadCliVersionOutput(executable, 8_000, workingDirectory, environment);
+        if (result is not { Success: true }) return null;
+        using var output = new StringReader(result.StdOut);
+        var line = output.ReadLine();
+        return line is { Length: <= 64 } && CliVersion().Match(line) is { Success: true } version
+            ? version.Groups[1].Value : null;
     }
 
     internal static bool IsCaptureFault(Exception error)
