@@ -61,6 +61,15 @@ export class PageOutlineComponent {
     });
   }
 
+  reveal(list: HTMLElement, button: HTMLElement): void {
+    if (this.orientation() !== 'horizontal') return;
+    const item = button.getBoundingClientRect();
+    const left = list.getBoundingClientRect().left + list.clientLeft;
+    const right = left + list.clientWidth;
+    if (item.left < left) list.scrollLeft += item.left - left;
+    else if (item.right > right) list.scrollLeft += item.right - right;
+  }
+
   jump(id: string): void {
     const target = typeof document === 'undefined' ? null : document.getElementById(id);
     if (!target) return;

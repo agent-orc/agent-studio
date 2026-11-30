@@ -315,7 +315,8 @@ test.describe('Execution Hosts settings section', () => {
     await page.setViewportSize({ width: 1600, height: 950 });
     // Most coverage uses the legacy modal; the scroll ownership regression
     // exercises the editor tab that owns studio-editor__main.
-    const editorLayout = testInfo.title.includes('responsive Environment geometry')
+    const editorLayout = testInfo.title.includes('host row focus')
+      || testInfo.title.includes('responsive Environment geometry')
       || testInfo.title === 'keeps settings in one scroll owner and fits actions with real project response fields'
       || testInfo.title.includes('shows open operational stalls');
     await page.addInitScript((value) => { try { localStorage.setItem('atp.flag.vsCodeLayout', value); } catch { /* ignore */ } }, editorLayout ? '1' : '0');
@@ -1391,6 +1392,62 @@ test.describe('Execution Hosts settings section', () => {
       });
     }
   }
+
+  test.describe('host row focus', () => {
+    test.use({ hasTouch: true });
+    for (const mode of ['light', 'dark'] as const) {
+      for (const width of [390, 1680]) {
+        test(`host row focus at ${width}px in ${mode}`, async ({ page }) => {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+          await stubGroupedHostApis(page);
+          await page.goto('/#/workspace/settings/execution-hosts');
+          await setTheme(page, mode);
+          const list = page.getByTestId('remote-hosts-table');
+          const rows = list.getByRole('button');
+          const review = list.getByTestId('remote-host-role-row').filter({ hasText: 'Review' });
+          const detail = page.getByTestId('remote-host-detail-row');
+          const back = page.getByRole('button', { name: 'Back to hosts' });
+          await expect(review).toBeVisible();
+          await page.getByTestId('remote-hosts-retired-filter').getByRole('checkbox').focus();
+          await page.keyboard.press('Tab');
+          await expect(list).toBeFocused();
+          await page.keyboard.press('ArrowDown');
+          await expect(rows.first()).toBeFocused();
+          for (let i = 1; i < await rows.count() && !await review.evaluate(row => row.matches(':focus')); i++) {
+            await page.keyboard.press('ArrowDown');
+          }
+          await expect(review).toBeFocused();
+          if (width === 390) {
+            await expect(detail).toBeHidden();
+            await page.keyboard.press('Enter');
+            await expect(detail.getByRole('heading', { name: 'agent-runner-01-review', exact: true })).toBeVisible();
+            await expect(back).toBeFocused();
+            await expect(back).toBeInViewport({ ratio: 1 });
+            await expect(back).toHaveCSS('outline-style', 'solid');
+            await page.screenshot({ path: join(SHOT_DIR, `host-detail-focus-${mode}.png`) });
+            await page.keyboard.press('Enter');
+            await expect(detail).toBeHidden();
+          } else {
+            await expect(detail.getByRole('heading', { name: 'agent-runner-01-review', exact: true })).toBeVisible();
+          }
+          await expect(review).toBeFocused();
+          await expect(review).toHaveAttribute('aria-current', 'true');
+          await expect(review).toBeInViewport({ ratio: 1 });
+          expect(await review.evaluate(row => row.matches(':focus-visible') && parseFloat(getComputedStyle(row).outlineWidth) >= 2)).toBe(true);
+          await page.screenshot({ path: join(SHOT_DIR, `host-row-focus-${width}-${mode}.png`) });
+          if (width === 390) {
+            const coding = list.getByTestId('remote-host-role-row').filter({ hasText: 'Coding' });
+            await coding.tap();
+            await expect(detail.getByRole('heading', { name: 'agent-runner-01', exact: true })).toBeVisible();
+            await expect(list).toBeHidden();
+            await back.tap();
+            await expect(coding).toBeFocused();
+            await expect(detail).toBeHidden();
+          }
+        });
+      }
+    }
+  });
 
   test('narrow Hosts selection opens detail with Back and complete actions', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 820 });

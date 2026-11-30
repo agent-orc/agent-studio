@@ -4,6 +4,11 @@ This runbook is the operator path for adding, connecting, draining, retiring,
 reviving, and permanently removing a remote agent host. The detailed Linux
 installation reference remains [linux-runner-host.md](setup/linux-runner-host.md).
 
+In **Settings > Environment > Hosts**, Tab into the machine list and use the
+arrow keys to browse machines and roles. The split view updates the detail as
+you browse. On a narrow panel, Enter, Space or a tap opens the row. **Back to
+hosts** returns focus to that row.
+
 ## After-merge work
 
 Studio grants after-merge windows to coding roles with the project binding,
