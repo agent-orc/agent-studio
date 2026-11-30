@@ -307,6 +307,17 @@ public sealed class TaskLiveStatusProjection(
         if (current is not { AttemptId: not null } review)
             return Stalled("no review attempt for this delivery; operator decision needed", outcome: null);
 
+        if (review.LeaseExpiryRecovery is { Held: true } held)
+            return Stalled(ReviewAttemptChainSummary.DescribeLeaseRecovery(held), OutcomeToken(review));
+
+        if (review.State == AttemptLifecycleState.Pending && review.LeaseExpiryRecovery is { } recovery
+            && recovery.NextEligibleAt > nowUtc)
+            return new TaskLiveQueue
+            {
+                Kind = "review",
+                Reason = ReviewAttemptChainSummary.DescribeLeaseRecovery(recovery),
+            };
+
         var leaseLive = review.LeaseExpiresAt is { } expires && expires > nowUtc;
         if (review.State == AttemptLifecycleState.Leased && leaseLive)
         {
