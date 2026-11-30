@@ -3801,6 +3801,13 @@
           <td>The Decision Desk delivery and the Magazine route work added branches at the same insertion points. The platform prepared an active merge with target <code>e478a3e127f9</code>.</td>
           <td>The recovery keeps both route contracts and returns the resolved files for platform-owned publication.</td>
         </tr>
+        <tr id="case-review-verdicts-on-missing-report">
+          <td>2026-11-29</td>
+          <td><code>AGT-4433</code><br><span class="small">missing-test-report-verdicts</span></td>
+          <td>Three review workers stopped when verify-11 twice exited zero without a test report.</td>
+          <td>The infrastructure exception retained command evidence and discarded completed verdicts. Each settlement classified the missing measurements as ReviewInfra and the third reached Escalated.</td>
+          <td>Stopped workers retain decided steps. A named failure that reproduces on a majority of candidate runs against a passing baseline supplies the test and counts to the product finding.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -3932,6 +3939,13 @@
           <td>No CLI crashed. A passing sibling printed run-summary text and a stack frame, and the mixed-run fixture reached <code>ReviewInfra</code>.</td>
           <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
           <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
+        </tr>
+        <tr id="case-remote-review-empty-vstest-selection">
+          <td>2026-11-29</td>
+          <td><code>AGT-4497</code><br><span class="small">remote-review-empty-vstest-selection</span></td>
+          <td>No CLI crashed. Reviews of AGT-4433 and AGT-4192 reached <code>ReviewInfra / TestReportUnavailable</code> and escalated after VSTest reported no matching tests.</td>
+          <td>The affected test slice selected classes its own filter excluded. Retrying the same filter repeated the empty run.</td>
+          <td>The planner removes excluded class selectors and omits empty slices. A matching VSTest no-match line produces a not-applicable <code>EmptyTestSelection</code> verdict with its filter, so the review can settle the remaining evidence.</td>
         </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
