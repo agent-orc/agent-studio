@@ -744,6 +744,31 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
                     entry.Topic == "engine-decision-application-waiting:" + run.RunId);
                 Assert.Contains("The integration lane is busy", alert.Reasoning);
                 Assert.Equal(alert.Reasoning, wait.GetProperty("reason").GetString());
+
+                var reservations = factory.Services.GetRequiredService<BatchIntegrationReservationService>();
+                using var holder = await reservations.AcquireAsync(project,
+                    IntegrationReservationKinds.PerTaskIntegration, "first-delivery", default);
+                using var cancelReservation = new CancellationTokenSource();
+                var batch = reservations.AcquireBatchAsync(project, null, cancelReservation.Token,
+                    batchId: "batch-one");
+                var heldBack = reservations.AcquireAsync(project,
+                    IntegrationReservationKinds.PerTaskIntegration, card, cancelReservation.Token);
+                try
+                {
+                    recovery.AlertFailedApplications();
+                    var reservedWait = Assert.Single(
+                        (await client.GetFromJsonAsync<JsonElement>(waitsPath)).EnumerateArray());
+                    const string reason = "Held for the project integration reservation for batch-one.";
+                    Assert.Equal(reason, reservedWait.GetProperty("reason").GetString());
+                    Assert.Single(operatorLog.Read(projectPath), entry =>
+                        entry.Topic == alert.Topic && entry.Reasoning == reason);
+                }
+                finally
+                {
+                    await cancelReservation.CancelAsync();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldBack);
+                }
             }
 
             // A recovery pass must skip this worker and still recover a later run.

@@ -584,6 +584,9 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
 
         if (row.Holds.Count > 0)
             return $"Held by a delivery reservation for {string.Join(", ", row.Holds.Select(hold => hold.Holder))}.";
+        if (reservations.GetBatchWait(run.ProjectId) is { } batch
+            && batch.HeldBack.Any(job => job.TaskKey == run.TaskId))
+            return $"Held for the project integration reservation for {batch.BatchId ?? "a batch flight"}.";
         if (row.Activity == DeliveryIntegrationQueueBoard.Waiting)
         {
             var position = deliveryQueue.PositionOf(run.ProjectId, run.TaskId);
@@ -595,9 +598,6 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         var reservation = reservations.ReadHolder(run.ProjectId);
         if (reservation is not null && reservation.TaskKey != run.TaskId)
             return $"Held by the project integration reservation for {reservation.TaskKey ?? reservation.Kind}.";
-        if (reservations.GetBatchWait(run.ProjectId) is { } batch
-            && batch.HeldBack.Any(job => job.TaskKey == run.TaskId))
-            return $"Held for the project integration reservation for {batch.BatchId ?? "a batch flight"}.";
 
         if (card is null || row.SinceUtc is not { } since) return null;
         // Use the current delivery's lane evidence so another card's gate cannot explain this wait.
