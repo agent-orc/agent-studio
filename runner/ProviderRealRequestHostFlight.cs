@@ -4,8 +4,8 @@ namespace AgentRunner;
 /// The host-local exclusion around one provider real request. The lock file is
 /// held until the request's run has ended, so two probe CLIs never share the
 /// protected clean context. The run receives the probe deadline as its stop
-/// token: when the deadline expires, the caller returns at once and the run
-/// stops its CLI, which ends the run and releases the lock.
+/// token. A caller can await teardown so its clean-context lease remains held
+/// until the CLI has stopped.
 /// </summary>
 internal static class ProviderRealRequestHostFlight
 {
@@ -14,7 +14,8 @@ internal static class ProviderRealRequestHostFlight
     public static async Task<ProcessResult> RunAsync(
         string lockPath,
         Func<CancellationToken, Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)>> run,
-        CancellationToken deadline)
+        CancellationToken deadline,
+        bool awaitTeardown = false)
     {
         FileStream hostFlight;
         try
@@ -32,8 +33,10 @@ internal static class ProviderRealRequestHostFlight
             await hostFlight.DisposeAsync();
             throw;
         }
-        _ = running.ContinueWith(_ => hostFlight.Dispose(), TaskScheduler.Default);
-        var (result, timedOut, _) = await running.WaitAsync(deadline);
+        if (!awaitTeardown)
+            _ = running.ContinueWith(_ => hostFlight.Dispose(), TaskScheduler.Default);
+        using var ownedFlight = awaitTeardown ? hostFlight : null;
+        var (result, timedOut, _) = await (awaitTeardown ? running : running.WaitAsync(deadline));
         // CAR reports its own watchdog as "Runner timeout"; that is a slow
         // CLI, not network evidence.
         return timedOut ? new ProcessResult(1, "", "real request deadline exceeded") : result;
