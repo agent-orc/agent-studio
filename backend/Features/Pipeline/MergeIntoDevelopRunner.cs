@@ -1512,6 +1512,7 @@ public sealed partial class MergeIntoDevelopRunner
             && (changedPaths is null || IntegrationBackendGuardCheck.AppliesTo(repoRoot, changedPaths))
                 ? _git.GetCommitTree(repoRoot, gatedSha) ?? string.Empty : null;
         IntegrationGateJournal.RecordMergeResult(jobFolderPath, gatedSha, preMergeTip, guardTree);
+        RepositoryFileCompatibility.InspectCandidate(_git, repoRoot, gatedSha, changedPaths, _logger);
         var gateApplies = guardTree is not null || PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
         var replayGate = _rejectedPushReplayGate.Value?.Approval;
         var replayCovered = gateApplies && replayGate is not null

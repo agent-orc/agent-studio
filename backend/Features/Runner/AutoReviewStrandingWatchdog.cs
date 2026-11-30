@@ -101,6 +101,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var projection = _authority.GetTaskProjection(key);
                 var run = projection.CurrentRunAttempt;
                 var currentReview = ReviewForCurrentDelivery(projection.CurrentReviewAttempt, run);
+                // Missing-attempt recovery already owns this run through its plan backoff and park.
+                if (currentReview is null && run is not null && _authority.PlanFailure(run.AttemptId) is not null)
+                    continue;
                 var hostCapacityHeld = (_queue.PositionOf(card.ProjectName, card.Id) is not null
                         || _queue.WaitStateOf(card.ProjectName, card.Id) is not null
                         || currentReview is { State: AttemptLifecycleState.Pending or AttemptLifecycleState.Leased })

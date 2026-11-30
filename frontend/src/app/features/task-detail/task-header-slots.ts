@@ -5,6 +5,7 @@ export const TASK_HEADER_SLOTS = [
   'app-detail-header',
   'app-archived-task-notice',
   'app-task-live-status',
+  'app-review-capability-blockers',
   'app-cause-breaker-recheck',
   'app-card-environment-badges',
   'app-task-preview',
