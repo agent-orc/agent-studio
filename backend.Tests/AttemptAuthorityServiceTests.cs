@@ -805,6 +805,54 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
             authority.AcquireRun(run.TaskKey, run.RepositoryId, null, "runner-c", "host-c", 60, "after-revoke").Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Failed_completion_receipt_write_keeps_custody_until_a_durable_retry(bool useJournal)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var now = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+        var authority = NewService(() => now, writer: useJournal ? null : new ControllableAtomicJsonFileWriter());
+        var run = authority.AcquireRun("AGT-1", "PROJ-1", null, "runner-a", "host-a", 60, "claim").RunAttempt!;
+        var completion = new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "completion"),
+            Outcome = "done",
+            ResultSha = new string('a', 40),
+            ExecutorId = "runner-a",
+            LeaseId = run.Lease!.LeaseId,
+            ExpectedTaskKey = run.TaskKey,
+            RequiresCompletionReceipt = true,
+        };
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(completion).Status);
+        authority.CheckpointForMigration();
+
+        var receipt = new RemoteRunCompletionResponse(run.TaskKey, "done", TaskStates.AutoReview, RunAttemptId: run.AttemptId);
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 42, _ =>
+        {
+            Marshal.SetLastPInvokeError(5);
+            return -1;
+        }, _ => { }))
+        {
+            for (var retry = 0; retry < 2; retry++)
+            {
+                Assert.Throws<DirectoryDurabilityException>(() =>
+                    authority.RecordRemoteCompletionReceipt(run.AttemptId, receipt));
+                var replay = authority.SettleRun(completion);
+                Assert.Equal(AttemptWriteStatus.Duplicate, replay.Status);
+                Assert.Null(replay.RunAttempt!.CompletionReceipt);
+                Assert.True(replay.RunAttempt.CompletionPending);
+            }
+        }
+
+        authority.RecordRemoteCompletionReceipt(run.AttemptId, receipt);
+        var restarted = NewService(() => now).SettleRun(completion);
+        Assert.Equal(AttemptWriteStatus.Duplicate, restarted.Status);
+        Assert.Equal(receipt, restarted.RunAttempt!.CompletionReceipt);
+        Assert.False(restarted.RunAttempt.CompletionPending);
+    }
+
     [Fact]
     public void Restart_preserves_attempt_lease_expiry_fence_epoch_and_review_subject()
     {

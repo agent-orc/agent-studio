@@ -390,6 +390,17 @@ public sealed partial class TaskServerStore
         return response!;
     }
 
+    private async Task EnsureHostPostStepLeaseCurrentAsync(
+        SqliteConnection connection, SqliteTransaction transaction, LeaseDto lease, CancellationToken ct)
+    {
+        // Each caller validates the exact lease before checking handoff custody.
+        // A replacement host can finish post-processing for a secured result.
+        if (await ReadResultHandoffAsync(connection, transaction, lease.RunId, ct) is not null)
+            await EnsureOutboxLeaseCurrentAsync(connection, transaction, lease, ct);
+        else
+            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+    }
+
     public async Task<PostStepClaimResponse> ClaimPostStepAsync(
         string runId,
         string stepExecutionId,
@@ -414,7 +425,7 @@ public sealed partial class TaskServerStore
                 request.LeaseInstanceId ?? request.InstanceId,
                 request.LeaseId,
                 request.RunFence);
-            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+            await EnsureHostPostStepLeaseCurrentAsync(connection, transaction, lease, ct);
 
             var step = await ReadPostStepAsync(connection, transaction, runId, stepExecutionId, ct);
             if (!string.Equals(step.EligibleRunnerId, request.RunnerId, StringComparison.Ordinal))
@@ -491,7 +502,7 @@ public sealed partial class TaskServerStore
                 request.LeaseInstanceId ?? request.InstanceId,
                 request.LeaseId,
                 request.RunFence);
-            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+            await EnsureHostPostStepLeaseCurrentAsync(connection, transaction, lease, ct);
             var step = await ReadPostStepAsync(connection, transaction, runId, stepExecutionId, ct);
 
             if (step.Status == "completed")

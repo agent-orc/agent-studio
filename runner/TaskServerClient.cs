@@ -2331,26 +2331,44 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             {
                 var payload = JsonSerializer.Deserialize<DurableCompletionPayload>(item.PayloadJson, Json)
                               ?? throw new InvalidDataException("Durable completion payload is empty.");
-                var receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
-                    HttpMethod.Post,
-                    $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion",
-                    new Contract.CompleteRunRequest(
-                        authority.RunnerId,
-                        authority.InstanceId,
-                        authority.LeaseId,
-                        authority.Fence,
-                        payload.Outcome,
-                        payload.Summary,
-                        payload.ResultEnvelopeDigest,
-                        item.IdempotencyKey,
-                        item.Sequence,
-                        payload.OutcomeDecision,
-                        payload.NeedsInputMessage,
-                        payload.SalvageBranch,
-                        payload.SalvageCommitSha,
-                        payload.GateItems,
-                        payload.SessionContinuation),
-                    ct);
+                var request = new Contract.CompleteRunRequest(
+                    authority.RunnerId,
+                    authority.InstanceId,
+                    authority.LeaseId,
+                    authority.Fence,
+                    payload.Outcome,
+                    payload.Summary,
+                    payload.ResultEnvelopeDigest,
+                    item.IdempotencyKey,
+                    item.Sequence,
+                    payload.OutcomeDecision,
+                    payload.NeedsInputMessage,
+                    payload.SalvageBranch,
+                    payload.SalvageCommitSha,
+                    payload.GateItems,
+                    payload.SessionContinuation);
+                var path = $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion";
+                Contract.RunDto? receipt;
+                try
+                {
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
+                catch (TaskServerException ex) when (
+                    ex.StatusCode == 409 && ex.ErrorCode == "host-post-processing-incomplete"
+                    && _hostAcceptedWork.TryGetValue(authority.TaskKey, out var acceptance)
+                    && acceptance.Run.RunId == authority.RunId
+                    && acceptance.Lease.LeaseId == authority.LeaseId
+                    && acceptance.Lease.Fence == authority.Fence
+                    && acceptance.Lease.InstanceId == authority.InstanceId
+                    && acceptance.Lease.RunnerId == authority.RunnerId)
+                {
+                    // Older journals could contain a completion before its host
+                    // steps ran. A settled replay returns the receipt directly.
+                    await CompleteHostPostProcessingAsync(authority.TaskKey, payload.ResultEnvelopeDigest, ct);
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
                 if (receipt is null || !string.Equals(receipt.RunId, authority.RunId, StringComparison.Ordinal)
                     || receipt.Fence != authority.Fence)
                     throw new TaskServerException(502, "Task Server returned no matching completion acknowledgement.");

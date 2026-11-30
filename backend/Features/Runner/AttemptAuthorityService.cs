@@ -874,9 +874,25 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
         {
             var run = FindRun(attemptId)!;
+            var previousReceipt = run.CompletionReceipt;
+            var wasPending = run.CompletionPending;
             run.CompletionReceipt = response;
             run.CompletionPending = false;
-            PersistLocked();
+            try
+            {
+                PersistLocked(flushJournalDirectory: true);
+            }
+            catch
+            {
+                // A failed write can leave the new receipt readable during
+                // reload, even though the write never confirmed durability.
+                var restored = FindRun(attemptId) ?? run;
+                restored.CompletionReceipt = previousReceipt;
+                restored.CompletionPending = wasPending;
+                _recordHashes.Remove("r:" + restored.AttemptId);
+                _recordSnapshots.Remove("r:" + restored.AttemptId);
+                throw;
+            }
         }
     }
 
@@ -3252,7 +3268,7 @@ public sealed partial class AttemptAuthorityService
         .SelectMany(key => scopes.Select(scope => DeliveryKey(scope, key)))
         .ToHashSet(StringComparer.Ordinal);
 
-    private void PersistLocked(bool forceCompaction = false)
+    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false)
     {
         if (_path is null)
         {
@@ -3269,7 +3285,7 @@ public sealed partial class AttemptAuthorityService
             var boardSnapshot = BuildBoardSnapshotLocked();
             if (_useJournal && !forceCompaction && File.Exists(_path))
             {
-                if (AppendJournalDelta()
+                if (AppendJournalDelta(flushJournalDirectory)
                     && (_journalEntries >= 256 || new FileInfo(JournalPath).Length >= 8 * 1024 * 1024))
                     CheckpointJournal();
             }
@@ -3492,7 +3508,7 @@ public sealed partial class AttemptAuthorityService
                 && _utcNow() - (review.TerminalAt ?? review.CreatedAt) >= TerminalRetentionAge);
     }
 
-    private bool AppendJournalDelta()
+    private bool AppendJournalDelta(bool flushJournalDirectory)
     {
         var nextHashes = new Dictionary<string, string>(StringComparer.Ordinal);
         var nextSnapshots = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -3589,7 +3605,8 @@ public sealed partial class AttemptAuthorityService
             journal.Write(SHA256.HashData(payload));
             journal.Write(payload);
             journal.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
-            if (firstJournalWrite) AtomicJsonFileWriter.FlushDirectory(JournalPath);
+            if (firstJournalWrite || flushJournalDirectory)
+                AtomicJsonFileWriter.FlushDirectory(JournalPath);
         }
         catch
         {

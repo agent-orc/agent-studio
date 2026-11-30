@@ -2709,9 +2709,11 @@ unreported claim expires with its lease and is queued again.
 - On v1, the outbox takes over when it journals the immutable result. The
   replacement daemon sends the original completion or reconstructs it from the
   saved completion details. It keeps pending artifact evidence for replay
-  under the original fence. An acknowledged result handoff blocks unknown-run
-  recovery from requeueing the card. Both routes confirm current authority
-  before launching a worker for a fresh claim.
+  under the original fence. While completion is pending after an acknowledged
+  result handoff, lease release and both unknown-attempt resolutions
+  (`requeue` and human review) return HTTP 409 with code `completion-pending`.
+  Recovery must replay the original fenced completion. Both routes confirm
+  current authority before launching a worker for a fresh claim.
 - The compatibility Remote completion boundary also fails closed when an older
   Runner reports any coding terminal without a complete `ResultSha`, `BaseSha`,
   `ImmutableResultRef`, and `ArtifactManifestDigest` envelope. This includes
