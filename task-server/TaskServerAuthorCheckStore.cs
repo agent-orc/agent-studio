@@ -557,6 +557,7 @@ public sealed partial class TaskServerStore
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
         AuthorCheckReceipt? result = null;
+        // Replay identity covers the submitted report, including reports from older runners.
         var reportDigest = Hash(JsonSerializer.SerializeToUtf8Bytes(report, PostWorkJson));
         var legacyReportDigest = report.Steps is null ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -580,7 +581,8 @@ public sealed partial class TaskServerStore
             var status = report.Status;
             var name = $"results/agent-check/{check.Id}/full.log";
             var artifactId = check.Id + "_log";
-            var digest = Hash(report.Log);
+            var (log, omitted, redacted) = AuthorCheckLog.Sanitize(report.Log, report.OmittedLogBytes);
+            var digest = Hash(log);
             var now = UtcNow;
             // This card artifact and the receipt commit in the same fenced transaction.
             await ExecuteAsync(connection, """
@@ -588,17 +590,17 @@ public sealed partial class TaskServerStore
                     fence, created_at)
                 VALUES ($artifact, $run, $name, 'text/plain', $digest, $log, $bytes, $artifact, $fence, $now);
                 """, ct, tx, ("$artifact", artifactId), ("$run", parent.RunId), ("$name", name),
-                ("$digest", digest), ("$log", report.Log), ("$bytes", report.Log.Length),
+                ("$digest", digest), ("$log", log), ("$bytes", log.Length),
                 ("$fence", parent.Fence), ("$now", Iso(now)));
-            var lines = Encoding.UTF8.GetString(report.Log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var lines = Encoding.UTF8.GetString(log).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             var diagnostics = status == "passed" ? [] : lines.Select(line => line.Trim()).Where(IsAuthorCheckDiagnostic)
                 .Concat(lines.TakeLast(4).Select(line => line.Trim())).Distinct().Take(12).Select(line => Bound(line, 300)).ToArray();
             result = ReceiptFor(check) with
             {
                 Status = status, HostId = attempt.HostId, ExitCode = report.ExitCode, ElapsedMs = report.ElapsedMs,
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
-                LogBytes = report.Log.Length, OmittedLogBytes = report.OmittedLogBytes, Diagnostics = diagnostics,
-                LogRedacted = report.LogRedacted, Steps = report.Steps,
+                LogBytes = log.Length, OmittedLogBytes = omitted, Diagnostics = diagnostics,
+                LogRedacted = report.LogRedacted || redacted, Steps = report.Steps,
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """

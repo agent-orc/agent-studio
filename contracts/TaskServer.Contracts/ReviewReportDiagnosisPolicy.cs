@@ -55,7 +55,7 @@ public static class ReviewReportDiagnosisPolicy
             .ToHashSet(StringComparer.OrdinalIgnoreCase)
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var verdicts = request.Verdicts.Select(verdict => semanticAspects.Contains(verdict.Aspect)
-            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ChangedPaths ?? [])
+            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ReviewedPaths ?? [])
             : verdict).ToArray();
         request = request with { Verdicts = verdicts };
         if (IsDiagnosisContractUnsupported(request))
@@ -195,6 +195,7 @@ public static class ReviewReportDiagnosisPolicy
                 Outcome = "ProductFailure",
                 FailureClassification = DeliveryFailureDiagnosis.Product,
             };
+        if (ReviewDeliveryRange.MissingFromContainedReview(request)) return request;
         if (nonProduct is not null)
             return request with { Outcome = "ReviewInfra", FailureClassification = nonProduct };
         if (integrationBranchDefect)

@@ -494,7 +494,7 @@ public sealed partial class RemoteReviewPlanBuilder
             TaskType = task.TaskType,
             Tags = task.Tags,
         };
-        var inputs = Inputs(task, integrationRef);
+        var inputs = Inputs(task);
         // AGT-3420: the default aspect model belongs to the review CLI in use.
         var hostDefault = ReviewAspectModelPolicy.ResolveHost(_configuration);
         if (hostDefault.Fault is not null)
@@ -1272,7 +1272,7 @@ public sealed partial class RemoteReviewPlanBuilder
     private static readonly IReadOnlySet<string> AgentReportExcerptExclusion =
         new HashSet<string>(StringComparer.Ordinal) { "status.md" };
 
-    private static AspectRunInputs Inputs(TaskInfo task, string? integrationRef)
+    private static AspectRunInputs Inputs(TaskInfo task)
     {
         var briefPath = Path.Combine(task.FolderPath, "prompt.md");
         var brief = ReviewBrief.Read(briefPath, task.Id);
@@ -1282,12 +1282,9 @@ public sealed partial class RemoteReviewPlanBuilder
         var status = concept
             ? new ReviewStatus(ReadStatus(task.FolderPath), false, string.Empty)
             : ReviewStatus.Read(task.FolderPath);
-        var baseline = string.IsNullOrWhiteSpace(integrationRef) ? "the configured integration ref" : integrationRef;
-        var diff =
-            $"This aspect runs on a remote Review Executor at the immutable Result-SHA. " +
-            $"The executor appends the authoritative changed-file list and unified diff against " +
-            $"the merge-base with {baseline} before invoking the aspect. " +
-            "Use that appended material; do not infer the change from the Studio checkout.";
+        const string diff = "The executor appends the verified delivery range, changed paths and unified diff at the immutable Result-SHA. "
+            + "Use this range to assess the implementation. The target merge base records whether integration already contains the result. "
+            + "A baseline failure alone cannot establish a coding defect.";
         return new AspectRunInputs(
             task.ProjectName,
             task.Id,
