@@ -146,17 +146,6 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         return null;
     }
 
-    private (string Path, LinkedIntegrationConflict Conflict)? ForPin(TaskInfo card, string target)
-    {
-        var pin = ContinuationBaseStore.Read(card.FolderPath);
-        if (pin is not { RetainUntilIntegrated: true }) return null;
-        var subject = ReviewSubjectStore.Read(card.FolderPath);
-        return Find(card, conflict => conflict.Target == TargetOf(target)
-            && (subject is null || Matches(subject, conflict.Delivery))
-            && (Matches(pin, conflict.Delivery) || conflict.Owner?.CardId == card.Id
-                && MatchesResolution(pin, conflict.Resolution)));
-    }
-
     internal string? QueueHold(TaskInfo card, ReviewSubjectRecord subject, string branch,
         IntegrationConflictReport? report, GitService? git)
     {
@@ -179,7 +168,8 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
                 : !SameSha(report.IntegrationTipSha, conflict.TargetTip)
                     && git?.ResolveRepoRootForWatchPath(card.WatchPath) is { } repo
                     && git.TargetTouchedPaths(repo, conflict.Publication?.Sha ?? conflict.TargetTip,
-                        report.IntegrationTipSha, conflict.Paths)))
+                        report.IntegrationTipSha,
+                        conflict.Paths.Union(report.ConflictedFiles, StringComparer.Ordinal).ToArray())))
         {
             var original = Original(card)!;
             var seed = Seed(original, subject, branch, conflict?.RepairCardId,
@@ -213,12 +203,21 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
 
     private (string Path, LinkedIntegrationConflict Conflict)? ForClaim(TaskInfo card, string branch)
     {
+        var pin = ContinuationBaseStore.Read(card.FolderPath);
+        if (pin is not { RetainUntilIntegrated: true }) return null;
+        var subject = ReviewSubjectStore.Read(card.FolderPath);
+        var target = TargetOf(branch);
+
+        bool MatchesClaim(LinkedIntegrationConflict conflict)
+            => conflict.Target == target
+               && (subject is null || Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject))
+               && (Matches(pin, conflict.Delivery) || conflict.Owner?.CardId == card.Id
+                   && MatchesResolution(pin, conflict.Resolution));
+
         if (Read<string>(SelectedPath(card)) is { } selected
-            && ContinuationBaseStore.Read(card.FolderPath) is { RetainUntilIntegrated: true } pin
-            && Find(card, conflict => conflict.Id == selected && conflict.Target == TargetOf(branch)
-                && (Matches(pin, conflict.Delivery) || MatchesResolution(pin, conflict.Resolution))) is { } entry)
+            && Find(card, conflict => conflict.Id == selected && MatchesClaim(conflict)) is { } entry)
             return entry;
-        return ForPin(card, branch);
+        return Find(card, MatchesClaim);
     }
 
     internal RunLeaseResponse Acquire(TaskInfo card, string branch, Func<RunLeaseResponse> acquire,
@@ -310,10 +309,7 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
         var selected = ForClaim(card, branch)?.Conflict;
         if (selected is not null && Matches(subject, selected.Delivery)) return selected;
         return Find(card, conflict => conflict.Target == TargetOf(branch)
-            && (Matches(subject, conflict.Delivery)
-                || MonolithTransitionAdapter.OwnsIntegrationConflict(conflict.Owner, card.Id, subject.RunAttemptId, subject.FencingToken)
-                    && conflict.Resolution is { } result && result.AttemptId == subject.RunAttemptId
-                    && result.Ref == SubjectRef(subject) && SameSha(result.CommitSha, subject.ResultSha)))?.Conflict;
+            && (Matches(subject, conflict.Delivery) || IsResolution(card, conflict, subject)))?.Conflict;
     }
 
     internal ConflictPublication? ReadPublication(TaskInfo card, string branch)
@@ -327,9 +323,10 @@ public sealed class IntegrationConflictOwnership(TaskScannerService scanner)
     }
 
     internal bool IsResolution(TaskInfo card, LinkedIntegrationConflict conflict)
-        => conflict.Owner?.CardId == card.Id
-           && ReviewSubjectStore.Read(card.FolderPath) is { } subject
-           && conflict.Resolution is { } result && result.AttemptId == subject.RunAttemptId
+        => ReviewSubjectStore.Read(card.FolderPath) is { } subject && IsResolution(card, conflict, subject);
+
+    private static bool IsResolution(TaskInfo card, LinkedIntegrationConflict conflict, ReviewSubjectRecord subject)
+        => conflict.Resolution is { } result && result.AttemptId == subject.RunAttemptId
            && result.Ref == SubjectRef(subject) && SameSha(result.CommitSha, subject.ResultSha)
            && MonolithTransitionAdapter.OwnsIntegrationConflict(conflict.Owner, card.Id, subject.RunAttemptId, subject.FencingToken);
 

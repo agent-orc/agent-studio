@@ -86,6 +86,29 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
             original.Lease!.AttemptId!, original.Lease.FencingToken, "develop"));
     }
 
+    [Fact]
+    public void Selected_conflict_does_not_hold_a_new_review_subject_with_the_old_pin()
+    {
+        Link(_delivery, Sha('b'));
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        ReviewSubjectStore.Write(_original.FolderPath, _delivery);
+        Assert.Null(ownership.QueueHold(_original, _delivery, "develop", report: null, git: null));
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        Assert.True(Claim(leases, _repair).Granted);
+        Assert.Contains("owned by card", ownership.ClaimHold(_original, "develop"));
+
+        ReviewSubjectStore.Write(_original.FolderPath, _delivery with
+        {
+            RunAttemptId = "new-delivery", ResultSha = Sha('d'),
+        });
+        Assert.Equal(_delivery.ResultSha, ContinuationBaseStore.Read(_original.FolderPath)?.CommitSha);
+        Assert.Null(ownership.ClaimHold(_original, "develop"));
+        var claim = Claim(leases, _original);
+        Assert.True(claim.Granted);
+        Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -158,8 +181,10 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
             "continue-round-result", lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
     }
 
-    [Fact]
-    public async Task Restart_after_resolution_and_after_push_reconciles_the_same_receipt_on_both_cards()
+    [Theory]
+    [InlineData("shared.txt")]
+    [InlineData("new-conflict.txt")]
+    public async Task Restart_after_resolution_and_after_push_reconciles_the_same_receipt_on_both_cards(string changedPath)
     {
         var (delivery, target) = CreateConflict();
         Link(delivery, target);
@@ -196,7 +221,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.False(Claim(leases, _original).Granted);
         Assert.False(Claim(leases, _repair).Granted);
 
-        // A changed conflicting file on a new target opens a distinct claim.
+        // An unrelated target change keeps the receipt. A change on a reported conflict path opens a distinct claim.
         var unrelated = Path.Combine(_root, "unrelated.txt");
         File.WriteAllText(unrelated, "unrelated\n");
         Git(_root, "add unrelated.txt");
@@ -204,12 +229,12 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var unrelatedTip = Git(_root, "rev-parse HEAD");
         Assert.Contains("published", afterPushRestart.QueueHold(_original, delivery, "develop",
             new IntegrationConflictReport { IntegrationTipSha = unrelatedTip, ConflictedFiles = ["shared.txt"] }, git));
-        File.AppendAllText(Path.Combine(_root, "shared.txt"), "new target edit\n");
-        Git(_root, "add shared.txt");
+        File.AppendAllText(Path.Combine(_root, changedPath), "new target edit\n");
+        Git(_root, $"add {changedPath}");
         Git(_root, "commit -m changed-hunk");
         var changedTip = Git(_root, "rev-parse HEAD");
         Assert.Null(afterPushRestart.QueueHold(_original, delivery, "develop",
-            new IntegrationConflictReport { IntegrationTipSha = changedTip, ConflictedFiles = ["shared.txt"] }, git));
+            new IntegrationConflictReport { IntegrationTipSha = changedTip, ConflictedFiles = [changedPath] }, git));
         Assert.Null(afterPushRestart.ReadPublication(_original, "develop"));
         Assert.True(Claim(leases, _original).Granted);
 
