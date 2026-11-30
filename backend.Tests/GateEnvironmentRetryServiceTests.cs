@@ -208,6 +208,69 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(delivery, ReviewSubjectStore.Read(stack.Scanner.FindJob("repaired", _watchPath)!.FolderPath)!.ResultSha);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompletedRepairResumesOneReservationAfterReceiptAppendFails(bool resumeByOperator)
+    {
+        const string id = "repair-receipt";
+        var stack = Build();
+        var delivery = SeedGateEnvironmentFailure(stack, id, 600, key: "AGT-2814");
+        MoveToFlatStore(stack, id, 2814);
+        var job = stack.Scanner.FindJob(id, _watchPath)!;
+        var failedStep = stack.Integration.ReadLatestMergeStep(job)!;
+        for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, id, delivery, rung);
+        Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
+        var repair = Assert.Single(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+            card => card.CreationSource?.StartsWith("gate-host-repair:", StringComparison.Ordinal) == true);
+        TaskJsonFile.UpdateField(repair.FolderPath, "state", TaskStates.Completed,
+            NullLogger<GateEnvironmentRetryServiceTests>.Instance);
+        stack.Scanner.InvalidateCache();
+
+        // Keep the original fingerprint readable while the timeline is unavailable.
+        stack.Pipeline.RecordStep(job.FolderPath, failedStep);
+        var timelinePath = TaskPaths.TimelineLog(job.FolderPath);
+        var savedTimeline = timelinePath + ".saved";
+        File.Move(timelinePath, savedTimeline);
+        Directory.CreateDirectory(timelinePath);
+        try
+        {
+            var blocked = await stack.Retries.RetryNowAsync(job);
+            Assert.Equal(GateEnvironmentRetryReasons.ReplayReceiptUnavailable, blocked.Code);
+            Assert.Equal("pending", blocked.ReplayState);
+            Assert.Equal(0, stack.Gate.Invocations);
+        }
+        finally
+        {
+            Directory.Delete(timelinePath);
+            File.Move(savedTimeline, timelinePath);
+        }
+
+        var restarted = Build();
+        job = restarted.Scanner.FindJob(id, _watchPath)!;
+        var status = restarted.Integration.BuildLookup([job])[job.TaskKey];
+        var reserved = restarted.Retries.Evaluate(job, status, GateEnvironmentRetryOptions.Default);
+        Assert.True(reserved.Facts.HostRecoverySpent);
+        Assert.Equal(3, reserved.Host!.AttemptsSpent);
+        var reservation = Assert.Single(reserved.Host.ReplayReservations).Value;
+        if (resumeByOperator)
+            Assert.Equal(GateEnvironmentRetryStatus.Replayed, (await restarted.Retries.RetryNowAsync(job)).Status);
+        else
+            Assert.Equal(1, (await restarted.Retries.RunOnceAsync()).Retried);
+
+        Assert.Equal(1, restarted.Gate.Invocations);
+        var receipt = Assert.Single(Receipts(restarted, id),
+            entry => entry.Details?.ContainsKey(GateEnvironmentRetryReceipts.ReplayIdKey) == true);
+        Assert.Equal(reservation.Id, receipt.Details![GateEnvironmentRetryReceipts.ReplayIdKey]);
+        Assert.Equal("0", receipt.Details[GateEnvironmentRetryReceipts.RungKey]);
+        var host = GateEnvironmentHostRepairs.Read(job.WatchPath, reserved.Host.Host, reserved.Host.Fingerprint);
+        Assert.Single(host.ReplayedDeliveries);
+        Assert.Equal(reserved.Host.AttemptsSpent, host.AttemptsSpent);
+        Assert.Empty(host.ReplayReservations);
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Equal(0, (await restarted.Retries.RunOnceAsync()).Retried);
+    }
+
     private void MoveToFlatStore(Stack stack, string id, int number)
     {
         var original = Path.Combine(_watchPath, TaskStates.HumanReview, id);
@@ -427,7 +490,7 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     {
         const string id = "refused-finding";
         var stack = Build();
-        var (delivery, _) = await SeedRoutedFindingAsync(stack, id, scenario);
+        var (delivery, decisionId) = await SeedRoutedFindingAsync(stack, id, scenario);
         var job = stack.Scanner.FindJob(id, _watchPath)!;
 
         Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
@@ -437,6 +500,16 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(code, refusal.Code);
         Assert.Equal("refused", refusal.ReplayState);
         Assert.NotNull(refusal.AdmissionReceipt);
+        if (scenario == "newer-review")
+        {
+            var latest = stack.Authority.GetTaskProjection(stack.TaskKey(id)).CurrentReviewAttempt!;
+            var admission = refusal.AdmissionReceipt;
+            Assert.Equal(latest.AttemptId, admission.ReviewAttemptId);
+            Assert.Equal(decisionId, admission.DecisionRunId);
+            Assert.Equal(TransitionAction.FindingRound.ToString(), admission.Disposition);
+            Assert.Equal("Newer review decision.", admission.Reason);
+            Assert.Null(admission.FollowUpTaskKey);
+        }
         Assert.NotEmpty(refusal.Reason);
         Assert.Empty(Receipts(stack, id));
         Assert.Equal(0, stack.Gate.Invocations);
@@ -832,35 +905,19 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             ImmutableResultRef = resultRef,
         });
 
-        var stage = Contract.OrchestrationStage.ReviewDecision;
-        var payload = JsonSerializer.Serialize(new StagePayload(
-            ReviewOutcome: review.Outcome!.Value.ToString(),
-            RunAttemptId: review.SourceRunAttemptId, ReviewSubjectId: review.Subject.SubjectId,
-            ReviewAttemptId: review.AttemptId, ResultSha: delivery, ResultRef: resultRef));
-        var receipt = stack.Orchestration.Create(Project, job.Id, stage, payload, $"review-report:{review.AttemptId}",
-            TaskStates.AutoReview, review.AttemptId, review.LastFence, review.AuthorityEpoch, profile: "ReviewReport");
         var action = scenario == "blocking" ? TransitionAction.FindingRound : TransitionAction.DegradeWithFollowUp;
-
-        if (scenario != "pending")
-        {
-            var claim = stack.Orchestration.Claim(new Contract.OrchestrationClaimRequest("engine", "instance", [stage]));
-            var decision = TransitionDecisionPolicy.Create(action, "Frozen review decision.", review.TaskKey, review.AttemptId, 4, 4);
-            var output = JsonSerializer.Serialize(new { transition = decision }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            await stack.Orchestration.CompleteAsync(receipt.RunId, new Contract.CompleteOrchestrationStageRequest(
-                "engine", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, stage,
-                Contract.OrchestrationAction.Continue, output, $"complete:{receipt.RunId}"), CancellationToken.None);
-        }
+        var decisionId = await SeedDecisionAsync(review, action, "Frozen review decision.", scenario == "pending");
         if (scenario is not ("blocking" or "pending" or "missing-routing"))
             Assert.True(stack.Timeline.Append(job.FolderPath, TimelineEventKinds.ReviewFollowUpRouted, TimelineActors.System,
-                "Review findings routed to follow-up AGT-4366.", receipt.RunId,
-                details: new() { ["orchestrationRunId"] = receipt.RunId, ["followUpTaskKey"] = "AGT-4366" }));
+                "Review findings routed to follow-up AGT-4366.", decisionId,
+                details: new() { ["orchestrationRunId"] = decisionId, ["followUpTaskKey"] = "AGT-4366" }));
         if (scenario != "blocking")
             RemoteDeliverySettlementStore.Write(job.FolderPath, new RemoteDeliverySettlementRecord
             {
                 TaskKey = review.TaskKey,
                 ReviewAttemptId = review.AttemptId,
                 JournalRequired = true,
-                Outcome = review.Outcome.Value.ToString(),
+                Outcome = review.Outcome!.Value.ToString(),
                 ShouldIntegrate = true,
                 BuildTestGate = "Passed",
                 GateReason = "Frozen review decision.",
@@ -882,9 +939,33 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
                 { ResultSha = nextDelivery });
         }
         if (scenario == "newer-review")
+        {
             SettleAnotherReview(stack, id, delivery, ReviewTerminalOutcome.Pass);
+            var newerReview = stack.Authority.GetTaskProjection(stack.TaskKey(id)).CurrentReviewAttempt!;
+            decisionId = await SeedDecisionAsync(newerReview, TransitionAction.FindingRound, "Newer review decision.");
+        }
 
-        return (delivery, receipt.RunId);
+        return (delivery, decisionId);
+
+        async Task<string> SeedDecisionAsync(ReviewAttemptDto attempt, TransitionAction disposition,
+            string reason, bool pending = false)
+        {
+            var stage = Contract.OrchestrationStage.ReviewDecision;
+            var payload = JsonSerializer.Serialize(new StagePayload(
+                ReviewOutcome: attempt.Outcome!.Value.ToString(),
+                RunAttemptId: attempt.SourceRunAttemptId, ReviewSubjectId: attempt.Subject.SubjectId,
+                ReviewAttemptId: attempt.AttemptId, ResultSha: delivery, ResultRef: resultRef));
+            var receipt = stack.Orchestration.Create(Project, job.Id, stage, payload, $"review-report:{attempt.AttemptId}",
+                TaskStates.AutoReview, attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch, profile: "ReviewReport");
+            if (pending) return receipt.RunId;
+            var claim = stack.Orchestration.Claim(new Contract.OrchestrationClaimRequest("engine", "instance", [stage]));
+            var decision = TransitionDecisionPolicy.Create(disposition, reason, attempt.TaskKey, attempt.AttemptId, 4, 4);
+            var output = JsonSerializer.Serialize(new { transition = decision }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await stack.Orchestration.CompleteAsync(receipt.RunId, new Contract.CompleteOrchestrationStageRequest(
+                "engine", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, stage,
+                Contract.OrchestrationAction.Continue, output, $"complete:{receipt.RunId}"), CancellationToken.None);
+            return receipt.RunId;
+        }
     }
 
     /// <summary>

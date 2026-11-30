@@ -3978,7 +3978,7 @@
           <td><code>AGT-4018</code> / <code>AGT-4513</code><br><span class="small">routed-finding-gate-replay</span></td>
           <td>No coding CLI crash was reported. The integration gate failed on the environment after the engine routed review findings to AGT-4366.</td>
           <td>The automatic sweep skipped the delivery and the operator retry refused it because the original review outcome was a product finding. The operator returned the card to Ready for another delivery round.</td>
-          <td>Both replay paths read the completed integration admission and its follow-up receipt for the current review, result and target. The existing host budget governs the retry, and the replay records the admission it used.</td>
+          <td>Both replay paths read the completed integration admission and its follow-up receipt for the current review, result and target. The host budget reserves a replay before the gate starts. If the start receipt cannot be written, the reservation stays pending and either path can resume it after restart. A refusal with a newer review decision identifies that decision and its own review attempt.</td>
         </tr>
       </tbody>
     </table>

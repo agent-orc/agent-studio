@@ -21,6 +21,7 @@ public static class GateEnvironmentRetryReasons
     public const string HostQuarantined = "gate-host-quarantined";
     public const string HostRelocation = "gate-host-relocation";
     public const string HostRecovered = "gate-host-repair-recovered";
+    public const string HostReplayReserved = "gate-host-replay-reserved";
     public const string HumanHold = "gate-environment-human-hold";
     public const string ReplayChanged = "gate-environment-replay-changed";
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
@@ -135,7 +136,8 @@ public sealed record GateEnvironmentRetryFacts(
     bool HostRelocationAvailable = false,
     bool HostRelocationSpent = false,
     bool ReviewAdmissionSatisfied = false,
-    string? ReviewAdmissionRefusal = null);
+    string? ReviewAdmissionRefusal = null,
+    bool HostReplayReserved = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -169,6 +171,10 @@ public static class GateEnvironmentRetryPolicy
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
             return Ignore(GateEnvironmentRetryReasons.TransportAwaitsGateHost, spent, maximum);
+
+        if (facts.HostReplayReserved)
+            return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,
+                spent, maximum, TimeSpan.Zero, facts.Now);
 
         if (facts.HostQuarantined)
             return facts.HostRepairSucceeded && !facts.HostRecoverySpent
@@ -214,7 +220,7 @@ public static class GateEnvironmentRetryPolicy
         ArgumentNullException.ThrowIfNull(facts);
         if (!facts.Enabled) return GateEnvironmentRetryReasons.Disabled;
         if (facts.HumanHold) return GateEnvironmentRetryReasons.HumanHold;
-        if (facts.OperatorRequest && facts.HostQuarantined
+        if (facts.OperatorRequest && facts.HostQuarantined && !facts.HostReplayReserved
             && (!facts.HostRepairSucceeded || facts.HostRecoverySpent)
             && (!facts.HostRelocationAvailable || facts.HostRelocationSpent))
             return GateEnvironmentRetryReasons.HostQuarantined;

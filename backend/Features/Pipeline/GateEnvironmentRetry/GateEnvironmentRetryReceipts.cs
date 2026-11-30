@@ -65,6 +65,8 @@ public static class GateEnvironmentRetryReceipts
     /// <summary>Detail key carrying the 1-based rung this receipt represents.</summary>
     public const string RungKey = "rung";
 
+    internal const string ReplayIdKey = "replayId";
+
     public static GateEnvironmentRetryLedger Read(
         TimelineLog timeline,
         string folderPath,
@@ -109,18 +111,27 @@ public static class GateEnvironmentRetryReceipts
         string source,
         int rung,
         string summary,
-        Dictionary<string, string>? details = null)
-        => timeline.Append(
-            folderPath,
-            TimelineEventKinds.IntegrationGateEnvironmentRetried,
-            TimelineActors.System,
-            summary,
-            details: new Dictionary<string, string>(details ?? [])
-            {
-                [DeliveryShaKey] = deliverySha,
-                [SourceKey] = source,
-                [RungKey] = rung.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            });
+        Dictionary<string, string>? details = null,
+        string? replayId = null)
+    {
+        var receiptDetails = new Dictionary<string, string>(details ?? [])
+        {
+            [DeliveryShaKey] = deliverySha,
+            [SourceKey] = source,
+            [RungKey] = rung.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        if (replayId is not null) receiptDetails[ReplayIdKey] = replayId;
+        return timeline.Append(folderPath, new TimelineEvent
+        {
+            Ts = DateTime.UtcNow,
+            Kind = TimelineEventKinds.IntegrationGateEnvironmentRetried,
+            Actor = TimelineActors.System,
+            Summary = summary,
+            Details = receiptDetails,
+        }, replayId is null ? null : entry =>
+            entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried
+            && entry.Details?.GetValueOrDefault(ReplayIdKey) == replayId);
+    }
 
     public static void RecordParked(
         TimelineLog timeline,
