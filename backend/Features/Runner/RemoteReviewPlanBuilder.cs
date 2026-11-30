@@ -113,22 +113,24 @@ public sealed partial class RemoteReviewPlanBuilder
     }
 
     internal bool MayBuild(ReviewPlanReaderHold? hold, string? repositoryPath)
-        => hold is null || MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
-            hold, _reviewBaseReaderVersion, ReviewBaseChecks.InputRevision(repositoryPath));
+        => hold is null || (repositoryPath is not null && MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
+            hold, _reviewBaseReaderVersion, ReviewBaseChecks.TryReadInventory(repositoryPath)?.Revision)
+            && Contract.ProjectDefinitionReader.ReadWorkspace(repositoryPath).IsValid);
 
     internal Contract.ReviewPlanDto BuildForReviewAttempt(
         ReviewAttemptDto review, TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings,
         string? integrationRef, IReadOnlyList<string>? changedFiles = null, string? immutableResultRef = null)
     {
         var hold = review.PlanReaderHold;
-        var inputRevision = hold is null ? null : ReviewBaseChecks.InputRevision(repositoryPath);
-        if (hold is not null && !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
-                hold, _reviewBaseReaderVersion, inputRevision))
+        // Select checks from the same bytes used by the compatibility decision.
+        var inventory = hold is null ? null : ReviewBaseChecks.TryReadInventory(repositoryPath);
+        if (hold is not null && (inventory is null || !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
+                hold, _reviewBaseReaderVersion, inventory.Revision)))
             throw new ReviewPlanInputUnconfirmedException();
 
         var plan = Build(task, repositoryPath, projectSettings, integrationRef,
-            review.Subject.ExpectedResultSha, changedFiles, immutableResultRef);
-        if (hold is not null && inputRevision != ReviewBaseChecks.InputRevision(repositoryPath))
+            review.Subject.ExpectedResultSha, changedFiles, immutableResultRef, inventory);
+        if (inventory is not null && inventory.Revision != ReviewBaseChecks.TryReadInventory(repositoryPath)?.Revision)
             throw new ReviewPlanInputUnconfirmedException();
         return plan;
     }
@@ -231,12 +233,19 @@ public sealed partial class RemoteReviewPlanBuilder
         string? expectedResultSha = null,
         IReadOnlyList<string>? changedFiles = null,
         string? immutableResultRef = null)
+        => Build(task, repositoryPath, projectSettings, integrationRef, expectedResultSha, changedFiles,
+            immutableResultRef, heldInventory: null);
+
+    private Contract.ReviewPlanDto Build(
+        TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings, string? integrationRef,
+        string? expectedResultSha, IReadOnlyList<string>? changedFiles, string? immutableResultRef,
+        ReviewBaseChecks.InventorySnapshot? heldInventory)
         // AGT-3077: every plan shape carries the repository visibility, so a
         // private repository is refused at claim time on any executor without
         // a read credential for it. AGT-3408: what GitHub reports through the
         // App joins the project setting; GitHub's "private" always holds.
         => WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, integrationRef,
-                expectedResultSha, changedFiles, immutableResultRef) with
+                expectedResultSha, changedFiles, immutableResultRef, heldInventory) with
             {
                 Quarantines = task is null ? [] : _postMergeMode?.ReadState(task.ProjectName)?.Quarantines ?? [],
                 PrivateRepository = task is not null && _visibility is not null
@@ -296,7 +305,8 @@ public sealed partial class RemoteReviewPlanBuilder
         string? integrationRef,
         string? expectedResultSha,
         IReadOnlyList<string>? changedFiles,
-        string? immutableResultRef)
+        string? immutableResultRef,
+        ReviewBaseChecks.InventorySnapshot? heldInventory)
     {
         var subject = task is null ? null : ReviewSubjectStore.Read(task.FolderPath);
         var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
@@ -321,6 +331,25 @@ public sealed partial class RemoteReviewPlanBuilder
             changedPaths = resolveFullDelivery && changedPaths is null && ordinaryPaths is { Count: 0 }
                 ? null : ordinaryPaths;
         }
+        Contract.ReviewTestSelectionDto[]? requiredTests = null;
+        StagedVerifyPlan SelectFixedChecks(string repository, VerifyPlan declared, StagedVerifyPlan selection)
+        {
+            var selected = FixedReviewSelection(task!, repository, declared, selection, changedPaths, resultSha,
+                deliveryBase, heldInventory);
+            if (heldInventory is not null)
+                requiredTests = selected.Commands.Select(command => command.RequiredTests)
+                    .OfType<Contract.ReviewTestSelectionDto>().ToArray();
+            return selected;
+        }
+
+        Contract.ReviewPlanDto ConfirmFixedChecks(Contract.ReviewPlanDto plan)
+        {
+            if (heldInventory is not null && (requiredTests is null || requiredTests.Any(required =>
+                    !plan.Commands.Any(command => command.RequiredTests == required))))
+                throw new ReviewPlanInputUnconfirmedException();
+            return plan;
+        }
+
         var toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath,
             projectSettings?.BuildProfile, integrationRef, changedPaths) with
         {
@@ -381,7 +410,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     LogReferenceSelection(task!, selection.Audit);
                     if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
                     {
-                        selection = FixedReviewSelection(task!, selectionRepo, verify, selection, changedPaths, resultSha, deliveryBase);
+                        selection = SelectFixedChecks(selectionRepo, verify, selection);
                         level = selection.Audit.Level;
                     }
                     var selected = selection.Commands.Where(command =>
@@ -469,7 +498,7 @@ public sealed partial class RemoteReviewPlanBuilder
                         });
                 }
                 if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
-                    selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase);
+                    selection = SelectFixedChecks(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection)) with
                 {
@@ -494,7 +523,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 var selection = DeterministicTestScope.WithDigest(TestSelectionPlanner.Plan(
                     repositoryPath, verify, changedPaths, projectSettings.TestExecution,
                     TaskStates.AutoReview, TestExecutionLevels.BuildOnly));
-                selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase);
+                selection = SelectFixedChecks(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection)) with
                 {
@@ -507,7 +536,7 @@ public sealed partial class RemoteReviewPlanBuilder
             ordinaryToolPlan = toolPlan;
         }
         if (task is null || TaskModes.IsReportOnly(task.Mode))
-            return toolPlan;
+            return ConfirmFixedChecks(toolPlan);
 
         var settings = PipelineTypeSettings.ForTask(projectSettings, task);
         var pipeline = PipelineCatalogue.ForTask(task);
@@ -730,7 +759,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 deepDecision.Dispatched, deepDecision.Model, deepDecision.ThinkingLevel,
                 deepDecision.Grounds, deepDecision.RuleVersionId),
         };
-        if (isConcept) return plan;
+        if (isConcept) return ConfirmFixedChecks(plan);
         var requireFullReview = false;
         if (ReviewConcernRoundStore.Read(task.FolderPath) is { StillOpen: true, PreviousVerdicts.Count: > 0 }
             && _observations is not null)
@@ -766,7 +795,7 @@ public sealed partial class RemoteReviewPlanBuilder
         // A scoped review drops carried-over agent commands. A no-change plan
         // has no tool command left to keep it non-empty, so it falls back to
         // the completion-only command the Task Server can admit.
-        return noChange && plan.Commands.Count == 0
+        return ConfirmFixedChecks(noChange && plan.Commands.Count == 0
             ? plan with
             {
                 Commands = [V1ReviewPlaneEndpoints.CompletionOnlyCommand()],
@@ -775,7 +804,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray(),
             }
-            : plan;
+            : plan);
     }
 
     private static Contract.ReviewPlanDto ApplyEquivalentDeliveryReview(
@@ -942,7 +971,8 @@ public sealed partial class RemoteReviewPlanBuilder
         };
 
     private StagedVerifyPlan FixedReviewSelection(TaskInfo task, string repositoryPath, VerifyPlan verify,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedPaths, string? resultSha, string? deliveryBase)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedPaths, string? resultSha, string? deliveryBase,
+        ReviewBaseChecks.InventorySnapshot? heldInventory)
     {
         if (TaskModes.Normalize(task.Mode) == TaskModes.Coding)
         {
@@ -975,7 +1005,7 @@ public sealed partial class RemoteReviewPlanBuilder
         try
         {
             selected = PerCardVerifyPlanner.WithReviewBase(repositoryPath, verify, selection, changedPaths, frontendTree,
-                _reviewBaseReaderVersion);
+                _reviewBaseReaderVersion, heldInventory);
         }
         catch (ReviewPlanReaderIncompatibleException failure)
         {

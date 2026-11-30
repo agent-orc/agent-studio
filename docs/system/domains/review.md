@@ -60,7 +60,7 @@ verification settings continue to govern their existing checks.
 
 ## Review plan reader holds (AGT-4511)
 
-An unsupported member of the fixed-check inventory holds plan construction at
+An unsupported member or value shape in the fixed-check inventory holds plan construction at
 the Task Server. The attempt authority records the reader version and the
 digest of the inventory that was rejected. It keeps the immutable review
 subject and any due infrastructure retry, and releases the reservation when
@@ -68,17 +68,24 @@ the claim has yet to deliver the plan. Unchanged inventory and reader version
 skip plan construction on claim polls and retry ticks. An unavailable inventory
 keeps an existing hold in place.
 
+The review claim endpoint returns HTTP 200 with status `empty` and reason
+`plan-reader-incompatible` when it reports a reader hold. `MissingCapabilities`
+contains the capability the Task Server reader needs. `UnclaimableAttempts`
+identifies the affected attempt and card, gives the attempt creation time, and
+repeats the required capability for that attempt.
+
 Operations groups affected cards by the required capability, with the Task
 Server as the repair owner. On a reader upgrade or an inventory revision,
-the existing builder must finish successfully for the still-current delivery.
+the existing builder must enforce the checks from the same inventory snapshot
+it used to evaluate compatibility for the still-current delivery. A fallback
+verify plan leaves the hold in place until a valid project definition is available.
 An eligible pending attempt keeps its identity and freezes the resulting
 plan. A scheduled infrastructure retry creates one linked successor. A new
 delivery supersedes the old hold. Required tests in a frozen plan still
 require their execution receipts at settlement.
 
-When adding support for an inventory member, advance the reader contract
-version and declare the minimum reader version for the member in
-`ReviewBaseChecks`. Unknown members fail closed.
+When adding support for an inventory member or value shape, advance the reader
+contract version and update the supported contract in `ReviewBaseChecks`.
 
 ## Deterministic measurement dispositions (AGT-4099)
 
