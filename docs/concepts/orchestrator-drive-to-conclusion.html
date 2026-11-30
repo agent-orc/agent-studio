@@ -4036,6 +4036,20 @@
           <td>Settlement kept the prior claim open but erased the distinction between an empty structured block and a legacy aspect verdict.</td>
           <td>The report retains the empty claim list, the prior finding remains open, and a sole unchecked recurrence goes to Human Review without a fix round.</td>
         </tr>
+        <tr id="case-agt-4018-routed-finding-gate-replay">
+          <td>2026-11-28</td>
+          <td><code>AGT-4018</code> / <code>AGT-4513</code><br><span class="small">routed-finding-gate-replay</span></td>
+          <td>No coding CLI crash was reported. The integration gate failed on the environment after the engine routed review findings to AGT-4366.</td>
+          <td>The automatic sweep skipped the delivery and the operator retry refused it because the original review outcome was a product finding. The operator returned the card to Ready for another delivery round.</td>
+          <td>Both replay paths read the completed integration admission and its follow-up receipt for the current review, result and target. The host budget reserves a replay before the gate starts. If the start receipt cannot be written, the reservation stays pending and either path can resume it after restart. A refusal with a newer review decision identifies that decision and its own review attempt.</td>
+        </tr>
+        <tr id="case-agt-4513-reserved-gate-relocation">
+          <td>2026-11-30</td>
+          <td><code>AGT-4513</code><br><span class="small">reserved-gate-relocation</span></td>
+          <td>No CLI crashed. Review reproduced a pending relocation after a replay-start receipt could not be written.</td>
+          <td>After restart, a newly eligible host sorted ahead of the reserved destination. Both replay paths refused and left the reservation pending.</td>
+          <td>Both paths now resume on the recorded destination while it remains eligible, using the original replay ID and budget charge. If that destination is unavailable, the reservation stays pending.</td>
+        </tr>
         <tr id="case-reviewed-attribution-before-merge">
           <td>2026-11-27</td>
           <td><code>AGT-4108</code><br><span class="small">reviewed-attribution-before-merge</span></td>

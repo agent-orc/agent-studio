@@ -246,6 +246,15 @@ public static class MonolithTransitionAdapter
         IReadOnlyList<ReviewVerdictDto> verdicts)
         => RemoteDeliveryIntegrationPolicy.Decide(hasSettledResultEnvelope, reviewOutcome, reviewPlan, verdicts);
 
+    public static bool RemoteDeliveryEngineAdmits(TransitionAction? action)
+        => RemoteDeliveryIntegrationPolicy.AdmitsEngineTransition(action?.ToString());
+
+    public static string? RemoteDeliveryReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+        => RemoteDeliveryIntegrationPolicy.ReplayRefusal(facts);
+
+    public static string ExplainRemoteDeliveryReplayRefusal(string code)
+        => RemoteDeliveryIntegrationPolicy.ExplainReplayRefusal(code);
+
     public static ReviewRoundBudgetDecision ReviewRoundBudget(
         ReviewRoundBudgetLedger ledger, string attemptId, IEnumerable<string> blockedAspects,
         int maximumRounds, int consecutiveBlockRounds,
