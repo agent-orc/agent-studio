@@ -146,7 +146,8 @@ public class TaskStateMachine
         DateTime? expectedSourceEnteredLaneAt = null,
         long? expectedSourceTaskJsonWriteTicks = null,
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
-        string? operationId = null)
+        string? operationId = null,
+        IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -157,7 +158,11 @@ public class TaskStateMachine
         // writer moves between those enumerations.
         using var requestedPathLock = string.IsNullOrWhiteSpace(watchPath)
             ? null
-            : _laneMutex.Acquire(watchPath);
+            : acceptedResearchFields is null
+                ? _laneMutex.Acquire(watchPath)
+                : _laneMutex.TryAcquireStrict(watchPath);
+        if (acceptedResearchFields is not null && requestedPathLock is null)
+            return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The card is moving. Retry the Magazine review transition.");
         var info = FindJobForLaneMutation(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
         if (DecisionGuardApplies(info, targetState)
@@ -309,7 +314,7 @@ public class TaskStateMachine
                         key, recheck.State, targetState, Environment.StackTrace);
 
                 var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
-                    targetState == TaskStates.Ready ? operationId : null);
+                    targetState == TaskStates.Ready ? operationId : null, acceptedResearchFields);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
                 if (result.Changed)
                 {
@@ -391,11 +396,16 @@ public class TaskStateMachine
                 targetState);
             if (moveFailure != null) return moveFailure with { NewFolderPath = null };
 
-            TaskJsonFile.UpdateField(targetDir, "state", targetState, _logger);
+            var stagedResearchMetadata = acceptedResearchFields is { Count: > 0 };
+            if (stagedResearchMetadata)
+                WriteLegacyLaneMetadata(targetDir, targetState, acceptedResearchFields!);
+            else
+                TaskJsonFile.UpdateField(targetDir, "state", targetState, _logger);
             // Lane-entry sort anchor: the task just entered targetState, so
             // re-stamp its entry time. Drives the lane-entry default sort
             // (newest entry on top). Migration paths deliberately skip this.
-            TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+            if (!stagedResearchMetadata)
+                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
@@ -493,7 +503,22 @@ public class TaskStateMachine
         return true;
     }
 
-    private TaskInfo? FindJobForLaneMutation(string jobId, string? watchPath)
+    // Legacy cards commit the lane with a directory rename. Finish the
+    // accompanying metadata in one write, including on restart recovery.
+    internal bool WriteLegacyLaneMetadata(string folder, string targetState,
+        IReadOnlyDictionary<string, object> transitionFields)
+    {
+        if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(folder)), targetState, StringComparison.Ordinal))
+            return false;
+        var fields = new Dictionary<string, object>(transitionFields)
+        {
+            ["state"] = targetState,
+            ["enteredLaneAt"] = DateTime.UtcNow.ToString("o"),
+        };
+        return TaskJsonFile.UpdateFields(folder, fields, _logger);
+    }
+
+    internal TaskInfo? FindJobForLaneMutation(string jobId, string? watchPath)
     {
         if (!string.IsNullOrWhiteSpace(watchPath)
             && string.Equals(Path.GetFileName(jobId), jobId, StringComparison.Ordinal)
@@ -1414,7 +1439,7 @@ public class TaskStateMachine
         }
     }
 
-    private static bool IsFlatLayoutJobDir(string jobDir)
+    internal static bool IsFlatLayoutJobDir(string jobDir)
         => IsUnderFlatLayout(jobDir) && File.Exists(Path.Combine(jobDir, "task.json"));
 
     private static bool IsUnderFlatLayout(string jobDir)

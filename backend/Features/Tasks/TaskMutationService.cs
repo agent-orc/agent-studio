@@ -1,3 +1,4 @@
+using AgentStudio.Magazine;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text;
@@ -2271,13 +2272,13 @@ public class TaskMutationService
     private static readonly JsonSerializerOptions MagazineJson = new(JsonSerializerDefaults.Web);
 
     internal IResult AttachMagazineDeliverable(TaskInfo expected, AttachMagazineDeliverableRequest request,
-        string scope, string actor, TaskFileHistoryService history, bool previewOnly)
+        string scope, string actor, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher, bool previewOnly)
     {
         var acceptedVersion = request.AcceptedResultVersion?.Trim().ToLowerInvariant();
-        if (acceptedVersion is not null && !history.IsAcceptedMagazineResult(expected, acceptedVersion))
-            return Results.Conflict(new { error = "The requested version is not a known accepted Magazine bundle for this card." });
+        using var laneLock = _laneMutex.TryAcquireStrict(expected.WatchPath);
+        if (laneLock is null)
+            return Results.Conflict(new { error = "The card is moving. Retry the Magazine attachment." });
 
-        using var laneLock = _laneMutex.Acquire(expected.WatchPath);
         MagazineDeliverableDeclaration declaration;
         lock (TaskJsonFile.SyncRoot(expected.FolderPath))
         {
@@ -2300,22 +2301,58 @@ public class TaskMutationService
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
+
             var preview = MagazineDeliverableContract.Preview(key, declaration);
-            if (task.MagazineDeliverable is { } existing)
-            {
-                if (!previewOnly && MagazineDeliverableContract.Preview(key, existing) == preview
-                    && (!completed || request.Confirmation == preview.Confirmation))
-                    return Results.Ok(existing);
+            if (completed && !previewOnly && request.Confirmation != preview.Confirmation)
+                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
+            var existing = task.MagazineDeliverable;
+            var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
+            if (existing is not null && !sameDeclaration
+                && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
+                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.ReportingWindow != declaration.ReportingWindow
+                    || completed && existing.Publication is { Status: "pending" or "published" }))
                 return Results.Conflict(new { error = "This card already has a Magazine declaration." });
+
+            MagazinePublication? publication = existing?.Publication;
+            if (completed && !(sameDeclaration && publication is { Status: "pending" or "published" }))
+            {
+                var files = history.ReadMagazineResult(task, acceptedVersion);
+                if (files is null)
+                    return Results.Conflict(new { error = $"{key}: The requested version is not a known accepted Magazine bundle for this card." });
+                if (!previewOnly)
+                {
+                    try { publication = publisher.StageAttachment(task, declaration, files); }
+                    catch (MagazineException ex) { return Results.Conflict(new { error = $"{key}: {ex.Message}" }); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        _logger.LogWarning(ex, "Could not stage Magazine attachment for {TaskKey}", key);
+                        return Results.Conflict(new { error = $"{key}: Magazine publication could not be staged." });
+                    }
+                }
             }
             if (previewOnly) return Results.Ok(preview);
-            if (completed && request.Confirmation != preview.Confirmation)
-                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
-            if (!TaskJsonFile.UpdateField(task.FolderPath, ResearchMagazineDeliverable.Field,
-                    JsonSerializer.SerializeToElement(declaration, MagazineJson), _logger, _keyFileWriter))
-                return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+            if (sameDeclaration && (!completed || publication == existing?.Publication))
+                declaration = existing!;
+            else
+            {
+                var fields = new Dictionary<string, object>
+                {
+                    [ResearchMagazineDeliverable.Field] =
+                        JsonSerializer.SerializeToElement(declaration, MagazineJson),
+                };
+                if (completed && publication is not null)
+                    fields[AcceptedResearchArticlePublisher.PublicationField] =
+                        JsonSerializer.SerializeToElement(publication, MagazineJson);
+                if (!TaskJsonFile.UpdateFields(task.FolderPath, fields, _logger, _keyFileWriter))
+                    return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+                declaration = declaration with { Publication = publication };
+            }
         }
+
         Updated(expected);
+        if (declaration.Publication is { Status: "pending" } staged)
+            declaration = declaration with { Publication = publisher.Complete(staged) ?? staged };
         return Results.Ok(declaration);
     }
 
