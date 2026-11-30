@@ -692,9 +692,10 @@ must still use indices within the declared count. Malformed settings arguments
 are refused as receipt conflicts. The settings path is one shell-quoted argument;
 apostrophes use the runner's `'\''` escape. UNC paths require a host and share
 before the run directory. They can begin with `\\` or use `/` throughout with
-a `//` prefix. Windows drive paths and UNC paths beginning with `\\` accept
-either separator after the prefix. A single leading `/` denotes a POSIX path,
-where backslashes are literal even at the start of the first directory name.
+exactly two leading slashes. Windows drive paths and UNC paths beginning with
+`\\` accept either separator after the prefix. One leading slash or three or
+more leading slashes denote a POSIX path, where backslashes are literal even
+at the start of the first directory name.
 The absolute path must name a shard file directly inside `post-merge-<run-id>`,
 with a decimal index and no leading zeros. Dot segments and extra arguments
 invalidate coverage.
@@ -4113,9 +4114,18 @@ operator changes cause the step to fail before its writer runs.
   `implement all recommendations` entry. Multi-slice work uses separate entries
   in the Dossier with one card per slice. An entry names the slice ids it
   depends on in `dependsOn`; concept review accepts only ids of earlier
-  entries, and promotion writes them as `dependsOn` edges between the cards;
-  see
-  [workflow-sized task cutting](../../operations/workflow-sized-task-cutting.md).
+  entries, and promotion writes them as `dependsOn` edges between the cards.
+  Use the optional `externalDependsOn` string array in the same entry for
+  existing producer cards outside the slice list, for example
+  `"externalDependsOn": ["AGT-4289", "AGT-4324", "AGT-4325"]`. Omission or an
+  empty array adds no edges. Supply stable card keys and use `dependsOn` for
+  Dossier slice IDs. Concept validation rejects blank entries. Promotion
+  resolves the external keys case-insensitively, rejects unknown keys and
+  the source concept's key, and validates the resulting dependency graph.
+  It creates ordinary `references.dependsOn`
+  edges on the implementation card without promoting the producer cards.
+  A retry reuses the implementation card and restores missing edges.
+  See [workflow-sized task cutting](../../operations/workflow-sized-task-cutting.md).
 - `PipelineHealthService` is the visibility-only sensor for pipeline-wide
   failure modes. `BuildTestGateRunner` reports acquired/completed pairs into
   it, and the service reads the existing append-only `lane_changed` ledgers.

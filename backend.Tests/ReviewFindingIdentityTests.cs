@@ -84,8 +84,24 @@ public sealed class ReviewFindingIdentityTests
         {
             Assert.Equal(new ReviewFindingRecheck(original.Id!, "not-rechecked"), Assert.Single(round.Rechecks));
             Assert.Equal(original, Assert.Single(round.OpenFindings));
-            Assert.Null(verdict.FindingClaims);
+            if (outcome == "Pass")
+                Assert.Null(verdict.FindingClaims);
+            else
+                Assert.Empty(verdict.FindingClaims!);
         }
+    }
+
+    [Fact]
+    public void Legacy_block_without_structured_claims_keeps_aspect_level_routing()
+    {
+        var report = Report("ProductFailure", null, null);
+        var settled = ReviewFindingIdentity.Record(report, "card", null, report.Outcome);
+        var verdict = Assert.Single(settled.Verdicts);
+        Assert.Null(verdict.FindingClaims);
+        var decision = StageDecisionPolicy.Review("card", 0, new StagePayload(
+            ReviewOutcome: report.Outcome, ReviewAttemptId: "review-1", Verdicts: settled.Verdicts));
+        Assert.Equal(TransitionAction.FindingRound, decision.Transition!.Action);
+        Assert.Null(Assert.Single(decision.Transition.Findings).FindingId);
     }
 
     [Theory]
@@ -125,7 +141,7 @@ public sealed class ReviewFindingIdentityTests
         IReadOnlyList<ReviewFindingClaim> claims, IReadOnlyList<ReviewFindingRecheck>? rechecks = null)
         => ReviewFindingIdentity.Record(Report(outcome, claims, rechecks), "card", previous, outcome);
 
-    private static ReviewReportRequest Report(string outcome, IReadOnlyList<ReviewFindingClaim> claims,
+    private static ReviewReportRequest Report(string outcome, IReadOnlyList<ReviewFindingClaim>? claims,
         IReadOnlyList<ReviewFindingRecheck>? rechecks)
         => new("reviewer", "instance", "lease", 1, "report", outcome, null, null,
             new("repo", "head", "head", "tree", false, false, "folder", "namespace",

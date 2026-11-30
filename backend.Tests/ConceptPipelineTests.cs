@@ -535,13 +535,19 @@ public sealed class ConceptPipelineTests : IDisposable
         Directory.CreateDirectory(taskStore);
         var (config, scanner, _, mutations) = BuildServices(repository, taskStore);
         var source = CreateConceptSource(scanner, mutations, taskStore);
+        var producerId = mutations.CreateJob(new CreateTaskRequest
+        {
+            Id = "producer", Title = "Supply producer facts", WatchPath = taskStore, TargetState = TaskStates.Backlog,
+        });
+        var producer = scanner.FindJob(producerId!, taskStore)!;
+        Assert.False(string.IsNullOrWhiteSpace(producer.Key));
         var directory = ConceptWorkbenchContract.CreateScaffold(
             repository, "sliced-flow", "Sliced flow", "Three dependent slices.", source.Key ?? source.Id);
         WriteImplementationTasks(directory,
         [
             Slice("slice-1", "Build store"),
             Slice("slice-2", "Build API", "slice-1"),
-            Slice("slice-3", "Build UI", "slice-1", "slice-2"),
+            Slice("slice-3", "Build UI", "slice-1", "slice-2") with { ExternalDependsOn = [producer.Key!] },
         ]);
         PublishDossier(source, "docs/sliced-flow");
         var plan = scanner.BuildPromoteConceptPlan(source.Id, taskStore);
@@ -562,7 +568,7 @@ public sealed class ConceptPipelineTests : IDisposable
         var keys = cards.Select(card => card.Key ?? card.Id).ToList();
         Assert.Empty(cards[0].References.DependsOn);
         Assert.Equal([keys[0]], cards[1].References.DependsOn.Select(edge => edge.Key));
-        Assert.Equal([keys[0], keys[1]], cards[2].References.DependsOn.Select(edge => edge.Key));
+        Assert.Equal([keys[0], keys[1], producer.Key], cards[2].References.DependsOn.Select(edge => edge.Key));
         Assert.All(cards.SelectMany(card => card.References.DependsOn), edge =>
         {
             Assert.False(edge.RequiresCompletion);
@@ -582,7 +588,7 @@ public sealed class ConceptPipelineTests : IDisposable
             cards[2].References with { DependsOn = [] }, taskStore));
         var repeated = service.Promote(source, plan!, new PromoteConceptRequest());
         Assert.Equal(result.Created.Select(card => card.JobId), repeated.Created.Select(card => card.JobId));
-        Assert.Equal([keys[0], keys[1]], scanner.FindJob(cards[2].Id, taskStore)!
+        Assert.Equal([keys[0], keys[1], producer.Key], scanner.FindJob(cards[2].Id, taskStore)!
             .References.DependsOn.Select(edge => edge.Key));
     }
 

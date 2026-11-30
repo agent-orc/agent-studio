@@ -382,7 +382,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   all recommendations`; use one entry per slice. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
-  promotes its predecessors first.
+  promotes its predecessors first. An entry can also declare existing producer
+  cards by stable key in `externalDependsOn`. These use the ordinary
+  dependency pickup gate. See the
+  [Dossier promotion contract](pipeline.md#post-step-lifecycle-and-ownership).
 - Promotion and acceptance are separate actions (AGT-3701).
   `POST /api/tasks/{id}/promote-concept` (from Human review or Accepted) only
   creates the selected slices (`itemIndexes`, empty for all), records the

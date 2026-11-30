@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Pipeline;
 
@@ -53,22 +54,28 @@ public static class PublishedGateEvidenceStore
     /// </summary>
     public const int MaxEntriesPerBranch = 200;
 
+    private static readonly FileVersionedReadCache<IReadOnlyList<PublishedGateEvidence>> ReadCache = new(256);
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public static IReadOnlyList<PublishedGateEvidence> Read(string? projectFolder)
     {
         if (string.IsNullOrWhiteSpace(projectFolder)) return [];
-        var path = Path.Combine(projectFolder, FileName);
-        if (!File.Exists(path)) return [];
+        return ReadCache.Read(Path.Combine(projectFolder, FileName), ReadFile) ?? [];
+    }
+
+    private static IReadOnlyList<PublishedGateEvidence>? ReadFile(string path)
+    {
+        if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<List<PublishedGateEvidence>>(File.ReadAllText(path), Json) ?? [];
+            AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
+            return JsonSerializer.Deserialize<List<PublishedGateEvidence>>(File.ReadAllText(path), Json)?.AsReadOnly();
         }
         catch (Exception ex)
         {
             SilentCatch.Note(ex, "PublishedGateEvidenceStore: unreadable record");
-            return [];
+            return null;
         }
     }
 
@@ -94,6 +101,7 @@ public static class PublishedGateEvidenceStore
                 Directory.CreateDirectory(projectFolder);
                 File.WriteAllText(temporary, JsonSerializer.Serialize(kept, Json));
                 File.Move(temporary, path, overwrite: true);
+                ReadCache.Invalidate(path);
                 return true;
             }
             finally
