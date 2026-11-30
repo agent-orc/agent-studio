@@ -28,19 +28,21 @@ public sealed partial class OperatorSignInTests : IDisposable
 
     public OperatorSignInTests()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["TaskRepository"] = _root,
-            ["Secrets:KeyFile"] = _root + ".kek",
-            ["Security:Profile"] = "networked",
-        }).Build();
-        _store = new AccessSecurityStore(config, NullLogger<AccessSecurityStore>.Instance, _clock);
+        _store = OpenStore(_clock);
         var bootstrap = _store.Bootstrap(new BootstrapRequest("first.owner", Password, null));
         (_ownerId, _ownerSession) = (bootstrap.User.Id, bootstrap.SessionToken);
         var owner = Owner();
         _totpSecret = _store.BeginTotpEnrollment(owner);
         _store.ConfirmTotpEnrollment(owner, Totp());
     }
+
+    private AccessSecurityStore OpenStore(TimeProvider clock)
+        => new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["Secrets:KeyFile"] = _root + ".kek",
+            ["Security:Profile"] = "networked",
+        }).Build(), NullLogger<AccessSecurityStore>.Instance, clock);
 
     public void Dispose()
     {
@@ -115,6 +117,36 @@ public sealed partial class OperatorSignInTests : IDisposable
         var refusal = Assert.Throws<SecurityOperationException>(() => _store.LookupOperatorSignIn(started.Code, Owner(), Terminal));
         Assert.Equal("signin-code-denied", refusal.Code);
         Assert.Equal(OperatorSignInPollStatuses.Denied, Poll(started.Poll).Status);
+    }
+
+    [Fact]
+    public void Global_owner_kill_denies_open_sign_ins_after_clock_rollback()
+    {
+        var killTime = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        var agent = NewAgent();
+        var confirmed = Start();
+        Confirm(confirmed.Code, agent.Id);
+        var pending = Start();
+
+        var rolledBack = new FakeTimeProvider(killTime);
+        OpenStore(rolledBack).EndOperatorAccess(null, OperatorKillActor.Owner(_ownerId));
+        var restarted = OpenStore(rolledBack);
+        Assert.Equal(OperatorSignInPollStatuses.Denied, restarted.PollOperatorSignIn(pending.Poll).Status);
+        Assert.Equal(OperatorSignInPollStatuses.Denied, restarted.PollOperatorSignIn(confirmed.Poll).Status);
+        Assert.NotNull(restarted.ListOperatorAgents().Single().Sessions!.Single().RevokedAt);
+    }
+
+    [Fact]
+    public void Reenforcing_host_kill_preserves_sign_ins_created_after_the_request()
+    {
+        var prior = Start();
+        var requestedAt = _clock.GetUtcNow().UtcDateTime;
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        var later = Start();
+        _store.EnforceOperatorKill(requestedAt);
+        Assert.Equal(OperatorSignInPollStatuses.Denied, Poll(prior.Poll).Status);
+        Assert.Equal(OperatorSignInPollStatuses.Pending, Poll(later.Poll).Status);
     }
 
     private OperatorDeviceCertification Certification(ECDsa key, OperatorSignIn signIn, string kind = "tpm", long? at = null)

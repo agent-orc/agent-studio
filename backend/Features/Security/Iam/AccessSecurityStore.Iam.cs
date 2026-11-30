@@ -764,18 +764,42 @@ public sealed partial class AccessSecurityStore
     /// Append-only IAM audit: who changed which binding, group, service
     /// account, token, or legacy role, and when (injected clock).
     /// </summary>
-    private void AppendIamAudit(string? actingUserId, string action, string targetKind, string targetId, object? details, string? sessionId = null)
+    private void AppendIamAudit(string? actingUserId, string action, string targetKind, string targetId, object? details,
+        string? sessionId = null, DateTime? replayableEventAt = null)
     {
         Directory.CreateDirectory(SecurityFolder);
         var file = Path.Combine(SecurityFolder, IamAuditFileName);
-        var timestamp = Now;
+        var timestamp = replayableEventAt ?? Now;
         var legacy = new { timestamp, actor = actingUserId ?? "system", sessionId, action, targetKind, targetId, details };
-        File.AppendAllText(file, JsonSerializer.Serialize(legacy) + Environment.NewLine);
+        var line = JsonSerializer.Serialize(legacy);
+        var digest = details is null ? null : ControlPlaneAuditLog.Sha256Hex(JsonSerializer.Serialize(details));
+        if (replayableEventAt is null)
+            File.AppendAllText(file, line + Environment.NewLine);
+        else if (!File.Exists(file) || !File.ReadLines(file).Contains(line, StringComparer.Ordinal))
+            AppendReplayableIamLine(file, line);
         RestrictPermissions(file);
+        // Replayable producers supply a unique event ID in details, so a completed append
+        // can be recognized even if the process stopped before clearing the pending record.
+        if (replayableEventAt is not null && ControlPlaneAudit.ReadNewest(entry =>
+                entry.Stream == ControlPlaneAuditStreams.Iam && entry.Operation == action && entry.ParameterDigest == digest
+                && ControlPlaneAuditLog.TrySplit(entry.Raw, out var body, out var hash) && ControlPlaneAuditLog.Sha256Hex(body) == hash, 1).Count != 0)
+            return;
         ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
             ControlPlaneAuditStreams.Iam, actingUserId is null ? "system" : AgentStudio.Shared.TimelineActors.Human(actingUserId),
             action, "ok", $"{targetKind}:{targetId}", Session: sessionId, Details: legacy, At: timestamp,
-            ParameterDigest: details is null ? null : ControlPlaneAuditLog.Sha256Hex(JsonSerializer.Serialize(details))));
+            ParameterDigest: digest));
+    }
+
+    private static void AppendReplayableIamLine(string file, string line)
+    {
+        using var stream = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+        if (stream.Length > 0)
+        {
+            stream.Seek(-1, SeekOrigin.End);
+            if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+        }
+        stream.Write(System.Text.Encoding.UTF8.GetBytes(line + Environment.NewLine));
+        stream.Flush(flushToDisk: true);
     }
 
     /// <summary>Validates a role and scope for a principal kind and returns the normalized grant.</summary>

@@ -98,21 +98,21 @@ public sealed partial class AccessSecurityStore
             var session = agent.Sessions!.First(candidate => candidate.Id == batch.SessionId);
             var elevation = session.Elevation!;
             var entry = elevation.Classes.First(item => item.Id == batch.Class);
-            var uses = entry.Uses.Where(use => use.At > Now.AddHours(-1) && use.At <= Now).ToList();
+            var now = Now;
+            var uses = entry.Uses.Where(use => use.At > now.AddHours(-1) && use.At <= now).ToList();
             if (uses.Count >= ElevatedActionClasses.Find(batch.Class)!.RatePerHour)
             {
-                var refusals = elevation.RateRefusals.Where(at => at > Now.AddMinutes(-10) && at <= Now).Append(Now).ToList();
+                var refusals = elevation.RateRefusals.Where(at => at > now.AddMinutes(-10) && at <= now).Append(now).ToList();
                 var ended = refusals.Count >= 3;
-                var refused = ended ? session with { Classes = [], Elevation = null, ElevationRateEndedAt = Now }
+                var refused = ended ? EndElevationForRate(next, agent.Id, session, entry.Id, now)
                     : session with { Elevation = elevation with { RateRefusals = refusals } };
                 next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
                     { Sessions = agent.Sessions!.Select(item => item.Id == session.Id ? refused : item).ToList() };
                 SaveLocked(next);
-                if (ended) AppendIamAudit(session.CreatedBy, "operator-elevation.rate-ended", "operator-agent", agent.Id,
-                    new { sessionId = session.Id, batch.Class });
+                if (ended) FlushOperatorElevationAuditsLocked(next);
                 return ended ? "Elevation ended after three hourly-rate refusals in ten minutes." : "The batch class reached its hourly item limit.";
             }
-            var used = entry with { Uses = [.. uses, new(Now, project)] };
+            var used = entry with { Uses = [.. uses, new(now, project)] };
             var updated = session with { Elevation = elevation with { Classes = elevation.Classes.Select(item => item.Id == entry.Id ? used : item).ToList() } };
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
                 { Sessions = agent.Sessions!.Select(item => item.Id == session.Id ? updated : item).ToList() };

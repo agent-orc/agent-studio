@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
 using AgentStudio.Security;
 using Xunit;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -64,9 +62,7 @@ public sealed partial class OperatorSignInTests
         for (var i = 0; i < 6; i++)
             Assert.True(_store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "alpha", "Use strict")!.Admitted);
         Assert.True(_store.AdmitOperatorElevation(agent.Id, issued.SessionId!, operation, "beta", "Use strict")!.Admitted);
-        var restarted = new AccessSecurityStore(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        { ["TaskRepository"] = _root, ["Secrets:KeyFile"] = _root + ".kek", ["Security:Profile"] = "networked" }).Build(),
-            NullLogger<AccessSecurityStore>.Instance, _clock);
+        var restarted = OpenStore(_clock);
         Assert.Equal(7, restarted.ListOperatorAgents().Single().Sessions!.Single().Elevation!.Classes.Single().Uses.Count);
         _store.RearmOperatorClass(agent.Id, issued.SessionId!, "project.testing", SteppedUp());
         for (var i = 0; i < 2; i++)
@@ -92,6 +88,83 @@ public sealed partial class OperatorSignInTests
         _store.ActOnElevatedSession(agent.Id, issued.SessionId!, "end-elevation", _ownerId);
         Assert.Empty(new OperatorElevationFactSource(_store).Collect(_clock.GetUtcNow().UtcDateTime));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rate_cutoff_is_audited_once_after_restart_even_if_delivery_or_acknowledgement_fails(bool batchClass)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var agent = NewAgent();
+        var classId = batchClass ? "cards.archive-override" : "project.testing";
+        var started = Start(Jwk(key), classes: [classId]);
+        var confirmed = Confirm(started.Code, agent.Id, hours: 8);
+        var principal = _store.AuthenticateOperatorSession(Poll(started.Poll).Token)!;
+        var catalog = ElevatedActionClasses.Find(classId)!;
+        OperatorBatch? batch = null;
+        if (batchClass)
+        {
+            var requests = Enumerable.Range(1, catalog.RatePerHour + 3)
+                .Select(index => new OperatorBatchItemRequest($"AGT-{index}", TaskStates.Archive, "Duplicate card.", "alpha")).ToArray();
+            var items = requests.Select((request, index) => new OperatorBatchItem(index, request, "Completed card", "revision", null, null)).ToArray();
+            var submitted = _store.SubmitOperatorBatch(principal, new(classId, requests, "owner-chat"), items);
+            batch = _store.DecideOperatorBatch(submitted.Id, new(items.Select(item => item.Index).ToArray()), SteppedUp());
+        }
+        var operation = OperatorOperationCatalog.Find(OperatorOperationIds.ProjectTestingSet)!;
+        string? Consume()
+        {
+            if (batch is not null) return _store.ConsumeBatchItem(batch, "alpha");
+            var decision = _store.AdmitOperatorElevation(agent.Id, confirmed.SessionId, operation, "alpha", "Use strict");
+            Assert.NotNull(decision);
+            return decision.Reason;
+        }
+        for (var use = 0; use < catalog.RatePerHour; use++)
+            Assert.Null(Consume());
+        Assert.NotNull(Consume());
+        Assert.NotNull(Consume());
+
+        var auditFile = _store.ControlPlaneAudit.FilePath;
+        File.Move(auditFile, auditFile + ".saved");
+        Directory.CreateDirectory(auditFile);
+        try
+        {
+            Assert.Contains(batchClass ? "Elevation ended" : AccessSecurityStore.ElevationRateExceeded, Consume());
+        }
+        finally
+        {
+            Directory.Delete(auditFile);
+            File.Move(auditFile + ".saved", auditFile);
+        }
+        Assert.DoesNotContain("operator-elevation.rate-ended", AuditOperations());
+
+        var cutoffAt = _clock.GetUtcNow().UtcDateTime;
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var blockedAck = Path.Combine(_store.SecurityFolder, "access-state.json.tmp");
+        Directory.CreateDirectory(blockedAck);
+        try
+        {
+            var restarted = OpenStore(_clock);
+            var session = restarted.ListOperatorAgents().Single().Sessions!.Single();
+            Assert.Null(session.Elevation);
+            Assert.Equal(cutoffAt, session.ElevationRateEndedAt);
+            Assert.Single(RateAudits(restarted));
+        }
+        finally { Directory.Delete(blockedAck); }
+
+        var recovered = OpenStore(_clock);
+        Assert.Null(recovered.ListOperatorAgents().Single().Sessions!.Single().Elevation);
+        var audit = Assert.Single(RateAudits(recovered));
+        Assert.Equal(cutoffAt, audit.At);
+        Assert.Equal(principal.ActorId, audit.Actor);
+        Assert.Equal(confirmed.SessionId, audit.Session);
+        Assert.Equal(classId, audit.Details!.Value.GetProperty("details").GetProperty("ClassId").GetString());
+        Assert.Single(File.ReadLines(Path.Combine(_store.SecurityFolder, AccessSecurityStore.IamAuditFileName)),
+            line => line.Contains("operator-elevation.rate-ended", StringComparison.Ordinal));
+        Assert.True(recovered.ControlPlaneAudit.VerifyChain().Ok);
+    }
+
+    private static IReadOnlyList<ControlPlaneAuditEntry> RateAudits(AccessSecurityStore store)
+        => store.ControlPlaneAudit.ReadNewest(entry => entry.Operation == "operator-elevation.rate-ended", 10);
 
     [Fact]
     public void Direct_arming_is_capped_at_session_end_and_batch_never_admits_single_request()

@@ -1,4 +1,9 @@
+using AgentStudio.Shared;
+
 namespace AgentStudio.Security;
+
+internal sealed record OperatorElevationRateAudit(string EventId, string AgentId, string SessionId, string OwnerId,
+    string ClassId, DateTime At);
 
 public sealed partial class AccessSecurityStore
 {
@@ -29,7 +34,7 @@ public sealed partial class AccessSecurityStore
             {
                 var refusals = elevation.RateRefusals.Where(at => at > now.AddMinutes(-10) && at <= now).Append(now).ToList();
                 updated = refusals.Count >= 3
-                    ? session with { Classes = [], Elevation = null, ElevationRateEndedAt = now }
+                    ? EndElevationForRate(next, agentId, session, entry.Id, now)
                     : session with { Elevation = elevation with { RateRefusals = refusals } };
                 decision = OperatorPolicyDecision.Refuse(ElevationRateExceeded, operation,
                     refusals.Count >= 3 ? "Elevation ended after three rate refusals in ten minutes. Review it in Needs you."
@@ -46,9 +51,38 @@ public sealed partial class AccessSecurityStore
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
             { Sessions = agent.Sessions!.Select(item => item.Id == sessionId ? updated : item).ToList() };
             SaveLocked(next);
-            if (updated.ElevationRateEndedAt is not null && updated.Elevation is null)
-                AppendIamAudit(session.CreatedBy, "operator-elevation.rate-ended", "operator-agent", agentId, new { sessionId, entry.Id });
+            FlushOperatorElevationAuditsLocked(next);
             return decision;
+        }
+    }
+
+    private static OperatorAgentSession EndElevationForRate(SecurityState state, string agentId,
+        OperatorAgentSession session, string classId, DateTime at)
+    {
+        state.PendingElevationRateAudits.Add(new(Guid.NewGuid().ToString("N"), agentId, session.Id, session.CreatedBy, classId, at));
+        return session with { Classes = [], Elevation = null, ElevationRateEndedAt = at };
+    }
+
+    // The cutoff and pending audit have already been saved together. Retry delivery without
+    // changing admission, even if the Owner has since acted on the session.
+    private void FlushOperatorElevationAuditsLocked(SecurityState state)
+    {
+        if (state.PendingElevationRateAudits.Count == 0) return;
+        try
+        {
+            foreach (var audit in state.PendingElevationRateAudits)
+            {
+                using var scope = OperatorActorScope.Enter(new(audit.AgentId, audit.SessionId, audit.OwnerId));
+                AppendIamAudit(audit.OwnerId, "operator-elevation.rate-ended", "operator-agent", audit.AgentId,
+                    new { sessionId = audit.SessionId, audit.ClassId, audit.EventId }, audit.SessionId, audit.At);
+            }
+            var delivered = Copy(state);
+            delivered.PendingElevationRateAudits.Clear();
+            SaveLocked(delivered);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(exception, "Could not finish delivering the saved operator elevation rate audit");
         }
     }
 
