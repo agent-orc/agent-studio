@@ -18,7 +18,9 @@ internal static class RepositoryFileCompatibility
         IReadOnlyList<string>? changedPaths)
     {
         string[] declarations = [ReviewBaseChecks.InventoryPath, ProjectPreparationPaths.Definition, TestQuarantineFile.RelativePath];
-        var paths = declarations.Where(path => changedPaths is null || changedPaths.Contains(path, StringComparer.Ordinal)).ToArray();
+        var paths = declarations.Where(path => changedPaths is null || changedPaths.Contains(path, StringComparer.Ordinal)
+            || path == ReviewBaseChecks.InventoryPath && changedPaths.Contains(ProjectPreparationPaths.Definition, StringComparer.Ordinal))
+            .ToArray();
         if (paths.Length == 0) return [];
         var read = git.ReadFilesAtRevision(repository, candidate, paths.Contains(ReviewBaseChecks.InventoryPath)
             ? paths.Append(ProjectPreparationPaths.Definition).Distinct().ToArray() : paths);

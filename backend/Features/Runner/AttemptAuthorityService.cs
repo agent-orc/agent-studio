@@ -1844,6 +1844,36 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
+    // Called inside the lane mutex, immediately before the synchronous lane write.
+    // A replan, replacement attempt or cancelled schedule must win entirely before or after it.
+    internal IDisposable? TryGuardExhaustedPlan(string attemptId, ReviewPlanFailure observed)
+    {
+        Monitor.Enter(_gate);
+        try
+        {
+            var current = FindReview(attemptId) is { } review && IsCurrentReview(review)
+                && IsReviewedDeliveryCurrentLocked(review)
+                && (review.State == AttemptLifecycleState.Pending || review.PendingInfrastructureRetryAt is not null)
+                ? review.PlanFailure
+                : FindRun(attemptId) is { } run && IsCurrentRun(run) && CurrentReview(run.TaskKey) is null
+                    ? run.PlanFailure : null;
+            if (current is { RetryAtUtc: null } && ReferenceEquals(current, observed))
+                return new PlanFailureGuard(_gate);
+        }
+        catch
+        {
+            Monitor.Exit(_gate);
+            throw;
+        }
+        Monitor.Exit(_gate);
+        return null;
+    }
+
+    private sealed class PlanFailureGuard(object gate) : IDisposable
+    {
+        public void Dispose() => Monitor.Exit(gate);
+    }
+
     internal IReadOnlyList<ReviewAttemptDto> PendingReviewsWithExhaustedPlans()
     {
         lock (_gate) return _state.ReviewAttempts.Where(review => review.State == AttemptLifecycleState.Pending

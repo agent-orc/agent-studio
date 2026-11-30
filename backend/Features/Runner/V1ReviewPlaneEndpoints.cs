@@ -528,10 +528,15 @@ public static class V1ReviewPlaneEndpoints
                 }
             }
 
+            var reviewer = RunnerProjectBinding.Runner(context);
+            bool AllowsProject(string taskKey) => reviewer is null
+                || RunnerProjectBinding.Allows(reviewer, ReviewAttemptProject(taskKey, projects, scanner), projects);
+
             var deferredAttempts = new HashSet<string>(StringComparer.Ordinal);
             IResult? deferredResponse = null;
             foreach (var pending in authority.ListPendingReviewAttempts())
             {
+                if (!AllowsProject(pending.TaskKey)) continue;
                 var recoveryTask = FindTask(scanner, pending.TaskKey);
                 if (recoveryTask is null || recoveryTask.State != TaskStates.AutoReview) continue;
                 try
@@ -619,14 +624,12 @@ public static class V1ReviewPlaneEndpoints
                 };
                 return placement == Contract.ReviewHostPlacementDecision.Admit;
             }
-            var reviewer = RunnerProjectBinding.Runner(context);
             bool Admit(ReviewAttemptDto candidate)
             {
                 if (deferredAttempts.Contains(candidate.AttemptId))
                     return false;
                 // SM-9: a review credential claims only reviews of its bound projects.
-                if (reviewer is not null
-                    && !RunnerProjectBinding.Allows(reviewer, ReviewAttemptProject(candidate.TaskKey, projects, scanner), projects))
+                if (!AllowsProject(candidate.TaskKey))
                     return false;
                 if (quotaBlocked.TryGetValue(candidate.TaskKey, out var refusal))
                 {
@@ -674,7 +677,8 @@ public static class V1ReviewPlaneEndpoints
                     // AGT-2987: an empty queue and a queue this executor cannot
                     // serve used to read the same. Name the unclaimable attempts
                     // and the capability keys they need instead.
-                    var unclaimable = authority.ListUnclaimableReviews(executor.Capabilities, repositoryFacts);
+                    var unclaimable = authority.ListUnclaimableReviews(executor.Capabilities, repositoryFacts)
+                        .Where(item => AllowsProject(item.TaskKey)).ToArray();
                     unclaimableLog.Record(runnerId, unclaimable);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,

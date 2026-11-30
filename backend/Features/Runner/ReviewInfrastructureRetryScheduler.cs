@@ -313,12 +313,13 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             ParkPlanFailure(task, attemptId, failure);
     }
 
-    private void ParkPlanFailure(TaskInfo task, string attemptId, ReviewPlanFailure failure)
+    internal void ParkPlanFailure(TaskInfo task, string attemptId, ReviewPlanFailure failure)
     {
         var reason = HumanReviewEscalation.FormatReason(ParkedBlockerCatalog.ReviewInfrastructureExhausted,
             $"Review plan for {attemptId} failed {failure.Count} times. {failure.Reason}");
         var parked = _escalation.EscalateAsync(task.Id, task.WatchPath, task.ProjectName,
-            ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason, expectedSourceState: TaskStates.AutoReview)
+            ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason, expectedSourceState: TaskStates.AutoReview,
+            acquireMoveGuard: () => _authority.TryGuardExhaustedPlan(attemptId, failure))
             .GetAwaiter().GetResult();
         if (parked.Status == MoveJobStatus.Success && _authority.HasScheduledReviewInfrastructureRetry(attemptId))
             _authority.ClearScheduledReviewInfrastructureRetry(attemptId);

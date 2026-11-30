@@ -600,6 +600,15 @@ public sealed class PerCardReviewPlanTests : IDisposable
         foreach (var file in new[] { "review-base.json", "project.yml", "test-quarantine.json" })
             Assert.Contains(warnings, warning => warning.Contains(file) && warning.Contains("futureOption"));
 
+        var definitionPath = Path.Combine(_repo, Contract.ProjectPreparationPaths.Definition);
+        File.WriteAllText(definitionPath, File.ReadAllText(definitionPath).Replace("id: checks", "id: renamed"));
+        Git("add", Contract.ProjectPreparationPaths.Definition);
+        Git("commit", "-qm", "rename routine suite");
+        var renamed = Git("rev-parse", "HEAD").Trim();
+        Assert.Contains(RepositoryFileCompatibility.CandidateWarnings(git, _repo, renamed,
+            [Contract.ProjectPreparationPaths.Definition]), warning => warning.Contains(ReviewBaseChecks.InventoryPath)
+                && warning.Contains("Invalid routine suite 'checks'"));
+
         var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
         Assert.Contains(plan.SkippedAspects!, item => item.Aspect == ReviewBaseChecks.Scope
             && item.Reason.Contains("Fixed check set unreadable") && item.Reason.Contains("reader version"));

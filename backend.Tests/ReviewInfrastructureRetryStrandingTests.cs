@@ -521,6 +521,54 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal(run, authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!.SourceRunAttemptId);
     }
 
+    [Fact]
+    public void Successful_replan_between_exhaustion_and_parking_keeps_the_card_in_auto_review()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var attempt = SeedReviewAttempt(factory.Services);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var failure = authority.RecordPlanFailure(attempt, "invalid plan")!;
+        while (failure.RetryAtUtc is { } due)
+        {
+            _time.SetUtcNow(due);
+            failure = authority.RecordPlanFailure(attempt, "invalid plan")!;
+        }
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        Assert.True(authority.ReplanPendingReview(attempt, new Contract.ReviewPlanDto([], [])).Accepted);
+        factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().ParkPlanFailure(card, attempt, failure);
+        var current = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        Assert.Equal(TaskStates.AutoReview, current.State);
+        Assert.Null(current.ParkedBlocker);
+        Assert.Equal("Result: pending.", File.ReadAllText(Path.Combine(current.FolderPath, "status.md")));
+    }
+
+    [Fact]
+    public async Task Bound_reviewer_skips_foreign_plan_preparation_and_queue_diagnostics()
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory(networked: true);
+        var plan = new Contract.ReviewPlanDto([], [], PrivateRepository: true);
+        var attempt = SeedReviewAttempt(factory.Services, plan: plan);
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey);
+        Directory.CreateDirectory(TaskPaths.LogsDir(folder));
+        File.WriteAllText(Path.Combine(TaskPaths.LogsDir(folder), "review-plan-skew-allowance.json"), "{");
+
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(
+            new("restricted", RunnerScopes.Minimum, null, null, ["other-project"])).Code);
+        using var http = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        http.DefaultRequestHeaders.Authorization = new("Bearer", runner.Secret);
+        await RegisterReviewerAsync(http, runner.Runner.Id, Instance, "review-host");
+        var response = await http.PostAsJsonAsync($"/api/v1/runners/{runner.Runner.Id}/review-claims",
+            new Contract.ReviewClaimRequest(runner.Runner.Id, Instance));
+        response.EnsureSuccessStatusCode();
+        var empty = (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.QueueEmpty, empty.Reason);
+        Assert.DoesNotContain(attempt, await response.Content.ReadAsStringAsync());
+        Assert.Null(factory.Services.GetRequiredService<AttemptAuthorityService>().PlanFailure(attempt));
+    }
+
     private void OversizeBrief()
     {
         using var stream = File.OpenWrite(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "prompt.md"));
@@ -669,7 +717,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             .ToList();
     }
 
-    private WebApplicationFactory<Program> BuildFactory() =>
+    private WebApplicationFactory<Program> BuildFactory(bool networked = false) =>
         new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
@@ -678,6 +726,8 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
                     new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        ["Security:Profile"] = networked ? "networked" : "local",
+                        ["AllowedHosts"] = networked ? "studio.test" : "*",
                         ["WatchPaths:0:Name"] = ProjectName,
                         ["WatchPaths:0:Path"] = _watchPath,
                         ["WatchPaths:0:RootPath"] = _watchPath,
