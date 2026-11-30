@@ -1,6 +1,6 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, firstValueFrom, map, tap } from 'rxjs';
+import { Observable, Subject, firstValueFrom, map, tap } from 'rxjs';
 import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
 export interface AuthSessionSummary {
@@ -106,6 +106,7 @@ export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a worksp
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
+  readonly stepUpRequired = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
   /** One-time owner recovery code; memory only until the owner acknowledges custody. */

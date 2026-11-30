@@ -693,6 +693,7 @@ test('owner opens and closes a break-glass window with two fresh factor checks',
       windows[0].reviewCardId = 'AGT-9000';
       return json(route, windows[0]);
     }
+    if (checks.length < 2) return json(route, { error: 'step-up-required' }, 403);
     const body = request.postDataJSON() as { credential: string; sessionIds: string[]; project: string; lifetimeHours: number };
     expect(body).toEqual({ credential: sealed, sessionIds: ['ses_morning'], project: 'PROJ-001', lifetimeHours: 2 });
     windows.push({ id: 'bgw_demo', sessionIds: body.sessionIds, project: body.project,
@@ -711,6 +712,10 @@ test('owner opens and closes a break-glass window with two fresh factor checks',
   await section.getByTestId('break-glass-credential').fill(sealed);
   await section.getByTestId('break-glass-sessions').fill('ses_morning');
   await section.getByTestId('break-glass-project').fill('PROJ-001');
+  await section.getByTestId('break-glass-open').click();
+  await expect(section.getByRole('alert')).toContainText('Verify again');
+  await expect(section.getByText('Verification completed.', { exact: true })).toHaveCount(0);
+  await shoot(page, 'section[aria-labelledby="access-break-glass-title"]', 'break-glass-verification-required');
   await section.getByTestId('break-glass-code').fill(code);
   await section.getByRole('button', { name: 'Verify code', exact: true }).click();
   await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();

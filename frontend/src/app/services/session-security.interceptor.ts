@@ -25,11 +25,13 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
       setHeaders: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
     });
   return next(secured).pipe(catchError((error: unknown) => {
-    if (error instanceof HttpErrorResponse
+    const code = stepUpErrorCode(error);
+    if (code === 'step-up-required') {
+      auth.stepUpRequired.next();
+    } else if (error instanceof HttpErrorResponse
         && error.status === 401
-        && stepUpErrorCode(error) !== 'step-up-required'
         && !(req.url.endsWith('/auth/step-up') && ['totp-already-used', 'invalid-second-factor', 'second-factor-required',
-          'invalid-passkey', 'passkey-challenge-expired'].includes(stepUpErrorCode(error) ?? ''))
+          'invalid-passkey', 'passkey-challenge-expired'].includes(code ?? ''))
         && !req.url.endsWith('/api/v1/studio/auth/login')
         && !req.url.endsWith('/api/v1/studio/auth/bootstrap')
         && !req.url.endsWith('/api/auth/login')

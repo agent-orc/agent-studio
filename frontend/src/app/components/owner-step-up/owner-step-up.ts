@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { AuthService } from '../../services/auth.service';
+import { AuthService, AuthSessionState } from '../../services/auth.service';
 import { stepUpMessage } from '../../services/step-up-error';
 
 @Component({
@@ -23,6 +24,10 @@ export class OwnerStepUpComponent {
   readonly pending = signal<'code' | 'passkey' | null>(null);
   readonly error = signal('');
   readonly accepted = signal(false);
+
+  constructor() {
+    inject(AuthSessionState).stepUpRequired.pipe(takeUntilDestroyed()).subscribe(() => this.accepted.set(false));
+  }
 
   async verify(method: 'code' | 'passkey'): Promise<void> {
     if (this.disabled() || this.pending()) return;
