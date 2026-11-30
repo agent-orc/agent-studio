@@ -1167,9 +1167,10 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     private sealed class StopAfterCheckpointException : Exception;
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input(bool contained)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input(bool contained, bool blocking)
     {
         if (OperatingSystem.IsWindows()) return;
         const string documentationPath = "docs/system/domains/review.md";
@@ -1187,11 +1188,16 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         if (contained) await GitAsync(seed, "push", "origin", "HEAD:refs/heads/main");
         var promptCapture = Path.Combine(_root, "aspect-prompt.txt");
         var fakeCodex = Path.Combine(_root, "capture-codex.sh");
+        var verdict = blocking
+            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]"
+            : "[[ASPECT_VERDICT: status=pass; summary=Verified the delivery.]]";
         await File.WriteAllTextAsync(
             fakeCodex,
-            "#!/bin/sh\n" +
-            $"cat > '{promptCapture}'\n" +
-            "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Checked the documentation diff.\\n[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]\"}}'\n");
+            $$$"""
+            #!/bin/sh
+            cat > '{{{promptCapture}}}'
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Checked the documentation diff.\n{{{verdict}}}"}}'
+            """);
         File.SetUnixFileMode(
             fakeCodex,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -1219,10 +1225,14 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var evidence = await workspace.ExecutePlanAsync(default);
         var prompt = await File.ReadAllTextAsync(promptCapture);
 
-        Assert.Equal("ProductFailure", evidence.Outcome);
-        Assert.Equal([documentationPath, "one.txt", "two.txt"],
-            evidence.Workspace.DeliveryChangedPaths ?? evidence.Workspace.ChangedPaths);
-        if (contained) Assert.Empty(evidence.Workspace.ChangedPaths!);
+        Assert.Equal(blocking ? "ProductFailure" : "Pass", evidence.Outcome);
+        string[] expectedPaths = [documentationPath, "one.txt", "two.txt"];
+        Assert.Equal(expectedPaths, evidence.Workspace.ReviewedPaths);
+        if (contained)
+        {
+            Assert.Empty(evidence.Workspace.ChangedPaths!);
+            Assert.Equal(expectedPaths, evidence.Workspace.DeliveryChangedPaths);
+        }
         Assert.Contains($"- Target merge base: `{(contained ? subjectSha : baselineSha)}`", prompt);
         Assert.Contains($"- Delivery base: `{baselineSha}`", prompt);
         Assert.Contains($"- Target contains the result: {(contained ? "yes" : "no")}", prompt);

@@ -1445,16 +1445,18 @@ public sealed class RemoteReviewWorkspace
             .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
             .Select(command => command.Aspect)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        IReadOnlyList<string> changedPaths = [];
-        if (verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
-                                   && ReviewGradingPolicy.IsBlockingToken(verdict.Status)))
+        var hasBlockingSemanticVerdict = verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
+                                                                && ReviewGradingPolicy.IsBlockingToken(verdict.Status));
+        var changedPaths = hasBlockingSemanticVerdict || HasRecoveredDeliveryRange()
+            ? await DeliveryChangedPathsAsync(ct)
+            : [];
+        if (hasBlockingSemanticVerdict)
         {
-            changedPaths = await DeliveryChangedPathsAsync(ct);
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
                     verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
         }
-        var recoveredRange = _deliveryBaseSha is not null && _deliveryBaseSha != _baselineSha;
+        var recoveredRange = HasRecoveredDeliveryRange();
         var proof = (await CurrentProofAsync(ct)) with
         {
             ChangedPaths = recoveredRange ? [] : changedPaths,
@@ -1510,17 +1512,24 @@ public sealed class RemoteReviewWorkspace
             .Select(command => command.StepId)
             .ToArray();
 
+    private bool HasRecoveredDeliveryRange()
+        => _deliveryBaseSha is not null && _deliveryBaseSha != _baselineSha;
+
     private async Task<IReadOnlyList<string>> DeliveryChangedPathsAsync(CancellationToken ct)
     {
         try
         {
             var baseline = await ResolveDeliveryBaseAsync(ct);
+            var paths = new List<string>();
             var result = await ProcessRunner.RunAsync(
-                "git", ["diff", "--name-only", baseline, _subject.ExpectedResultSha],
-                RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
-            return result.Success
-                ? result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                : [];
+                "git", MergeBaseDiffMaterial.ChangedFileArguments(baseline, _subject.ExpectedResultSha),
+                RepositoryPath,
+                onStdOut: line =>
+                {
+                    if (line.Length > 0) paths.Add(line);
+                },
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            return result.Success ? paths : [];
         }
         catch (ReviewInfrastructureException exception)
         {
