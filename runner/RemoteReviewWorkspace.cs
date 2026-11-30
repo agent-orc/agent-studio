@@ -1776,9 +1776,14 @@ public sealed class RemoteReviewWorkspace
             var execution = await RunCommandAsync(command.StepId, command.FileName,
                 ["-lc", command.Arguments[1] + $" --results-directory \"$1\" --logger 'trx;LogFileName={ReviewDotNetTestRun.FileName}'",
                     "review-vstest", results], command.TimeoutSeconds, directory, ct, environment);
-            var run = ReviewDotNetTestRun.Read(Path.Combine(results, ReviewDotNetTestRun.FileName), filter,
+            var reportPath = Path.Combine(results, ReviewDotNetTestRun.FileName);
+            var run = ReviewDotNetTestRun.Read(reportPath, filter,
                 head, tree, execution.Process, execution.Signal);
-            return execution with { Process = execution.Process with { ReviewTestRun = run } };
+            return execution with { Process = execution.Process with
+            {
+                ReviewTestRun = run,
+                ReviewTestReportPath = reportPath,
+            } };
         }
         finally
         {

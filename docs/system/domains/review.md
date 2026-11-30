@@ -66,9 +66,12 @@ Missing, aborted, empty or mismatched evidence leaves the measurement
 incomplete. A red run uses the same selection on the merge base and in a clean
 candidate repeat. Candidate-only assertions use the existing bounded controls.
 For a theory, the exact method filter selects its rows and the receipts must
-show the same row failing on the candidate and passing on the base. Inherited
-failures retain the integration-branch decision. The integration and deployment
-verification settings continue to govern their existing checks.
+show the same row failing on the candidate and passing on the base. A completed
+VSTest report can include xUnit failure notices for cases recorded as failed.
+Inherited failures are named in the verdict and allow delivery to continue.
+The branch-health reporter alerts once per red transition for the frozen
+required command, even if its position in the plan changes. The integration
+and deployment verification settings continue to govern their existing checks.
 
 ## Deterministic measurement dispositions (AGT-4099)
 

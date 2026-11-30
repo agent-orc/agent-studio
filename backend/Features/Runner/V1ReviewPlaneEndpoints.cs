@@ -3370,8 +3370,12 @@ public static class V1ReviewPlaneEndpoints
                 // compared on exit status; a test gate keeps failure-name
                 // diffing so a new failure inside an already-red suite still
                 // blocks the card.
+                // Branch-health observations use the step ID across deliveries.
+                // Required selections keep their identity when surrounding steps change.
+                var stepId = command.RequiredTests is null ? $"verify-{index + 1}"
+                    : "verify-required-" + HashId(command.WorkingSubdir + "\n" + command.Command);
                 return new Contract.ReviewCommandDto(
-                    $"verify-{index + 1}",
+                    stepId,
                     command.Kind == VerifyCommandKind.Lint ? "lint" : "build-tests",
                     "sh",
                     ["-lc", command.Command],

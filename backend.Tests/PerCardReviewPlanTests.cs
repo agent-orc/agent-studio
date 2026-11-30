@@ -737,6 +737,8 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         }
         var command = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
         Assert.Equal("build-tests", command.Aspect);
+        Assert.True(command.CompareToBaseline);
+        Assert.Equal(Contract.ReviewBaselineModes.TestFailures, command.BaselineMode);
         Assert.Equal(["Example.ContractTests", "Example.ScannerTests"], command.RequiredTests!.Classes);
         Assert.Equal(command.RequiredTests.Filter, Contract.ReviewRequiredTestPolicy.Filter(command.Arguments));
         Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
@@ -745,6 +747,17 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Assert.DoesNotContain(plan.Commands, command => command.Arguments.Any(argument =>
             argument.Contains("engine.Tests/", StringComparison.Ordinal)
             && argument.Contains("Example.ContractTests", StringComparison.Ordinal)));
+
+        var selected = new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test,
+            command.WorkingSubdir, command.Arguments[1])
+        {
+            TestScope = ReviewBaseChecks.Scope,
+            RequiredTests = command.RequiredTests,
+        };
+        var lint = new VerifyCommand(VerifyEcosystem.Node, VerifyCommandKind.Lint, "", "npm run lint");
+        var shifted = V1ReviewPlaneEndpoints.FallbackPlan(_root, null, null, changedFiles: null,
+            verifyOverride: new VerifyPlan([lint, selected], VerifyPlan.SourceProjectDefinition));
+        Assert.Equal(command.StepId, Assert.Single(shifted.Commands, step => step.RequiredTests is not null).StepId);
     }
 
     [Fact]

@@ -11,6 +11,7 @@ public sealed record ProcessResult(
 {
     public bool Success => ExitCode == 0;
     internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
+    internal string? ReviewTestReportPath { get; init; }
 }
 
 /// <summary>
