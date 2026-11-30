@@ -104,9 +104,7 @@
         </fieldset>
 
         <div class="tsi__factor">
-          <label>Second factor code
-            <input data-testid="terminal-sign-in-factor" autocomplete="one-time-code" inputmode="numeric" placeholder="Empty to use a passkey" [value]="factor()" (input)="factor.set($any($event.target).value)" />
-          </label>
+          <app-owner-step-up [disabled]="signIn.busy()" inputTestId="terminal-sign-in-factor" />
           <p class="access-hint">Confirming asks for a fresh second factor.</p>
         </div>
 

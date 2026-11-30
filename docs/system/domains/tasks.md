@@ -2109,6 +2109,11 @@ scheduling (PT-3) read these records.
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants, and starts in `shadow` until one report period has passed.
+  On Team, verify an authenticator or recovery code, or select Use passkey if
+  the signed-in account has one. Activate submits the current session to the
+  server. A successful activation consumes verification, and another activation
+  then needs a fresh code or passkey. An unused verification expires after
+  five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
   step-up. `.../fork` copies a catalogue persona into a custom persona
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
