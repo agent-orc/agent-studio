@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -119,6 +120,59 @@ public sealed class TempRootHygieneGuardTests
 
         Assert.False(Directory.Exists(path));
     }
+
+    [Fact]
+    public void Batch_pilot_fixtures_use_owned_workspaces_for_recursive_cleanup()
+    {
+        var root = RepoRoot();
+        // The single-argument fault-injection deletes remove empty blockers.
+        var rawCleanup = new Regex(
+            @"\bDirectory\s*\.\s*Delete\s*\((?!\s*blockedPath!\s*\))"
+            + @"|\b(?:TryDelete|DeleteDirectory)\s*\("
+            + @"|\.\s*Delete\s*\(\s*(?:recursive\s*:|true\b)",
+            RegexOptions.CultureInvariant);
+        var files = CSharpSourceScanner.SourceFiles(root, "backend.Tests")
+            .Where(file => File.ReadAllText(file).Contains("BatchGatePilotServiceTests", StringComparison.Ordinal));
+        var violations = CleanupSites(root, files, rawCleanup).Select(match => match.Site).ToArray();
+
+        Assert.True(violations.Length == 0,
+            "Use TempWorkspace for recursive cleanup in batch pilot fixtures:\n"
+            + string.Join("\n", violations));
+    }
+
+    [Fact]
+    public void Only_the_suite_owner_sweeps_shared_temp_roots()
+    {
+        var root = RepoRoot();
+        var directories = Directory.EnumerateDirectories(root, "*.Tests")
+            .Select(directory => Path.GetFileName(directory))
+            .Append("testsupport");
+        var files = directories.SelectMany(directory => CSharpSourceScanner.SourceFiles(root, directory))
+            .Where(file => CSharpSourceScanner.Relative(root, file) != "testsupport/TestTempRoot.cs");
+        var sweep = new Regex(
+            @"\bSweepStaleSuiteRoots\s*\([^;]*?\)"
+            + @"|\b(?:Delete|TryDelete|DeleteDirectory)\s*\(\s*(?:path\s*:\s*)?"
+            + @"(?:TestTempRoot\s*\.\s*(?:SuiteRoot|HostTempRoot)|Path\s*\.\s*GetTempPath\s*\(\s*\))",
+            RegexOptions.CultureInvariant);
+        var violations = CleanupSites(root, files, sweep)
+            .Where(match => !(match.File == "backend.Tests/Architecture/TempRootHygieneGuardTests.cs"
+                && match.Source == "SweepStaleSuiteRoots(baseDirectory.Path, now)"))
+            .Select(match => match.Site)
+            .ToArray();
+
+        Assert.True(violations.Length == 0,
+            "TestTempRoot owns shared temp root cleanup:\n" + string.Join("\n", violations));
+    }
+
+    private static IEnumerable<(string File, string Site, string Source)> CleanupSites(
+        string root, IEnumerable<string> files, Regex cleanup)
+        => files.SelectMany(file =>
+        {
+            var code = CSharpSourceScanner.MaskCommentsAndLiterals(CSharpSourceScanner.Read(file));
+            var relative = CSharpSourceScanner.Relative(root, file);
+            return cleanup.Matches(code).Select(match =>
+                (relative, $"{relative}:{CSharpSourceScanner.LineAt(code, match.Index)}", match.Value));
+        });
 
     /// <summary>
     /// A suite root a killed test host left behind is residue after

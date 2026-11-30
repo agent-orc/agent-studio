@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
-using AgentStudio.Diagnostics;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -39,6 +38,7 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
     private protected const string ReviewRunnerId = "batch-review-runner";
     private protected const string ReviewInstance = "batch-review-host:7001";
 
+    private readonly TempWorkspace _ownedWorkspace = new("atp-batch-pilot");
     private protected readonly string _workspace;
     private protected readonly string _watchPath;
     private protected readonly string _repo;
@@ -51,13 +51,21 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
 
     public BatchGatePilotServiceTests()
     {
-        _workspace = Path.Combine(Path.GetTempPath(), "atp-batch-pilot-" + Guid.NewGuid().ToString("N"));
+        _workspace = _ownedWorkspace.Path;
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         _repo = Path.Combine(_workspace, "repo");
         _origin = Path.Combine(_workspace, "origin.git");
-        foreach (var state in TaskStates.All)
-            Directory.CreateDirectory(Path.Combine(_watchPath, state));
-        GitRepositoryTemplate.CopyTo("batch-gate-pilot:repo-and-origin:v1", _workspace, SeedRepositoryAndOrigin);
+        try
+        {
+            foreach (var state in TaskStates.All)
+                Directory.CreateDirectory(Path.Combine(_watchPath, state));
+            GitRepositoryTemplate.CopyTo("batch-gate-pilot:repo-and-origin:v1", _workspace, SeedRepositoryAndOrigin);
+        }
+        catch
+        {
+            _ownedWorkspace.Dispose();
+            throw;
+        }
     }
 
     // Built once per test process; each test starts from a copy (AGT-3419).
@@ -85,14 +93,7 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
         Git(repo, "checkout", "-q", "--detach");
     }
 
-    public void Dispose()
-    {
-        try { Directory.Delete(_workspace, recursive: true); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(ex, "BatchGatePilotServiceTests: temporary workspace cleanup failed");
-        }
-    }
+    public void Dispose() => _ownedWorkspace.Dispose();
 }
 
 public sealed class BatchGatePilotEjectTests : BatchGatePilotServiceTests
