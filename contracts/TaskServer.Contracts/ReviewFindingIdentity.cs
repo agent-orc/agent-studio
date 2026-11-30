@@ -104,7 +104,8 @@ public static class ReviewFindingIdentity
                     && item.Disposition is "still-present" or "addressed" or "withdrawn")
                 .GroupBy(item => item.Id, StringComparer.Ordinal))
             {
-                if (group.Select(item => item.Disposition).Distinct(StringComparer.Ordinal).Skip(1).Any())
+                if (group.Select(item => item.Disposition).Distinct(StringComparer.Ordinal).Skip(1).Any()
+                    || group.Any(item => !CodeQualityReviewPolicy.HasRecheckObservation(item.Evidence)))
                     continue;
                 var item = group.First();
                 var evidence = item.Evidence!.Trim();

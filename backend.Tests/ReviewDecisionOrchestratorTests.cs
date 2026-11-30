@@ -2083,7 +2083,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
     {
         var (orchestrator, scanner, sourceId) = SpentCardBudgetDelivery("budget-test-block",
             aspect => aspect == "tests-and-evidence"
-                ? "[[ASPECT_VERDICT: status=block; summary=The new branch in backend/Other.cs has no test.]]\n[[TASK_DONE]]"
+                ? "[[ASPECT_VERDICT: status=block; summary=The new branch in backend/Other.cs has no test.; evidence_checked=backend/Other.cs new branch; missing=The new branch needs coverage.]]\n[[TASK_DONE]]"
                 : "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
@@ -2341,7 +2341,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         SeedReviewJobWithDone("blocked-job");
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
-            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Acceptance criterion 2 missing.]]\n[[TASK_DONE]]",
+            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Acceptance criterion 2 missing.; evidence_checked=prompt.md criterion 2; missing=Acceptance criterion 2 missing.]]\n[[TASK_DONE]]",
             "code-quality" => "[[ASPECT_VERDICT: status=concerns; classification=quality-advisory; summary=Remove the redundant release argument.]]\n[[TASK_DONE]]",
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
         });
@@ -2501,7 +2501,7 @@ public class ReviewDecisionOrchestratorTests : IDisposable
         SeedReviewJobWithDone("reopen-timeline");
         var orchestrator = BuildOrchestratorWithAspects(aspectStub: aspect => aspect switch
         {
-            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Acceptance criterion 2 missing.]]\n[[TASK_DONE]]",
+            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Acceptance criterion 2 missing.; evidence_checked=prompt.md criterion 2; missing=Acceptance criterion 2 missing.]]\n[[TASK_DONE]]",
             _ => "[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]"
         });
 

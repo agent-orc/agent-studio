@@ -137,6 +137,24 @@ public sealed class ReviewFindingIdentityTests
         Assert.Null(ReviewFindingIdentity.Record(report, "card", first, "ReviewInfra").FindingRound);
     }
 
+    [Theory]
+    [InlineData("Pass", "addressed", "The previous claim was not verified.")]
+    [InlineData("Pass", "withdrawn", "The previous claim was not verified.")]
+    [InlineData("ProductFailure", "still-present", Parser + ":41 was not rechecked.")]
+    public void An_explicitly_unperformed_structured_recheck_keeps_the_finding_open(
+        string outcome, string disposition, string evidence)
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var prior = Assert.Single(first.OpenFindings);
+
+        var next = Settle(first, outcome, [], [new(prior.Id!, disposition, evidence)]);
+
+        Assert.Equal(prior, Assert.Single(next.FindingRound!.OpenFindings));
+        Assert.Equal(new ReviewFindingRecheck(prior.Id!, "not-rechecked"), Assert.Single(next.FindingRound.Rechecks));
+        if (outcome == "ProductFailure") Assert.Empty(Assert.Single(next.Verdicts).FindingClaims!);
+    }
+
     private static ReviewReportRequest Settle(ReviewFindingRound? previous, string outcome,
         IReadOnlyList<ReviewFindingClaim> claims, IReadOnlyList<ReviewFindingRecheck>? rechecks = null)
         => ReviewFindingIdentity.Record(Report(outcome, claims, rechecks), "card", previous, outcome);
