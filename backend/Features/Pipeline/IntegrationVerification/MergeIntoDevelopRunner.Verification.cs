@@ -80,10 +80,28 @@ public sealed partial class MergeIntoDevelopRunner
                || (tree is not null
                    && string.Equals(_git.GetCommitTree(repoRoot, candidate), tree, StringComparison.Ordinal));
 
+        var settings = ProjectSettingsFor(project);
+        IReadOnlyList<string>? guardPaths = null;
+        var guardScopeUnresolved = false;
+        if (!noOp && !releaseGate && sha is not null
+            && IntegrationBackendGuardCheck.IsEnabled(_configuration)
+            && TestingStrategies.Resolve(settings) == TestingStrategies.Fast
+            && PostMergeModeService.Effective(_postMergeMode, project, settings) == IntegrationTestModes.PostMerge)
+        {
+            // The contained-delivery verification scope can include inferred stack
+            // anchors. Select the pilot from the actual publication diff.
+            var published = _git.GetBranchTip(repoRoot, _git.PublishedIntegrationRef(repoRoot, branch));
+            var paths = published is null ? null : ReadPublicationPaths(repoRoot, published, sha);
+            guardScopeUnresolved = paths is null;
+            if (paths is not null && IntegrationBackendGuardCheck.AppliesTo(repoRoot, paths))
+                guardPaths = paths;
+        }
+
+        var requiresScannerEvidence = guardScopeUnresolved || guardPaths is not null;
         var facts = new IntegrationVerificationFacts(
             result.Outcome,
             sha,
-            ExactReceipt: tree is null
+            ExactReceipt: tree is null || requiresScannerEvidence
                 ? null
                 : IntegrationGateReceipts.ReadNewest(
                     jobFolderPath,
@@ -92,7 +110,7 @@ public sealed partial class MergeIntoDevelopRunner
                     // the same tree. Only reuse a receipt from this target's gate.
                     [releaseGate ? PreMainTestGateStep : IntegrationGateJournal.PreDevelopBuildGateStep],
                     SameTree),
-            HasVerifiedIntegrationRecord: tree is not null
+            HasVerifiedIntegrationRecord: tree is not null && !requiresScannerEvidence
                 && integrationRecords.Any(record =>
                     string.Equals(record.Classification, IntegrationRecordClasses.IntegratedVerified, StringComparison.Ordinal)
                     && IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, branch)
@@ -126,10 +144,13 @@ public sealed partial class MergeIntoDevelopRunner
             // The card says integrated-unverified while the gate runs, so a
             // crash mid-gate never leaves a completed-looking card behind.
             RecordVerification(jobFolderPath, repoRoot, branch, sha, decision, gate: null);
-            if (!releaseGate)
+            if (!releaseGate && !guardScopeUnresolved)
                 IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "gate-requested", level: "full");
-            gate = await RunVerificationGateAsync(
-                project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate).ConfigureAwait(false);
+            gate = guardScopeUnresolved
+                ? UnresolvedPublicationPaths(sha!)
+                : await RunVerificationGateAsync(
+                    project, jobId, jobFolderPath, repoRoot, branch, sha!, releaseGate,
+                    guardPaths is null ? null : tree ?? string.Empty, guardPaths).ConfigureAwait(false);
             Volatile.Write(ref _integrationGateHolder, null);
             IntegrationGateReceipts.Record(
                 jobFolderPath,
@@ -422,7 +443,9 @@ public sealed partial class MergeIntoDevelopRunner
         string repoRoot,
         string branch,
         string sha,
-        bool releaseGate)
+        bool releaseGate,
+        string? guardTree,
+        IReadOnlyList<string>? guardPaths)
     {
         if (releaseGate)
         {
@@ -448,7 +471,9 @@ public sealed partial class MergeIntoDevelopRunner
         }
 
         var profile = BuildProfileFor(project);
-        var (changedPaths, scopeVerdict) = VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile);
+        var (changedPaths, scopeVerdict) = guardPaths is null
+            ? VerificationScope(jobId, jobFolderPath, repoRoot, sha, profile)
+            : (guardPaths, null);
         if (scopeVerdict is not null) return scopeVerdict;
 
         if (_preDevelopBuildGate is null)
@@ -466,6 +491,7 @@ public sealed partial class MergeIntoDevelopRunner
                 SubjectRef = branch,
                 TimeoutBudgetSource = preDevelopTimeoutSource,
                 InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
+                BackendGuardTree = guardTree,
                 OnMachineGateWaiting = IntegrationGateWaiting(jobFolderPath, project, jobId),
                 OnMachineGateAcquired = IntegrationGateAcquired(jobFolderPath, project, jobId),
             },

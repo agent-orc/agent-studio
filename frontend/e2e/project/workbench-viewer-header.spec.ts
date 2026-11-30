@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page, Route, TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '../helpers/touch-target';
 import { setTheme } from '../helpers/theme';
 
 const PROJECT = 'Viewer Header Evidence';
@@ -187,6 +188,8 @@ async function installMocks(
   };
   await page.route('**/healthz', (route) => route.fulfill({ status: 200, body: 'Healthy' }));
   await page.route('**/api/**', (route) => json(route, []));
+  await page.route('**/api/v1/management/credential-inventory', route =>
+    json(route, { generatedAt: '2026-08-09T10:00:00Z', items: [] }));
   await page.route('**/api/usage/cockpit**', route => json(route, {
     workspaceId: null, clis: [], cost: null,
   }));
@@ -823,4 +826,57 @@ test('compact viewer head centers controls and exposes honest live status with o
   await expect(header).toBeVisible();
   await expect.poll(() => capture.workbenchReads).toBeGreaterThan(readsBeforeFallback);
   await expect(page.getByTestId('workbench-viewer-stale-as-of')).toBeVisible();
+});
+
+test.describe('Phone touch targets', () => {
+  test.describe.configure({ timeout: 180_000 });
+  test.use({ viewport: { width: 390, height: 844 }, navigationTimeout: 60_000, actionTimeout: 30_000, hasTouch: true });
+
+  test('Dossier relevance edges open the review and preserve linked content', async ({ page }, testInfo) => {
+    await connectStudio(page);
+    await installMocks(page, { dossier: scrollingDossierFixture(DEFAULT_DOSSIER, 8) });
+    await seedWorkbench(page);
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expectViewerSettled(page);
+    const relevance = page.getByTestId('workbench-review-tag');
+    const record = page.getByTestId('workbench-record-review');
+    const details = page.getByTestId('workbench-viewer-details-trigger');
+    const tooltip = page.getByTestId('workbench-review-tooltip');
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await setTheme(page, theme);
+      await page.screenshot({ path: evidencePath(testInfo, `dossier-controls-390-${theme}.png`) });
+      await targetBox(relevance, 24, 44);
+      await targetBox(record, 24, 24);
+      await targetBox(details, 24, 24);
+      await targetBox(page.getByTestId('workbench-viewer-task-VHE-11').getByRole('link'), 24, 24);
+      await expectKeyboardRing(relevance);
+      await record.focus();
+      for (const edge of edges) {
+        await tapEdge(relevance, edge);
+        await expect(tooltip.getByRole('link', { name: 'VHE-W8' })).toBeVisible();
+        await relevance.press('Escape');
+        await expect(tooltip).toBeHidden();
+        await tapEdge(record, edge);
+        await expect(page.getByTestId('workbench-review-form')).toBeVisible();
+        await page.getByRole('button', { name: 'Close review form' }).tap();
+        await tapEdge(details, edge);
+        await expect(page.getByTestId('workbench-viewer-details-popover')).toBeVisible();
+        await page.getByRole('button', { name: 'Close details' }).tap();
+        await expect(tooltip).toBeHidden();
+      }
+      await expectViewerSettled(page);
+      const article = page.frameLocator('[data-testid="workbench-viewer-frame"]');
+      await article.getByTestId('dossier-end').scrollIntoViewIfNeeded();
+      await expect(article.getByTestId('dossier-end')).toBeInViewport();
+      await article.getByTestId('dossier-start').scrollIntoViewIfNeeded();
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect((await relevance.boundingBox())!.height).toBeLessThan(24);
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await setTheme(page, theme);
+      await page.screenshot({ path: evidencePath(testInfo, `dossier-controls-1440-${theme}.png`) });
+    }
+  });
 });

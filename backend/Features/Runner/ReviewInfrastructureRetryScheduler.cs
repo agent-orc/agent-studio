@@ -1,4 +1,5 @@
 using AgentStudio.Git;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -27,6 +28,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
     private readonly AgentStudio.Projects.ProjectSettingsService _settings;
     private readonly RemoteReviewPlanBuilder _remoteReviewPlans;
     private readonly GitService _git;
+    private readonly HumanReviewEscalation _escalation;
     private readonly TimelineLog _timeline;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ReviewInfrastructureRetryScheduler> _logger;
@@ -43,6 +45,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         AgentStudio.Projects.ProjectSettingsService settings,
         RemoteReviewPlanBuilder remoteReviewPlans,
         GitService git,
+        HumanReviewEscalation escalation,
         TimelineLog timeline,
         IConfiguration configuration,
         ILogger<ReviewInfrastructureRetryScheduler> logger)
@@ -54,6 +57,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         _settings = settings;
         _remoteReviewPlans = remoteReviewPlans;
         _git = git;
+        _escalation = escalation;
         _timeline = timeline;
         _configuration = configuration;
         _logger = logger;
@@ -90,6 +94,10 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         }
         try
         {
+            foreach (var review in _authority.PendingReviewsWithExhaustedPlans())
+                if (V1ReviewPlaneEndpoints.FindTask(_scanner, review.TaskKey) is { State: TaskStates.AutoReview } card
+                    && _authority.PlanFailure(review.AttemptId) is { RetryAtUtc: null } exhausted)
+                    ParkPlanFailure(card, review.AttemptId, exhausted);
             created += RecoverMissingReviewAttempts();
         }
         catch
@@ -143,14 +151,8 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             if (run is not { State: AttemptLifecycleState.Completed, ResultSha: { Length: > 0 }, ResultEnvelope: not null })
                 continue;
 
-            var project = _projects.FindByStorageLocation(task.WatchPath)
-                          ?? _projects.FindByIdOrDisplayName(task.ProjectName);
-            var taskSettings = _settings.Get(task.ProjectName);
-            var integrationRef = V1ReviewPlaneEndpoints
-                .ResolveBaselineBranch(task, project, _settings).IntegrationRef;
-            var repositoryPath = _git.ResolveRepoRootForWatchPath(task.WatchPath) ?? project?.RepositoryPath;
-            var plan = _remoteReviewPlans.Build(task, repositoryPath, taskSettings, integrationRef, run.ResultSha,
-                RemoteReviewPlanBuilder.DeliveryChangedFiles(_git, repositoryPath, integrationRef, run.ResultSha));
+            var plan = ScheduledPlan(task, run.AttemptId, run.ResultSha);
+            if (plan is null) continue;
             var requirementsPath = Path.Combine(task.FolderPath, "prompt.md");
             var requirements = File.Exists(requirementsPath) ? File.ReadAllText(requirementsPath) : task.Id;
             var result = _lifecycle.CreateReviewAttemptInAutoReview(task, new CreateReviewAttemptRequest(
@@ -165,7 +167,12 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
                 RepositoryUrl: run.ResultEnvelope.RepositoryUrl,
                 ResultRef: run.ResultEnvelope.ImmutableRemoteRef,
                 Plan: plan));
-            if (!result.Accepted) continue;
+            if (!result.Accepted)
+            {
+                if (result.Status == AttemptWriteStatus.Invalid)
+                    FailedPlan(task, run.AttemptId, result.Message ?? "Invalid review subject or plan.");
+                continue;
+            }
 
             created++;
             _logger.LogWarning(
@@ -223,11 +230,10 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             return false;
         }
 
-        AttemptWriteResult? created;
+        Contract.ReviewPlanDto? plan;
         try
         {
-            created = TryCreateFreshSuccessor(review, task, $"review-infra-retry:{item.AttemptId}",
-                scheduledRetry: true);
+            plan = ScheduledPlan(review, task, item.AttemptId);
         }
         catch (ReviewPlanReaderIncompatibleException failure)
         {
@@ -239,11 +245,16 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             // The compatibility check lost its input. The existing hold still owns the retry.
             return false;
         }
+        if (plan is null) return false;
+        var request = SuccessorRequest(review, $"review-infra-retry:{item.AttemptId}", true, plan, scheduledRetry: true);
+        var created = _lifecycle.CreateReviewAttemptInAutoReview(task, request);
 
         if (created is null) return false;
         if (!created.Accepted)
         {
             if (created.Status == AttemptWriteStatus.Superseded) return false;
+            if (created.Status == AttemptWriteStatus.Invalid)
+                FailedPlan(task, item.AttemptId, created.Message ?? "Invalid successor plan.");
             _logger.LogWarning(
                 "review-infrastructure-retry-create-refused attempt={AttemptId} task={TaskKey} status={Status} message={Message}",
                 item.AttemptId,
@@ -308,8 +319,10 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             "The Task Server review plan reader is on hold.");
         try
         {
-            return TryCreateFreshSuccessor(review, task, deliveryKey, linkTerminalReview,
-                scheduledRetry: review.PlanReaderHold is not null) ?? refusal;
+            return BuildPlan(review, task) is { } plan
+                ? _lifecycle.CreateReviewAttemptInAutoReview(task, SuccessorRequest(review, deliveryKey,
+                    linkTerminalReview, plan, scheduledRetry: review.PlanReaderHold is not null))
+                : refusal;
         }
         catch (ReviewPlanReaderIncompatibleException failure) when (review.PlanReaderHold is not null)
         {
@@ -322,8 +335,50 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         }
     }
 
-    private AttemptWriteResult? TryCreateFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
-        bool linkTerminalReview = true, bool scheduledRetry = false)
+    internal CreateReviewAttemptRequest PlanFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
+        bool linkTerminalReview)
+        => SuccessorRequest(review, deliveryKey, linkTerminalReview,
+            BuildPlan(review, task) ?? throw new ReviewPlanInputUnconfirmedException());
+
+    private Contract.ReviewPlanDto? ScheduledPlan(ReviewAttemptDto review, TaskInfo task, string attemptId)
+    {
+        if (_authority.DeferredPlanFailure(attemptId) is { } failure)
+        {
+            if (failure.RetryAtUtc is null) ParkPlanFailure(task, attemptId, failure);
+            return null;
+        }
+        try
+        {
+            return BuildPlan(review, task);
+        }
+        catch (Exception ex) when (ex is not (ReviewPlanReaderIncompatibleException or ReviewPlanInputUnconfirmedException))
+        {
+            _logger.LogWarning(ex, "review-plan-build-failed task={TaskKey} attempt={AttemptId}", task.Id, attemptId);
+            FailedPlan(task, attemptId, ex.Message);
+            return null;
+        }
+    }
+
+    private void FailedPlan(TaskInfo task, string attemptId, string reason)
+    {
+        if (_authority.RecordPlanFailure(attemptId, reason) is { RetryAtUtc: null } failure)
+            ParkPlanFailure(task, attemptId, failure);
+    }
+
+    internal void ParkPlanFailure(TaskInfo task, string attemptId, ReviewPlanFailure failure)
+    {
+        var reason = HumanReviewEscalation.FormatReason(ParkedBlockerCatalog.ReviewInfrastructureExhausted,
+            $"Review plan for {attemptId} failed {failure.Count} times. {failure.Reason}");
+        var parked = _escalation.EscalateAsync(task.Id, task.WatchPath, task.ProjectName,
+            ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason, expectedSourceState: TaskStates.AutoReview,
+            acquireMoveGuard: () => _authority.TryGuardExhaustedPlan(attemptId, failure))
+            .GetAwaiter().GetResult();
+        if (parked.Status == MoveJobStatus.Success && _authority.HasScheduledReviewInfrastructureRetry(attemptId))
+            _authority.ClearScheduledReviewInfrastructureRetry(attemptId);
+    }
+
+    /// <summary>Null while a plan reader hold has no new facts to build from.</summary>
+    private Contract.ReviewPlanDto? BuildPlan(ReviewAttemptDto review, TaskInfo task)
     {
         var project = _projects.FindByStorageLocation(task.WatchPath)
                       ?? _projects.FindByIdOrDisplayName(task.ProjectName);
@@ -333,7 +388,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         var repositoryPath = _git.ResolveRepoRootForWatchPath(task.WatchPath) ?? project?.RepositoryPath;
         if (!_remoteReviewPlans.MayBuild(review.PlanReaderHold, repositoryPath, taskSettings))
             return null;
-        var plan = _remoteReviewPlans.BuildForReviewAttempt(
+        return _remoteReviewPlans.BuildForReviewAttempt(
             review,
             task,
             repositoryPath,
@@ -341,11 +396,16 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             integrationRef,
             RemoteReviewPlanBuilder.DeliveryChangedFiles(
                 _git, repositoryPath, integrationRef, review.Subject.ExpectedResultSha));
+    }
+
+    private static CreateReviewAttemptRequest SuccessorRequest(ReviewAttemptDto review, string deliveryKey,
+        bool linkTerminalReview, Contract.ReviewPlanDto plan, bool scheduledRetry = false)
+    {
         var reuseSources = ReviewVerifyReusePolicy.SourceAttemptIds(review);
         if (reuseSources.Count > 0)
             plan = plan with { VerifyReuseFromAttemptIds = reuseSources };
 
-        return _lifecycle.CreateReviewAttemptInAutoReview(task, new CreateReviewAttemptRequest(
+        return new CreateReviewAttemptRequest(
             review.TaskKey,
             review.RepositoryId,
             review.Subject.ExpectedResultSha,
@@ -360,7 +420,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             plan)
         {
             ExpectedScheduledRetryAttemptId = scheduledRetry ? review.AttemptId : null,
-        });
+        };
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

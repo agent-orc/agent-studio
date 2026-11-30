@@ -315,6 +315,7 @@ public sealed record ProjectDefinitionReadResult(
     IReadOnlyList<ProjectDefinitionIssue> Issues,
     string? DefinitionSha256)
 {
+    public IReadOnlyList<string> Warnings { get; init; } = [];
     public bool IsValid => Definition is not null && Issues.Count == 0;
     /// <summary>The parsed definition even when it has issues; display only, never executed.</summary>
     public ProjectExecutionDefinition? Parsed { get; init; }
@@ -337,7 +338,7 @@ public static partial class ProjectDefinitionReader
                 null);
         try
         {
-            return Parse(File.ReadAllText(path), workspace);
+            return ParseForRuntime(File.ReadAllText(path), ProjectDefinitionValidator.WorkspaceFiles(workspace));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -345,6 +346,21 @@ public static partial class ProjectDefinitionReader
                 [new(ProjectPreparationPaths.Definition, "definition-unreadable", ex.Message)],
                 null);
         }
+    }
+
+    public static ProjectDefinitionReadResult ParseForRuntime(string yaml, Func<string, bool>? repositoryFileExists)
+    {
+        var read = Parse(yaml, repositoryFileExists);
+        var unknown = read.Issues.Where(issue => issue.Code == "unknown-field").ToArray();
+        if (unknown.Length == 0) return read;
+        var errors = read.Issues.Except(unknown).ToArray();
+        return read with
+        {
+            Definition = errors.Length == 0 ? read.Parsed : null,
+            Issues = errors,
+            Warnings = unknown.Select(issue => RepositoryReaderWarning.Describe(
+                ProjectPreparationPaths.Definition, $"{issue.Path}: {issue.Message}")).ToArray(),
+        };
     }
 
     /// <param name="hosts">Registered deploy hosts; null checks only the shape of deploy targets.</param>
@@ -371,7 +387,7 @@ public static partial class ProjectDefinitionReader
         var lines = Tokenize(yaml, issues);
         var knownTopLevel = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "stack", "toolVersions", "commands", "testSuites",
+            "schemaVersion", "requiredCapabilities", "extensions", "stack", "toolVersions", "commands", "testSuites",
             "cachePaths", "capabilities", "environment", "devServer", "image", "release",
             "project", "quality", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
             "variables", "tenants", "channels", "runbooks", "databases", "delivery", "structure", "testSelection", "integrationBuild",
@@ -382,14 +398,15 @@ public static partial class ProjectDefinitionReader
             if (!knownTopLevel.Contains(key))
                 issues.Add(new(key, "unknown-field", $"Top-level field '{key}' is not supported."));
         }
+        ValidateCompatibilityFields(lines, issues);
         var commandFields = Section(lines, "commands")
             .Where(line => line.Indent == 2 && !line.Text.StartsWith("- ", StringComparison.Ordinal))
             .Select(line => KeyValue(line.Text).Key);
-        if (commandFields.Any(key => key is not ("prepare" or "build" or "test" or "lint")))
-            issues.Add(new("commands", "unknown-field", "Commands contain an unsupported field."));
+        foreach (var key in commandFields.Where(key => key is not ("prepare" or "build" or "test" or "lint")))
+            issues.Add(new($"commands.{key}", "unknown-field", $"Command field '{key}' is not supported."));
         var schemaVersion = Scalar(lines, "schemaVersion");
         var stack = StringList(lines, "stack");
-        var tools = StringMap(lines, "toolVersions");
+        var tools = StringMap(lines, "toolVersions", issues);
         var commandPrepare = NestedScalar(lines, "commands", "prepare") ?? string.Empty;
         var commands = new ProjectCommandSet(
             commandPrepare,
@@ -399,7 +416,7 @@ public static partial class ProjectDefinitionReader
         var suites = TestSuites(lines, issues);
         var caches = StringList(lines, "cachePaths");
         var capabilities = StringList(lines, "capabilities");
-        var environment = StringMap(lines, "environment");
+        var environment = StringMap(lines, "environment", issues);
         var image = Scalar(lines, "image");
         var devServer = DevServer(lines, issues);
         var release = Release(lines, issues);
@@ -523,12 +540,20 @@ public static partial class ProjectDefinitionReader
             .ToArray();
     }
 
-    private static IReadOnlyDictionary<string, string> StringMap(IReadOnlyList<YamlLine> lines, string section)
-        => Section(lines, section)
-            .Where(line => line.Indent == 2 && !line.Text.StartsWith("- ", StringComparison.Ordinal))
-            .Select(line => KeyValue(line.Text))
-            .Where(item => !string.IsNullOrWhiteSpace(item.Key) && !string.IsNullOrWhiteSpace(item.Value))
-            .ToDictionary(item => item.Key, item => Value(item.Value), StringComparer.Ordinal);
+    private static IReadOnlyDictionary<string, string> StringMap(IReadOnlyList<YamlLine> lines, string section,
+        List<ProjectDefinitionIssue> issues)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in Section(lines, section).Where(line => line.Indent == 2
+                     && !line.Text.StartsWith("- ", StringComparison.Ordinal)))
+        {
+            var (key, value) = KeyValue(line.Text);
+            if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value)
+                && !result.TryAdd(key, Value(value)))
+                issues.Add(new($"{section}.{key}", "duplicate-field", $"Duplicate field '{key}' in {section}.", line.Number));
+        }
+        return result;
+    }
 
     private static IReadOnlyList<ProjectTestSuite> TestSuites(
         IReadOnlyList<YamlLine> lines,
@@ -629,7 +654,7 @@ public static partial class ProjectDefinitionReader
         IReadOnlyList<YamlLine> lines,
         List<ProjectDefinitionIssue> issues)
     {
-        var values = StringMap(lines, "devServer");
+        var values = StringMap(lines, "devServer", issues);
         if (values.Count == 0) return null;
         values.TryGetValue("command", out var command);
         values.TryGetValue("workingDirectory", out var workingDirectory);
@@ -956,7 +981,7 @@ public static partial class ProjectDefinitionValidator
         ProjectDeployHostRegistry? hosts = null)
     {
         var issues = new List<ProjectDefinitionIssue>();
-        if (definition.SchemaVersion is not (1 or 2))
+        if (!RuntimeAssetContracts.Project.FormatMajors.Contains(definition.SchemaVersion))
             issues.Add(new("schemaVersion", "unsupported-version", $"schemaVersion must be 1 or 2, found {definition.SchemaVersion}."));
 
         if (definition.SchemaVersion == 1 && definition.Project is not null)

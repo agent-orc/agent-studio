@@ -10,6 +10,16 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
+        => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
+
+    internal static Contract.ReviewCapabilityBlockerDto DescribeReviewCapabilityBlocker(
+        string attemptId, string taskKey, DateTime since, IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Describe(attemptId, taskKey, since, missing);
+
+    internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Reason(missing);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
@@ -239,6 +249,15 @@ public static class MonolithTransitionAdapter
         bool hasSettledResultEnvelope, string? reviewOutcome, ReviewPlanDto? reviewPlan,
         IReadOnlyList<ReviewVerdictDto> verdicts)
         => RemoteDeliveryIntegrationPolicy.Decide(hasSettledResultEnvelope, reviewOutcome, reviewPlan, verdicts);
+
+    public static bool RemoteDeliveryEngineAdmits(TransitionAction? action)
+        => RemoteDeliveryIntegrationPolicy.AdmitsEngineTransition(action?.ToString());
+
+    public static string? RemoteDeliveryReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+        => RemoteDeliveryIntegrationPolicy.ReplayRefusal(facts);
+
+    public static string ExplainRemoteDeliveryReplayRefusal(string code)
+        => RemoteDeliveryIntegrationPolicy.ExplainReplayRefusal(code);
 
     public static ReviewRoundBudgetDecision ReviewRoundBudget(
         ReviewRoundBudgetLedger ledger, string attemptId, IEnumerable<string> blockedAspects,

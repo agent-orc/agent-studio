@@ -2694,6 +2694,7 @@ export class TaskService {
     return this.http.put<{
       stepId: string;
       pipelineType: string;
+      modelAcceptanceWarning?: string | null;
       pipelineSteps: Record<string, PipelineStepSetting>;
       pipelineStepsByType: Record<string, Record<string, PipelineStepSetting>>;
     }>(
