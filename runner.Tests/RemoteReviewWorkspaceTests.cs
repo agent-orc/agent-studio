@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentRunner;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
@@ -1167,10 +1168,12 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     private sealed class StopAfterCheckpointException : Exception;
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input(bool contained, bool blocking)
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input(
+        bool contained, bool blocking, bool restartAfterAspect)
     {
         if (OperatingSystem.IsWindows()) return;
         const string documentationPath = "docs/system/domains/review.md";
@@ -1212,17 +1215,40 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             CliType: CliSelection.CodexCli,
             Model: "gpt-5.4-mini",
             ThinkingLevel: "high");
-        var (workspace, _) = Workspace(
+        RemoteReviewWorkspace CreateWorkspace() => Workspace(
             "attempt-doc-material",
             subjectSha,
             [command],
             24110,
             resultRef: "refs/heads/task/review-material",
             integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex, deliveryRange: new ReviewDeliveryRange(baselineSha, "original-review", baselineSha));
+            codexCliBin: fakeCodex, deliveryRange: new ReviewDeliveryRange(baselineSha, "original-review", baselineSha)).Workspace;
 
+        var workspace = CreateWorkspace();
         await workspace.PrepareAsync(null!, default);
-        var evidence = await workspace.ExecutePlanAsync(default);
+        ReviewExecutionEvidence evidence;
+        if (restartAfterAspect)
+        {
+            string? saved = null;
+            await Assert.ThrowsAsync<StopAfterCheckpointException>(() => workspace.ExecutePlanAsync(
+                default, resume: null, checkpoint: (progress, _) =>
+                {
+                    saved = JsonSerializer.Serialize(progress);
+                    throw new StopAfterCheckpointException();
+                }));
+            Assert.NotNull(saved);
+            var checkpoint = JsonSerializer.Deserialize<ReviewExecutionCheckpoint>(saved);
+            Assert.NotNull(checkpoint);
+            Assert.Single(checkpoint.Commands!);
+            File.Delete(fakeCodex);
+            var restarted = CreateWorkspace();
+            await restarted.AdoptPreparedAsync(default, relaunched: true);
+            evidence = await restarted.ExecutePlanAsync(default, checkpoint, checkpoint: null);
+        }
+        else
+        {
+            evidence = await workspace.ExecutePlanAsync(default);
+        }
         var prompt = await File.ReadAllTextAsync(promptCapture);
 
         Assert.Equal(blocking ? "ProductFailure" : "Pass", evidence.Outcome);
