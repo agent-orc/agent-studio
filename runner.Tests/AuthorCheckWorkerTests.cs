@@ -12,6 +12,27 @@ namespace AgentRunner.Tests;
 
 public sealed class AuthorCheckWorkerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Withheld_oversized_output_counts_original_bytes(bool multiline)
+    {
+        var output = new AuthorCheckOutput();
+        var marker = string.Join('.', "api", Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        var label = "PRIVATE" + " KEY";
+        var key = multiline ? $"-----BEGIN {label}-----\n{Guid.NewGuid():N}\n-----END {label}----- " : "";
+        var oversized = Encoding.UTF8.GetBytes(key + new string('é', 16 * 1024 + 1) + " " + marker);
+        output.Add("build started\n"u8);
+        output.Add(oversized);
+        output.Add("\nbuild finished\n"u8);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[oversized line withheld]\nbuild finished\n", Encoding.UTF8.GetString(log));
+        Assert.Equal(oversized.Length, omitted);
+        Assert.True(redacted);
+    }
+
     [Fact]
     public void Truncated_output_masks_an_unterminated_key_and_counts_dropped_source_bytes()
     {
