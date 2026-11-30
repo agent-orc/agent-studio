@@ -837,6 +837,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             {
                 result = PostProcessingCardResult.Deferred(ex.FailureCode);
             }
+            catch (AspectCheckpointReadException ex)
+            {
+                _logger.LogWarning(ex, "ReviewDecisionOrchestrator deferred {Project}/{JobId}",
+                    entry.Name, pending.Job.Id);
+                result = PostProcessingCardResult.Deferred("aspect-checkpoint-unreadable");
+            }
             catch (Exception ex)
             {
                 // Isolate one card's failure from the rest of the parallel pool.
@@ -1093,6 +1099,11 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     {
                         _logger.LogInformation("ReviewDecisionOrchestrator deferred {Project}/{JobId}: {Reason}",
                             entry.Name, pending.Job.Id, ex.FailureCode);
+                    }
+                    catch (AspectCheckpointReadException ex)
+                    {
+                        _logger.LogWarning(ex, "ReviewDecisionOrchestrator deferred {Project}/{JobId}",
+                            entry.Name, pending.Job.Id);
                     }
                     catch (Exception ex)
                     {

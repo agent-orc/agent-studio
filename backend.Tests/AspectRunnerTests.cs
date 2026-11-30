@@ -469,6 +469,21 @@ public class AspectRunnerTests : IDisposable
 
         var calls = 0;
         var runner = BuildReplacement();
+        var originalJson = File.ReadAllText(documentPath);
+        var originalMarkdown = File.ReadAllText(markdownPath);
+        var originalStep = pipeline.ReadRestartCheckpoint(_jobFolder, "aspect-requirement-fit");
+        using (File.Open(documentPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var failure = await Assert.ThrowsAsync<AspectCheckpointReadException>(() => runner.RunAsync(
+                BuildInputs(), ["requirement-fit", "code-quality"], "claude", "replacement-model",
+                TimeSpan.FromSeconds(5), CancellationToken.None));
+            Assert.IsAssignableFrom<IOException>(failure.InnerException);
+            Assert.Equal(0, calls);
+        }
+        Assert.Equal(originalJson, File.ReadAllText(documentPath));
+        Assert.Equal(originalMarkdown, File.ReadAllText(markdownPath));
+        Assert.Equal(originalStep, pipeline.ReadRestartCheckpoint(_jobFolder, "aspect-requirement-fit"));
+
         var report = await runner.RunAsync(BuildInputs(),
             ["requirement-fit"], "claude", "replacement-model", TimeSpan.FromSeconds(5), CancellationToken.None);
 

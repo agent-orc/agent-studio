@@ -341,17 +341,16 @@ public sealed class AspectRunnerService
         AspectDocument? document;
         try
         {
-            if (!File.Exists(path)) return null;
             document = AspectVerdictParsing.TryParseJson(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(
-                ex,
-                "Aspect restart checkpoint could not be read for {AspectId} in {JobFolder}",
-                definition.Id,
-                jobFolderPath);
-            return null;
+            // A terminal step exists. Defer the review until its verdict can be read.
+            throw new AspectCheckpointReadException(definition.Id, ex);
         }
         if (document is null
             || !string.Equals(document.Aspect, definition.Id, StringComparison.OrdinalIgnoreCase)
@@ -1118,6 +1117,9 @@ public sealed record AspectRunInputs(
     /// <summary>Run attempt whose delivered report this content verdict reviewed.</summary>
     public string? ContentRunAttemptId { get; init; }
 }
+
+internal sealed class AspectCheckpointReadException(string aspectId, Exception innerException)
+    : IOException($"Could not read the completed aspect checkpoint for {aspectId}.", innerException);
 
 /// <summary>
 /// Aggregated verdict for one job's full multi-aspect pass: the
