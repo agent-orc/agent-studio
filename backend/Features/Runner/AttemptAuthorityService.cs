@@ -3127,7 +3127,18 @@ public sealed partial class AttemptAuthorityService
             }
         }
         if (compatibilityProbe && File.Exists(_path + ".bak"))
-            _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+        {
+            try
+            {
+                _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                // The primary and journal replayed successfully. Keep rejecting
+                // recognizable unsupported schemas, but tolerate a malformed spare.
+                _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
+            }
+        }
         return state;
     }
 

@@ -129,6 +129,35 @@ public sealed class ServingGenerationTests : IDisposable
     }
 
     [Fact]
+    public void Transfer_accepts_a_replayable_primary_with_a_malformed_backup()
+    {
+        var first = new ServingGeneration(_workspace, FirstRelease);
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        var now = new DateTime(2026, 11, 29, 13, 0, 0, DateTimeKind.Utc);
+        RunAttemptDto journaledRun;
+        using (first.Acquire(1, () => StateRoot))
+        {
+            var attempts = OpenAttempts(now);
+            attempts.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 120, "acquire");
+            attempts.CheckpointForMigration();
+            journaledRun = attempts.AcquireRun("AGT-2", "PROJ-1", null, "runner", "host", 120, "acquire").RunAttempt!;
+        }
+        Assert.True(new FileInfo(AttemptPath + ".journal").Length > 0);
+        File.WriteAllText(AttemptPath + ".bak", "{");
+
+        var files = SnapshotFiles();
+        Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
+        Assert.Equal(files, SnapshotFiles());
+        using (candidate.Acquire(2, () => StateRoot))
+        {
+            var attempts = OpenAttempts(now);
+            Assert.Null(attempts.RecoverySource);
+            Assert.Equal(journaledRun.LastFence, attempts.GetRun(journaledRun.AttemptId)?.LastFence);
+            Assert.Equal("{", File.ReadAllText(AttemptPath + ".bak"));
+        }
+    }
+
+    [Fact]
     public void Uncertain_publication_needs_a_durable_retry_and_never_reissues_the_old_grant()
     {
         if (OperatingSystem.IsWindows()) return;
