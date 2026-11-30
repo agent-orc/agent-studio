@@ -31,6 +31,28 @@ describe('provider auth projection', () => {
     } as unknown as RemoteHost;
     expect(providerAuthBadgesForHost(executionHost, NOW)[0].acceptedModels).toEqual(['gpt-6-luna']);
   });
+  it('lists each unproven model with the probe reason the host advertised', () => {
+    const host = snapshot('ready', 'healthy', true, undefined, null, 'ok', null, 'claude');
+    const baseline = host.capabilities[0];
+    host.capabilities.push(
+      { ...baseline, key: 'model-acceptance:claude:claude-opus-5-5', category: 'model-acceptance', advertisedStatus: 'ready' },
+      {
+        ...baseline, key: 'model-acceptance:claude:claude-sonnet-5-5', category: 'model-acceptance',
+        advertisedStatus: 'unavailable', detail: 'Refused by provider: not available for your account.',
+      },
+      { ...baseline, key: 'model-acceptance:claude:claude-haiku-5-5', category: 'model-acceptance', advertisedStatus: 'unknown', detail: null },
+    );
+    const executionHost = {
+      id: 'host-berlin', name: 'runner-berlin', status: 'online',
+      lastHeartbeatAt: '2026-08-04T11:59:50Z', capabilityHealth: host.capabilities,
+    } as unknown as RemoteHost;
+    for (const badge of [providerAuthBadgesForSnapshot(host, NOW)[0], providerAuthBadgesForHost(executionHost, NOW)[0]]) {
+      expect(badge.unprovenModels).toEqual([
+        { model: 'claude-haiku-5-5', status: 'unknown', detail: 'The host gave no reason.' },
+        { model: 'claude-sonnet-5-5', status: 'unavailable', detail: 'Refused by provider: not available for your account.' },
+      ]);
+    }
+  });
   it('shows the model CLI minimum as the Ready-card wait reason', () => {
     const task = {
       state: '2-ready', cliType: 'codex', model: 'gpt-6-astra',

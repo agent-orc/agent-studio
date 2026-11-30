@@ -13,6 +13,12 @@ internal sealed class RunnerModelAcceptanceProbe
     internal static readonly TimeSpan CapacityTtl = TimeSpan.FromMinutes(15);
 
     internal static readonly TimeSpan LaunchRefusalTtl = TimeSpan.FromMinutes(15);
+    // A non-Codex account refusal used to be kept for the whole credential
+    // generation. Claude has no catalogue refresh to clear it, so a refusal the
+    // provider later lifted kept the model unavailable until a re-login.
+    internal static readonly TimeSpan AccountRestrictionTtl = TimeSpan.FromHours(6);
+    internal const string RefusedDetail = "The provider refused this model for the host login.";
+    private const int ProviderMessageLimit = 240;
     internal const int DefaultTimeoutSeconds = 120;
     internal static readonly TimeSpan InconclusiveRetry = TimeSpan.FromMinutes(10);
     private static readonly ProcessResult NoAnswer = new(124, "", "Model acceptance probe received no answer in time.");
@@ -126,13 +132,17 @@ internal sealed class RunnerModelAcceptanceProbe
         }
     }
 
-    internal void RecordRejection(string provider, string model, bool accountRestriction = false)
+    internal void RecordRejection(string provider, string model, bool accountRestriction = false, string? detail = null)
     {
         var generation = _generation(provider);
         lock (_sync)
             _verdicts[CapabilityProtocol.ModelAcceptance(provider, model)] = new ModelVerdict(
-                generation, "unavailable", "The provider refused this model for the host login.", _clock(),
-                ++_sequence, accountRestriction ? null : _clock().Add(LaunchRefusalTtl), LaunchRefusal: !accountRestriction);
+                generation, "unavailable", detail ?? RefusedDetail, _clock(),
+                ++_sequence, !accountRestriction ? _clock().Add(LaunchRefusalTtl)
+                    // Codex clears account refusals on a catalogue change; other
+                    // providers have no such signal, so their refusal is rechecked.
+                    : provider == CliSelection.CodexCli ? null : _clock().Add(AccountRestrictionTtl),
+                LaunchRefusal: !accountRestriction, AccountRestriction: accountRestriction);
     }
 
     internal void NoteCatalogueRefresh(string provider, string revision)
@@ -146,7 +156,8 @@ internal sealed class RunnerModelAcceptanceProbe
                 foreach (var key in _verdicts.Where(item =>
                              item.Key.StartsWith(prefix, StringComparison.Ordinal)
                              && item.Value.Status == "unavailable"
-                             && (item.Value.ExpiresAt is null || item.Value.LaunchRefusal))
+                             && (item.Value.ExpiresAt is null || item.Value.LaunchRefusal
+                                 || item.Value.AccountRestriction))
                          .Select(item => item.Key).ToArray())
                     _verdicts.Remove(key);
                 _invalidationSequences[provider] = ++_sequence;
@@ -324,20 +335,51 @@ internal sealed class RunnerModelAcceptanceProbe
                     }
                     if (status == "unavailable")
                     {
-                        RecordRejection(provider, model, IsAccountRestriction(result, model));
+                        RecordRejection(provider, model, IsAccountRestriction(result, model),
+                            ProbeDetail(result, model, access));
                         continue;
                     }
                     _verdicts[CapabilityProtocol.ModelAcceptance(provider, model)] = new ModelVerdict(
                         generation, status,
                         status == "ready" ? "A real request was accepted for this model."
-                            : result == NoAnswer ? NoAnswer.StdErr
-                            : "The model acceptance probe could not verify this route.",
+                            : ProbeDetail(result, model, access),
                         _clock(), ++_sequence,
                         result == NoAnswer ? _clock().Add(InconclusiveRetry) : null);
                 }
             }
         }
         finally { _refresh.Release(); }
+    }
+
+    /// <summary>
+    /// The reason a probe did not prove acceptance, in words an operator can act
+    /// on. Only classified provider text is quoted; raw CLI output never is, so a
+    /// credential echoed on stderr cannot reach the advertisement.
+    /// </summary>
+    internal static string ProbeDetail(ProcessResult result, string model, ProviderAccessEvidence access)
+    {
+        if (result == NoAnswer) return NoAnswer.StdErr;
+        if (ProviderRequestRejectionClassifier.TryClassify(
+                string.Join('\n', result.StdOut, result.StdErr), out var rejection)
+            && ProviderRequestRejectionClassifier.IsModelUnavailable(rejection, model))
+        {
+            var message = rejection.Message.Trim();
+            if (message.Length > ProviderMessageLimit) message = message[..ProviderMessageLimit] + "…";
+            var unknown = Regex.IsMatch(message, @"\b(?:not found|does not exist|unknown model|invalid model)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            return unknown
+                ? $"Model unknown: the provider does not recognise {model} for this CLI and login. Provider said: {message}"
+                : $"Refused by provider: {message}";
+        }
+        return access.Kind switch
+        {
+            ProviderAccessEvidenceKind.AuthenticationFailure =>
+                "The probe could not sign in with the host login, so model acceptance is unproven.",
+            ProviderAccessEvidenceKind.TransientFailure =>
+                $"The probe hit a transient provider or network failure (exit {result.ExitCode}); it retries.",
+            ProviderAccessEvidenceKind.ModelCapacity => "The provider reported this model at capacity during the probe.",
+            _ => $"The model acceptance probe could not verify this route (exit {result.ExitCode}).",
+        };
     }
 
     internal static bool IsModelRejection(ProcessResult result, string model)
@@ -354,5 +396,5 @@ internal sealed class RunnerModelAcceptanceProbe
 
     private sealed record ModelVerdict(
         string? Generation, string Status, string Detail, DateTimeOffset ObservedAt, long Sequence,
-        DateTimeOffset? ExpiresAt = null, bool LaunchRefusal = false);
+        DateTimeOffset? ExpiresAt = null, bool LaunchRefusal = false, bool AccountRestriction = false);
 }

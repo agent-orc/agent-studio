@@ -1792,7 +1792,10 @@ public sealed class RemoteTaskRunner
                             && RunnerModelAcceptanceProbe.IsModelRejection(processResult, invocation.Model))
                         {
                             RunnerModelAcceptanceProbe.Shared.RecordRejection(invocation.CliType, invocation.Model,
-                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model));
+                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model),
+                                RunnerModelAcceptanceProbe.ProbeDetail(processResult, invocation.Model,
+                                    ProviderAccessClassifier.ClassifyRun(processResult.ExitCode,
+                                        processResult.StdOut, processResult.StdErr)));
                             var recorded = await _client.PostModelSelectionEventAsync(new
                             {
                                 id = TaskServerClient.NewModelSelectionId(), at = DateTimeOffset.UtcNow,

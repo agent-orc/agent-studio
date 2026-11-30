@@ -34,6 +34,30 @@ export interface ProviderAuthBadge {
   limitedUntil: string | null;
   history: readonly CapabilityRecoveryEvent[];
   acceptedModels?: readonly string[];
+  /** Models the host did not prove, with the probe's reason (unknown model, refused, timed out). */
+  unprovenModels?: readonly ModelAcceptanceIssue[];
+}
+
+export interface ModelAcceptanceIssue {
+  model: string;
+  status: string;
+  detail: string;
+}
+
+/** Non-ready model-acceptance entries of one provider, ordered by model id. */
+export function unprovenModels(
+  capabilities: readonly Pick<RemoteHostCapabilityHealth, 'key' | 'advertisedStatus' | 'isFresh' | 'detail'>[],
+  provider: string,
+): ModelAcceptanceIssue[] {
+  const prefix = `model-acceptance:${provider}:`;
+  return capabilities
+    .filter(item => item.key.startsWith(prefix) && !(item.advertisedStatus === 'ready' && item.isFresh))
+    .map(item => ({
+      model: item.key.slice(prefix.length),
+      status: item.advertisedStatus,
+      detail: item.detail?.trim() || 'The host gave no reason.',
+    }))
+    .sort((a, b) => a.model.localeCompare(b.model));
 }
 
 export function providerSignInLabel(badge: ProviderAuthBadge): string | null {
@@ -191,6 +215,7 @@ export function providerAuthBadgesForSnapshot(
           && item.advertisedStatus === 'ready' && item.isFresh)
         .map(item => item.key.slice(prefix.length))
         .sort(),
+      unprovenModels: unprovenModels(snapshot.capabilities, provider),
     };
   });
 }
@@ -209,7 +234,8 @@ export function providerAuthBadgesForHost(host: RemoteHost, nowMs: number): Prov
     nowMs,
   ), acceptedModels: capabilities.filter(item => item.key.startsWith(`model-acceptance:${provider}:`)
     && item.advertisedStatus === 'ready' && item.isFresh)
-    .map(item => item.key.slice(`model-acceptance:${provider}:`.length)).sort() }));
+    .map(item => item.key.slice(`model-acceptance:${provider}:`.length)).sort(),
+  unprovenModels: unprovenModels(capabilities, provider) }));
 }
 
 export function providerAuthWaitReason(

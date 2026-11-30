@@ -77,6 +77,61 @@ public sealed class RunnerModelAcceptanceProbeTests
     }
 
 
+    [Fact]
+    public async Task Probe_refusal_advertises_the_provider_reason_and_rechecks_an_account_refusal()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 9, 0, 0, TimeSpan.Zero));
+        const string model = "claude-sonnet-5-5";
+        var refused = true;
+        var calls = 0;
+        var probe = new RunnerModelAcceptanceProbe();
+        probe.Configure((_, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(refused
+                ? new ProcessResult(1, "", """{"type":"error","status":403,"error":{"type":"permission_error","message":"The model claude-sonnet-5-5 is not available for your account."}}""")
+                : new ProcessResult(0, "OK", ""));
+        }, _ => "host-login", clock.GetUtcNow);
+
+        await probe.RefreshAsync([("claude", model)], default);
+        var evidence = Assert.Single(probe.Snapshot("claude", [model]));
+        Assert.Equal("unavailable", evidence.Status);
+        Assert.StartsWith("Refused by provider: ", evidence.Detail);
+        Assert.Contains("not available for your account", evidence.Detail);
+
+        refused = false;
+        await probe.RefreshAsync([("claude", model)], default);
+        Assert.Equal(1, calls);
+        clock.Advance(RunnerModelAcceptanceProbe.AccountRestrictionTtl.Add(TimeSpan.FromSeconds(1)));
+        await probe.RefreshAsync([("claude", model)], default);
+        Assert.Equal(2, calls);
+        Assert.Equal("ready", Assert.Single(probe.Snapshot("claude", [model])).Status);
+    }
+
+    [Fact]
+    public async Task Probe_detail_names_an_unknown_model_a_timeout_and_an_unclassified_failure()
+    {
+        var outcomes = new Dictionary<string, Func<CancellationToken, Task<ProcessResult>>>
+        {
+            ["claude-unknown-9"] = _ => Task.FromResult(new ProcessResult(1, "",
+                """{"type":"error","status":404,"error":{"type":"not_found_error","message":"model: claude-unknown-9 not found"}}""")),
+            ["claude-slow-1"] = async ct => { await Task.Delay(Timeout.Infinite, ct); return new ProcessResult(0, "", ""); },
+            ["claude-other-1"] = _ => Task.FromResult(new ProcessResult(1, "",
+                "Failed to authenticate: OAuth session expired and could not be refreshed")),
+        };
+        var probe = new RunnerModelAcceptanceProbe();
+        probe.Configure((_, model, ct) => outcomes[model](ct), _ => "host-login",
+            timeout: TimeSpan.FromMilliseconds(50));
+        await probe.RefreshAsync(outcomes.Keys.Select(model => ("claude", model)), default);
+        var detail = probe.Snapshot("claude", outcomes.Keys.ToArray())
+            .ToDictionary(item => item.Identity!, item => item.Detail);
+
+        Assert.StartsWith("Model unknown:", detail["claude/claude-unknown-9"]);
+        Assert.Contains("no answer in time", detail["claude/claude-slow-1"]);
+        Assert.Contains("(exit 1)", detail["claude/claude-other-1"]);
+        Assert.DoesNotContain("OAuth", detail["claude/claude-other-1"]);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
