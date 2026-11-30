@@ -188,6 +188,42 @@ public sealed class HostOrchestratorJournalTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Polling_frees_the_capacity_of_an_exact_slot_held_after_startup_release_failure(
+        bool releaseAlreadySettled)
+    {
+        using var host = new RecoveryHost(capacity: 1);
+        var accepted = Acceptance("TS-1", "task-1", "permit-1", "run-1", "lease-1", 7);
+        host.Journal.Enqueue(accepted);
+        host.Journal.TryStartNext();
+        var slot = host.CreateSlot(accepted);
+        host.Journal.ConfirmSlot(accepted, slot);
+        host.AllowRelease = accepted;
+        host.RecoverReleaseDuringPolling = true;
+        if (releaseAlreadySettled)
+        {
+            host.Attempts = [new ExecutionAttemptTimelineDto(
+                accepted.Run with { Status = "released", FinishedAt = accepted.Run.CreatedAt.AddSeconds(1) }, null)];
+        }
+
+        await host.RunUntilFourthReportAsync();
+
+        var reports = host.Reports.ToArray();
+        Assert.Equal(1, reports[0].Capacity.Active);
+        Assert.Equal(accepted.PermitId, Assert.Single(reports[0].Faults).Scope);
+        Assert.Equal(reports[1].Sequence, reports[2].Sequence);
+        Assert.Equal(1, reports[2].Capacity.Active);
+        Assert.Equal(1, reports[3].Capacity.Free);
+        Assert.Empty(reports[3].Faults);
+        Assert.Empty(reports[3].Work);
+        Assert.Empty(host.State.LoadAll());
+        Assert.Empty(new HostOrchestratorJournal(host.JournalPath).RecoverAcceptedWork());
+        Assert.Empty(host.ExecutionStarts);
+        Assert.Empty(host.Reconciliations);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Ambiguous_permit_reserves_only_its_own_capacity_and_reports_a_hold(bool conflictingSlot)
     {
         using var host = new RecoveryHost();
@@ -253,6 +289,7 @@ public sealed class HostOrchestratorJournalTests
         public ExecutionAttemptTimelineDto[]? Attempts { get; set; }
         public WorkPermitAcceptanceDto? AllowReconciliation { get; set; }
         public WorkPermitAcceptanceDto? AllowRelease { get; set; }
+        public bool RecoverReleaseDuringPolling { get; set; }
         public ConcurrentQueue<HostReportRequest> Reports { get; } = new();
         public ConcurrentQueue<RunReconcileRequest> Reconciliations { get; } = new();
         public ConcurrentQueue<PersistedRunnerSlot> ExecutionStarts { get; } = new();
@@ -289,6 +326,18 @@ public sealed class HostOrchestratorJournalTests
 
         public async Task RunUntilExecutionAsync()
         {
+            var log = await RunDaemonAsync(() => !ExecutionStarts.IsEmpty);
+            Assert.True(!ExecutionStarts.IsEmpty, string.Join(Environment.NewLine, log));
+        }
+
+        public async Task RunUntilFourthReportAsync()
+        {
+            var log = await RunDaemonAsync(() => Reports.Count == 4);
+            Assert.True(Reports.Count == 4, string.Join(Environment.NewLine, log));
+        }
+
+        private async Task<ConcurrentQueue<string>> RunDaemonAsync(Func<bool> reachedStopPoint)
+        {
             var options = Options;
             Directory.CreateDirectory(options.WorkDir);
             using var client = CreateClient();
@@ -298,8 +347,8 @@ public sealed class HostOrchestratorJournalTests
             {
                 await daemon.RunAsync(_stop.Token).WaitAsync(TimeSpan.FromSeconds(30));
             }
-            catch (OperationCanceledException) when (!ExecutionStarts.IsEmpty) { }
-            Assert.True(!ExecutionStarts.IsEmpty, string.Join(Environment.NewLine, log));
+            catch (OperationCanceledException) when (reachedStopPoint()) { }
+            return log;
         }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -309,6 +358,18 @@ public sealed class HostOrchestratorJournalTests
             {
                 var report = (await request.Content!.ReadFromJsonAsync<HostReportRequest>(ct))!;
                 Reports.Enqueue(report);
+                if (RecoverReleaseDuringPolling)
+                {
+                    // Fail the first main-loop report to trigger its normal reconnect
+                    // reconciliation without waiting for the periodic timer.
+                    if (Reports.Count == 2)
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    if (Reports.Count == 4)
+                    {
+                        _stop.Cancel();
+                        throw new OperationCanceledException(_stop.Token);
+                    }
+                }
                 return Json(new HostReportResponse("accepted", report.Sequence,
                     new HostContractRangeDto(HostOrchestratorContract.Current, HostOrchestratorContract.Current),
                     1, "active", [], []));
@@ -333,10 +394,19 @@ public sealed class HostOrchestratorJournalTests
                 var release = (await request.Content!.ReadFromJsonAsync<LeaseReleaseRequest>(ct))!;
                 Assert.Equal((released.Lease.LeaseId, released.Lease.Fence, released.Lease.InstanceId),
                     (release.LeaseId, release.Fence, release.InstanceId));
+                if (RecoverReleaseDuringPolling)
+                {
+                    if (Reports.Count < 3)
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    if (Attempts is not null)
+                        return new HttpResponseMessage(HttpStatusCode.Conflict);
+                }
                 return Json(new LeaseResponse("released", released.Lease with { Status = "released" }));
             }
             if (path.EndsWith("/attempts", StringComparison.Ordinal))
-                return Attempts is null ? new HttpResponseMessage(HttpStatusCode.Forbidden) : Json(Attempts);
+                return Attempts is null || (RecoverReleaseDuringPolling && Reports.Count < 3)
+                    ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                    : Json(Attempts);
             if (path == "/api/v1/artifact-limits")
             {
                 var slot = State.LoadAll().Single(slot => slot.RunId == AllowReconciliation!.Run.RunId);

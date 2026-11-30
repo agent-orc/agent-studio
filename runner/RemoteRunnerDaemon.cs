@@ -253,7 +253,7 @@ public sealed class RemoteRunnerDaemon
                     hostJournal.AcknowledgeReport(response.AcceptedSequence);
                     await RecoverHostPermitsAsync(
                         hostJournal, state, inventory, active, response.AcceptedSequence,
-                        reconcileAttachedAndQueued: true, shutdown);
+                        reconcileAttachedAndQueued: true, retryHeldReleases: false, shutdown);
                     return null;
                 },
                 connectivity,
@@ -719,7 +719,7 @@ public sealed class RemoteRunnerDaemon
                     {
                         await RecoverHostPermitsAsync(
                             hostJournal, state, inventory, active, hostReport.AcceptedSequence,
-                            hostReconciliationRequired, shutdown);
+                            hostReconciliationRequired, retryHeldReleases: true, shutdown);
                         hostReconciliationRequired = false;
                         nextPermitRecovery = DateTime.UtcNow.AddMinutes(1);
                         Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
@@ -1040,6 +1040,7 @@ public sealed class RemoteRunnerDaemon
         List<ActiveSlot> active,
         long reportSequence,
         bool reconcileAttachedAndQueued,
+        bool retryHeldReleases,
         CancellationToken shutdown)
     {
         var work = journal.Snapshot();
@@ -1063,6 +1064,23 @@ public sealed class RemoteRunnerDaemon
                     await new RemoteTaskRunner(_options, _client, _log, state, inventory, journal)
                         .ReleaseSettledAsync(slot, "host journal records central settlement");
                 RetireHostPermit(journal, accepted, "durable settlement receipt");
+                continue;
+            }
+            if (retryHeldReleases && !attached && slot is not null
+                && item is { SlotPending: false, HoldReason: HostPermitReleaseFailed })
+            {
+                var recovered = await RecoverLaunchingIdentityAsync(slot, state);
+                var observation = DurableAgentProcess.InspectForReattach(recovered);
+                if (observation.IsLive || observation.Result is not null) continue;
+
+                _client.RestoreRunAuthority(
+                    recovered.TaskKey, recovered.RunId, recovered.LeaseInstanceId, recovered.Lease);
+                var runner = new RemoteTaskRunner(_options, _client, _log, state, inventory, journal);
+                if (await runner.ReleaseDeadAsync(recovered, observation.Detail))
+                    RetireHostPermit(journal, accepted, "exact dead slot released");
+                else if (await _client.IsHostPermitSettledAsync(accepted, shutdown)
+                         && await runner.ReleaseSettledAsync(recovered, "exact central attempt is settled"))
+                    RetireHostPermit(journal, accepted, "exact central attempt is settled");
                 continue;
             }
             if (item.Phase == "queued" && !reconcileAttachedAndQueued) continue;
