@@ -1222,3 +1222,65 @@ server can return the grant without treating the worker as a verifier. Author
 checks use their own post-work kind, with no review, gate, or lane action.
 On a profiled host, a check charges its pinned half-cores to the parent
 allocation. The fixed bridge-gate reserve covers bridge work on that host.
+
+## Operator family admission (AGT-4293)
+
+The FO-7 and FO-13 implementation follows FO-D2 B, FO-D3 B and FO-D5 B in
+the [operator persona Dossier](../../operator-persona/index.html). The
+admission service is a synchronous authorization fence at the receiving host.
+It uses the pure decision library through `AiOperatorDecisionGateway` in
+both transition modes. A background decision routed through
+`OperatorDecision` is still subject to this fence at application.
+
+The project API lives under `/api/projects/{project}/operator-admission/{family}`.
+The project handle resolves to its canonical workspace and project before any
+read or write. The family selects one typed operation from the server
+allowlist. The server selects the IAM operation and issuer.
+
+- `POST /preview` takes `requestId`, `caseId`, `caseRevision` and
+  `adviceRevision`. It returns a durable `would-apply`, `would-refuse` or
+  `human-required` receipt. Reusing the same request ID with changed input
+  returns a conflict. A valid permit records the normalized typed arguments
+  from the case, target generation and revision, actor, scope, lease and
+  attention snapshot, a one-effect bound, expiry, compensation and a digest
+  covering the permit. Its lifetime is at most ten minutes.
+- `GET /review` returns the paired-case cohort, prospective and retrospective
+  counts, candidate count, observation days, and provenance, unsafe eligible
+  advice and quality counts with denominators and unknowns. An exact host
+  query is required for host families. `POST /rating` records an Owner
+  judgment for the current case revision. Incomplete or ambiguous pairing
+  stays visible. The cohort uses the selected project's mapped case families,
+  with host candidate counts drawn from the exact host's frozen evidence.
+- `GET /state` returns the family state for the project. `POST /enable`
+  requires a human Owner, fresh step-up, eligible current review revision,
+  scoped live fleet persona grant, explicit expiry and a registered handler.
+  Eligibility requires seven days, 30 prospective cases, five candidate
+  cases, at least 90 percent provenance and 90 percent useful advice or
+  correct deferrals both overall and for the candidate family, and no unsafe
+  or unreviewed eligible candidate advice. `POST /disable` requires the
+  Owner and a reason. A serious safety miss closes the affected family in
+  the workspace and starts a fresh review cohort. The earlier history is
+  retained. A revoked activation grant or stop-all closes admission.
+- `POST /permits/{permit}/apply` and `POST /permits/{permit}/undo` require a
+  human Owner and project operation access. An opt-in server adapter can use
+  the same admission service after its own authority checks. A fleet persona
+  can record previews using its scoped publication grant. Execution
+  credentials stay with the receiving platform. Testing-strategy requests remain
+  `human-required`, with confirmation through the existing exact-request T2 approval path. Reserved
+  or unexplained queue waits refuse a restart request.
+
+The installation journal durably reserves a write key and target before the
+platform call. It counts up to four effects per workspace per UTC day,
+including compensation, and blocks repeated effects on a case until facts
+change. One unsettled intent reserves each card or host. If the authoritative
+writer cannot establish the result, the intent remains pending. Retries
+reconcile the same key before evaluating current admission. Only definitive
+proof of non-application allows replay. A receipt recovered from the writer
+survives later grant revocation or expiry.
+
+Later handlers attach to the existing keyed receiving writer. They recheck
+admission after any wait and pass the expected revisions and lease into the
+writer's mutation fence. They return its durable receipt and post-effect
+revision. Compensation compares that exact post-effect revision with the
+live target and rechecks case, grant, lease, attention and bounds. The
+production registry ships without handlers.
