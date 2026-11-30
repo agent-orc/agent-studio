@@ -1,10 +1,11 @@
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { ChangeDetectionStrategy, Component, OnChanges, OnDestroy, OnInit, SimpleChanges, computed, inject, input, output, signal } from '@angular/core';
+import { FormsModule, type NgModel } from '@angular/forms';
+import { Subscription, type Observable } from 'rxjs';
 import { TaskService } from '../../../../services/task.service';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-reference-chat.provider';
 import { setVisibleInterval, clearVisibleInterval, VisibleIntervalHandle } from '../../../../utils/visible-interval';
-import type { PostMergeCoverage, ProjectQueueHealth, RunnerStatus, TestingStrategy, TestingStrategyOption } from '../../../../models/task.model';
+import type { PostMergeCoverage, ProjectQueueHealth, ProjectSnapshot, RunnerStatus, TestingStrategy, TestingStrategyOption } from '../../../../models/task.model';
 import { CLI_TYPES, type CliType } from '../../../../models/task.model';
 import { cliTypeLabel, cliTypeIcon } from '../../../../services/format.util';
 import type { OrchestratorLogEntry, OrchestratorSession } from '../../../../features/orchestrator';
@@ -55,8 +56,44 @@ interface ProjectSettingsRow {
   postMergeCoverage: PostMergeCoverage | null;
 }
 
+const DEFAULT_SETTINGS: ProjectSettingsRow = {
+  autoCommit: false,
+  crashRecoveryEnabled: true,
+  automaticFailureContinuationsEnabled: true,
+  maxDeliveredReviewRounds: 4,
+  maxAutoReissueAttempts: 2,
+  autoPushStrategy: 'always-immediate',
+  runnerMode: null,
+  orchestratorModel: null,
+  integrationGateReviewReuse: null,
+  integrationGateReviewReuseEffective: false,
+  maxReviewConcernRounds: 1,
+  scopedReviewAfterFinding: true,
+  scopedReviewMaximumDeltaFiles: 20,
+  testingStrategy: 'fast',
+  postMergeCoverage: null,
+};
+
+const SETTINGS_LABELS = {
+  autoCommit: 'Auto-commit',
+  crashRecoveryEnabled: 'Crash recovery',
+  automaticFailureContinuationsEnabled: 'Failure continuations',
+  reviewRoundBudgets: 'Review budgets',
+  autoPushStrategy: 'Auto-push',
+  runnerMode: 'Runner mode',
+  orchestratorModel: 'Orchestrator model',
+  integrationGateReviewReuse: 'Integration gate reuse',
+  reviewFollowUp: 'Review follow-up',
+  testingStrategy: 'The testing strategy',
+};
+type SettingsWrite = keyof typeof SETTINGS_LABELS;
+
+type NumericSetting = 'maxDeliveredReviewRounds' | 'maxAutoReissueAttempts'
+  | 'maxReviewConcernRounds' | 'scopedReviewMaximumDeltaFiles';
+
 /** AGT-3965: shown until the snapshot names the strategies; the backend owns the sentences. */
-const TESTING_STRATEGY_IDS: readonly TestingStrategy[] = ['fast', 'balanced', 'strict'];
+const DEFAULT_TESTING_STRATEGIES: readonly TestingStrategyOption[] =
+  (['fast', 'balanced', 'strict'] as const).map(id => ({ id, sentence: '', isDefault: id === 'fast' }));
 
 function testingStrategyLabel(id: TestingStrategy): string {
   return id === 'fast' ? 'Fast' : id === 'balanced' ? 'Balanced' : 'Strict';
@@ -89,9 +126,7 @@ export type ProjectDetailView =
  * orchestrator entries with token totals. Mounted as an overlay panel from
  * the project-tabs settings button.
  *
- * Read-mostly: only the three setting controls write back. Everything
- * else is polled (5s interval) so a backend change made elsewhere is
- * reflected without manual refresh.
+ * The visible panel polls every five seconds to reflect backend changes.
  */
 @Component({
   selector: 'app-project-detail',
@@ -117,7 +152,7 @@ export type ProjectDetailView =
   templateUrl: './project-detail.html',
   styleUrl: './project-detail.scss'
 })
-export class ProjectDetailComponent implements OnInit, OnDestroy {
+export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
   readonly projectName = input.required<string>();
   readonly view = input<ProjectDetailView>('overview');
   readonly openFeed = output<string>();
@@ -143,17 +178,19 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
   readonly liveReplySending: Record<string, boolean> = {};
   readonly liveReplyErrors: Record<string, string | null> = {};
 
-  autoCommitDraft = false;
-  crashRecoveryDraft = true;
-  automaticFailureContinuationsDraft = true;
-  maxDeliveredReviewRoundsDraft = 4;
-  maxAutoReissueAttemptsDraft = 2;
-  autoPushStrategyDraft: AutoPushStrategy = 'always-immediate';
-  integrationGateReuseDraft: IntegrationGateReuseChoice = 'inherit';
-  maxReviewConcernRoundsDraft = 1;
-  scopedReviewAfterFindingDraft = true;
-  scopedReviewMaximumDeltaFilesDraft = 20;
-  orchModelDraft = '';
+  private readonly pendingSettings = signal<Partial<Record<SettingsWrite, Partial<ProjectSettingsRow>>>>({});
+  private readonly numericDrafts = signal<Partial<Record<NumericSetting, {
+    initialValue: number;
+    value: number | null;
+  }>>>({});
+  private readonly settingsErrors = signal<Partial<Record<SettingsWrite, string>>>({});
+  readonly displayedSettings = computed<ProjectSettingsRow>(() => Object.assign(
+    { ...DEFAULT_SETTINGS, ...this.settings() }, ...Object.values(this.pendingSettings()),
+  ));
+  readonly integrationGateReuseDraft = computed<IntegrationGateReuseChoice>(() => {
+    const enabled = this.displayedSettings().integrationGateReviewReuse;
+    return enabled === null ? 'inherit' : enabled ? 'enabled' : 'disabled';
+  });
 
   // Per-CLI permission/sandbox mode (YOLO default). One row per CLI shows the
   // effective mode + where it came from (project override / global config /
@@ -292,11 +329,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
   ];
   readonly segmentedModes = this.modes.map(m => ({ value: m.id, label: m.label, tooltip: m.tooltip, testid: 'project-detail-mode-' + m.id }));
   /** AGT-3965: the strategies and their sentences, from the snapshot. */
-  readonly testingStrategies = signal<readonly TestingStrategyOption[]>(
-    TESTING_STRATEGY_IDS.map(id => ({ id, sentence: '', isDefault: id === 'fast' })));
-  readonly testingStrategyDraft = signal<TestingStrategy>('fast');
-  readonly testingStrategySaving = signal(false);
-  readonly testingStrategyError = signal<string | null>(null);
+  readonly testingStrategies = signal(DEFAULT_TESTING_STRATEGIES);
   readonly segmentedTestingStrategyOptions = computed(() => this.testingStrategies().map(option => ({
     value: option.id,
     label: testingStrategyLabel(option.id) + (option.isDefault ? ' (default)' : ''),
@@ -307,12 +340,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
 
   readonly segmentedAutoPushOptions = this.autoPushOptions.map(opt => ({ value: opt.id, label: opt.label + (opt.isDefault ? ' (default)' : ''), tooltip: opt.tooltip, testid: 'project-detail-auto-push-' + opt.id }));
 
-  readonly effectiveMode = computed(() => {
-    const status = this.runnerStatus();
-    if (!status) return this.settings()?.runnerMode ?? 'manual';
-    const proj = status.projects?.[this.projectName()];
-    return proj?.mode ?? this.settings()?.runnerMode ?? 'manual';
-  });
+  readonly effectiveMode = computed(() => this.displayedSettings().runnerMode ?? 'manual');
 
   readonly modeHint = computed(() => {
     switch (this.effectiveMode()) {
@@ -356,92 +384,123 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
   });
 
   private pollTimer: VisibleIntervalHandle | null = null;
+  private projectScope = new Subscription();
+  private snapshotRead?: Subscription;
+  private snapshotGeneration = 0;
+
+  ngOnChanges(changes: SimpleChanges): void {
+    const projectChange = changes['projectName'];
+    if (!projectChange) return;
+
+    if (!projectChange.firstChange) {
+      this.cancelSnapshot();
+      this.projectScope.unsubscribe();
+      this.projectScope = new Subscription();
+      this.resetProjectState();
+    }
+    if (!this.projectName()) return;
+    this.refreshSnapshot();
+    this.refreshCliModes();
+    this.refreshCliContextModes();
+  }
 
   ngOnInit(): void {
     this.cliCatalog.ensure('claude').subscribe({ error: () => void 0 });
-    this.refreshAll();
-    this.refreshCliModes();
-    this.refreshCliContextModes();
-    // Cycle 3: skip the 6-endpoint refreshAll fan-out when the panel is in
-    // a backgrounded tab. The pre-Cycle-3 cadence put 42 requests over a
-    // 10 s window from the project-detail panel alone (see logs/perf
-    // baseline); this drops to zero when the tab is hidden.
-    this.pollTimer = setVisibleInterval(() => this.refreshAll(true), 5_000);
+    this.pollTimer = setVisibleInterval(() => this.refreshSnapshot(), 5_000);
   }
 
   ngOnDestroy(): void {
-    if (this.pollTimer != null) clearVisibleInterval(this.pollTimer);
-    this.pollTimer = null;
+    clearVisibleInterval(this.pollTimer);
+    this.cancelSnapshot();
+    this.projectScope.unsubscribe();
   }
 
-  refreshAll(silent = false): void {
-    void silent;
-    // Cycle 5: 1 round-trip instead of 6. /api/projects/{name}/snapshot
-    // returns settings + runner-status + orchestrator-log-tail +
-    // orchestrator-session + review-decisions-pending + runner-pending-
-    // decisions all together. The standalone endpoints stay live for
-    // other consumers (CLI usage sheet, board, etc.).
-    this.jobService.getProjectSnapshot(this.projectName()).subscribe({
-      next: (snap) => {
-        this.integrationBranch.set(snap.settings.integrationBranch?.trim() || null);
-        const row = {
-          autoCommit: snap.settings.autoCommit,
-          crashRecoveryEnabled: snap.settings.crashRecoveryEnabled,
-          automaticFailureContinuationsEnabled: snap.settings.automaticFailureContinuationsEnabled ?? true,
-          maxDeliveredReviewRounds: snap.settings.maxDeliveredReviewRounds ?? 4,
-          maxAutoReissueAttempts: snap.settings.maxAutoReissueAttempts ?? 2,
-          autoPushStrategy: snap.settings.autoPushStrategy,
-          runnerMode: snap.settings.runnerMode,
-          orchestratorModel: snap.settings.orchestratorModel,
-          integrationGateReviewReuse: snap.settings.integrationGateReviewReuse ?? null,
-          integrationGateReviewReuseEffective:
-            snap.settings.integrationGateReviewReuseEffective ?? false,
-          maxReviewConcernRounds: snap.settings.maxReviewConcernRounds ?? 1,
-          scopedReviewAfterFinding: snap.settings.scopedReviewAfterFinding ?? true,
-          scopedReviewMaximumDeltaFiles: snap.settings.scopedReviewMaximumDeltaFiles ?? 20,
-          testingStrategy: snap.settings.testingStrategy ?? 'fast',
-          postMergeCoverage: snap.settings.postMergeCoverage ?? null,
-        };
-        if (snap.settings.testingStrategies?.length) this.testingStrategies.set(snap.settings.testingStrategies);
-        if (!this.testingStrategySaving()) this.testingStrategyDraft.set(row.testingStrategy);
-        this.settings.set(row);
-        if (this.autoCommitDraft !== row.autoCommit) this.autoCommitDraft = row.autoCommit;
-        if (this.crashRecoveryDraft !== row.crashRecoveryEnabled) this.crashRecoveryDraft = row.crashRecoveryEnabled;
-        if (this.automaticFailureContinuationsDraft !== row.automaticFailureContinuationsEnabled)
-          this.automaticFailureContinuationsDraft = row.automaticFailureContinuationsEnabled;
-        this.maxDeliveredReviewRoundsDraft = row.maxDeliveredReviewRounds;
-        this.maxAutoReissueAttemptsDraft = row.maxAutoReissueAttempts;
-        if (this.autoPushStrategyDraft !== row.autoPushStrategy) this.autoPushStrategyDraft = row.autoPushStrategy;
-        const wantedReuse: IntegrationGateReuseChoice =
-          row.integrationGateReviewReuse === null
-            ? 'inherit'
-            : row.integrationGateReviewReuse
-              ? 'enabled'
-              : 'disabled';
-        if (this.integrationGateReuseDraft !== wantedReuse) this.integrationGateReuseDraft = wantedReuse;
-        this.maxReviewConcernRoundsDraft = row.maxReviewConcernRounds;
-        this.scopedReviewAfterFindingDraft = row.scopedReviewAfterFinding;
-        this.scopedReviewMaximumDeltaFilesDraft = row.scopedReviewMaximumDeltaFiles;
-        const wantedModel = row.orchestratorModel ?? '';
-        if (this.orchModelDraft !== wantedModel) this.orchModelDraft = wantedModel;
+  private resetProjectState(): void {
+    this.settings.set(null);
+    this.pendingSettings.set({});
+    this.numericDrafts.set({});
+    this.settingsErrors.set({});
+    this.testingStrategies.set(DEFAULT_TESTING_STRATEGIES);
+    this.integrationBranch.set(null);
+    this.runnerStatus.set(null);
+    this.recentEntries.set([]);
+    this.orchSession.set(null);
+    this.projectPaths.set(null);
+    this.pendingDecisions.set([]);
+    this.livePendingDecisions.set([]);
+    this.queueHealth.set(null);
+    this.queueRepairBusy.set(false);
+    this.queueRepairMessage.set(null);
+    this.cliModeResolved.set({});
+    this.cliContextModeResolved.set({});
+    for (const cli of this.cliTypes) {
+      delete this.cliModeDraft[cli];
+      delete this.cliModeBusy[cli];
+      delete this.cliContextModeDraft[cli];
+      delete this.cliContextModeBusy[cli];
+    }
+    for (const jobId of Object.keys(this.liveReplyDrafts)) {
+      delete this.liveReplyDrafts[jobId];
+      delete this.liveReplySending[jobId];
+      delete this.liveReplyErrors[jobId];
+    }
+  }
 
-        // RunnerStatus signal expects the full RunnerStatus shape; the
-        // snapshot only ships this project's slot, so wrap it. Other
-        // projects' status comes from board polling and is irrelevant
-        // here.
-        if (snap.runnerStatus) {
-          this.runnerStatus.set({ projects: { [this.projectName()]: snap.runnerStatus } });
-        }
+  private cancelSnapshot(): void {
+    this.snapshotGeneration++;
+    this.snapshotRead?.unsubscribe();
+    this.snapshotRead = undefined;
+  }
 
-        this.recentEntries.set(snap.orchestratorLogTail ?? []);
-        this.orchSession.set(snap.orchestratorSession ?? null);
-        this.projectPaths.set(snap.paths ?? null);
-        this.pendingDecisions.set(snap.reviewDecisionsPending ?? []);
-        this.livePendingDecisions.set(snap.runnerPendingDecisions ?? []);
-        this.queueHealth.set(snap.queueHealth ?? null);
+  private refreshSnapshot(replace = false): void {
+    if (this.projectScope.closed || Object.keys(this.pendingSettings()).length) return;
+    if (replace) this.cancelSnapshot();
+    if (this.snapshotRead && !this.snapshotRead.closed) return;
+
+    const project = this.projectName();
+    if (!project) return;
+    const generation = ++this.snapshotGeneration;
+    this.snapshotRead = this.jobService.getProjectSnapshot(project).subscribe({
+      next: snap => {
+        if (generation !== this.snapshotGeneration || project !== this.projectName()) return;
+        if (snap.project && snap.project !== project) return;
+        this.applySnapshot(project, snap);
       },
-      error: () => { /* silent; keep last snapshot */ }
+      error: () => { /* Keep the last confirmed snapshot. */ },
     });
+  }
+
+  private applySnapshot(project: string, snap: ProjectSnapshot): void {
+    const saved = snap.settings;
+    this.integrationBranch.set(saved.integrationBranch?.trim() || null);
+    this.settings.set({
+      autoCommit: saved.autoCommit ?? DEFAULT_SETTINGS.autoCommit,
+      crashRecoveryEnabled: saved.crashRecoveryEnabled ?? DEFAULT_SETTINGS.crashRecoveryEnabled,
+      automaticFailureContinuationsEnabled:
+        saved.automaticFailureContinuationsEnabled ?? DEFAULT_SETTINGS.automaticFailureContinuationsEnabled,
+      maxDeliveredReviewRounds: saved.maxDeliveredReviewRounds ?? DEFAULT_SETTINGS.maxDeliveredReviewRounds,
+      maxAutoReissueAttempts: saved.maxAutoReissueAttempts ?? DEFAULT_SETTINGS.maxAutoReissueAttempts,
+      autoPushStrategy: saved.autoPushStrategy ?? DEFAULT_SETTINGS.autoPushStrategy,
+      runnerMode: snap.runnerStatus?.mode ?? saved.runnerMode ?? null,
+      orchestratorModel: saved.orchestratorModel ?? null,
+      integrationGateReviewReuse: saved.integrationGateReviewReuse ?? null,
+      integrationGateReviewReuseEffective: saved.integrationGateReviewReuseEffective ?? false,
+      maxReviewConcernRounds: saved.maxReviewConcernRounds ?? DEFAULT_SETTINGS.maxReviewConcernRounds,
+      scopedReviewAfterFinding: saved.scopedReviewAfterFinding ?? DEFAULT_SETTINGS.scopedReviewAfterFinding,
+      scopedReviewMaximumDeltaFiles:
+        saved.scopedReviewMaximumDeltaFiles ?? DEFAULT_SETTINGS.scopedReviewMaximumDeltaFiles,
+      testingStrategy: saved.testingStrategy ?? DEFAULT_SETTINGS.testingStrategy,
+      postMergeCoverage: saved.postMergeCoverage ?? null,
+    });
+    if (saved.testingStrategies?.length) this.testingStrategies.set(saved.testingStrategies);
+
+    this.runnerStatus.set(snap.runnerStatus ? { projects: { [project]: snap.runnerStatus } } : null);
+    this.recentEntries.set(snap.orchestratorLogTail ?? []);
+    this.orchSession.set(snap.orchestratorSession ?? null);
+    this.projectPaths.set(snap.paths ?? null);
+    this.pendingDecisions.set(snap.reviewDecisionsPending ?? []);
+    this.livePendingDecisions.set(snap.runnerPendingDecisions ?? []);
+    this.queueHealth.set(snap.queueHealth ?? null);
   }
 
   /**
@@ -453,141 +512,224 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
   sendLiveDecisionReply(jobId: string): void {
     const text = (this.liveReplyDrafts[jobId] ?? '').trim();
     if (!text) return;
+    const scope = this.projectScope;
+    const draft = this.liveReplyDrafts[jobId];
     this.liveReplySending[jobId] = true;
     this.liveReplyErrors[jobId] = null;
     this.jobService.continueJob(jobId, text, undefined, undefined, undefined, undefined, 'steer').subscribe({
       next: () => {
-        this.liveReplyDrafts[jobId] = '';
+        if (scope.closed) return;
+        if (this.liveReplyDrafts[jobId] === draft) this.liveReplyDrafts[jobId] = '';
         this.liveReplySending[jobId] = false;
         // Optimistically clear the banner; the next refresh tick will
         // re-confirm from the backend.
         this.livePendingDecisions.set(
           this.livePendingDecisions().filter(p => p.jobId !== jobId)
         );
-        this.refreshAll(true);
+        this.refreshSnapshot(true);
       },
       error: (err) => {
+        if (scope.closed) return;
         this.liveReplySending[jobId] = false;
         this.liveReplyErrors[jobId] = err?.error?.error || err?.message || 'Failed to send reply.';
       }
     });
   }
 
+  settingsDisabled(key: SettingsWrite): boolean {
+    return !this.settings() || !!this.pendingSettings()[key];
+  }
+
+  settingsError(key: SettingsWrite): string | undefined {
+    return this.settingsErrors()[key];
+  }
+
+  private saveSettings<T>(
+    key: SettingsWrite,
+    values: Partial<ProjectSettingsRow>,
+    write: Observable<T>,
+    options?: { confirm?: (response: T) => Partial<ProjectSettingsRow>; rollback?: () => void },
+  ): void {
+    if (this.settingsDisabled(key)) return;
+
+    const scope = this.projectScope;
+    const project = this.projectName();
+    this.cancelSnapshot();
+    this.pendingSettings.update(pending => ({ ...pending, [key]: values }));
+    this.settingsErrors.update(errors => ({ ...errors, [key]: undefined }));
+
+    const finish = () => {
+      this.pendingSettings.update(pending => {
+        const remaining = { ...pending };
+        delete remaining[key];
+        return remaining;
+      });
+      this.refreshSnapshot();
+    };
+
+    write.subscribe({
+      next: response => {
+        if (scope.closed || project !== this.projectName()) return;
+        // The write confirms only the fields it owns. The next read refreshes
+        // derived and unrelated fields once all settings writes have settled.
+        this.settings.update(saved => ({ ...DEFAULT_SETTINGS, ...saved, ...values, ...options?.confirm?.(response) }));
+        finish();
+      },
+      error: err => {
+        if (scope.closed || project !== this.projectName()) return;
+        const detail = err?.error?.error;
+        const message = key === 'testingStrategy' && err?.status === 403
+          ? 'Only the Owner or an Admin of this project can change the testing strategy.'
+          : `${SETTINGS_LABELS[key]} could not be saved.${typeof detail === 'string' && detail ? ' ' + detail : ''}`;
+        this.settingsErrors.update(errors => ({ ...errors, [key]: message }));
+        options?.rollback?.();
+        finish();
+      },
+    });
+  }
+
+  private restoreControl(control: NgModel, value: unknown): void {
+    // Restore the view even if the response arrives before Angular renders
+    // the pending value, when the bound model has not changed yet.
+    control.control.setValue(value, { emitViewToModelChange: false });
+  }
+
   setMode(mode: string): void {
-    this.jobService.setRunnerMode(this.projectName(), mode).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true)
+    this.saveSettings('runnerMode', { runnerMode: mode }, this.jobService.setRunnerMode(this.projectName(), mode), {
+      // A deferred change returns the mode that is still active.
+      confirm: response => ({ runnerMode: (response as { mode?: string } | null)?.mode ?? mode }),
     });
   }
 
-  onAutoCommitChange(): void {
-    this.jobService.setProjectAutoCommit(this.projectName(), this.autoCommitDraft).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true)
+  onAutoCommitChange(autoCommit: boolean, control: NgModel): void {
+    const confirmed = this.displayedSettings().autoCommit;
+    this.saveSettings('autoCommit', { autoCommit }, this.jobService.setProjectAutoCommit(this.projectName(), autoCommit), {
+      rollback: () => this.restoreControl(control, confirmed),
     });
   }
 
-  onCrashRecoveryChange(): void {
-    this.jobService.setProjectCrashRecovery(this.projectName(), this.crashRecoveryDraft).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true)
+  onCrashRecoveryChange(crashRecoveryEnabled: boolean, control: NgModel): void {
+    const confirmed = this.displayedSettings().crashRecoveryEnabled;
+    this.saveSettings('crashRecoveryEnabled', { crashRecoveryEnabled },
+      this.jobService.setProjectCrashRecovery(this.projectName(), crashRecoveryEnabled), {
+        rollback: () => this.restoreControl(control, confirmed),
+      });
+  }
+
+  onAutomaticFailureContinuationsChange(automaticFailureContinuationsEnabled: boolean, control: NgModel): void {
+    const confirmed = this.displayedSettings().automaticFailureContinuationsEnabled;
+    this.saveSettings('automaticFailureContinuationsEnabled', { automaticFailureContinuationsEnabled },
+      this.jobService.setProjectAutomaticFailureContinuations(this.projectName(), automaticFailureContinuationsEnabled), {
+        rollback: () => this.restoreControl(control, confirmed),
+      });
+  }
+
+  numberDraft(key: NumericSetting): number | null {
+    const draft = this.numericDrafts()[key];
+    return draft ? draft.value : this.displayedSettings()[key];
+  }
+
+  editNumber(key: NumericSetting, value: number | null): void {
+    this.numericDrafts.update(drafts => ({
+      ...drafts,
+      [key]: { initialValue: drafts[key]?.initialValue ?? this.displayedSettings()[key], value },
+    }));
+  }
+
+  discardUnchangedNumber(key: NumericSetting): boolean {
+    const draft = this.numericDrafts()[key];
+    if (!draft || draft.value !== draft.initialValue) return false;
+
+    this.clearNumericDraft(key);
+    return true;
+  }
+
+  private clearNumericDraft(key: NumericSetting): void {
+    this.numericDrafts.update(drafts => {
+      const remaining = { ...drafts };
+      delete remaining[key];
+      return remaining;
     });
   }
 
-  onAutomaticFailureContinuationsChange(): void {
-    this.jobService.setProjectAutomaticFailureContinuations(
-      this.projectName(), this.automaticFailureContinuationsDraft).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true),
-    });
+  saveNumber(key: NumericSetting, event: Event, control: NgModel): void {
+    if (this.discardUnchangedNumber(key)) return;
+
+    const budget = key === 'maxDeliveredReviewRounds' || key === 'maxAutoReissueAttempts';
+    if (this.settingsDisabled(budget ? 'reviewRoundBudgets' : 'reviewFollowUp')) return;
+
+    const input = event.target as HTMLInputElement;
+    const value = Math.max(Number(input.min), Math.min(Number(input.max), Math.trunc(Number(input.value))));
+    const confirmed = this.displayedSettings()[key];
+    this.clearNumericDraft(key);
+    this.restoreControl(control, value);
+    const options = { rollback: () => this.restoreControl(control, confirmed) };
+
+    if (budget) {
+      const saved = this.displayedSettings();
+      const rounds = key === 'maxDeliveredReviewRounds' ? value : saved.maxDeliveredReviewRounds;
+      const reissues = key === 'maxAutoReissueAttempts' ? value : saved.maxAutoReissueAttempts;
+      this.saveSettings('reviewRoundBudgets', { [key]: value },
+        this.jobService.setProjectReviewRoundBudgets(this.projectName(), rounds, reissues), options);
+    } else {
+      this.saveReviewFollowUp({ [key]: value }, options.rollback);
+    }
   }
 
-  onReviewRoundBudgetsChange(changed?: 'rounds' | 'reissues', event?: Event): void {
-    const enteredValue = event?.target instanceof HTMLInputElement
-      ? Number(event.target.value)
-      : null;
-    if (changed === 'rounds' && enteredValue !== null)
-      this.maxDeliveredReviewRoundsDraft = enteredValue;
-    if (changed === 'reissues' && enteredValue !== null)
-      this.maxAutoReissueAttemptsDraft = enteredValue;
-    this.maxDeliveredReviewRoundsDraft = Math.max(1, Math.min(20, Math.trunc(this.maxDeliveredReviewRoundsDraft || 1)));
-    this.maxAutoReissueAttemptsDraft = Math.max(0, Math.min(20, Math.trunc(this.maxAutoReissueAttemptsDraft || 0)));
-    this.jobService.setProjectReviewRoundBudgets(
-      this.projectName(), this.maxDeliveredReviewRoundsDraft, this.maxAutoReissueAttemptsDraft,
-    ).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true),
-    });
+  setAutoPushStrategy(autoPushStrategy: AutoPushStrategy): void {
+    if (this.displayedSettings().autoPushStrategy === autoPushStrategy) return;
+    this.saveSettings('autoPushStrategy', { autoPushStrategy },
+      this.jobService.setProjectAutoPushStrategy(this.projectName(), autoPushStrategy));
   }
 
-  setAutoPushStrategy(strategy: AutoPushStrategy): void {
-    if (this.autoPushStrategyDraft === strategy) return;
-    this.autoPushStrategyDraft = strategy;
-    this.jobService.setProjectAutoPushStrategy(this.projectName(), strategy).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true)
-    });
-  }
-
-  /**
-   * AGT-2839: writes the integration-gate reuse override. "Inherit" clears it
-   * so the project falls back to on-where-Remote-Review-runs.
-   */
-  onIntegrationGateReuseChange(): void {
-    const enabled =
-      this.integrationGateReuseDraft === 'inherit'
-        ? null
-        : this.integrationGateReuseDraft === 'enabled';
-    this.jobService.setProjectIntegrationGateReviewReuse(this.projectName(), enabled).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true),
-    });
+  /** AGT-2839: Inherit clears the project override. */
+  onIntegrationGateReuseChange(choice: IntegrationGateReuseChoice, control: NgModel): void {
+    const enabled = choice === 'inherit' ? null : choice === 'enabled';
+    const confirmed = this.integrationGateReuseDraft();
+    this.saveSettings('integrationGateReviewReuse', { integrationGateReviewReuse: enabled },
+      this.jobService.setProjectIntegrationGateReviewReuse(this.projectName(), enabled), {
+        confirm: response => response,
+        rollback: () => this.restoreControl(control, confirmed),
+      });
   }
 
   /** The Owner and project Admins can change the strategy; the server checks the project permission. */
-  setTestingStrategy(strategy: TestingStrategy): void {
-    if (strategy === this.settings()?.testingStrategy && !this.testingStrategyError()) return;
-    this.testingStrategyDraft.set(strategy);
-    this.testingStrategySaving.set(true);
-    this.testingStrategyError.set(null);
-    this.jobService.setProjectTestingStrategy(this.projectName(), strategy).subscribe({
-      next: () => {
-        this.testingStrategySaving.set(false);
-        this.refreshAll(true);
-      },
-      error: (err) => {
-        this.testingStrategySaving.set(false);
-        this.testingStrategyDraft.set(this.settings()?.testingStrategy ?? 'fast');
-        this.testingStrategyError.set(err?.status === 403
-          ? 'Only the Owner or an Admin of this project can change the testing strategy.'
-          : err?.error?.error || 'The testing strategy could not be saved.');
-      },
-    });
+  setTestingStrategy(testingStrategy: TestingStrategy): void {
+    if (testingStrategy === this.settings()?.testingStrategy && !this.settingsError('testingStrategy')) return;
+    this.saveSettings('testingStrategy', { testingStrategy },
+      this.jobService.setProjectTestingStrategy(this.projectName(), testingStrategy), {
+        confirm: response => ({
+          testingStrategy: response?.strategy ?? testingStrategy,
+          postMergeCoverage: response?.postMergeCoverage ?? null,
+        }),
+      });
   }
 
-  onReviewFollowUpChange(): void {
-    this.maxReviewConcernRoundsDraft = Math.max(0, Math.min(10, Math.trunc(this.maxReviewConcernRoundsDraft || 0)));
-    this.scopedReviewMaximumDeltaFilesDraft = Math.max(
-      0,
-      Math.min(1000, Math.trunc(this.scopedReviewMaximumDeltaFilesDraft || 0)),
-    );
-    this.jobService.setProjectReviewFollowUp(
-      this.projectName(),
-      this.maxReviewConcernRoundsDraft,
-      this.scopedReviewAfterFindingDraft,
-      this.scopedReviewMaximumDeltaFilesDraft,
-    ).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true),
-    });
+  onScopedReviewChange(scopedReviewAfterFinding: boolean, control: NgModel): void {
+    const confirmed = this.displayedSettings().scopedReviewAfterFinding;
+    this.saveReviewFollowUp({ scopedReviewAfterFinding }, () => this.restoreControl(control, confirmed));
   }
 
-  onOrchModelChange(): void {
-    const model = this.orchModelDraft.trim();
-    this.jobService.setProjectOrchestratorModel(this.projectName(), model || null).subscribe({
-      next: () => this.refreshAll(true),
-      error: () => this.refreshAll(true)
-    });
+  private saveReviewFollowUp(
+    values: Partial<Pick<ProjectSettingsRow, 'maxReviewConcernRounds' | 'scopedReviewAfterFinding'
+      | 'scopedReviewMaximumDeltaFiles'>>,
+    rollback: () => void,
+  ): void {
+    const { maxReviewConcernRounds, scopedReviewAfterFinding, scopedReviewMaximumDeltaFiles } = {
+      ...this.displayedSettings(), ...values,
+    };
+    this.saveSettings('reviewFollowUp', values, this.jobService.setProjectReviewFollowUp(
+      this.projectName(), maxReviewConcernRounds, scopedReviewAfterFinding, scopedReviewMaximumDeltaFiles,
+    ), { rollback });
+  }
+
+  onOrchModelChange(value: string, control: NgModel): void {
+    const orchestratorModel = value.trim() || null;
+    const confirmed = this.displayedSettings().orchestratorModel ?? '';
+    this.saveSettings('orchestratorModel', { orchestratorModel },
+      this.jobService.setProjectOrchestratorModel(this.projectName(), orchestratorModel), {
+        rollback: () => this.restoreControl(control, confirmed),
+      });
   }
 
   /**
@@ -597,7 +739,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
    * and after each write.
    */
   private refreshCliModes(): void {
-    this.jobService.getProjectCliModes(this.projectName()).subscribe({
+    this.projectScope.add(this.jobService.getProjectCliModes(this.projectName()).subscribe({
       next: (res) => {
         this.cliModeResolved.set(res.resolved ?? {});
         if (res.available?.length) this.cliModeAvailable.set(res.available);
@@ -607,7 +749,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
         }
       },
       error: () => { /* keep last known modes */ }
-    });
+    }));
   }
 
   /**
@@ -616,19 +758,21 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
    */
   onCliModeChange(cli: string): void {
     const mode = this.cliModeDraft[cli] ?? 'yolo';
+    const scope = this.projectScope;
     this.cliModeBusy[cli] = true;
     this.jobService.setProjectCliMode(this.projectName(), cli, mode).subscribe({
-      next: () => { this.cliModeBusy[cli] = false; this.refreshCliModes(); },
-      error: () => { this.cliModeBusy[cli] = false; this.refreshCliModes(); }
+      next: () => { if (scope.closed) return; this.cliModeBusy[cli] = false; this.refreshCliModes(); },
+      error: () => { if (scope.closed) return; this.cliModeBusy[cli] = false; this.refreshCliModes(); }
     });
   }
 
   /** Clear a CLI's project override, reverting to global config / platform default. */
   resetCliMode(cli: string): void {
+    const scope = this.projectScope;
     this.cliModeBusy[cli] = true;
     this.jobService.setProjectCliMode(this.projectName(), cli, '').subscribe({
-      next: () => { this.cliModeBusy[cli] = false; this.refreshCliModes(); },
-      error: () => { this.cliModeBusy[cli] = false; this.refreshCliModes(); }
+      next: () => { if (scope.closed) return; this.cliModeBusy[cli] = false; this.refreshCliModes(); },
+      error: () => { if (scope.closed) return; this.cliModeBusy[cli] = false; this.refreshCliModes(); }
     });
   }
 
@@ -638,7 +782,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
    * un-overridden CLI shows its platform posture rather than a blank control.
    */
   private refreshCliContextModes(): void {
-    this.jobService.getProjectCliContextModes(this.projectName()).subscribe({
+    this.projectScope.add(this.jobService.getProjectCliContextModes(this.projectName()).subscribe({
       next: (res) => {
         this.cliContextModeResolved.set(res.resolved ?? {});
         if (res.available?.length) this.cliContextModeAvailable.set(res.available);
@@ -648,7 +792,7 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
         }
       },
       error: () => { /* keep last known modes */ }
-    });
+    }));
   }
 
   /**
@@ -657,34 +801,39 @@ export class ProjectDetailComponent implements OnInit, OnDestroy {
    */
   onCliContextModeChange(cli: string): void {
     const mode = this.cliContextModeDraft[cli] ?? 'clean';
+    const scope = this.projectScope;
     this.cliContextModeBusy[cli] = true;
     this.jobService.setProjectCliContextMode(this.projectName(), cli, mode).subscribe({
-      next: () => { this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); },
-      error: () => { this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); }
+      next: () => { if (scope.closed) return; this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); },
+      error: () => { if (scope.closed) return; this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); }
     });
   }
 
   /** Clear a CLI's context-mode project override, reverting to the platform default (CLEAN). */
   resetCliContextMode(cli: string): void {
+    const scope = this.projectScope;
     this.cliContextModeBusy[cli] = true;
     this.jobService.setProjectCliContextMode(this.projectName(), cli, '').subscribe({
-      next: () => { this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); },
-      error: () => { this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); }
+      next: () => { if (scope.closed) return; this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); },
+      error: () => { if (scope.closed) return; this.cliContextModeBusy[cli] = false; this.refreshCliContextModes(); }
     });
   }
 
   repairQueueHealth(): void {
     if (this.queueRepairBusy()) return;
+    const scope = this.projectScope;
     this.queueRepairBusy.set(true);
     this.queueRepairMessage.set(null);
     this.jobService.repairProjectQueueHealth(this.projectName()).subscribe({
       next: (res) => {
+        if (scope.closed) return;
         this.queueRepairBusy.set(false);
         this.queueHealth.set(res.queueHealth);
         this.queueRepairMessage.set(`Archived ${res.moved.length} folder${res.moved.length === 1 ? '' : 's'}.`);
-        this.refreshAll(true);
+        this.refreshSnapshot(true);
       },
       error: (err) => {
+        if (scope.closed) return;
         this.queueRepairBusy.set(false);
         this.queueRepairMessage.set(err?.error?.error || err?.message || 'Repair failed.');
       }

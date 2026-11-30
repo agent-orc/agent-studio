@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
@@ -19,6 +20,7 @@ public sealed class DeployRecordEndpointTests : IDisposable
     private const string Route = "/api/operations/deploy-records";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "deploy-record-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new();
+    private string HistoryPath => Path.Combine(_root, "deployments", "deploy-records.json");
     private DeployRecordReport Open => new()
     {
         Id = "server-update", StartedAtUtc = _clock.GetUtcNow(), ToCommit = new string('b', 40),
@@ -156,6 +158,96 @@ public sealed class DeployRecordEndpointTests : IDisposable
         Assert.Equal(step, Assert.Single(row.Steps!));
         Assert.Null(row.CardsInRange);
         Assert.NotNull(row.CardRangeDetail);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Submitted_notes_are_redacted_in_responses_and_on_disk_across_replays_and_restart(bool import)
+    {
+        var report = ReportWithNotes();
+        await using (var host = Factory())
+        using (var client = LocalClient(host))
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var response = import
+                    ? await client.PostAsJsonAsync(Route + "/import", new[] { report })
+                    : await client.PostAsJsonAsync(Route, report);
+                response.EnsureSuccessStatusCode();
+                if (import)
+                    Assert.Equal(new DeployRecordImport(1 - attempt, attempt),
+                        await response.Content.ReadFromJsonAsync<DeployRecordImport>());
+                else
+                    AssertRedactedNotes(report, (await response.Content.ReadFromJsonAsync<DeployRecord>())!);
+                AssertRedactedNotes(report, Assert.Single((await Page(client)).Items));
+                AssertRedactedNotes(report, Assert.Single(JsonSerializer.Deserialize<DeployRecord[]>(
+                    await File.ReadAllTextAsync(HistoryPath), JsonSerializerOptions.Web)!));
+            }
+        }
+        await using var restarted = Factory();
+        using var resumed = LocalClient(restarted);
+        AssertRedactedNotes(report, Assert.Single((await Page(resumed)).Items));
+    }
+
+    [Fact]
+    public async Task History_masks_notes_in_existing_rows_and_the_next_write_persists_the_mask()
+    {
+        var report = ReportWithNotes();
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        var original = JsonSerializer.Serialize(new[] { report }, JsonSerializerOptions.Web);
+        await File.WriteAllTextAsync(HistoryPath, original);
+
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        AssertRedactedNotes(report, Assert.Single((await Page(client)).Items));
+        Assert.Equal(original, await File.ReadAllTextAsync(HistoryPath));
+
+        using var response = await client.PostAsJsonAsync(Route, Open with
+        {
+            Id = "next-deploy", StartedAtUtc = report.StartedAtUtc.AddHours(1),
+        });
+        response.EnsureSuccessStatusCode();
+        var stored = JsonSerializer.Deserialize<DeployRecord[]>(await File.ReadAllTextAsync(HistoryPath), JsonSerializerOptions.Web)!;
+        AssertRedactedNotes(report, Assert.Single(stored, row => row.Id == report.Id));
+        var next = Assert.Single(stored, row => row.Id == "next-deploy");
+        Assert.Null(next.Steps);
+        Assert.Null(next.Note);
+    }
+
+    private DeployRecordReport ReportWithNotes()
+    {
+        var report = Open;
+        var marker = "gh" + "p_" + Guid.NewGuid().ToString("N");
+        return report with
+        {
+            EndedAtUtc = report.StartedAtUtc.AddMinutes(4),
+            Outcome = "succeeded",
+            Note = $"Retry after upstream timeout. Diagnostic used {marker} before reconnecting.",
+            Steps =
+            [
+                new("probe", report.StartedAtUtc, report.StartedAtUtc.AddMinutes(1), "failed",
+                    $"Probe timed out. password={Guid.NewGuid():N} elapsed=30s"),
+                new("retry", Note: "Probe passed after reconnecting."),
+                new("finish"),
+            ],
+        };
+    }
+
+    private static void AssertRedactedNotes(DeployRecordReport report, DeployRecord row)
+    {
+        Assert.Equal(report.Id, row.Id);
+        Assert.Equal(report.ToCommit, row.ToCommit);
+        Assert.Equal(report.StartedAtUtc, row.StartedAtUtc);
+        Assert.Equal(report.EndedAtUtc, row.EndedAtUtc);
+        Assert.Equal(report.Outcome, row.Outcome);
+        Assert.Equal("Retry after upstream timeout. Diagnostic used [REDACTED_CREDENTIAL] before reconnecting.", row.Note);
+        Assert.Equal(new[]
+        {
+            report.Steps![0] with { Note = "Probe timed out. password=[REDACTED] elapsed=30s" },
+            report.Steps[1],
+            report.Steps[2],
+        }, row.Steps);
     }
 
     [Fact]

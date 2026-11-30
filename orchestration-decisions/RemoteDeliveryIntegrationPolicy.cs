@@ -307,8 +307,13 @@ public static class ReviewMeasurementPolicy
         // reviewer concern or an omitted aspect verdict is not an incomplete
         // measurement, so an actionable concern still reaches its fix round
         // and the settled attempt is recorded as a delivered round (AGT-4243).
-        var gates = Measurements(plan, normalized.Verdicts)
-            .Where(item => IsBuildTestAspect(item.Aspect)).ToArray();
+        var measurements = Measurements(plan, normalized.Verdicts);
+        if (request.Outcome == "ReviewInfra" && !string.IsNullOrWhiteSpace(request.FailureClassification)
+            && normalized.Outcome is "Pass" or "IntegrationBranchDefect"
+            && measurements.Any(item => item.Disposition == ReviewMeasurementDisposition.MissingVerdict))
+            return normalized with { Outcome = "ReviewInfra", FailureClassification = request.FailureClassification,
+                Summary = request.Summary };
+        var gates = measurements.Where(item => IsBuildTestAspect(item.Aspect)).ToArray();
         if (normalized.Outcome is "Pass" or "IntegrationBranchDefect" && gates.Length > 0)
         {
             var outcome = gates.Any(item => item.Disposition == ReviewMeasurementDisposition.ProductFailure)

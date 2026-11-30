@@ -87,7 +87,12 @@ internal static class PromptUsageCatalog
         },
         ["mode-framing-verification-scope.md"] = new[]
         {
-            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Coding-mode verification scope injected via {{mode_framing}}; fills the guard filter."),
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Coding-mode verification scope and public contract checklist injected via {{mode_framing}}."),
+        },
+        ["documentation-impact-severity.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Shared severity rules injected into the author checklist via {{documentation_impact_severity}}."),
+            new PromptUsageRef("AspectRunnerService", "BuildAspectPrompt", "Shared severity rules injected into the documentation-impact aspect via {{documentation_impact_severity}}."),
         },
         ["code-quality-checklist.md"] = new[]
         {

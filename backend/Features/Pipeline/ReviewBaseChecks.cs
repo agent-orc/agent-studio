@@ -8,25 +8,103 @@ namespace AgentStudio.Pipeline;
 /// <summary>Repository-owned fixed checks, narrowed from declared routine invocations.</summary>
 internal static class ReviewBaseChecks
 {
-    internal const string InventoryPath = ".agent-studio/review-base.json";
+    internal const string InventoryPath = RuntimeAssetContracts.ReviewPath;
     internal const string Scope = "review-base";
 
+    internal sealed record Warning(string Message, bool Unreadable);
+
     private sealed record Check(string Suite, string[] Paths, string? Category, string[]? Classes,
-        string[]? RequiredClasses);
+        string[]? RequiredClasses)
+    {
+        [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; set; }
+    }
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true,
+    };
+
+    private static Check[] Parse(string json, Action<string> warn)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+        var rows = document.RootElement;
+        if (rows.ValueKind != JsonValueKind.Array)
+        {
+            RuntimeAssetContracts.Review.ValidateJsonObject(rows, "checks");
+            if (!rows.TryGetProperty("checks", out rows) || rows.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException($"{InventoryPath} $.checks must be an array.");
+        }
+        var checks = rows.Deserialize<Check[]>(Options);
+        if (checks is null || checks.Any(check => check is null))
+            throw new InvalidDataException("Expected an array of check objects.");
+        foreach (var check in checks)
+        {
+            if (check.Other is { Count: > 0 })
+                warn($"Suite '{check.Suite}' ignores unknown fields {string.Join(", ", check.Other.Keys)}.");
+            if (check.Paths is not { Length: > 0 } || check.Paths.Any(prefix => !SafePath(prefix))
+                || (check.Category is null && check.Classes is not { Length: > 0 }
+                    && check.RequiredClasses is not { Length: > 0 })
+                || (check.Category is not null && !SafeName(check.Category))
+                || check.Classes?.Any(name => !SafeName(name)) == true
+                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
+                throw new InvalidDataException($"Invalid paths or selectors for suite '{check.Suite}'.");
+        }
+        return checks;
+    }
+
+    private static ProjectTestSuite RoutineSuite(ProjectExecutionDefinition definition, Check check)
+    {
+        var suite = definition.TestSuites.FirstOrDefault(suite => suite.Id == check.Suite
+            && suite.Category == ProjectTestSuiteCategories.Routine && definition.Commands.Test.Contains(suite.Command));
+        if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
+            || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1)
+            throw new InvalidDataException($"Invalid routine suite '{check.Suite}'.");
+        return suite;
+    }
+
+    internal static void Inspect(string json, ProjectExecutionDefinition? definition, Action<string> warn)
+    {
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > 64_000)
+            throw new InvalidDataException("Inventory exceeds 64000 bytes.");
+        var checks = Parse(json, warn);
+        if (definition is null) throw new InvalidDataException("A valid project definition is required.");
+        foreach (var check in checks) RoutineSuite(definition, check);
+    }
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, List<Warning>? diagnostics = null)
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
         var path = Path.Combine(repositoryPath, InventoryPath);
-        if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition) return selection;
-        if (new FileInfo(path).Length > 64_000)
-            throw new InvalidDataException($"{InventoryPath} exceeds 64000 bytes.");
-        var checks = JsonSerializer.Deserialize<Check[]>(File.ReadAllText(path), new JsonSerializerOptions
+        if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition)
+            return PruneClassSelections(repositoryPath, selection);
+        var warnings = new List<Warning>();
+        void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
+        try
         {
-            PropertyNameCaseInsensitive = true,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        }) ?? throw new InvalidDataException($"{InventoryPath} must contain an array.");
+            using var stream = File.OpenRead(path);
+            if (stream.Length > 64_000) throw new InvalidDataException("Inventory exceeds 64000 bytes.");
+            using var reader = new StreamReader(stream);
+            var checks = Parse(reader.ReadToEnd(), Warn);
+            selection = Select(repositoryPath, declared, selection, changedFiles, checks);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            selection = PruneClassSelections(repositoryPath, selection);
+            warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
+        }
+        diagnostics?.AddRange(warnings);
+        return warnings.Count == 0 ? selection : DeterministicTestScope.WithDigest(selection with
+        {
+            Audit = selection.Audit with { Reasons = [.. selection.Audit.Reasons, .. warnings.Select(warning => warning.Message)] },
+        });
+    }
+
+    private static StagedVerifyPlan Select(string repositoryPath, VerifyPlan declared,
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, Check[] checks)
+    {
         if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
         var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
         if (!read.IsValid || read.Definition is not { } definition)
@@ -36,18 +114,7 @@ internal static class ReviewBaseChecks
         var fixedClasses = new List<string>();
         foreach (var check in checks)
         {
-            var suite = definition.TestSuites.SingleOrDefault(suite => suite.Id == check.Suite
-                && suite.Category == ProjectTestSuiteCategories.Routine
-                && definition.Commands.Test.Contains(suite.Command));
-            if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
-                || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1
-                || check.Paths is not { Length: > 0 } || check.Paths.Any(prefix => !SafePath(prefix))
-                || (check.Category is null && check.Classes is not { Length: > 0 }
-                    && check.RequiredClasses is not { Length: > 0 })
-                || (check.Category is not null && !SafeName(check.Category))
-                || check.Classes?.Any(name => !SafeName(name)) == true
-                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
-                throw new InvalidDataException($"{InventoryPath}: invalid routine suite, paths or selectors for {check.Suite}.");
+            var suite = RoutineSuite(definition, check);
             if (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
                     && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix))))
                 continue;
@@ -64,7 +131,7 @@ internal static class ReviewBaseChecks
                 fixedClasses.AddRange(names);
             }
         }
-        if (fixedFilters.Count == 0) return selection;
+        if (fixedFilters.Count == 0) return PruneClassSelections(repositoryPath, selection);
 
         // Keep the required cases in a bounded invocation. Guards and affected
         // tests in the same invocation configuration exclude its cases.
@@ -124,8 +191,10 @@ internal static class ReviewBaseChecks
                         replacement.RequiredClasses))))) continue;
             // Remove cases only where the matching invocation runs their replacement.
             // Other projects, directories, build options and filters can select different cases.
-            commands.Add(exclusions.Length > 0 && GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
-                ? command with { Command = Narrow(command.Command, exclusions) } : command);
+            var pruned = PruneClassSelection(repositoryPath, command, selection.ReviewSources, exclusions);
+            if (pruned is not null)
+                commands.Add(exclusions.Length > 0 && GateFlakyRerunPolicy.IsTargetableDotNetTest(pruned.Command)
+                    ? pruned with { Command = Narrow(pruned.Command, exclusions) } : pruned);
         }
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         var routines = definition.TestSuites.Where(suite => suite.Category == ProjectTestSuiteCategories.Routine)
@@ -158,10 +227,68 @@ internal static class ReviewBaseChecks
         });
     }
 
+    private static StagedVerifyPlan PruneClassSelections(string repositoryPath, StagedVerifyPlan selection)
+    {
+        if (selection.ReviewSources.Count == 0) return selection;
+        var commands = selection.Commands.Select(command =>
+                PruneClassSelection(repositoryPath, command, selection.ReviewSources, ""))
+            .OfType<VerifyCommand>().ToArray();
+        return commands.SequenceEqual(selection.Commands) ? selection : DeterministicTestScope.WithDigest(selection with
+        {
+            Commands = commands,
+            Audit = selection.Audit with
+            {
+                SelectedCommands = commands.Where(command => command.Kind == VerifyCommandKind.Test)
+                    .Select(TestSelectionPlanner.Describe).ToArray(),
+            },
+        });
+    }
+
+    private static VerifyCommand? PruneClassSelection(string repositoryPath, VerifyCommand command,
+        IReadOnlyDictionary<string, IReadOnlyList<DotNetReviewSource>> inventories, string exclusions)
+    {
+        if (command.Kind != VerifyCommandKind.Test || command.RequiredTests is not null || inventories.Count == 0
+            || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)) return command;
+        var filter = ExistingFilter.Match(command.Command).Groups["value"];
+        var slice = ClassSlice.Match(filter.Value.Trim('"', '\''));
+        if (!slice.Success) return command;
+        var projects = ProjectArgument.Matches(ExistingFilter.Replace(command.Command, string.Empty));
+        if (projects.Count != 1) return command;
+        var project = projects[0].Value.Trim().Trim('"', '\'').Replace('\\', '/');
+        var root = Path.GetFullPath(repositoryPath);
+        var path = Path.GetRelativePath(root, Path.Combine(root, command.WorkingSubdir, project)).Replace('\\', '/');
+        if (!inventories.TryGetValue(path, out var sources) || sources.Count == 0) return command;
+
+        var baseline = slice.Groups["baseline"].Value;
+        // Only conjunctive exclusions are sufficient to prove a class is absent.
+        var terms = baseline.Split('&').Concat(exclusions.Split('&')).ToArray();
+        var excludedCategories = terms.Where(term => term.StartsWith("Category!=", StringComparison.Ordinal))
+            .Select(term => term["Category!=".Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var excludedNames = terms.Where(term => term.StartsWith("FullyQualifiedName!~", StringComparison.Ordinal))
+            .Select(term => term["FullyQualifiedName!~".Length..]).ToArray();
+        if (excludedCategories.Count == 0 && excludedNames.Length == 0) return command;
+
+        var selectors = slice.Groups["classes"].Value.Split('|');
+        var retained = selectors.Where(selector =>
+        {
+            var name = selector["FullyQualifiedName~".Length..];
+            // The generated short-name predicate also matches namespaces, longer
+            // type names and methods anywhere in the same assembly.
+            if (name.Contains('.')) return true;
+            var matches = sources.Where(source => source.MayMatch(name)).ToArray();
+            return matches.Length == 0 || matches.Any(source => !source.WhollyExcluded(name, excludedCategories, excludedNames));
+        }).ToArray();
+        if (retained.Length == selectors.Length) return command;
+        if (retained.Length == 0) return null;
+        var replacement = $"\"({baseline})&({string.Join('|', retained)})\"";
+        return command with { Command = command.Command[..filter.Index] + replacement
+            + command.Command[(filter.Index + filter.Length)..] };
+    }
+
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
         => (command.WorkingSubdir, ExistingFilter.Replace(command.Command, string.Empty).Trim(), command.Shell);
 
-    private static bool SafeName(string name) => Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
+    private static bool SafeName(string? name) => name is not null && Regex.IsMatch(name, @"^[A-Za-z_][A-Za-z0-9_.]*$", RegexOptions.CultureInvariant);
 
     private static bool SafePath(string path) => path == "*" || (!string.IsNullOrWhiteSpace(path)
         && !path.StartsWith('/') && !path.Contains('\\') && !path.Split('/').Contains("..")
@@ -206,6 +333,10 @@ internal static class ReviewBaseChecks
 
     private static readonly Regex ExistingFilter = new(
         @"\s--filter(?:\s+|=)(?<value>""[^""]*""|'[^']*'|\S+)", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ClassSlice = new(
+        @"\A\((?<baseline>[\w.!~=]+(?:&[\w.!~=]+)*)\)&\((?<classes>FullyQualifiedName~[\w.]+(?:\|FullyQualifiedName~[\w.]+)*)\)\z",
+        RegexOptions.CultureInvariant);
 
     private static readonly Regex ProjectArgument = new(
         @"(?:^|\s)(?:""[^""]+\.csproj""|'[^']+\.csproj'|[^\s""']+\.csproj)(?=\s|$)", RegexOptions.CultureInvariant);

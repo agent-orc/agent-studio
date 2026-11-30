@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace AgentRunner;
 
-/// <summary>Requires a completed test run or an explicitly empty guard selection.</summary>
+/// <summary>Requires a completed test run or an explicitly empty VSTest filter.</summary>
 internal static partial class ReviewTestReportPolicy
 {
     internal const string MissingReportClassification = "TestReportUnavailable";
@@ -14,7 +14,7 @@ internal static partial class ReviewTestReportPolicy
         if (!command.CompareToBaseline || ReviewBaselineModes.IsExitStatus(command.BaselineMode)) return false;
         if (command.RequiredTests is { } required)
             return ReviewRequiredTestPolicy.Missing(required, result.ReviewTestRun, result.ExitCode, signal: null) is not null;
-        if (ExplicitEmptyGuardSelection(command, result)) return false;
+        if (EmptySelectionFilter(command, result) is not null) return false;
         // A successful custom command can prove its exit status without using
         // one of the test reporters we parse. Keep incomplete known runners
         // visible as infrastructure failures rather than treating them as green.
@@ -31,28 +31,56 @@ internal static partial class ReviewTestReportPolicy
         => command.CompareToBaseline
            && !ReviewBaselineModes.IsExitStatus(command.BaselineMode)
            && result.Success
-           && !ExplicitEmptyGuardSelection(command, result)
+           && EmptySelectionFilter(command, result) is null
            && !Missing(command, result)
            && !ReviewBaselineTestResultPolicy.HasResult(
                RemoteReviewWorkspace.ParsedTestFailures(result), result.StdOut, result.StdErr);
 
-    private static bool ExplicitEmptyGuardSelection(ReviewCommandDto command, ProcessResult result)
+    internal static string? EmptySelectionFilter(ReviewCommandDto command, ProcessResult result)
     {
-        if (!result.Success || HasExplicitMissingReport(result)) return false;
+        if (command.RequiredTests is not null || ReviewCommandKinds.IsAgent(command.ExecutionKind)
+            || !result.Success || HasExplicitMissingReport(result)) return null;
         var invocation = Path.GetFileNameWithoutExtension(command.FileName) + " "
                          + string.Join(' ', command.Arguments);
-        if (!DotNetTestInvocation().IsMatch(invocation)) return false;
-        var filter = FilterArgument().Match(invocation).Groups["filter"].Value;
-        // GuardFirstGatePlan permits projects without guards. Require VSTest's
-        // explicit empty result for that exact selection, never a silent exit.
-        const string guards = "FullyQualifiedName~.Architecture.|Category=Guard";
-        if (filter != guards && filter != $"(Category!=MachineBound)&({guards})") return false;
-        return (result.StdOut + "\n" + result.StdErr).Contains(
-            $"No test matches the given testcase filter `{filter}`", StringComparison.Ordinal);
+        if (!DotNetTestInvocation().IsMatch(invocation)) return null;
+        var filter = ReadFilter(command, invocation);
+        if (string.IsNullOrWhiteSpace(filter)) return null;
+        var output = result.StdOut + "\n" + result.StdErr;
+        return NoMatchingTests().Matches(output).Any(match => MatchesReportedFilter(match.Groups["filter"].Value, filter))
+            && !ReviewTestFailureAttribution.TestHostAborted(output)
+            && !ReviewBaselineTestResultPolicy.HasResult(RemoteReviewWorkspace.ParsedTestFailures(result), result.StdOut, result.StdErr)
+            ? filter : null;
+    }
+
+    private static bool MatchesReportedFilter(string reported, string filter)
+    {
+        // VSTest displays the first 256 characters and an ellipsis for longer
+        // filters. The verdict still cites the complete command argument.
+        const int displayLimit = 256;
+        return reported == filter || filter.Length > displayLimit && reported == filter[..displayLimit] + "...";
+    }
+
+    private static string ReadFilter(ReviewCommandDto command, string invocation)
+    {
+        if (string.Equals(Path.GetFileNameWithoutExtension(command.FileName), "dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var index = 0; index < command.Arguments.Count; index++)
+            {
+                var argument = command.Arguments[index];
+                if (argument == "--filter" && index + 1 < command.Arguments.Count) return command.Arguments[index + 1];
+                if (argument.StartsWith("--filter=", StringComparison.Ordinal)) return argument["--filter=".Length..];
+            }
+            return "";
+        }
+        return FilterArgument().Match(invocation).Groups["filter"].Value;
     }
 
     [GeneratedRegex(@"\bdotnet\s+test(?:\s|$)", RegexOptions.CultureInvariant)]
     private static partial Regex DotNetTestInvocation();
+
+    [GeneratedRegex(@"(?m)^[ \t]*No test matches the given (?:testcase )?filter `(?<filter>[^`\r\n]+)`(?: in |[ \t\r]*$)",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex NoMatchingTests();
 
     [GeneratedRegex(@"(?:^|\s)--filter(?:\s+|=)(?:""(?<filter>[^""]+)""|'(?<filter>[^']+)'|(?<filter>\S+))",
         RegexOptions.CultureInvariant)]

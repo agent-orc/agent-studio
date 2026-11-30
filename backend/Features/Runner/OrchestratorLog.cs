@@ -120,7 +120,7 @@ public class OrchestratorLog
             {
                 return ReadEntries(directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource).ToList();
             }
-            catch (FileNotFoundException) when (hasSource)
+            catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
                 return ReadEntries(directory, legacy, 0, requireComplete: true).ToList();
             }
@@ -486,6 +486,9 @@ public record OrchestratorLogEntry
 
     /// <summary>Identity of a durable action that may be projected again after restart.</summary>
     public string? ReceiptId { get; init; }
+
+    public AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush { get; init; }
+    public string? IncidentId { get; init; }
 
     /// <summary>
     /// Agent-message-bus participant that produced this token event, when the
