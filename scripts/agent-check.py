@@ -49,6 +49,7 @@ TEST_FAILURE = re.compile(r"(?:FAIL\s+|(?:FAIL|ERROR):\s+)(.+)")
 PLAYWRIGHT_FAILURE = re.compile(r"\d+\)\s+(\[.+?\]\s+›\s+.+)")
 TEST_ERROR = re.compile(r"(?:\w*Error|expect)\b")
 MAX_SUMMARY_LINES = 20
+VERIFY_TEMP_ROOT = Path("/tmp")
 
 
 def parse_check(argv=None):
@@ -123,10 +124,10 @@ def host_timeout(base_seconds):
 
 
 @contextmanager
-def check_flight(key):
+def check_flight(key, temp_root=None):
     # The gate protects the active file's name. Followers keep its descriptor,
     # so a new invocation can start immediately without replacing their result.
-    state = Path(tempfile.gettempdir()) / f"agent-check-{os.getuid()}"
+    state = (temp_root or Path(tempfile.gettempdir())) / f"agent-check-{os.getuid()}"
     state.mkdir(mode=0o700, exist_ok=True)
     active = state / key
     with ExitStack() as stack:
@@ -379,6 +380,22 @@ def mark_outputs_dirty(output_lock):
     output_lock.flush()
 
 
+@contextmanager
+def author_log(results):
+    with ExitStack() as stack:
+        with scope.artifact_records(results) as records:
+            log = stack.enter_context(tempfile.NamedTemporaryFile(
+                mode="wb", buffering=0, dir=results, prefix="verify-", suffix=".log", delete=False,
+            ))
+            log_path = Path(log.name)
+            try:
+                scope.record_artifact(records, log_path.name, os.fstat(log.fileno()))
+            except OSError:
+                log_path.unlink()
+                raise
+        yield log
+
+
 def run_author(request, results, flight, output_lock):
     started = time.monotonic()
     steps = []
@@ -389,9 +406,8 @@ def run_author(request, results, flight, output_lock):
     deadline = started + budget
     receipt = {"inputFingerprint": request["fingerprint"], "steps": steps}
     with (
-        tempfile.TemporaryDirectory(prefix="agent-check-verify-") as scratch,
-        tempfile.NamedTemporaryFile(mode="wb", buffering=0, dir=results, prefix="verify-", suffix=".log",
-                                    delete=False) as log,
+        tempfile.TemporaryDirectory(dir=VERIFY_TEMP_ROOT, prefix="agent-check-verify-") as scratch,
+        author_log(results) as log,
     ):
         log_path = Path(log.name)
         scratch = Path(scratch)
@@ -479,16 +495,22 @@ def finish_author(author, result, results, label):
     # after validating inputs, since followers can receive the result later.
     receipt["diagnostics"] = details[:MAX_SUMMARY_LINES]
     log_path = Path(result["log"])
-    with tempfile.NamedTemporaryFile(mode="w", dir=results, prefix=f".{log_path.stem}-", suffix=".tmp",
-                                    delete=False) as pending:
-        pending_path = Path(pending.name)
-        receipt_path = results / f"{pending_path.stem[1:]}.json"
-        try:
-            json.dump(receipt, pending, indent=2)
-            pending.close()
-            pending_path.replace(receipt_path)
-        finally:
-            pending_path.unlink(missing_ok=True)
+    with scope.artifact_records(results) as records:
+        with tempfile.NamedTemporaryFile(mode="w", dir=results, prefix=f".{log_path.stem}-", suffix=".tmp",
+                                        delete=False) as pending:
+            pending_path = Path(pending.name)
+            receipt_path = results / f"{pending_path.stem[1:]}.json"
+            try:
+                info = os.fstat(pending.fileno())
+                scope.record_artifact(records, pending_path.name, info)
+                json.dump(receipt, pending, indent=2)
+                scope.record_artifact(records, receipt_path.name, info)
+                pending.close()
+                pending_path.replace(receipt_path)
+            finally:
+                pending_path.unlink(missing_ok=True)
+                if records is not None:
+                    (records / pending_path.name).unlink(missing_ok=True)
     return check_summary(label, receipt["exitCode"], receipt["timedOut"], result["budget"],
                          result["started"], log_path,
                          [f"Receipt: {receipt_path}", *details])
@@ -496,6 +518,16 @@ def finish_author(author, result, results, label):
 
 def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
+
+
+def author_environment():
+    env = os.environ.copy()
+    # Build and test tools also create temporary files. Keep their scratch
+    # outside the snapshot when callers supply an in-checkout temp directory.
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        if env.get(name) and Path(env[name]).resolve().is_relative_to(ROOT):
+            env[name] = str(VERIFY_TEMP_ROOT)
+    return env
 
 
 def run_worker(flight, commands, seconds, results, label, check, author=None):
@@ -506,7 +538,7 @@ def run_worker(flight, commands, seconds, results, label, check, author=None):
         request = json.dumps([commands, seconds, str(results), label, check, author])
         worker = subprocess.Popen(
             [sys.executable, "-B", __file__, "--worker", str(fd), request],
-            pass_fds=(fd,), start_new_session=True,
+            pass_fds=(fd,), start_new_session=True, env=author_environment() if author is not None else None,
         )
     try:
         worker.wait()
@@ -539,7 +571,7 @@ def command_main(request):
 
 
 def shared_result(key, commands, seconds, results, label, check, author=None):
-    with check_flight(key) as (writer, flight):
+    with check_flight(key, VERIFY_TEMP_ROOT if author is not None else None) as (writer, flight):
         if writer is not None:
             run_worker(writer, commands, seconds, results, label, check, author)
         fcntl.flock(flight, fcntl.LOCK_SH)

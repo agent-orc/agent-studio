@@ -105,7 +105,7 @@ class AgentCheckTests(unittest.TestCase):
         checkout = self.results / "checkout"
         script = self.copy_wrapper(checkout)
         script.with_name("npm-frontend.sh").write_text(
-            '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then touch sample/Source.cs; fi\n'
+            '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then printf "\\n" >> "$EDIT_INPUT"; fi\n'
         )
         projects = [
             *agent_check.PROJECTS.values(),
@@ -136,8 +136,9 @@ class AgentCheckTests(unittest.TestCase):
         dotnet = self.results / "dotnet"
         dotnet.write_text(
             f"#!{sys.executable}\n"
-            "import json, os, pathlib, sys\n"
+            "import json, os, pathlib, sys, tempfile\n"
             "args = sys.argv[1:]\n"
+            "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
             "if args[0] == 'build':\n"
             "    if args[1].endswith('.slnf'):\n"
             "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
@@ -203,6 +204,30 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["exitCode"], 0)
         self.assertEqual(receipt["buildScope"], "solution")
 
+    def test_author_accepts_unignored_tmpdir_inside_the_checkout(self):
+        checkout = self.make_author_checkout()
+        scratch = checkout / "local-tmp"
+        scratch.mkdir()
+        receipt = self.run_author_fixture(checkout, TMPDIR=str(scratch))
+        self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+        self.assertEqual(receipt["buildScope"], "project-graph")
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_author_detects_drift_in_untracked_fixtures_named_like_artifacts(self):
+        checkout = self.make_author_checkout()
+        results = checkout / "local-results"
+        output = results / "agent-check"
+        output.mkdir(parents=True)
+        for name in ("verify-fixture.json", "verify-fixture.log", ".verify-fixture.tmp"):
+            with self.subTest(name=name):
+                fixture = output / name
+                fixture.write_text("Untracked source fixture.\n")
+                stale = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results), EDIT_INPUT=str(fixture))
+                self.assertEqual(stale["exitCode"], 1, stale["diagnostics"])
+                self.assertEqual(stale["buildScope"], "solution")
+                self.assertIn("Worktree inputs changed during verification. Run verification again.",
+                              stale["diagnostics"])
+
     def test_author_rejects_drift_after_the_worker_finishes(self):
         checkout = self.make_author_checkout()
         git = self.results / "git"
@@ -235,7 +260,7 @@ class AgentCheckTests(unittest.TestCase):
 
     def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
         checkout = self.make_author_checkout()
-        stale = self.run_author_fixture(checkout, EDIT_INPUT="1")
+        stale = self.run_author_fixture(checkout, EDIT_INPUT="sample/Source.cs")
         self.assertEqual(stale["exitCode"], 1)
         self.assertTrue(any("changed during verification" in detail for detail in stale["diagnostics"]))
         retry = self.run_author_fixture(checkout)

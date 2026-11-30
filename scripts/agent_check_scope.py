@@ -1,5 +1,7 @@
 """Plan the local author check against the repository's solution."""
 
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -21,18 +23,45 @@ def paths(output):
     return {Path(os.fsdecode(value)) for value in output.split(b"\0") if value}
 
 
+@contextmanager
+def artifact_records(results):
+    if not results.is_relative_to(Path.cwd()):
+        yield None
+        return
+    git_dir = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir")).rstrip("\n"))
+    key = hashlib.sha256(os.fsencode(results)).hexdigest()
+    records = git_dir / "agent-check-artifacts" / key
+    records.mkdir(parents=True, exist_ok=True)
+    # Serialize the initial untracked scan with artifact creation and rename.
+    with (records / ".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield records
+
+
+def artifact_identity(info):
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def record_artifact(records, name, info):
+    if records is not None:
+        (records / name).write_text(artifact_identity(info))
+
+
+def is_artifact(records, path):
+    try:
+        return (records / path.name).read_text() == artifact_identity(path.lstat())
+    except FileNotFoundError:
+        return False
+
+
 def snapshot(base, results):
     head = git("rev-parse", "HEAD").decode().strip()
     merge_base = git("merge-base", head, base).decode().strip()
-    untracked = paths(git("ls-files", "--others", "--exclude-standard", "-z"))
-    if results.is_relative_to(Path.cwd()):
-        output = results.relative_to(Path.cwd())
-        # Keep tracked files and unrelated untracked inputs even when the
-        # caller puts wrapper output inside a source directory.
-        untracked = {path for path in untracked if not (
-            path.parent == output
-            and any(path.match(pattern) for pattern in ("verify-*.log", "verify-*.json", ".verify-*.tmp"))
-        )}
+    with artifact_records(results) as records:
+        untracked = paths(git("ls-files", "--others", "--exclude-standard", "-z"))
+        if records is not None:
+            output = results.relative_to(Path.cwd())
+            untracked = {path for path in untracked if path.parent != output or not is_artifact(records, path)}
     changed = paths(git("diff", "--name-only", "--no-renames", "-z", merge_base, "--")) | untracked
     inputs = paths(git("ls-files", "--cached", "-z")) | untracked
     digest = hashlib.sha256(f"{head}\n{merge_base}\n".encode())
