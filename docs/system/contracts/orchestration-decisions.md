@@ -1221,7 +1221,9 @@ that exact attempt and fence. At the independently enforced hard deadline the
 server can return the grant without treating the worker as a verifier. Author
 checks use their own post-work kind, with no review, gate, or lane action.
 On a profiled host, a check charges its pinned half-cores to the parent
-allocation. The fixed bridge-gate reserve covers bridge work on that host.
+allocation. Admission leaves enough CPU for the larger of the review and gate
+charges, plus a shared enrollment slot where configured. The fixed bridge-gate
+reserve covers bridge work on that host and is accounted for separately.
 
 ## Operator family admission (AGT-4293)
 
@@ -1286,7 +1288,11 @@ Later handlers attach to the existing keyed receiving writer. After its waits,
 the receiver passes the mutation to the admission commit callback and checks
 the expected revisions and lease inside its own mutation fence. Admission
 holds the journal lock until the receiver finishes the keyed write. A family
-disable during that commit returns a conflict and can be retried. The receiver
+disable during that commit returns a conflict and can be retried. Every IAM
+and persona save, including grant revocation and stop-all, waits on an
+authority fence that admission holds from its final grant check until the
+receiver has committed; a change saved between check and fence repeats the
+check. The receiver
 returns its durable receipt and post-effect revision. Compensation compares
 that exact post-effect revision with the live target and rechecks case, grant,
 lease, attention and bounds. The production registry ships without handlers.

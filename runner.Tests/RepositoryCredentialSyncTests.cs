@@ -111,13 +111,16 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
     [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, false, false, false)]
     [InlineData("review", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, null, true, true)]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.HostKeyWriteDenied, null, true, true)]
+    [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, null, true, true)]
     public async Task A_local_key_refusal_blocks_readiness_when_the_host_uses_app_credentials(
         string role, HttpStatusCode status, string error, bool? appConnected, bool hasKey, bool blocksReadiness)
     {
         var keyFile = hasKey ? Path.Combine(_root, "host.key") : null;
+        string? key = null;
         if (keyFile is not null)
         {
-            File.WriteAllText(keyFile, NewToken());
+            key = NewToken();
+            File.WriteAllText(keyFile, key);
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
         var log = new List<string>();
@@ -131,6 +134,7 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         server.Respond(status, error, appConnected);
         await sync.SyncOnceAsync(default);
 
+        Assert.Equal(key is null ? null : $"Bearer {key}", server.LastAuthorization);
         var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: true,
             repositoryAccessRefusal: sync.AccessRefusal), item => item.Key == CapabilityProtocol.RepositoryCredentialAccess);
         Assert.Equal(blocksReadiness ? "unavailable" : "ready", capability.Status);
@@ -153,6 +157,31 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
         Assert.Equal("ready", recovered.Status);
         Assert.Null(recovered.Detail);
         Assert.True(File.Exists(RepositoryCredentialPaths.GitStore(StateDir, role)));
+    }
+
+    [Fact]
+    public async Task A_service_credential_refusal_uses_the_bearer_sent_by_the_reloading_handler()
+    {
+        var keyFile = Path.Combine(_root, "host.key");
+        File.WriteAllText(keyFile, NewToken());
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var options = Options("coding", keyFile);
+        var server = new StubServer();
+        var serviceCredential = NewToken();
+        using var http = new HttpClient(new ReloadingPrincipalCredentialHandler(() => serviceCredential, server))
+        {
+            BaseAddress = new Uri(options.ServerUrl),
+        };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var log = new List<string>();
+        var sync = new RepositoryCredentialSync(options, client, log.Add, _clock);
+        server.Respond(HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied);
+
+        await sync.SyncOnceAsync(default);
+
+        Assert.Equal($"Bearer {serviceCredential}", server.LastAuthorization);
+        Assert.Contains("In Studio, open Access > Runners", sync.AccessRefusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("RUNNER_REPOSITORY_KEY_FILE", Assert.Single(log), StringComparison.Ordinal);
     }
 
     [Fact]

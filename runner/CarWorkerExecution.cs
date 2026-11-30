@@ -106,7 +106,8 @@ internal static class CarWorkerExecution
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
-                capture is null ? null : start => capture.Register(start, captureResume)),
+                capture is null ? null : start => capture.Register(
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume)),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);

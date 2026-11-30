@@ -7,6 +7,7 @@ namespace AgentRunner;
 internal sealed class MonolithResultPushOutbox(RunnerOptions options, TaskServerClient client, Action<string> log)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const string RecoveryFilePrefix = "pending-result-push-";
     private readonly string _directory = Path.Combine(options.StateDir, "result-push-outbox");
     private readonly string _fallbackDirectory = Path.Combine(options.WorkDir, "result-push-outbox");
 
@@ -34,15 +35,8 @@ internal sealed class MonolithResultPushOutbox(RunnerOptions options, TaskServer
             }
             catch (Exception fallback) when (fallback is IOException or UnauthorizedAccessException)
             {
-                try
-                {
-                    await SendAsync(request, CancellationToken.None);
-                    return;
-                }
-                catch (Exception report)
-                {
-                    throw new ResultPushReceiptPersistenceException(receipt, new AggregateException(ex, fallback, report));
-                }
+                await RecordWithRecoveryAsync(request, name, payload, new AggregateException(ex, fallback));
+                return;
             }
         }
 
@@ -53,16 +47,59 @@ internal sealed class MonolithResultPushOutbox(RunnerOptions options, TaskServer
     internal async Task ReplayAsync(CancellationToken ct)
     {
         if (client.UsesDurableTaskServer) return;
+        await ReplayDirectoryAsync(options.StateDir, RecoveryFilePrefix + "*.json", ct);
         foreach (var directory in new[] { _directory, _fallbackDirectory }.Distinct())
-            await ReplayDirectoryAsync(directory, ct);
+            await ReplayDirectoryAsync(directory, "*.json", ct);
     }
 
-    private async Task ReplayDirectoryAsync(string directory, CancellationToken ct)
+    private async Task RecordWithRecoveryAsync(
+        LogIngestRequest request, string name, string payload, Exception outboxFailure)
+    {
+        var receipt = request.ResultPush!;
+        // The existing slot state root can still accept a file if creation of
+        // both outbox directories failed. Keep this spool independent of slot
+        // cleanup so a restart can report the original fenced evidence.
+        var path = Path.Combine(options.StateDir, RecoveryFilePrefix + name);
+        while (true)
+        {
+            Exception? writeFailure = null;
+            try
+            {
+                DurableRunOutbox.WriteAtomic(path, payload);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                writeFailure = ex;
+            }
+
+            try
+            {
+                await SendAsync(request, CancellationToken.None);
+            }
+            catch (Exception report)
+            {
+                if (writeFailure is null)
+                    throw new ResultPushReceiptPersistenceException(receipt, new AggregateException(outboxFailure, report));
+
+                // Nothing can replay this receipt yet. Keep the live callback
+                // and its lease heartbeat in place, without retrying the push.
+                log($"result-push-receipt-recovery-deferred attempt={receipt.AttemptId} ref={receipt.Ref} " +
+                    $"writeError={writeFailure.Message} reportError={report.Message}");
+                await Task.Delay(TimeSpan.FromSeconds(5));
+                continue;
+            }
+
+            if (writeFailure is null) File.Delete(path);
+            return;
+        }
+    }
+
+    private async Task ReplayDirectoryAsync(string directory, string pattern, CancellationToken ct)
     {
         string[] paths;
         try
         {
-            paths = Directory.GetFiles(directory, "*.json");
+            paths = Directory.GetFiles(directory, pattern);
         }
         catch (DirectoryNotFoundException)
         {
@@ -119,7 +156,7 @@ internal sealed class MonolithResultPushOutbox(RunnerOptions options, TaskServer
 }
 
 internal sealed class ResultPushReceiptPersistenceException(ResultPushReceipt receipt, Exception inner)
-    : IOException($"Could not retain the result push receipt for {receipt.AttemptId} at {receipt.Ref}.", inner)
+    : IOException($"Could not queue or acknowledge the result push receipt for {receipt.AttemptId} at {receipt.Ref}.", inner)
 {
     internal ResultPushReceipt Receipt { get; } = receipt;
 }

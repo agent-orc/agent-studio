@@ -22,6 +22,8 @@ public static class RemoteDeliveryParkReason
             return result.PostStepParkReason;
         if (!string.IsNullOrWhiteSpace(result.AutomaticRecoveryDetail))
             return $"Delivery integration stopped after automatic recovery: {result.AutomaticRecoveryDetail.Trim().TrimEnd('.')}. Review the integration evidence and retry or send the task for correction.";
+        if (result.FailureCode == AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
+            return Prefix + result.Error;
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
 

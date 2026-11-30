@@ -153,3 +153,77 @@ drain alarm (no card left the lane for an hour) is still raised separately.
    review unit.
 3. No reason recorded: no executor has polled. Check that the review unit is
    running, registered, and not paused (`executor-paused`).
+
+## Review capability blockers
+
+Pipeline settings check model routes for remote review steps against the eligible
+hosts' advertised model acceptance. A fresh ready probe on any eligible host
+allows the save. Studio refuses the save when there are zero eligible hosts.
+If every eligible host has a refusal or has reported other model results
+without advertising the requested model, the save names the hosts and the
+models they accept. An explicit unknown or stale probe, or an eligible host
+with no completed probes for the provider, can allow a save with a warning.
+
+Operators can read the probe results through
+`GET /api/host-model-acceptance?provider=claude&model=claude-sonnet-5-5`.
+The standalone Task Server also exposes
+`GET /api/v1/host-model-acceptance` to Studio operators with tasks-read scope.
+The response contains the runner, host and ready, unavailable or unknown model
+statuses. Task Server administration scope is unnecessary.
+
+The project Operations view and task detail show a blocker once the authority
+has observed every eligible review host missing a required capability for
+30 minutes. Set `TaskServer:ReviewCapabilityBlockerMinutes` to change the bound
+on the review authority. Observation runs once a minute. A capable host clears
+the wait. The blocker names the missing keys and offers **Replan with current
+routes**. After fixing the route, use that action to supersede the queued attempt
+and send the same coding result to review under a new attempt.
+
+### Studio blocker API
+
+| Request | Permission | Success response |
+| --- | --- | --- |
+| `GET /api/projects/{project}/review-capability-blockers` | Project read (`project.read`) | `200` with an array of blockers. Each row has `attemptId`, `taskKey`, `blockedSince` (UTC), `missingCapabilities` (array of keys), `reason`, and optional `taskType`. An empty array means no aged blocker is recorded. |
+| `POST /api/projects/{project}/review-capability-blockers/{attemptId}/replan` with body `{}` | Project run operations (`project.runs.operate`) | `200` with `attemptId` for the replacement review. The old attempt records the capability blocker as its supersession reason. The replacement uses the same source run and result SHA. |
+
+Use the URL-encoded project name and the attempt ID from the list. In standalone
+mode, clearing a pipeline step override restores its effective default for
+replan, including when the delivery exists only in Task Server. A `409`
+with `code: "review-blocker-changed"` means the attempt or its delivery changed,
+or a host can now claim it. Refresh the list before retrying. A failed authority
+read returns `503` with `code: "review-authority-unavailable"` and a message.
+Operations and task detail show the read failure and retry automatically.
+
+### Standalone Task Server blocker API
+
+Send these requests to the Task Server origin with `X-Task-Protocol-Version`
+set to a supported version from `GET /api/v1/protocol`. In bearer mode, send
+an authenticated principal with the scope shown below. Studio users who replan
+need the operator or owner role. Machine principals are checked by scope.
+Both routes work without Task Server management scope. Use a URL-encoded
+project ID or display name and take the replan `attemptId` from that project's
+blocker list.
+
+| Request | Required scope | Success response |
+| --- | --- | --- |
+| `GET /api/v1/projects/{project}/review-capability-blockers` | `tasks:read` | `200` with an array of `ReviewCapabilityBlockerDto` objects. Each has `attemptId`, `taskKey`, `blockedSince` (UTC), `missingCapabilities` (array of keys), `reason`, and nullable `taskType`. `[]` means no aged blocker is recorded for the project. |
+| `POST /api/v1/projects/{project}/review-capability-blockers/{attemptId}/replan` | `tasks:write` | `200` with the replacement `ReviewAttemptDto`. Its `attemptId` and `subjectId` identify the new attempt and subject, and its `status` is `queued`. |
+
+Send `Content-Type: application/json` and body `{}` to use the stored project
+review plan. Studio can also send a `plan` field containing a `ReviewPlanDto`
+with current routes. Task Server applies stored routes first and then any
+supplied routes, matching agent commands by step ID. It supersedes the old
+attempt and queues the replacement in one transaction, retaining the source
+run, result SHA, and result ref. The old attempt records the missing
+capabilities as its supersession reason.
+
+Operation errors from Task Server include `code` and `message`. The normal
+Task Server protocol and authentication checks also apply.
+
+| Status and code | Meaning |
+| --- | --- |
+| `404 not-found` | The project, attempt, or review subject could not be resolved. |
+| `409 review-blocker-changed` | The attempt is no longer the current aged blocker for this project or delivery, or the fleet check no longer finds a capability blocker. Refresh the list before retrying. |
+| `409 review-routes-unavailable` | There is no stored project review plan and the request supplied no plan. |
+| `409 server-not-writable` | Task Server is in read-only or maintenance mode. |
+| `503 not-ready` | Task Server authority is unavailable. |

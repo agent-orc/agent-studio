@@ -11,6 +11,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace TaskServer.Tests;
@@ -21,6 +22,79 @@ public sealed class TaskServerModelRouteAdmissionTests
     private const string CodingModel = "fixture-coding";
     private const string ReviewModel = "fixture-review";
     private static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch.AddDays(20000);
+
+    [Theory]
+    [InlineData(SelectionPinMode.Preference)]
+    [InlineData(SelectionPinMode.Hard)]
+    public async Task A_cached_launch_requires_the_selected_binding_and_expires_at_the_reading_deadline(SelectionPinMode pinMode)
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "fixture"), "revision");
+        var route = new SelectionRoute("codex", "fixture-codex", "medium");
+        var selected = new SelectionResult
+        {
+            Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+            Rule = SelectionRules.Pin, Reason = "fixture quota clear",
+            AccountQuota = new(account, now.AddMinutes(-9), now.AddSeconds(5))
+        };
+        using var authority = new Authority { PlanResult = selected };
+        var client = CreateAdmission(authority, clock);
+        var request = new ModelRouteAdmissionRequest(new SelectionRequest
+        {
+            Pins = pinMode == SelectionPinMode.Hard
+                ? new("codex", route.Model, route.ThinkingLevel, pinMode)
+                : new("claude", "fixture-claude", "high", pinMode),
+            Continuation = pinMode == SelectionPinMode.Hard
+                ? new("claude", "fixture-claude", "high")
+                : new(route.CliType, route.Model, route.ThinkingLevel),
+            AccountBindings = [account],
+        }, [route], []);
+        Assert.False((await client.SelectAsync(request, default)).ShouldLaunch);
+        await client.RefreshesIdle();
+        Assert.True((await client.SelectAsync(request, default)).ShouldLaunch);
+
+        var changed = request with { Request = request.Request with { AccountBindings = [account with { Revision = "changed" }] } };
+        Assert.False((await client.SelectAsync(changed, default)).ShouldLaunch);
+        await client.RefreshesIdle();
+        Assert.Equal(SelectionRules.AccountQuota, (await client.SelectAsync(changed, default)).Rule);
+        clock.Advance(TimeSpan.FromSeconds(5));
+        var expired = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionOutcome.Wait, expired.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, expired.Rule);
+        Assert.Equal(route, expired.Primary);
+        Assert.Equal(route, expired.Route);
+        await client.RefreshesIdle();
+        var refreshed = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionRules.AccountQuota, refreshed.Rule);
+        Assert.Equal(route, refreshed.Route);
+    }
+
+    [Fact]
+    public async Task A_future_receipt_deadline_without_a_quota_observation_cannot_admit_work()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "fixture"), "revision");
+        var route = new SelectionRoute("codex", "fixture-codex", "medium");
+        var selected = new SelectionResult
+        {
+            Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
+            Rule = SelectionRules.Pin, Reason = "Fixture quota clear.",
+            AccountQuota = new(account, ObservedAt: null, ValidUntil: clock.GetUtcNow().UtcDateTime.AddMinutes(1)),
+        };
+        using var authority = new Authority { PlanResult = selected };
+        var client = CreateAdmission(authority, clock);
+        var request = new ModelRouteAdmissionRequest(new SelectionRequest
+        {
+            Pins = new(route.CliType, route.Model, route.ThinkingLevel), AccountBindings = [account],
+        }, [route], []);
+
+        await client.SelectAsync(request, default);
+        await client.RefreshesIdle();
+        var result = await client.SelectAsync(request, default);
+        Assert.Equal(SelectionOutcome.Wait, result.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, result.Rule);
+    }
 
     [Theory]
     [InlineData(null, HttpStatusCode.OK)]
@@ -65,6 +139,8 @@ public sealed class TaskServerModelRouteAdmissionTests
         var coding = await ClaimCodingAsync();
         Assert.True(coding.Status == "claimed", coding.Message);
         Assert.Equal(routesRemotely ? CodingModel : null, coding.ModelSelection?.Route.Model);
+        Assert.Equal(routesRemotely ? ProviderAccountDigest.Create("claude", "coding") : null,
+            coding.ModelSelection?.AccountQuota?.Binding.SubscriptionKey);
 
         await QueueReviewAsync(store, coding);
         await RegisterRunnerAsync("review", ReviewModel,
@@ -89,6 +165,8 @@ public sealed class TaskServerModelRouteAdmissionTests
         var command = Assert.Single(review.Subject!.Plan.Commands);
         Assert.Equal(routesRemotely ? ReviewModel : "authored-review", command.Model);
         Assert.Equal(routesRemotely ? ReviewModel : null, command.ModelSelection?.Route.Model);
+        Assert.Equal(routesRemotely ? ProviderAccountDigest.Create("claude", "review") : null,
+            command.ModelSelection?.AccountQuota?.Binding.SubscriptionKey);
         await store.WorkspaceQuotaRefreshesIdle();
         if (routesRemotely)
         {
@@ -174,6 +252,9 @@ public sealed class TaskServerModelRouteAdmissionTests
                  new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", model), "model-acceptance"),
                  new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", "authored-review"), "model-acceptance")]),
                 id, default);
+            var digest = ProviderAccountDigest.Create("claude", id);
+            await store.ObserveProviderAccountAsync(id,
+                new(id, "claude", digest, new(digest, "native-cli-store:100")), default);
         }
     }
 
@@ -255,6 +336,13 @@ public sealed class TaskServerModelRouteAdmissionTests
         }
     }
 
+    private static HttpModelRouteAdmission CreateAdmission(Authority authority, TimeProvider clock)
+        => new(new TaskServerModelRoutingClient(new Clients(authority), Options.Create(new TaskServerOptions
+        {
+            QuotaAdmissionBaseUrl = AuthorityUrl,
+            QuotaAdmissionBearerToken = authority.QuotaToken,
+        })), clock);
+
     private sealed class Clients(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
@@ -269,6 +357,7 @@ public sealed class TaskServerModelRouteAdmissionTests
         public string QuotaToken { get; } = "quota-" + Guid.NewGuid().ToString("N");
         public HttpStatusCode IdentityStatus { get; init; } = HttpStatusCode.NoContent;
         public HttpStatusCode PlanStatus { get; set; } = HttpStatusCode.OK;
+        public SelectionResult? PlanResult { get; init; }
         public HttpStatusCode ExecutionStatus { get; set; } = HttpStatusCode.OK;
         public List<ModelRouteExecutionReport> Executions { get; } = [];
         public int IdentityReads { get; private set; }
@@ -314,11 +403,15 @@ public sealed class TaskServerModelRouteAdmissionTests
             var input = await request.Content!.ReadFromJsonAsync<ModelRouteAdmissionRequest>(Json, ct);
             var consumer = input!.Request.Consumer;
             Consumers.Add(consumer);
+            if (PlanResult is not null)
+                return Reply(PlanStatus, PlanResult);
             var route = new SelectionRoute("claude", consumer == SelectionConsumers.Coding ? CodingModel : ReviewModel, "high");
+            var binding = Assert.Single(input.Request.AccountBindings!);
             return Reply(PlanStatus, new SelectionResult
             {
                 Outcome = SelectionOutcome.Primary, Primary = route, Route = route,
                 Rule = SelectionRules.ConsumerDefault, Reason = "Fixture decision", EquivalentRoutes = [route],
+                AccountQuota = new(binding, Start.UtcDateTime, Start.UtcDateTime.AddMinutes(10)),
                 LedgerId = ModelSelectionEventId.New(),
             });
         }
