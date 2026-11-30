@@ -3792,7 +3792,7 @@
           <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
           <td>Deploy 67 logged 428 retry-fire failures for three terminal review attempts. The same error could interrupt claim hand-out after reservation.</td>
           <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
-          <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims until the Task Server can read the current inventory.</td>
+          <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims when a required class selector is unsupported or invalid. A held attempt waits for Fast selection before probing compatibility again.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

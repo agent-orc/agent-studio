@@ -623,7 +623,8 @@ public static class V1ReviewPlaneEndpoints
                     var task = FindTask(scanner, candidate.TaskKey);
                     var project = task is null ? null : projects.FindByStorageLocation(task.WatchPath)
                         ?? projects.FindByIdOrDisplayName(task.ProjectName);
-                    if (candidate.Subject.Plan is not null || !remoteReviewPlans.MayBuild(hold, project?.RepositoryPath))
+                    if (candidate.Subject.Plan is not null || !remoteReviewPlans.MayBuild(
+                            hold, project?.RepositoryPath, task is null ? null : settings.Get(task.ProjectName)))
                     {
                         planReaderRefusal ??= PlanReaderRefusal(candidate, hold.RequiredCapability);
                         return false;
@@ -2900,11 +2901,12 @@ public static class V1ReviewPlaneEndpoints
             if (authority.GetReview(pending.AttemptId) is not { State: AttemptLifecycleState.Pending } current
                 || !authority.IsReviewedDeliveryCurrent(pending.AttemptId))
                 return true;
-            if (!plans.MayBuild(current.PlanReaderHold, repository)) return true;
+            var taskSettings = settings.Get(task.ProjectName);
+            if (!plans.MayBuild(current.PlanReaderHold, repository, taskSettings)) return true;
             try
             {
                 return PreparePlanSkewReview(task, current, authority, timeline, commit =>
-                    plans.BuildForReviewAttempt(current, task, repository, settings.Get(task.ProjectName), commit,
+                    plans.BuildForReviewAttempt(current, task, repository, taskSettings, commit,
                         immutableResultRef: current.Subject.ResultRef)
                         with { IntegrationRef = current.Subject.Plan?.IntegrationRef });
             }

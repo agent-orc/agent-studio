@@ -54,6 +54,9 @@ internal static class ReviewBaseChecks
         var fixedClasses = new List<string>();
         foreach (var check in checks)
         {
+            if (check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
+                throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
+                    "review-base:requiredclasses");
             var suite = definition.TestSuites.SingleOrDefault(suite => suite.Id == check.Suite
                 && suite.Category == ProjectTestSuiteCategories.Routine
                 && definition.Commands.Test.Contains(suite.Command));
@@ -63,8 +66,7 @@ internal static class ReviewBaseChecks
                 || (check.Category is null && check.Classes is not { Length: > 0 }
                     && check.RequiredClasses is not { Length: > 0 })
                 || (check.Category is not null && !SafeName(check.Category))
-                || check.Classes?.Any(name => !SafeName(name)) == true
-                || check.RequiredClasses?.Any(name => !SafeName(name) || !name.Contains('.')) == true)
+                || check.Classes?.Any(name => !SafeName(name)) == true)
                 throw new InvalidDataException($"{InventoryPath}: invalid routine suite, paths or selectors for {check.Suite}.");
             if (!touchesDotNet || (changedFiles is not null && !changedFiles.Any(file => DotNetWorkPackagePlanner.TouchesDotNet([file])
                     && check.Paths.Any(prefix => prefix == "*" || ProjectTestSelectionPolicy.Matches(file, prefix)))))

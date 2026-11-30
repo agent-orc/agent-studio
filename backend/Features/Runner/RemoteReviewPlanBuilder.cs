@@ -112,9 +112,13 @@ public sealed partial class RemoteReviewPlanBuilder
         _reviewBaseReaderVersion = reviewBaseReaderVersion;
     }
 
-    internal bool MayBuild(ReviewPlanReaderHold? hold, string? repositoryPath)
-        => hold is null || (repositoryPath is not null && MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
-            hold, _reviewBaseReaderVersion, ReviewBaseChecks.TryReadInventory(repositoryPath)?.Revision)
+    private static bool UsesFixedReviewChecks(ProjectSettings? settings)
+        => settings is not null && TestingStrategies.Resolve(settings) == TestingStrategies.Fast;
+
+    internal bool MayBuild(ReviewPlanReaderHold? hold, string? repositoryPath, ProjectSettings? settings)
+        => hold is null || (repositoryPath is not null && UsesFixedReviewChecks(settings)
+            && MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
+                hold, _reviewBaseReaderVersion, ReviewBaseChecks.TryReadInventory(repositoryPath)?.Revision)
             && Contract.ProjectDefinitionReader.ReadWorkspace(repositoryPath).IsValid);
 
     internal Contract.ReviewPlanDto BuildForReviewAttempt(
@@ -124,8 +128,8 @@ public sealed partial class RemoteReviewPlanBuilder
         var hold = review.PlanReaderHold;
         // Select checks from the same bytes used by the compatibility decision.
         var inventory = hold is null ? null : ReviewBaseChecks.TryReadInventory(repositoryPath);
-        if (hold is not null && (inventory is null || !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(
-                hold, _reviewBaseReaderVersion, inventory.Revision)))
+        if (hold is not null && (!UsesFixedReviewChecks(projectSettings) || inventory is null
+            || !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(hold, _reviewBaseReaderVersion, inventory.Revision)))
             throw new ReviewPlanInputUnconfirmedException();
 
         var plan = Build(task, repositoryPath, projectSettings, integrationRef,
@@ -408,7 +412,7 @@ public sealed partial class RemoteReviewPlanBuilder
                             ReferenceSelection(selectionRepo, resultSha!));
                     if (usesSharedSelection) level = selection.Audit.Level;
                     LogReferenceSelection(task!, selection.Audit);
-                    if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
+                    if (UsesFixedReviewChecks(projectSettings))
                     {
                         selection = SelectFixedChecks(selectionRepo, verify, selection);
                         level = selection.Audit.Level;
@@ -497,7 +501,7 @@ public sealed partial class RemoteReviewPlanBuilder
                             },
                         });
                 }
-                if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
+                if (UsesFixedReviewChecks(projectSettings))
                     selection = SelectFixedChecks(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection)) with

@@ -331,7 +331,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         var integrationRef = V1ReviewPlaneEndpoints
             .ResolveBaselineBranch(task, project, _settings).IntegrationRef;
         var repositoryPath = _git.ResolveRepoRootForWatchPath(task.WatchPath) ?? project?.RepositoryPath;
-        if (!_remoteReviewPlans.MayBuild(review.PlanReaderHold, repositoryPath))
+        if (!_remoteReviewPlans.MayBuild(review.PlanReaderHold, repositoryPath, taskSettings))
             return null;
         var plan = _remoteReviewPlans.BuildForReviewAttempt(
             review,
