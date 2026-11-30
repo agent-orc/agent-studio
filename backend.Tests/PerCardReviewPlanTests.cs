@@ -599,6 +599,7 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             [ReviewBaseChecks.InventoryPath, Contract.ProjectPreparationPaths.Definition, Contract.TestQuarantineFile.RelativePath]);
         foreach (var file in new[] { "review-base.json", "project.yml", "test-quarantine.json" })
             Assert.Contains(warnings, warning => warning.Contains(file) && warning.Contains("futureOption"));
+        Assert.DoesNotContain(warnings, warning => warning.Contains("A valid project definition is required."));
 
         var definitionPath = Path.Combine(_repo, Contract.ProjectPreparationPaths.Definition);
         File.WriteAllText(definitionPath, File.ReadAllText(definitionPath).Replace("id: checks", "id: renamed"));
@@ -612,6 +613,38 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
         Assert.Contains(plan.SkippedAspects!, item => item.Aspect == ReviewBaseChecks.Scope
             && item.Reason.Contains("Fixed check set unreadable") && item.Reason.Contains("reader version"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inventory_only_validation_warns_when_the_candidate_definition_cannot_run(bool missingPrepareFile)
+    {
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        var prepare = Path.Combine(_repo, ".agent-studio", "prepare");
+        var definition = Path.Combine(_repo, Contract.ProjectPreparationPaths.Definition);
+        var yaml = File.ReadAllText(definition);
+        if (missingPrepareFile)
+            File.Delete(prepare);
+        else
+            File.WriteAllText(definition, yaml + "\nrequiredCapabilities: [future.commands]\n");
+        var runtime = Contract.ProjectDefinitionReader.ReadWorkspace(_repo);
+        Assert.False(runtime.IsValid);
+        Assert.NotNull(runtime.Parsed);
+
+        Git("add", "-A");
+        Git("commit", "-qm", "unusable project definition");
+        var candidate = Git("rev-parse", "HEAD").Trim();
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        Assert.True(Contract.ProjectDefinitionReader.ReadWorkspace(_repo).IsValid);
+
+        var config = new ConfigurationBuilder().Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        Assert.Contains(RepositoryFileCompatibility.CandidateWarnings(git, _repo, candidate,
+            [ReviewBaseChecks.InventoryPath]), warning => warning.Contains(ReviewBaseChecks.InventoryPath)
+                && warning.Contains("A valid project definition is required."));
     }
 
     [Theory]

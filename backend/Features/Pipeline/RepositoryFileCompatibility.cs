@@ -27,7 +27,8 @@ internal static class RepositoryFileCompatibility
         if (read.Failure is { } failure)
             return [RepositoryReaderWarning.Describe(string.Join(", ", paths), failure)];
         var definition = read.Files.GetValueOrDefault(ProjectPreparationPaths.Definition) is { } yaml
-            ? ProjectDefinitionReader.Parse(yaml) : null;
+            ? ProjectDefinitionReader.ParseForRuntime(yaml, path => git.FileExistsAtCommit(repository, candidate, path))
+            : null;
         var warnings = new List<string>();
         foreach (var path in paths)
         {
@@ -38,7 +39,7 @@ internal static class RepositoryFileCompatibility
                 case ReviewBaseChecks.InventoryPath:
                     try
                     {
-                        ReviewBaseChecks.Inspect(content, definition?.Parsed, Warn);
+                        ReviewBaseChecks.Inspect(content, definition?.Definition, Warn);
                     }
                     catch (Exception ex) when (ex is JsonException or InvalidDataException)
                     {
@@ -47,6 +48,7 @@ internal static class RepositoryFileCompatibility
                     break;
                 case ProjectPreparationPaths.Definition:
                     foreach (var issue in definition!.Issues) Warn(issue.Message);
+                    warnings.AddRange(definition.Warnings);
                     break;
                 case TestQuarantineFile.RelativePath:
                     warnings.AddRange(TestQuarantineFile.Parse(content).Issues);

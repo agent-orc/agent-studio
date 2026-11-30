@@ -338,18 +338,7 @@ public static partial class ProjectDefinitionReader
                 null);
         try
         {
-            var read = Parse(File.ReadAllText(path), workspace);
-            // Authoring and candidate validation keep their strict diagnostics.
-            var unknown = read.Issues.Where(issue => issue.Code == "unknown-field").ToArray();
-            if (unknown.Length == 0) return read;
-            var errors = read.Issues.Except(unknown).ToArray();
-            return read with
-            {
-                Definition = errors.Length == 0 ? read.Parsed : null,
-                Issues = errors,
-                Warnings = unknown.Select(issue => RepositoryReaderWarning.Describe(
-                    ProjectPreparationPaths.Definition, $"{issue.Path}: {issue.Message}")).ToArray(),
-            };
+            return ParseForRuntime(File.ReadAllText(path), ProjectDefinitionValidator.WorkspaceFiles(workspace));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -357,6 +346,21 @@ public static partial class ProjectDefinitionReader
                 [new(ProjectPreparationPaths.Definition, "definition-unreadable", ex.Message)],
                 null);
         }
+    }
+
+    public static ProjectDefinitionReadResult ParseForRuntime(string yaml, Func<string, bool>? repositoryFileExists)
+    {
+        var read = Parse(yaml, repositoryFileExists);
+        var unknown = read.Issues.Where(issue => issue.Code == "unknown-field").ToArray();
+        if (unknown.Length == 0) return read;
+        var errors = read.Issues.Except(unknown).ToArray();
+        return read with
+        {
+            Definition = errors.Length == 0 ? read.Parsed : null,
+            Issues = errors,
+            Warnings = unknown.Select(issue => RepositoryReaderWarning.Describe(
+                ProjectPreparationPaths.Definition, $"{issue.Path}: {issue.Message}")).ToArray(),
+        };
     }
 
     /// <param name="hosts">Registered deploy hosts; null checks only the shape of deploy targets.</param>
