@@ -14,7 +14,7 @@ import { RemoteHostsService } from '../../../remote-hosts/services/remote-hosts.
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import { CodexSignInDialogService } from '../../../remote-hosts/services/codex-sign-in-dialog.service';
 import { ClaudeSignInDialogService } from '../../../remote-hosts/services/claude-sign-in-dialog.service';
-import type { RemoteHost } from '../../../remote-hosts/models/remote-host.model';
+import type { RemoteHost, RemoteHostCapabilityHealth } from '../../../remote-hosts/models/remote-host.model';
 import type { ProviderAuthBadge } from '../../../remote-hosts/models/provider-auth.model';
 import { of, throwError } from 'rxjs';
 import { ServerCheckoutStore } from '../../../server-checkout';
@@ -54,6 +54,17 @@ describe('FirstRunChecklistComponent probes', () => {
     lastSeenAt: new Date().toISOString(), consecutiveFailures: 0, reachable: true,
     expiresAt: null, expiresSoon: false, expiryLabel: null, limitedUntil: null,
     history: [],
+  });
+  const codexExecution = (): RemoteHostCapabilityHealth => ({
+    key: 'cli-execution:codex', category: 'cli-execution', advertisedStatus: 'ready',
+    healthState: 'healthy', isFresh: true, advertisedAt: new Date().toISOString(),
+    freshUntil: new Date(Date.now() + 300_000).toISOString(), consecutiveFailures: 0,
+    affectedClaims: [], recoveryHistory: [],
+  });
+  const onlineHost = (id: string, overrides: Partial<RemoteHost> = {}): RemoteHost => ({
+    id, clientId: id, name: id, role: 'remote', address: null, status: 'online', os: 'Linux',
+    lastHeartbeatAt: new Date().toISOString(), uptimeLabel: null, capabilities: [], cliQuotas: [], stats: null,
+    ...overrides,
   });
 
   beforeEach(() => {
@@ -128,8 +139,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('requires an admitted fresh repository proof from a connected host', () => {
-    host.set([{ id: 'runner-a', clientId: 'runner-a', status: 'online',
-      lastHeartbeatAt: new Date().toISOString() } as RemoteHost]);
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution()] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -160,10 +170,10 @@ describe('FirstRunChecklistComponent probes', () => {
 
   it('admits a tool-only review and the working coding provider for this project', () => {
     const now = new Date().toISOString();
-    host.set(['coding', 'review', 'spare'].map(id => ({
-      id, clientId: id, serviceRole: id === 'review' ? 'review' : 'coding',
-      status: 'online', lastHeartbeatAt: now, capacityHostId: 'same-machine',
-    } as RemoteHost)));
+    host.set(['coding', 'review', 'spare'].map(id => onlineHost(id, {
+      serviceRole: id === 'review' ? 'review' : 'coding', lastHeartbeatAt: now, capacityHostId: 'same-machine',
+      capabilityHealth: id === 'spare' ? [codexExecution()] : [],
+    })));
     badges.set(['codex', 'claude'].map(provider => ({ ...readyBadge(), id: provider, provider,
       runnerId: 'coding', aliases: ['coding', 'same-machine'], state: provider === 'codex' ? 'ok' : 'unavailable' })));
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
@@ -177,6 +187,15 @@ describe('FirstRunChecklistComponent probes', () => {
     });
     const component = fixture.componentInstance;
     component.demoRepositoryConfirmed.set(true);
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons).toEqual([
+      'Coding (coding): A fresh, ready cli-execution:codex capability is required.',
+    ]);
+    const advertiseCodingExecution = (freshUntil: string) => host.update(hosts => hosts.map(runner =>
+      runner.id === 'coding' ? { ...runner, capabilityHealth: [{ ...codexExecution(), freshUntil }] } : runner));
+    advertiseCodingExecution(now);
+    expect(component.canStartProof()).toBe(false);
+    advertiseCodingExecution(codexExecution().freshUntil);
     expect(component.canStartProof()).toBe(true);
     const repository = component.repository().value!;
     const [coding, review] = repository.probes;
@@ -201,8 +220,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('creates a proof card through the networked Task Server project route', () => {
-    host.set([{ id: 'runner-a', clientId: 'runner-a', status: 'online',
-      lastHeartbeatAt: new Date().toISOString() } as RemoteHost]);
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution()] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();

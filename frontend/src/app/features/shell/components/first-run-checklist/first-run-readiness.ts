@@ -51,12 +51,18 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
     return repositoryReason(probe, coding, now);
   };
   const codingCandidates = codingHosts.map((host): Candidate => {
-    const provider = badges.find(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
+    const authenticated = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
       && (!requiredProviders.length || requiredProviders.includes(badge.provider)) && providerBadgeReady(badge, now));
+    const provider = authenticated.find(badge => local || host.capabilityHealth?.some(cap =>
+      cap.key === `cli-execution:${badge.provider}` && cap.isFresh && Date.parse(cap.freshUntil) > now
+      && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy'));
     const missing = requirements.find(key => !host.capabilityHealth?.some(cap =>
       cap.key === key && cap.isFresh && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy'));
+    const authenticatedProvider = authenticated[0];
     return { host, provider, providerReason: missing ? `Project placement requires ${missing}.`
-      : provider ? undefined : 'A fresh coding provider probe is required.',
+      : provider ? undefined
+      : authenticatedProvider ? `A fresh, ready cli-execution:${authenticatedProvider.provider} capability is required.`
+      : 'A fresh coding provider probe is required.',
       gitReason: local ? undefined : gitReason(host, true) };
   });
   const reviewRequired = !local && (status?.reviewProviders != null

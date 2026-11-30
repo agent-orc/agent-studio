@@ -193,20 +193,30 @@ test('sample checks registered origin access on the coding and review runners', 
   const capability = (key: string, working = true) => ({ key, category: key.split(':')[0],
     advertisedStatus: working ? 'ready' : 'unavailable', healthState: working ? 'healthy' : 'unhealthy',
     advertisedAt: now, freshUntil: new Date(Date.now() + 300_000).toISOString(), isFresh: true });
-  await page.route('**/api/v1/management/remote-hosts', json(['coding', 'review'].map(role => ({
+  let codexExecutionReady = false;
+  await page.route('**/api/v1/management/remote-hosts', route => json(['coding', 'review'].map(role => ({
     runnerId: role, name: role, hostId: 'box', instanceId: role, status: 'active', lastSeenAt: now,
     hostAdmission: { admissionState: 'open' }, capabilities: [capability('executor:' + role),
-      capability('provider-auth:claude', false), ...(role === 'coding' ? [capability('provider-auth:codex')] : [])],
-  }))));
+      capability('provider-auth:claude', false), ...(role === 'coding'
+        ? [capability('provider-auth:codex'), capability('cli-execution:claude'),
+          ...(codexExecutionReady ? [capability('cli-execution:codex')] : [])]
+        : [])],
+  })))(route));
   await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
   const confirm = page.getByTestId('first-run-demo-confirm');
   await expect(confirm).toBeVisible({ timeout: 60_000 });
   await confirm.check();
   const create = page.getByTestId('first-run-create-proof');
-  await expect(create).toBeEnabled({ timeout: 45_000 });
-  await expect(page.getByTestId('first-run-providers')).toContainText('Codex for coding');
+  const providers = page.getByTestId('first-run-providers');
+  await expect(providers).toContainText('Coding (coding): A fresh, ready cli-execution:codex capability is required.');
+  await expect(create).toBeDisabled();
   mkdirSync(shots, { recursive: true });
-  await page.getByTestId('first-run-providers').screenshot({ path: join(shots, 'sample-provider-ready.png') });
+  await providers.screenshot({ path: join(shots, 'sample-coding-cli-missing.png') });
+  codexExecutionReady = true;
+  await page.getByTestId('first-run-refresh').click();
+  await expect(create).toBeEnabled({ timeout: 45_000 });
+  await expect(providers).toContainText('Codex for coding');
+  await providers.screenshot({ path: join(shots, 'sample-provider-ready.png') });
   review = receipt('review', 'origin-mismatch');
   await page.getByTestId('first-run-refresh-git').click();
   await expect(create).toBeDisabled();
