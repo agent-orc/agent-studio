@@ -232,7 +232,7 @@ public sealed class AuthorCheckAuthorityTests
             new MemoryStream(Bundle), default);
         await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
 
-        var profile = new PhysicalReservationProfile(5, 2, ["kori"], PostHalfCores: 2);
+        var profile = new PhysicalReservationProfile(11, 2, ["kori"], GateHalfCores: 6);
         var capacity = await store.UpdateRuntimeCapacitySettingsAsync("physical",
             new(4, 80, "balanced", 0, profile), "operator", default);
         Assert.Equal("empty", (await ClaimAsync(store, request with
@@ -241,7 +241,7 @@ public sealed class AuthorCheckAuthorityTests
         })).Status);
 
         var raised = await store.UpdateRuntimeCapacitySettingsAsync("physical",
-            new(4, 80, "balanced", capacity.Version, profile with { CpuHalfCores = 6 }), "operator", default);
+            new(4, 80, "balanced", capacity.Version, profile with { CpuHalfCores = 12 }), "operator", default);
         Assert.Equal("empty", (await ClaimAsync(store, request with
         {
             RuntimeCapacityAppliedVersion = capacity.AllocationVersion,
@@ -256,6 +256,34 @@ public sealed class AuthorCheckAuthorityTests
         var nextClaim = await ClaimAsync(store, request with { RuntimeCapacityAppliedVersion = raised.AllocationVersion });
         Assert.Equal("claimed", nextClaim.Status);
         Assert.Equal(next.CheckId, nextClaim.Lease!.SubjectId);
+    }
+
+    [Theory]
+    [InlineData(9, 2, "empty")]
+    [InlineData(10, 1, "empty")]
+    [InlineData(10, 2, "claimed")]
+    public async Task Physical_author_check_leaves_room_for_an_arriving_sibling_review(
+        int cpuHalfCores, int sharedSlots, string checkStatus)
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        settings.HalfCores = 4;
+        await store.EnrolHostAsync("physical", new("linux", [new(HostRoles.Coding, "coder")],
+            new(sharedSlots, 1, 0), 0), "operator", default);
+        await RemoteReviewAuthorityTests.RegisterReviewerAsync(store, "review", "review-instance", "review-host");
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("physical", new(4, 80, "balanced", 0,
+            new(cpuHalfCores, 2, ["kori", "review-host"], ReviewHalfCores: 4, GateHalfCores: 3)), "operator", default);
+        await SendAsync(store, Submit(parent, settings.Base));
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+
+        var check = await ClaimAsync(store, request with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion });
+        await RemoteReviewAuthorityTests.SeedReviewSubjectAsync(store, "Arriving protected review",
+            registeredRepository: (settings.RepositoryId, RepositoryUrl));
+        var review = await store.ClaimReviewAsync(new("review", "review-instance",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion), "review", default);
+
+        Assert.Equal("claimed", review.Status);
+        Assert.Equal(checkStatus, check.Status);
     }
 
     [Fact]

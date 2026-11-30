@@ -422,7 +422,7 @@ public sealed partial class TaskServerStore
             if (reservations is not null)
             {
                 var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
-                    ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, reservations,
+                    ReservationRole.AuthorCheck, request.RuntimeCapacityAppliedVersion, capacity, reservations,
                     ct, check.Profile.HalfCores);
                 if (!reservation.Admission.Admitted) continue;
                 physicalGrant = reservation.Grant;
