@@ -1,7 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.Host;
+using AgentStudio.Personas;
+using AgentStudio.Pipeline;
+using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
@@ -49,6 +56,116 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Fleet_completion_survives_a_report_write_failure_and_restart_without_duplicate_items()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, items, reportPath) = FleetStores(factory, workspace);
+        var admitted = ScheduleFleet(scheduling, workspace, activation, now);
+        var grounds = new PersonaGroundsV1(1, admitted.Key, activation.PersonaId, FleetOperatorPolicy.RoleId,
+            workspace, activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("case:current", "operator-case", "alpha", 100, "Unverified delivery.", true)
+                { Area = FleetOperatorPolicy.Acceptance }], admitted.TriggerRefs)
+        { ActivationRevision = activation.ActivationRevision };
+        var json = JsonSerializer.Serialize(grounds, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow });
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+        var claim = scheduling.Claim(workspace, admitted.Key, "runner", now, digest, "model")!;
+        var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+        Directory.CreateDirectory(groundsDir);
+        File.WriteAllText(Path.Combine(groundsDir, claim.ClaimToken + ".json"), json);
+        var draft = new PersonaItemDraftV1(PersonaItemKinds.ReportLine, "Verify delivery", "An outcome receipt is missing.",
+            "alpha", [new("case:current", true)], 1, 1, 0.9, "one", Area: FleetOperatorPolicy.Acceptance);
+        var response = JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var completion = new PersonaLeaseCompletion("runner", workspace, claim.Key, claim.ClaimToken!,
+            true, response, 100, 20, "model", CacheReadTokens: 10, CacheWriteTokens: 5, UsageMetered: true);
+        Directory.CreateDirectory(reportPath);
+
+        await Assert.ThrowsAsync<IOException>(() => occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
+        Assert.Empty(reports.List(workspace));
+        var publishedItem = Assert.Single(items.List(workspace));
+        var staged = Assert.Single(scheduling.Receipts(workspace));
+        Assert.Equal((PersonaOccurrenceStates.Claimed, 135L), (staged.State, staged.BudgetTokens));
+        Directory.Delete(reportPath);
+
+        var (restarted, ledger, reopenedReports, reopenedItems, _) = FleetStores(factory, workspace);
+        Assert.Empty(ledger.Sweep(workspace, now.AddMinutes(6), null, [activation],
+            new Dictionary<string, IReadOnlyList<PersonaTrigger>>(), _ => throw new InvalidOperationException()));
+        await restarted.PublishRefusalsAsync([], now.AddMinutes(6), default);
+        Assert.Equal(PersonaOccurrenceStates.Completed, Assert.Single(ledger.Receipts(workspace)).State);
+        var report = Assert.Single(reopenedReports.List(workspace));
+        Assert.Equal(("completed", 135L), (report.Reason, report.TokensUsed));
+        Assert.Equal(["case:current"], report.SourcesRead);
+        Assert.Equal(publishedItem.Id, Assert.Single(reopenedItems.List(workspace)).Id);
+        Assert.Equal((true, null), await restarted.CompleteAsync(completion, now.AddMinutes(7), default));
+        Assert.Equal(report.Id, Assert.Single(reopenedReports.List(workspace)).Id);
+
+        // Reproduce the legacy on-disk state with a completed receipt but no durable report.
+        File.Delete(reportPath);
+        var (legacy, _, _, _, _) = FleetStores(factory, workspace);
+        Assert.Equal((false, "stale-persona-lease"), await legacy.CompleteAsync(completion, now.AddMinutes(7), default));
+    }
+
+    [Fact]
+    public async Task Fleet_refusal_rebuilds_its_stub_after_restart_without_a_new_admission_decision()
+    {
+        using var factory = BuildFactory();
+        var (workspace, activation, now) = await ActivateFleetAsync(factory);
+        var (occurrences, scheduling, reports, _, reportPath) = FleetStores(factory, workspace);
+        var refused = ScheduleFleet(scheduling, workspace, activation, now, meterComplete: false);
+        Directory.CreateDirectory(reportPath);
+
+        await Assert.ThrowsAsync<IOException>(() => occurrences.PublishRefusalsAsync([refused], now, default));
+        Assert.Empty(reports.List(workspace));
+        Directory.Delete(reportPath);
+
+        var (restarted, ledger, reopenedReports, _, _) = FleetStores(factory, workspace);
+        var next = now.AddMinutes(1);
+        Assert.Equal("workspace-meter-unavailable", Assert.Single(ledger.Receipts(workspace)).Reason);
+        await restarted.PublishRefusalsAsync([], next, default);
+        await restarted.PublishRefusalsAsync([], next.AddMinutes(1), default);
+        var report = Assert.Single(reopenedReports.List(workspace));
+        Assert.Equal((refused.Key, "stub", "workspace-meter-unavailable"), (report.OccurrenceKey, report.State, report.Reason));
+        Assert.Contains("case:current", report.SourcesMissing);
+    }
+
+    private async Task<(string Workspace, PersonaActivationV1 Activation, DateTime Now)> ActivateFleetAsync(
+        WebApplicationFactory<Program> factory)
+    {
+        var workspace = factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
+            Path.Combine(_workspace, "projects", "alpha"), "alpha", workspace, _clock);
+        using var owner = await OwnerClientAsync(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/personas/fleet-operator/activate",
+            new { scope = new { projects = new[] { project.Id }, areas = new[] { FleetOperatorPolicy.Acceptance } } }));
+        var activation = factory.Services.GetRequiredService<PersonaActivationStore>().List(workspace).Personas
+            .Single(persona => persona.Id == FleetOperatorPolicy.RoleId).Activation!;
+        return (workspace, activation, _clock.GetUtcNow().UtcDateTime);
+    }
+
+    private (PersonaOccurrenceService Occurrences, PersonaSchedulingService Scheduling, PersonaReportStore Reports,
+        PersonaItemStore Items, string ReportPath) FleetStores(WebApplicationFactory<Program> factory, string workspace)
+    {
+        var directory = Path.Combine(_workspace, ".metadata");
+        var reportDir = Path.Combine(directory, "persona-reports");
+        var scheduling = new PersonaSchedulingService(Path.Combine(directory, "persona-scheduling"));
+        var reports = new PersonaReportStore(reportDir);
+        var items = new PersonaItemStore(Path.Combine(directory, "persona-items"));
+        var occurrences = ActivatorUtilities.CreateInstance<PersonaOccurrenceService>(factory.Services, scheduling, reports, items);
+        return (occurrences, scheduling, reports, items, Path.Combine(reportDir, workspace + ".json"));
+    }
+
+    private static PersonaOccurrenceReceipt ScheduleFleet(PersonaSchedulingService scheduling, string workspace,
+        PersonaActivationV1 activation, DateTime now, bool meterComplete = true)
+        => Assert.Single(scheduling.Sweep(workspace, now, null, [activation],
+            new Dictionary<string, IReadOnlyList<PersonaTrigger>>
+            {
+                [activation.PersonaId] = [new(now, FleetOperatorPolicy.DiagnosisTrigger, "case:current"),
+                    new(now, PersonaSchedulingService.ManualRunTrigger, "manual:fixture")],
+            }, _ => new(WorkspaceQuotaPolicy.Ok, meterComplete, ["runner"], false, true)));
+
+    [Fact]
     public async Task Activation_needs_a_step_up_and_pause_and_deactivation_do_not()
     {
         using var factory = BuildFactory();
@@ -93,6 +210,143 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(["persona.activate", "persona.pause", "persona.deactivate"],
             security.ControlPlaneAudit.Read(auditStart + 1, 100)
                 .Where(entry => entry.Target == $"persona:{workspaceId}/operations-warden").Select(entry => entry.Operation));
+    }
+
+    [Fact]
+    public async Task Installation_quality_has_its_own_grant_and_publishes_a_quiet_daily_receipt()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        const string path = "/api/personas/installation/duties/integration-tests";
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(path))).GetProperty("state").GetString());
+        using (var refused = await owner.PostAsJsonAsync($"{path}/activate", new { }))
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var duties = factory.Services.GetRequiredService<AgentStudio.Personas.InstallationDuties>();
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var result = await ReadOk(owner.GetAsync(path));
+        var daily = result.GetProperty("daily");
+        Assert.Equal("quality-lead", daily.GetProperty("roleId").GetString());
+        Assert.Equal(0, daily.GetProperty("tokens").GetInt64());
+        Assert.Empty(daily.GetProperty("installationDuty").GetProperty("research").EnumerateArray());
+
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var repeated = await ReadOk(owner.GetAsync(path));
+        Assert.Equal(daily.GetProperty("key").GetString(), repeated.GetProperty("daily").GetProperty("key").GetString());
+        await ReadOk(owner.PostAsJsonAsync($"{path}/stop", new { }));
+        Assert.Equal("inactive", (await ReadOk(owner.GetAsync(path))).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Installation_quality_daily_receipt_excludes_failures_and_guards_at_and_after_its_cutoff()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        const string path = "/api/personas/installation/duties/integration-tests";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+        var project = RegisterAlpha(factory);
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var cutoff = new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero);
+        var sha = new string('a', 40);
+        foreach (var (id, end) in new[] { ("before", cutoff.AddMinutes(-1)), ("at", cutoff), ("after", cutoff.AddMinutes(1)) })
+        {
+            var run = new AgentStudio.TaskServer.Contracts.PostMergeRunRecord(id, project.Id, "window", sha,
+                null, null, null, 1, ["test"], [new("test", 1, false, FailedTests: [id]) { SuiteId = "guard" }],
+                "red", end.AddMinutes(-2), end)
+            {
+                TestVerdicts = [new(id, "guard", "guard", [new("initial", "fail", null, sha)], "unknown")],
+            };
+            Assert.NotNull(store.Record(project.Id, run with { Status = "running", FinishedAtUtc = null }));
+            Assert.NotNull(store.Record(project.Id, run));
+        }
+
+        _clock.Advance(TimeSpan.FromMinutes(8));
+        await factory.Services.GetRequiredService<InstallationDuties>()
+            .SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        var result = await ReadOk(owner.GetAsync(path));
+        var daily = result.GetProperty("daily").GetProperty("installationDuty").GetProperty("integration");
+        var latest = result.GetProperty("latest").GetProperty("installationDuty").GetProperty("integration");
+        Assert.Equal("guard/before", Assert.Single(daily.GetProperty("failures").EnumerateArray()).GetProperty("signature").GetString());
+        Assert.Equal("before", Assert.Single(daily.GetProperty("guards").EnumerateArray()).GetProperty("id").GetString());
+        Assert.Equal(new[] { "after", "at" }, latest.GetProperty("guards").EnumerateArray()
+            .Select(guard => guard.GetProperty("id").GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Installation_spend_reads_repeat_counts_and_evidence_from_the_model_call_ledger()
+    {
+        _clock.Advance(TimeSpan.FromHours(22) + TimeSpan.FromMinutes(55));
+        using var factory = BuildFactory(taskServer: () => new WaitCountHandler());
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/model-watch/activate", new { }));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await factory.Services.GetRequiredService<InstallationDuties>()
+            .SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+
+        var result = await ReadOk(owner.GetAsync("/api/personas/installation/duties/spend-efficiency"));
+        var duty = result.GetProperty("daily").GetProperty("installationDuty");
+        var goal = duty.GetProperty("goals").EnumerateArray().First();
+        Assert.Equal(25m, goal.GetProperty("value").GetDecimal());
+        Assert.Equal(5, goal.GetProperty("denominator").GetInt32());
+        Assert.Equal(4, goal.GetProperty("sample").GetInt32());
+        Assert.Equal("unknown", goal.GetProperty("status").GetString());
+        var evidence = Assert.Single(goal.GetProperty("evidence").EnumerateArray()).GetString();
+        Assert.Equal($"/api/v1/projects/{project.Id}/model-calls/mc_repeat", evidence);
+        Assert.Equal("mc_repeat", (await ReadOk(owner.GetAsync(evidence))).GetProperty("id").GetString());
+        Assert.Equal(1, duty.GetProperty("efficiency").GetProperty("repeatedWaitCalls").GetInt32());
+    }
+
+    [Fact]
+    public async Task Installation_reactivation_releases_unpublished_reservations_and_recovers_owned_drafts()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var installation = factory.Services.GetRequiredService<InstallationModelWatch>();
+        var scheduling = factory.Services.GetRequiredService<PersonaSchedulingService>();
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+        const string path = "/api/personas/installation/duties/integration-tests";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+
+        var active = installation.CurrentActivation(InstallationMeasurements.QualityRole)!;
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var receipt = scheduling.RecordInstallationDuty(active, now, new(
+            InstallationMeasurements.Integration, active.PersonaId, new(now.AddHours(-1), now.AddHours(1), now),
+            "signal/test", "partial", [], now.AddHours(1), [], []));
+        var absent = new InstallationResearch("unpublished-draft", "absent", "reserved", null, project.Id, null, 25_000, 1m, now);
+        var persisted = absent with { Id = "persisted-draft", Condition = "persisted" };
+        scheduling.RecordInstallationResearch(receipt.Key, absent);
+        scheduling.RecordInstallationResearch(receipt.Key, persisted);
+        Assert.Equal(persisted.Id, mutations.CreateInstallationResearch(new()
+        {
+            Id = persisted.Id, Project = project.Id, Title = "Existing diagnostic draft",
+            CreationSource = $"installation-persona:{receipt.Key}",
+            CreatedBy = TimelineActors.Persona(active.PersonaId, receipt.Key),
+            PromptMarkdown = "Verify the recorded evidence.",
+            Mode = TaskModes.Research,
+        }));
+
+        await ReadOk(owner.PostAsJsonAsync($"{path}/stop", new { }));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{path}/activate", new { }));
+        var duties = factory.Services.GetRequiredService<InstallationDuties>();
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+        await duties.SweepAsync(_clock.GetUtcNow().UtcDateTime, CancellationToken.None);
+
+        var actions = scheduling.Receipts(receipt.WorkspaceId).Single(row => row.Key == receipt.Key).InstallationDuty!.Research;
+        Assert.Equal(absent with { Status = "released", Reason = "activation-ended", ReservedTokens = 0, ReservedUsd = 0 },
+            actions.Single(row => row.Id == absent.Id));
+        Assert.Equal(persisted with { Status = "drafted", Card = persisted.Id }, actions.Single(row => row.Id == persisted.Id));
+        Assert.Null(factory.Services.GetRequiredService<TaskScannerService>().FindJob(absent.Id, project.StorageLocation));
     }
 
     [Fact]
@@ -436,7 +690,28 @@ public sealed class PersonaEndpointsTests : IDisposable
         return client;
     }
 
-    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human")
+    private ProjectRecord RegisterAlpha(WebApplicationFactory<Program> factory) =>
+        factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
+            Path.Combine(_workspace, "projects", "alpha"), "alpha", DefaultWorkspace.Id, _clock);
+
+    private sealed class WaitCountHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/model-calls/mc_repeat", StringComparison.Ordinal) == true)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = JsonContent.Create(new { id = "mc_repeat" }) });
+            if (request.RequestUri?.AbsolutePath.EndsWith("/model-calls/query", StringComparison.Ordinal) != true
+                || !request.RequestUri.Query.Contains("waitCounts=true", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            var result = new AgentStudio.TaskServer.Contracts.ModelCallWindow(
+                new(5, 0, 3, 0, 0, 0, 0, 0, 0, 5, null, WorkCalls: 2),
+                [], null, [], null, new(2, 1, ["mc_repeat"]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(result) });
+        }
+    }
+
+    private WebApplicationFactory<Program> BuildFactory(string creationSource = "human", Func<HttpMessageHandler>? taskServer = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -456,6 +731,7 @@ public sealed class PersonaEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
+                ["InstallationPersonas:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",
                 ["Security:Profile"] = "networked",
                 ["AllowedHosts"] = "studio.test",
                 ["DeliveryChain:Guarded"] = "false",
@@ -469,6 +745,8 @@ public sealed class PersonaEndpointsTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                if (taskServer is not null)
+                    services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(taskServer);
             });
         });
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();

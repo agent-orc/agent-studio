@@ -163,7 +163,9 @@ public sealed record PostWorkClaimRequest(
     long RuntimeCapacityAppliedVersion,
     bool AcceptAuthorCheck = false,
     string? AuthorCheckImage = null,
-    long? AuthorCheckDiskFreeBytes = null);
+    long? AuthorCheckDiskFreeBytes = null,
+    bool AcceptAuthorCheckPlans = false,
+    bool AcceptAuthorCheckTypedPlans = false);
 
 public sealed record PostWorkClaimResponse(
     string Status,

@@ -81,12 +81,12 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
 
         var factTime = _clock.GetUtcNow().UtcDateTime;
         var expected = new Dictionary<string, DateTime>(StringComparer.Ordinal);
-        // Deploy completion, environment incidents, review-host drift and
-        // missing post-merge runs, red post-merge incidents and overlap starvation have their own sources. A running batch
-        // without a live gate needs a stale snapshot; this fixture registers
-        // the remaining sources.
+        // This fixture registers a subset of sources. Acceptance candidates
+        // are published by the acceptance observer and covered in the
+        // acceptance integration round trips.
         var seededTypes = OperatorDecisionTypes.All
             .Where(type => type != OperatorDecisionTypes.DeployCompleted
+                && type != OperatorDecisionTypes.AcceptanceCandidateChanged
                 && type != OperatorDecisionTypes.EnvironmentIncidentOpen
                 && type != OperatorDecisionTypes.ElevationRateEnded
                 && type != OperatorDecisionTypes.AuditAlert

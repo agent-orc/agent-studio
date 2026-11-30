@@ -495,10 +495,10 @@ public sealed partial class PostMergeIncidentService
             return prior.Id;
         }
         var route = RepairRoute(project, RedTestModelRung.Medium);
-        var cardId = _mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+        var cardId = _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
         {
-            Id = repairId, Project = project.Id, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
-            Order = 0, CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource, CreatedBy = principal,
+            Id = repairId, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
+            Order = 0, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,
             PromptMarkdown = Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,

@@ -7,7 +7,9 @@ public sealed partial class AccessSecurityStore
 {
     public static readonly TimeSpan MaxPersonaOccurrenceLifetime = TimeSpan.FromMinutes(30);
 
-    internal string? ModelWatchPrincipal()
+    internal string? ModelWatchPrincipal() => InstallationPersonaPrincipal(InstallationModelWatch.RoleId);
+
+    internal string? InstallationPersonaPrincipal(string role)
     {
         if (OperatorKillRequested) return null;
         lock (_gate)
@@ -16,7 +18,7 @@ public sealed partial class AccessSecurityStore
             var account = state.ServiceAccounts.FirstOrDefault(candidate =>
                 candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
                 && candidate.PersonaWorkspaceId == InstallationModelWatch.ScopeId
-                && candidate.PersonaId == InstallationModelWatch.RoleId);
+                && candidate.PersonaId == role);
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)

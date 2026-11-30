@@ -254,12 +254,14 @@ public sealed class PostWorkDaemon
     private async Task RecoverPersistedClaimAsync(CancellationToken ct)
     {
         if (ReadPersistedClaim(_stateDir) is not { } lease) return;
-        // The earlier process cannot prove its steps finished; clean its
-        // container or process tree and let the server lease expire. The
-        // subject is then reclaimed under a newer fence.
+        // Recover an author-check report only from its fenced checkpoint.
+        // Other post-work subjects use their existing retry after lease loss.
         var workDirectory = WorkDirectory(lease);
-        if (lease.SubjectId.StartsWith("ac_", StringComparison.Ordinal) && AuthorCheckWorker is { } worker)
+        if (lease.SubjectId.StartsWith("ac_", StringComparison.Ordinal))
+        {
+            var worker = AuthorCheckWorker ?? throw new InvalidOperationException("Author-check cleanup adapter is unavailable.");
             await worker.RecoverAsync(lease, workDirectory, ct);
+        }
         else
             await _executor.CleanupAsync(lease, workDirectory, ct);
         _log($"post-work recovered attempt={lease.AttemptId} fence={lease.Fence}; cleaned and left to the authority");
@@ -273,8 +275,16 @@ public sealed class PostWorkDaemon
     {
         Directory.CreateDirectory(_stateDir);
         var temporary = ClaimPath(_stateDir) + $".{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(lease, Json));
-        File.Move(temporary, ClaimPath(_stateDir), overwrite: true);
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, lease, Json);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, ClaimPath(_stateDir), overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private void ClearPersisted() => File.Delete(ClaimPath(_stateDir));

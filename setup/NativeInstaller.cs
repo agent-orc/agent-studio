@@ -882,6 +882,8 @@ internal sealed class NativeInstaller(
             Environment=HOME={configuration.HomeDirectory}
             EnvironmentFile={environmentPath}
             ExecStart={paths.HostOpt}/current/agent-host --poll
+            # Acceptance probes are daemon-owned and must end even after a forced stop.
+            ExecStopPost={paths.HostOpt}/current/agent-host model-probe-cleanup --help
             Restart=always
             RestartSec=10s
             TimeoutStopSec=90s
