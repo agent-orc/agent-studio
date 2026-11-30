@@ -6,19 +6,26 @@ namespace AgentStudio.Tests.Architecture;
 
 /// <summary>
 /// Finds test methods that reach a known real process or listener boundary.
-/// Uses syntax so comments, fixture source strings and TestServer do not count.
+/// Uses syntax to recognize boundaries and symbols to resolve types in test source.
 /// The walk covers local calls, named test helpers and fixture initialization.
 /// </summary>
 internal static class MachineBoundProcessGuard
 {
     internal static string[] FindRoutineProcessTests(IReadOnlyList<(string Path, string Text)> sources)
     {
-        var types = sources.SelectMany(source => CSharpSyntaxTree.ParseText(source.Text, path: source.Path)
-                .GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
+        var trees = sources.Select(source => CSharpSyntaxTree.ParseText(source.Text, path: source.Path)).ToArray();
+        var assembly = typeof(MachineBoundProcessGuard).Assembly;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Where(path => path != assembly.Location)
+            .Select(path => MetadataReference.CreateFromFile(path));
+        var compilation = CSharpCompilation.Create(assembly.GetName().Name, trees, references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var models = trees.ToDictionary(tree => tree, tree => compilation.GetSemanticModel(tree));
+        var types = trees.SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
             .ToArray();
         var byName = types.ToLookup(type => type.Identifier.ValueText, StringComparer.Ordinal);
         var names = types.ToDictionary(type => type, TypeName);
-        var parts = types.ToLookup(type => names[type], StringComparer.Ordinal);
         var hierarchies = types.ToDictionary(type => type, type => Hierarchy(type).ToArray());
         var initializers = types.ToDictionary(type => type, type => Initializers(type).ToArray());
         var methods = types.ToDictionary(type => type, type => type.Members.OfType<MethodDeclarationSyntax>()
@@ -35,7 +42,8 @@ internal static class MachineBoundProcessGuard
             .ToArray();
 
         bool IsMachineBound(TypeDeclarationSyntax type, MethodDeclarationSyntax method)
-            => HasMachineBound(method.AttributeLists) || hierarchies[type].Any(part => HasMachineBound(part.AttributeLists));
+            => HasMachineBound(method.AttributeLists)
+                || hierarchies[type].Any(part => part is not InterfaceDeclarationSyntax && HasMachineBound(part.AttributeLists));
 
         bool ReachesBoundary(TypeDeclarationSyntax type, MethodDeclarationSyntax test)
         {
@@ -71,7 +79,7 @@ internal static class MachineBoundProcessGuard
                     var expression = invocation.Expression;
                     var candidates = expression is MemberAccessExpressionSyntax
                         { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
-                        ? ReceiverTypes(access.Expression).SelectMany(receiver => byName[receiver])
+                        ? ReceiverTypes(access.Expression)
                             .SelectMany(part => hierarchies[part])
                         : containingTypes;
                     var name = Name(expression);
@@ -80,12 +88,17 @@ internal static class MachineBoundProcessGuard
                         pending.Push(helper);
                 }
 
-                IEnumerable<string> ReceiverTypes(ExpressionSyntax receiver)
+                IEnumerable<TypeDeclarationSyntax> ReceiverTypes(ExpressionSyntax receiver)
                 {
                     if (receiver is ObjectCreationExpressionSyntax creation)
-                        return [Name(creation.Type)];
+                        return byName[Name(creation.Type)];
                     var name = Name(receiver);
-                    return localTypes[name].Concat(containingTypes.SelectMany(part => fields[part][name])).Append(name);
+                    if (localTypes[name].Contains("var", StringComparer.Ordinal)
+                        && models[receiver.SyntaxTree].GetSymbolInfo(receiver).Symbol is ILocalSymbol
+                            { Type: INamedTypeSymbol { TypeKind: not TypeKind.Error } inferred })
+                        return Declarations(inferred);
+                    return localTypes[name].Concat(containingTypes.SelectMany(part => fields[part][name])).Append(name)
+                        .SelectMany(receiverType => byName[receiverType]);
                 }
             }
             return false;
@@ -93,22 +106,25 @@ internal static class MachineBoundProcessGuard
 
         IEnumerable<TypeDeclarationSyntax> Hierarchy(TypeDeclarationSyntax type)
         {
-            var pending = new Stack<TypeDeclarationSyntax>();
-            var seen = new HashSet<TypeDeclarationSyntax>();
-            pending.Push(type);
-            while (pending.TryPop(out var current))
+            var symbol = models[type.SyntaxTree].GetDeclaredSymbol(type);
+            if (symbol is null)
             {
-                foreach (var part in parts[names[current]])
-                {
-                    if (!seen.Add(part)) continue;
-                    yield return part;
-                    if (part.BaseList is not { } bases) continue;
-                    foreach (var ancestor in bases.Types.SelectMany(entry => byName[Name(entry.Type)]))
-                        pending.Push(ancestor);
-                }
+                yield return type;
+                yield break;
             }
+
+            for (var current = symbol; current is not null; current = current.BaseType)
+            {
+                foreach (var part in Declarations(current)) yield return part;
+            }
+
+            foreach (var part in symbol.AllInterfaces.SelectMany(Declarations)) yield return part;
         }
     }
+
+    private static IEnumerable<TypeDeclarationSyntax> Declarations(INamedTypeSymbol symbol)
+        => symbol.OriginalDefinition.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
+            .OfType<TypeDeclarationSyntax>();
 
     private static IEnumerable<MemberDeclarationSyntax> Initializers(TypeDeclarationSyntax type)
         => type.Members.Where(member => member is ConstructorDeclarationSyntax

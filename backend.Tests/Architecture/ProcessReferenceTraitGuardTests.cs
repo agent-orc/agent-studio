@@ -43,6 +43,12 @@ public sealed class ProcessReferenceTraitGuardTests
                         public static void Listen() => builder.UseKestrel();
                         public static void InMemory() => builder.UseTestServer();
                     }
+                    internal interface IFixture
+                    {
+                        void Start() => Harness.Start();
+                    }
+                    internal interface IDerivedFixture : IFixture;
+                    internal sealed class DerivedFixture : IDerivedFixture;
                     """),
                 ("ProofTests.cs", """
                     namespace Fixtures;
@@ -50,6 +56,11 @@ public sealed class ProcessReferenceTraitGuardTests
                     {
                         [Fact] public void UntaggedProcess() => Harness.Start();
                         [Fact] public void UntaggedListener() => Harness.Listen();
+                        [Fact] public void UntaggedInterfaceProcess()
+                        {
+                            IDerivedFixture fixture = new DerivedFixture();
+                            fixture.Start();
+                        }
                         [Theory, Trait("Category", "MachineBound")]
                         public void TaggedProcess() => Harness.Start();
                         [Fact] public void InMemory() => Harness.InMemory();
@@ -64,7 +75,84 @@ public sealed class ProcessReferenceTraitGuardTests
                     }
                     """),
             ]);
-        Assert.Equal(["Fixtures.ProofTests.UntaggedListener", "Fixtures.ProofTests.UntaggedProcess"], violations);
+        Assert.Equal([
+            "Fixtures.ProofTests.UntaggedInterfaceProcess",
+            "Fixtures.ProofTests.UntaggedListener",
+            "Fixtures.ProofTests.UntaggedProcess",
+        ], violations);
+    }
+
+    [Fact]
+    public void Machine_boundary_follows_an_instance_returned_by_a_factory()
+    {
+        var violations = MachineBoundProcessGuard.FindRoutineProcessTests(
+            [
+                ("Fixture.cs", """
+                    using System.Diagnostics;
+
+                    namespace Fixtures;
+                    internal sealed class ProcessFixture
+                    {
+                        public static ProcessFixture Create() => new();
+                        public void Start() => Process.Start("git");
+                        public void InMemory() { }
+                    }
+                    """),
+                ("ProofTests.cs", """
+                    using Fixtures;
+
+                    namespace Proofs;
+                    public sealed class ProofTests
+                    {
+                        [Fact] public void UntaggedProcess()
+                        {
+                            var fixture = ProcessFixture.Create();
+                            fixture.Start();
+                        }
+
+                        [Fact] public void InMemory()
+                        {
+                            var fixture = ProcessFixture.Create();
+                            fixture.InMemory();
+                        }
+                    }
+                    """),
+            ]);
+        Assert.Equal(["Proofs.ProofTests.UntaggedProcess"], violations);
+    }
+
+    [Fact]
+    public void Machine_boundary_inherits_only_from_the_resolved_base_class()
+    {
+        var violations = MachineBoundProcessGuard.FindRoutineProcessTests(
+            [
+                ("MachineProof.cs", """
+                    namespace Machine;
+                    [Trait("Category", "MachineBound")]
+                    public abstract class Proof;
+                    """),
+                ("RoutineProof.cs", """
+                    namespace Routine;
+                    public abstract class Proof;
+                    """),
+                ("ProofTests.cs", """
+                    using System.Diagnostics;
+                    using Routine;
+                    using MachineProof = Machine.Proof;
+
+                    namespace Proofs;
+                    public sealed class RoutineTests : Proof
+                    {
+                        [Fact] public void UntaggedProcess() => Process.Start("git");
+                    }
+
+                    public sealed class MachineTests : MachineProof
+                    {
+                        [Fact] public void TaggedProcess() => Process.Start("git");
+                    }
+                    """),
+            ]);
+        Assert.Equal(["Proofs.RoutineTests.UntaggedProcess"], violations);
     }
 
     [Fact]
