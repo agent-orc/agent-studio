@@ -102,19 +102,20 @@ public static class GateEnvironmentRetryReceipts
             parked);
     }
 
-    public static void RecordRetry(
+    public static bool RecordRetry(
         TimelineLog timeline,
         string folderPath,
         string deliverySha,
         string source,
         int rung,
-        string summary)
+        string summary,
+        Dictionary<string, string>? details = null)
         => timeline.Append(
             folderPath,
             TimelineEventKinds.IntegrationGateEnvironmentRetried,
             TimelineActors.System,
             summary,
-            details: new Dictionary<string, string>
+            details: new Dictionary<string, string>(details ?? [])
             {
                 [DeliveryShaKey] = deliverySha,
                 [SourceKey] = source,

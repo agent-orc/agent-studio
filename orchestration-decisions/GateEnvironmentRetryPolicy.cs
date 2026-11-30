@@ -22,6 +22,8 @@ public static class GateEnvironmentRetryReasons
     public const string HostRelocation = "gate-host-relocation";
     public const string HostRecovered = "gate-host-repair-recovered";
     public const string HumanHold = "gate-environment-human-hold";
+    public const string ReplayChanged = "gate-environment-replay-changed";
+    public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
 
     /// <summary>
     /// AGT-3792: a transport failure is replayable, but not by the timed
@@ -50,6 +52,8 @@ public static class GateEnvironmentRetryReasons
             "An acceptance integration for this task is already running; wait for it to settle before retrying.",
         NotAGateEnvironmentFailure => "This task has no integration failure that can be replayed for the same delivery.",
         NoPassedReview => "The current delivery has no settled passed review to reuse.",
+        ReplayChanged => "The delivery, admission or retry budget changed before replay.",
+        ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
     };
 }
@@ -129,7 +133,9 @@ public sealed record GateEnvironmentRetryFacts(
     bool HumanHold = false,
     bool OperatorRequest = false,
     bool HostRelocationAvailable = false,
-    bool HostRelocationSpent = false);
+    bool HostRelocationSpent = false,
+    bool ReviewAdmissionSatisfied = false,
+    string? ReviewAdmissionRefusal = null);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -216,8 +222,8 @@ public static class GateEnvironmentRetryPolicy
         if (!facts.RequiresIntegration) return GateEnvironmentRetryReasons.NoCodeDelivery;
         if (facts.AcceptanceIntegrationInFlight) return GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight;
         if (!facts.IsGateEnvironmentFailure) return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
-        if (!facts.ReviewPassed && !facts.IntegrationBeforeFreshReview)
-            return GateEnvironmentRetryReasons.NoPassedReview;
+        if (!facts.ReviewPassed && !facts.ReviewAdmissionSatisfied && !facts.IntegrationBeforeFreshReview)
+            return facts.ReviewAdmissionRefusal ?? GateEnvironmentRetryReasons.NoPassedReview;
         return null;
     }
 
