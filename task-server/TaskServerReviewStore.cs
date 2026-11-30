@@ -461,7 +461,7 @@ public sealed partial class TaskServerStore
                     if (routing.Subject is null)
                     {
                         capabilityBlock = routing.Reason;
-                        capabilityBlockReason = "model-route-wait";
+                        capabilityBlockReason = routing.ReasonCode ?? "model-route-wait";
                         continue;
                     }
                     var candidateRequirements = RequiredReviewCapabilities(

@@ -795,6 +795,24 @@ second-factor step-up. If the revision changed, read the current observation
 before confirming. Binding responses contain digests and metadata only.
 Native credentials stay in their respective role homes.
 
+### Quota admission for bound accounts (AGT-4402)
+
+When the standalone Task Server uses installation model routing, its coding
+claims, work permits and review claims use the claiming role's canonical
+provider binding. The binding must belong to the current registration instance
+and have been observed within three minutes. A fresh auth advertisement that
+reports a different credential generation or source invalidates that binding
+for admission. Periodic observations renew freshness. A change of identity,
+generation or registration instance changes the binding revision.
+
+The router reads only the bound account's current quota window. Roles on
+different machines that bind to the same account use the same window. Each
+separate account uses its own reading. Missing bindings or stale readings
+produce `account-quota-wait` when no permitted route can launch. The selected
+account digest, binding revision, reading time and expiry travel in the
+`modelSelection.accountQuota` receipt. Native sign-ins and authorizations
+remain with the Owner.
+
 ## Entry Points
 
 - Start with [docs/common-problems/](../common-problems) for recurring
