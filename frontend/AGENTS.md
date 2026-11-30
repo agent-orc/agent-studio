@@ -457,6 +457,12 @@ instance, or restores the original descriptor after each test
 `src/test-dom-prototype-guard.ts` restores every monitored slot a spec left
 changed and fails that spec by name.
 
+`src/test-browser-storage-guard.ts` checks the local storage CLI, model, thinking
+level and last create path preferences at test and file boundaries. Use
+`withStorageValues` in an `aroundEach` hook to seed or remove the keys a test
+owns. The helper restores prior values even when setup, assertions or teardown
+fail.
+
 **Smoke tests** (Cycle 11c). Every standalone component has a generated `<name>.spec.ts` that mounts the component with the standard provider stack (`provideZonelessChangeDetection`, `provideHttpClient` + `provideHttpClientTesting`, `provideRouter([])`) and checks the constructor + `inject()` wiring + decorator metadata don't throw. They DO NOT exercise the full render path — `detectChanges()` is wrapped in try/catch so a missing required input or per-component service stub surfaces as a console note instead of a red test. Re-generate after adding components: `node scripts/generate-smoke-specs.mjs` (skips files that already have a `.spec.ts`).
 
 When you need a real render-path test, hand-tune the spec: seed the required `input.required<...>()` defaults via `fixture.componentRef.setInput(name, value)` and add any per-component service stubs to `providers`. Two specs are currently `it.skip` for that reason (`git-pane`, `protocol-pane`) — they need stubs for `GitPaneService` / `ClaudeSessionPollService`.

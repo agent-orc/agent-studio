@@ -36,39 +36,48 @@ public sealed partial class TaskServerStore
 
             var prior = await ReadProviderAccountAsync(connection, transaction, runnerId, provider, ct);
             var previous = prior?.Binding;
-            var sameRoleLogin = previous is not null && previous.HostId == host;
-            var requiresReconfirmation = sameRoleLogin && previous!.RequiresReconfirmation;
+            var sameHost = previous is not null && previous.HostId == host;
+            var sameInstance = sameHost && prior!.InstanceId == request.InstanceId;
+            var requiresReconfirmation = sameHost && previous!.RequiresReconfirmation;
             if (requiresReconfirmation && observation.Generation is null)
                 return;
 
             var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
                 request.InstanceId, provider, observation.Generation, ct);
-            if (sameRoleLogin && prior!.InstanceId == request.InstanceId
+            var claimedGeneration = observation.Generation;
+            if (sameInstance
                 && previous is { Confidence: "unknown" or "owner-confirmed" }
-                && previous!.Generation is { } currentGeneration
-                && observation.Generation is { } claimedGeneration && currentGeneration != claimedGeneration)
+                && previous.Generation is { } currentGeneration && currentGeneration != claimedGeneration)
             {
                 var currentEvidence = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
                     request.InstanceId, provider, currentGeneration, ct);
                 // A claim cannot replace the registry generation awaiting confirmation.
-                if (requiresReconfirmation ? currentEvidence.Count > 0 || registry.Count == 0
+                if (claimedGeneration is null)
+                {
+                    if (previous.Confidence == "unknown" && currentEvidence.Count > 0)
+                        return;
+                }
+                else if (requiresReconfirmation ? currentEvidence.Count > 0 || registry.Count == 0
                     : currentEvidence.Any(record => record.Supersedes == claimedGeneration)
                         || (currentEvidence.Count > 0
                             && IsOlderNativeAccountGeneration(claimedGeneration, currentGeneration)))
                     return;
             }
 
-            var sameIdentity = sameRoleLogin && prior!.LastIdentifiedDigest == observation.Digest
+            var sameIdentity = sameHost && (sameInstance || observation.Digest is not null)
+                && prior!.LastIdentifiedDigest == observation.Digest
                 && prior!.IsAlias == observation.IsAlias;
             var conflict = (sameIdentity && prior!.RegistryConflict)
                 || registry.Any(record => HasProviderAccountDigest(record)
                     && record.AccountRef != observation.Digest);
             var confidence = "unknown";
-            if (sameRoleLogin && previous!.Confidence == "owner-confirmed" && observation.Generation is not null)
+            if (sameHost && previous!.Confidence == "owner-confirmed" && observation.Generation is not null)
             {
                 requiresReconfirmation = registry.Any(record => ContradictsConfirmation(prior!, record,
                     previous.SubscriptionKey));
-                if (!requiresReconfirmation && (sameIdentity || observation.Digest is null
+                var digestlessRefresh = observation.Digest is null
+                    && (sameInstance || registry.Any(record => record.AccountRef == previous.SubscriptionKey));
+                if (!requiresReconfirmation && (sameIdentity || digestlessRefresh
                     || (!observation.IsAlias && observation.Digest == previous.SubscriptionKey)))
                 {
                     key = previous.SubscriptionKey;
@@ -85,9 +94,9 @@ public sealed partial class TaskServerStore
             var binding = new ProviderAccountBindingDto(host, runnerId, provider, observation.Digest,
                 observation.Generation, confidence, key, registry.Count > 0,
                 previous?.Revision ?? "", previous?.ObservedAt ?? UtcNow, requiresReconfirmation);
-            var keepIdentity = observation.Digest is null && sameRoleLogin
+            var keepIdentity = observation.Digest is null && sameHost
                 && (confidence == "owner-confirmed" || requiresReconfirmation
-                    || previous!.Generation == observation.Generation);
+                    || (sameInstance && previous!.Generation == observation.Generation));
             var isAlias = observation.IsAlias || (keepIdentity && prior!.IsAlias);
             var rememberedDigest = keepIdentity ? prior!.LastIdentifiedDigest : null;
             if (binding != previous || prior is null || prior.InstanceId != request.InstanceId
