@@ -988,11 +988,16 @@ public sealed partial class RemoteReviewPlanBuilder
             ?? throw new InvalidDataException($"Cannot list .NET test sources at {baseSha} for {project}.");
         var paths = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Where(DotNetReferenceSelectionPlanner.IsTestIndexPath).ToArray();
-        var overlay = ReadDotNetOverlay(repositoryPath, baseSha, paths);
+        var inputs = DotNetReviewSource.BuildInputPaths(project).ToArray();
+        var overlay = ReadDotNetOverlay(repositoryPath, baseSha, [.. paths, .. inputs]);
         if (overlay.Failure is not null)
             throw new InvalidDataException(overlay.Failure);
-        return new DotNetTestIndex(overlay.Files.Where(entry => entry.Value is not null)
-            .Select(entry => DotNetSourceScanner.Scan(entry.Key, entry.Value!)));
+        return new DotNetTestIndex(paths.Where(path => overlay.Files.GetValueOrDefault(path) is not null)
+            .Select(path => DotNetSourceScanner.Scan(path, overlay.Files[path]!)))
+        {
+            HasCompleteReviewSources = paths.All(path => overlay.Files.GetValueOrDefault(path) is not null)
+                && DotNetReviewSource.UsesProjectDirectory(inputs, overlay.Files),
+        };
     }
 
     private IReadOnlyDictionary<string, string> FrontendTree(string repositoryPath, string? resultSha)
