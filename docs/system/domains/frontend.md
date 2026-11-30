@@ -1412,7 +1412,7 @@ occur. It is not a claim about tunnel transfer time.
   `MANUAL_MOVE_LANES`, ordered by `LANE_PRESENTATIONS`; moves use
   `BoardMutationsService.changeStateFromDetail` for optimistic paint, Undo,
   and refusal rollback. Runner and exception lanes are never menu targets.
-- `frontend/src/app/services/cli-catalog.store.ts`: boot-hydrated CLI model
+- [`frontend/src/app/features/cli/services/cli-catalog.store.ts`](../../../frontend/src/app/features/cli/services/cli-catalog.store.ts): boot-hydrated CLI model
   catalog cache.
 - `frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`:
   workspace-persistent GPT model and reasoning selection for the canonical

@@ -14,6 +14,9 @@ public sealed class RepositoryPushRecoveryPolicyTests
     [InlineData("fatal: unable to access 'https://github.com/owner/site.git/': The requested URL returned error: 503", true)]
     [InlineData("error: RPC failed; HTTP 500 curl 22", true)]
     [InlineData("send-pack: connection reset by peer", true)]
+    [InlineData("remote: Create a pull request for 'topic' by visiting:\nTo https://github.com/owner/site.git\n ! [remote rejected] HEAD -> topic (failed)\nerror: failed to push some refs", true)]
+    [InlineData(" ! [remote rejected] HEAD -> topic (pre-receive hook declined)", true)]
+    [InlineData("remote: ! [remote rejected] was printed in the hint only", false)]
     [InlineData("remote: Write access to repository not granted.\nfatal: unable to access 'https://github.com/owner/site.git/': The requested URL returned error: 403", false)]
     [InlineData("remote: Permission to owner/site.git denied to reader.\nfatal: unable to access 'https://github.com/owner/site.git/': The requested URL returned error: 403", false)]
     [InlineData("fatal: unable to access 'https://github.com/owner/site.git/': The requested URL returned error: 401", false)]
@@ -23,9 +26,9 @@ public sealed class RepositoryPushRecoveryPolicyTests
     [InlineData("fatal: unable to access 'https://github.com/owner/site.git/': Could not resolve host: github.com", false)]
     [InlineData("! [rejected] HEAD -> topic (non-fast-forward)", false)]
     [InlineData("", false)]
-    public void Only_transient_server_faults_are_retried(string failure, bool retried)
+    public void Remote_refusals_and_transient_faults_use_the_retry_budget(string failure, bool retried)
     {
-        Assert.Equal(retried, RepositoryPushRecoveryPolicy.IsTransient(failure));
+        Assert.Equal(retried, RepositoryPushRecoveryPolicy.IsRetryable(failure));
         Assert.Equal(retried, RepositoryPushRecoveryPolicy.NextDelay(failure, 0) is not null);
     }
 

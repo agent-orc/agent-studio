@@ -18,6 +18,7 @@ export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
   | { kind: 'feed' }
+  | { kind: 'decision-desk' }
   | ({ kind: 'magazine' } & MagazineLocation)
   /** Retired Chat History tab; the app redirects it to the sidebar Chats panel. */
   | { kind: 'chat-history' }
@@ -48,6 +49,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
 
   if (segments.length === 1 && segments[0] === 'board') {
     return { kind: 'board', projectSlug: null };
+  }
+  if (segments.length === 1 && segments[0] === 'decision-desk') {
+    return { kind: 'decision-desk' };
   }
   if (segments.length === 1 && segments[0] === 'feed') {
     return { kind: 'feed' };
@@ -129,6 +133,8 @@ export function studioRouteForTab(
         : `/projects/${studioProjectSlug(tab.projectName)}/board`;
     case 'feed':
       return '/feed';
+    case 'decision-desk':
+      return '/decision-desk';
     case 'magazine':
       return magazinePath(tab);
     case 'hub': {

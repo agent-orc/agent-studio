@@ -22,9 +22,7 @@
   </div>
   <p class="access-hint">Only Owners confirm sessions today. Memory keys allow up to 24 hours; unbound sessions allow up to 8 hours. Renewal does not count as use.</p>
   <div class="access-form__row">
-    <label class="access-field">Authenticator or recovery code
-      <input type="password" autocomplete="one-time-code" placeholder="Leave empty to use a passkey" [value]="factor()" (input)="factor.set($any($event.target).value)" />
-    </label>
+    <app-owner-step-up [disabled]="service.busy()" />
     <button type="button" class="btn btn--primary" [appPendingButton]="service.busy()" pendingLabel="Saving limits…" (click)="save()">Save session limits</button>
   </div>
   <div class="access-form__row">

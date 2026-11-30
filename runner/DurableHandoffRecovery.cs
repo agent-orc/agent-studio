@@ -16,6 +16,8 @@ public sealed class DurableHandoffRecovery
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
 
+    internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
+
     public DurableHandoffRecovery(
         RunnerOptions options,
         TaskServerClient client,
@@ -59,6 +61,7 @@ public sealed class DurableHandoffRecovery
             try
             {
                 var completion = outbox.Items.LastOrDefault(item => item.Kind == "completion");
+                RunLeaseInfoDto? lease = null;
                 if (completion is not null
                     && completion.Sequence <= outbox.LastAcknowledgedSequence)
                 {
@@ -69,7 +72,7 @@ public sealed class DurableHandoffRecovery
                 {
                     try
                     {
-                        var lease = await _client.ReconcileOutboxAuthorityAsync(
+                        lease = await _client.ReconcileOutboxAuthorityAsync(
                             outbox.Authority,
                             Math.Max(30, _options.TtlSeconds),
                             ct);
@@ -92,7 +95,10 @@ public sealed class DurableHandoffRecovery
                     }
                 }
                 reconciled = true;
-                await RecoverAsync(outbox, ct);
+                if (completion is not null && !outbox.Items.Any(item => item.Kind == "final-result"))
+                    await ReplayRetainedWorktreeAsync(outbox, ct);
+                else
+                    await RecoverAsync(outbox, lease, ct);
             }
             catch (TaskServerException ex) when (ex.ErrorCode is "stale-fence" or "lease-not-active")
             {
@@ -112,21 +118,17 @@ public sealed class DurableHandoffRecovery
         }
     }
 
-    private async Task RecoverAsync(DurableRunOutbox outbox, CancellationToken ct)
+    private async Task ReplayRetainedWorktreeAsync(DurableRunOutbox outbox, CancellationToken ct)
+    {
+        await outbox.ReplayAsync((item, token) => _client.SendOutboxItemAsync(outbox.Authority, item, token), ct);
+        outbox.RecordHandoffState("completed");
+        await ReportSafeAsync(outbox, ct);
+    }
+
+    private async Task RecoverAsync(DurableRunOutbox outbox, RunLeaseInfoDto? lease, CancellationToken ct)
     {
         var finalItem = outbox.Items.LastOrDefault(item => item.Kind == "final-result");
         var completion = outbox.Items.LastOrDefault(item => item.Kind == "completion");
-        if (finalItem is null && completion is not null)
-        {
-            foreach (var item in outbox.Pending.Where(item => item.Sequence <= completion.Sequence))
-            {
-                await _client.SendOutboxItemAsync(outbox.Authority, item, ct);
-                outbox.Acknowledge(item.Sequence);
-            }
-            outbox.RecordHandoffState("completed");
-            await ReportSafeAsync(outbox, ct);
-            return;
-        }
         var context = Latest<DurableRunContextPayload>(outbox, "run-context")
                       ?? throw new InvalidDataException(
                           $"Run '{outbox.Authority.RunId}' has no durable repository context.");
@@ -140,9 +142,13 @@ public sealed class DurableHandoffRecovery
             context.RepositoryId,
             context.RepositoryUrl,
             context.DefaultBranch,
+            restoredBaseSha: context.BaseSha,
             sourceRunAttemptId: outbox.Authority.RunId,
             fencingToken: outbox.Authority.Fence,
-            taskTitle: context.TaskTitle);
+            taskTitle: context.TaskTitle)
+        {
+            PushRecovery = PushRecovery,
+        };
 
         var manifest = LatestManifest(outbox);
         ImmutableResultEnvelope envelope;
@@ -152,10 +158,20 @@ public sealed class DurableHandoffRecovery
             manifest ??= await JournalArtifactsAsync(outbox, ct);
             outbox.RecordHandoffState("transferring");
             await ReportSafeAsync(outbox, ct);
-            secured = await workspace.SecureForHandoffAsync(
-                terminal.Outcome,
-                outbox.Authority.RunId,
-                ct);
+            try
+            {
+                secured = await SecureWithHeartbeatAsync(
+                    workspace, terminal.Outcome, outbox.Authority.RunId,
+                    lease ?? throw new InvalidOperationException("Git publication requires an active outbox lease."),
+                    ct);
+            }
+            catch (WorktreeSalvageException ex) when (ex.PushRetryExhausted)
+            {
+                outbox.Enqueue("completion", JsonSerializer.Serialize(
+                    RemoteTaskRunner.BuildUnsecuredWorktreeCompletion(_options.Hostname, ex), Json));
+                await ReplayRetainedWorktreeAsync(outbox, ct);
+                return;
+            }
             var dependencies = await workspace.ReadDependencyIdentitiesAsync(ct);
             envelope = new ImmutableResultEnvelope(
                 context.RepositoryId,
@@ -287,6 +303,27 @@ public sealed class DurableHandoffRecovery
         _log(
             $"outbox recovery completed run={outbox.Authority.RunId} task={outbox.Authority.TaskKey} "
             + $"resultSha={envelope.ResultSha} artifacts={(artifactPartial ? "partial" : "complete")}");
+    }
+
+    private async Task<WorktreeTeardownResult> SecureWithHeartbeatAsync(
+        GitWorkspace workspace, string outcome, string runId, RunLeaseInfoDto lease, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var heartbeat = new LeaseHeartbeat(_client, _options, lease, _log);
+        var renewal = heartbeat.RunAsync(stop, stop.Token);
+        try
+        {
+            return await workspace.SecureForHandoffAsync(outcome, runId, stop.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && stop.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("Publication recovery stopped before Git could secure the worktree.");
+        }
+        finally
+        {
+            stop.Cancel();
+            await renewal;
+        }
     }
 
     private async Task ReplayPendingArtifactReportAsync(DurableRunOutbox outbox, CancellationToken ct)

@@ -600,6 +600,13 @@
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
         </tr>
+        <tr id="case-agt-4593-result-push-rejections">
+          <td>2026-11-29</td>
+          <td><code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4376</code><br><span class="small">result-push-rejections (fix <code>AGT-4593</code>)</span></td>
+          <td>No CLI crashed. Three salvage pushes received terminal rejections at 19:27:12, 19:34:12, and 19:47:20 UTC. Seven other pushes succeeded. The three cards reached <code>worktree-blocked</code> with local work retained.</td>
+          <td>The per-card gates carried the failure but Operations had no project-level view of the refused deliveries. Deploy 68 preceded the failures and is recorded as context.</td>
+          <td>Operations shows the first unsecured delivery. Two distinct attempts within ten minutes open one incident for the repository and push remote. The incident remains open until every affected ref is verified on the push remote at its retained commit or receives an explicit disposition. The monolith runner replays queued receipts under the original fenced identity after settlement or restart. If the state outbox is unwritable, it queues the rejection under the runner work directory. If neither directory is writable, settlement requires a server acknowledgement.</td>
+        </tr>
         <tr id="case-github-transient-push-failures">
           <td>2026-11-04</td>
           <td><code>AGT-3497</code>, <code>AGT-3495</code>, <code>AGT-3500</code>, <code>AGT-3476</code>, <code>AGT-3474</code>, <code>AGT-3501</code><br><span class="small">transient-github-push-failures (fix <code>AGT-3504</code>)</span></td>
@@ -3787,6 +3794,27 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-decision-desk-magazine-integration">
+          <td>2026-11-29</td>
+          <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>
+          <td>Delivery <code>eedf32280575</code> stopped at <code>merge-into-develop</code> after three strategies encountered conflicts in Studio route and tab files.</td>
+          <td>The Decision Desk delivery and the Magazine route work added branches at the same insertion points. The platform prepared an active merge with target <code>e478a3e127f9</code>.</td>
+          <td>The recovery keeps both route contracts and returns the resolved files for platform-owned publication.</td>
+        </tr>
+        <tr id="case-review-verdicts-on-missing-report">
+          <td>2026-11-29</td>
+          <td><code>AGT-4433</code><br><span class="small">missing-test-report-verdicts</span></td>
+          <td>Three review workers stopped when verify-11 twice exited zero without a test report.</td>
+          <td>The infrastructure exception retained command evidence and discarded completed verdicts. Each settlement classified the missing measurements as ReviewInfra and the third reached Escalated.</td>
+          <td>Stopped workers retain decided steps. A named failure that reproduces on a majority of candidate runs against a passing baseline supplies the test and counts to the product finding.</td>
+        </tr>
+        <tr id="case-agt-4510-review-base-reader">
+          <td>2026-11-29</td>
+          <td><code>AGT-4510</code><br><span class="small">review-base-reader</span></td>
+          <td>Review claims, run completion and pipeline settings returned HTTP 500 after the project checkout acquired a new fixed-check selector. Executors went idle until the operator restored the previous inventory.</td>
+          <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
+          <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -3919,6 +3947,13 @@
           <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
           <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-remote-review-empty-vstest-selection">
+          <td>2026-11-29</td>
+          <td><code>AGT-4497</code><br><span class="small">remote-review-empty-vstest-selection</span></td>
+          <td>No CLI crashed. Reviews of AGT-4433 and AGT-4192 reached <code>ReviewInfra / TestReportUnavailable</code> and escalated after VSTest reported no matching tests.</td>
+          <td>The affected test slice selected classes its own filter excluded. Retrying the same filter repeated the empty run.</td>
+          <td>The planner removes excluded class selectors and omits empty slices. A matching VSTest no-match line produces a not-applicable <code>EmptyTestSelection</code> verdict with its filter, so the review can settle the remaining evidence.</td>
+        </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
           <td><code>AGT-4373</code><br><span class="small">codex-usage-window-model-wait</span></td>
@@ -3966,6 +4001,34 @@
           <td>The delivery and target <code>c904f0c65c07</code> added overlapping case-log rows and post-merge journal members.</td>
           <td>The recovery retains both case histories, window claim recovery and checkpoint validation with the short temp root. The resolved files return to the platform for integration.</td>
         </tr>
+        <tr id="case-review-step-model-unclaimable">
+          <td>2026-11-29</td>
+          <td><code>AGT-4499</code><br><span class="small">review-step-model-unclaimable</span></td>
+          <td>The visual review routes named a Claude model the review hosts did not accept. No CLI started, and AGT-4430 and AGT-4316 remained queued in Auto Review.</td>
+          <td>A queued attempt retained its frozen route and counted as owned. Individual claim refusals were visible in logs.</td>
+          <td>Operations and the task detail show the aged fleet-wide capability blocker. An operator can supersede the queued attempt and create a replacement for the same coding result.</td>
+        </tr>
+        <tr id="case-generic-remote-push-refusal">
+          <td>2026-11-29 to 2026-11-30</td>
+          <td><code>AGT-4376</code>, <code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4402</code><br><span class="small">generic-remote-push-refusal (fix <code>AGT-4610</code>)</span></td>
+          <td>No CLI crashed. After Deploy 68, origin returned <code>[remote rejected] (failed)</code> on salvage pushes and the cards parked as retained unsecured worktrees. An operator round later published the retained commits.</td>
+          <td>The publication retry policy recognized explicit server faults but missed Git's generic remote rejection status.</td>
+          <td>The runner keeps the lease and checkout during bounded backoff, then reads the exact remote ref before reissuing the push. It logs every refusal with credentials masked. Exhaustion parks the card with the attempt count and remote message.</td>
+        </tr>
+        <tr id="case-remote-push-proof-unavailable">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">remote-push-proof-unavailable</span></td>
+          <td>No CLI crashed. Review found that failed ref lookups could use the entire push retry budget after one refused push. Recovery could then journal and replay a blocked completion while the remote outcome was unknown.</td>
+          <td>Push retries and ref lookups shared one counter.</td>
+          <td>Ref lookups have their own bounded backoff. If the remote outcome remains unknown, the durable outbox stays in <code>transfer-recovery</code> so recovery can check the exact ref again. A confirmed exhausted push budget can still park the card.</td>
+        </tr>
+        <tr id="case-legacy-push-proof-unavailable">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">legacy-push-proof-unavailable</span></td>
+          <td>No CLI crashed. Review found that the compatibility runner could reach the blocked terminal after a refused push whose ref could not be verified.</td>
+          <td>The compatibility completion treated an unknown remote outcome as an unsecured worktree and released the lease.</td>
+          <td>The runner keeps the checkout and persists the original attempt in <code>finalizing</code>. Finalization retries check the remote refs again before publishing or completing.</td>
+        </tr>
         <tr id="case-agt-4416-unchecked-recurrence">
           <td>2026-11-29</td>
           <td><code>AGT-4416</code><br><span class="small">unchecked-review-recurrence</span></td>
@@ -3979,6 +4042,27 @@
           <td>Deploy 67 returned HTTP 502 after the detached worker finished and secured its result ref. Inactivity recovery returned the card to Ready, where a second coding run started. The worker did not crash.</td>
           <td>The compatibility runner could lose the exact completion between Git cleanup and acknowledgement. Recovery treated the expired lease and finished process as an inactive attempt.</td>
           <td>The compatibility slot and the v1 outbox keep the fenced completion through settlement. Both preserve per-file results or record partial evidence explicitly. A freshly claimed worker confirms its fence before launch. The recovered successful delivery reaches Auto Review.</td>
+        </tr>
+        <tr id="case-reviewed-attribution-before-merge">
+          <td>2026-11-27</td>
+          <td><code>AGT-4108</code><br><span class="small">reviewed-attribution-before-merge</span></td>
+          <td>No CLI crashed. Three integration attempts rolled back at <code>merge-into-develop</code> because the mechanical replay could not persist a mapping over an empty commit chain.</td>
+          <td>Repair card AGT-4172 published the same four file changes. The original later published an empty attribution commit.</td>
+          <td>AGT-4540 checks the fenced attribution before merge and reuses an exact-tree gate receipt for an explicitly linked, equivalent publication. Missing evidence leaves the original pending.</td>
+        </tr>
+        <tr id="case-agt-4610-push-retry-integration">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">push-retry-integration</span></td>
+          <td>Delivery <code>1ec7a28bc590</code> stopped at <code>merge-into-develop</code> after all three merge strategies conflicted. No CLI crashed.</td>
+          <td>AGT-4593 added Operations receipts at the same Git publication boundary where AGT-4610 added bounded retries and exact ref checks.</td>
+          <td>The continuation keeps per-refusal logs, terminal refusal receipts, verified custody, and recoverable finalization. The platform prepared the merge with target <code>eab4c113586e</code>.</td>
+        </tr>
+        <tr id="case-agt-4499-blocker-integration-recovery">
+          <td>2026-11-30</td>
+          <td><code>AGT-4499</code><br><span class="small">review capability blocker integration recovery</span></td>
+          <td>Delivery <code>e9e8b731453b</code> stopped at <code>merge-into-develop</code> after the direct merge, mechanical merge, and rebase fallback encountered conflicts. No CLI crashed.</td>
+          <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
+          <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
         </tr>
       </tbody>
     </table>

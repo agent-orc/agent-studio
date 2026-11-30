@@ -238,6 +238,20 @@ public sealed class DurableRunOutbox
         }
     }
 
+    internal void RecordResultPush(ResultPushReceipt receipt)
+    {
+        lock (_gate)
+        {
+            var previous = _items.Where(item => item.Kind == ResultPushReceipt.OutboxKind)
+                .Select(item => JsonSerializer.Deserialize<ResultPushReceipt>(item.PayloadJson, Json))
+                .LastOrDefault(item => item is not null && item.Repository == receipt.Repository
+                    && item.Remote == receipt.Remote && item.Ref == receipt.Ref && item.LocalSha == receipt.LocalSha);
+            if (previous is not null && (previous.Refusal is null) == (receipt.Refusal is null))
+                return;
+            Enqueue(ResultPushReceipt.OutboxKind, JsonSerializer.Serialize(receipt, Json));
+        }
+    }
+
     public void Acknowledge(long sequence)
     {
         lock (_gate)
@@ -358,7 +372,7 @@ public sealed class DurableRunOutbox
         stream.Flush(flushToDisk: true);
     }
 
-    private static void WriteAtomic(string path, string text)
+    internal static void WriteAtomic(string path, string text)
     {
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);

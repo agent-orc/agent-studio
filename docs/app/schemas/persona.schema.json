@@ -10,6 +10,15 @@
     "operations", "model", "cadence", "triggers", "budget", "report", "floors"
   ],
   "properties": {
+    "extensions": {
+      "type": "object",
+      "description": "Optional informational fields. Readers give them no execution, authority or evidence semantics."
+    },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": { "enum": ["persona.operations"] },
+      "description": "Reader capabilities required to apply this document."
+    },
     "schemaVersion": { "const": 1 },
     "id": {
       "description": "Stable key. Lowercase slug; it is also the file name stem.",
