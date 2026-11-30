@@ -480,7 +480,8 @@ public static class RoutePermissionCatalog
             "title", "tags", "references", "waits-on", "files/{}", "state", "dossier", "task-type", "model",
             "cli-type", "thinking-level", "requires-integration", "move", "move-to-top", "attachments",
             "preview-comments", "change-project", "intake", "review-priority", "decision", "decision/migrate",
-            "decision/reopen", "promote-concept", "concept-dossier", "planning-closure");
+            "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
+            "magazine-deliverable", "magazine-deliverable/preview");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
@@ -505,6 +506,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceOperate, "/api/projects/{}/operator-candidate-verifications");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/queue-stalls/release");
         Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/batch-gate/infrastructure/{}/retry");
+        Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/pipeline-health");
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/pipeline-health/result-pushes/{}/disposition");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/failed-tests");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/isolation-evidence");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/batch-gate/run-evidence");

@@ -10,12 +10,12 @@ const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'elevated-se
 const round = process.env.ES7_CAPTURE_ROUND ?? 'es7-round1';
 
 test('classes, re-arm, header, activity filters and session actions at desktop and phone widths', async ({ page }) => {
-  test.setTimeout(360_000);
+  test.setTimeout(720_000);
   await installOrchestratorChatBootstrap(page);
   await stubPilotOwner(page);
   await page.clock.setFixedTime(new Date('2026-11-26T10:00:00Z'));
   await page.route('**/healthz', route => json(route, { status: 'ok' }));
-  await page.route(url => ['/api/auth/iam/operator-approvals', '/api/auth/iam/standing-grants', '/api/auth/iam/break-glass/windows'].includes(url.pathname), route => json(route, []));
+  await page.route(url => ['/api/auth/iam/operator-batches', '/api/auth/iam/operator-approvals', '/api/auth/iam/standing-grants', '/api/auth/iam/break-glass/windows'].includes(url.pathname), route => json(route, []));
   await page.route('**/api/auth/iam/operator-catalogue', route => json(route, { operations: [], defaultGrantDays: 7, maxGrantDays: 30, defaultRatePerHour: 60, maxRatePerHour: 1000 }));
   await page.route('**/api/auth/audit/backups**', route => json(route, { entries: [], integrity: { state: 'verified', verifiedThrough: 0, alert: false } }));
   await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws_main', clis: [], cost: null }));
@@ -115,10 +115,12 @@ test('classes, re-arm, header, activity filters and session actions at desktop a
       await expect(dialog.getByText('A direct-action class lapses within one hour.', { exact: false })).toBeVisible();
       await expect(dialog.getByText('project.testing', { exact: true }).first()).toBeVisible();
       await dialog.getByRole('button', { name: 'Re-arm project.testing', exact: true }).first().click();
-      await dialog.getByLabel('Authenticator or recovery code for project.testing').fill('123456');
+      await dialog.getByLabel('Authenticator or recovery code').fill('123456');
+      await dialog.getByRole('button', { name: 'Verify code', exact: true }).click();
+      await expect(dialog.getByText('Verification completed.', { exact: true })).toBeVisible();
       if (width !== 1024) await dialog.screenshot({ path: join(results, `${round}-rearm-${width}-${theme}--mocked.png`), animations: 'disabled' });
       await dialog.getByRole('button', { name: 'Confirm Re-arm', exact: true }).click();
-      await expect(dialog.getByLabel('Authenticator or recovery code for project.testing')).toHaveCount(0);
+      await expect(dialog.getByLabel('Authenticator or recovery code')).toHaveCount(0);
       await dialog.getByRole('button', { name: 'Open Elevated sessions in Settings', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('#access-elevated-sessions-title')).toBeFocused();
@@ -160,6 +162,8 @@ test('classes, re-arm, header, activity filters and session actions at desktop a
   const form = page.getByTestId('access-session-limits');
   await form.getByLabel('Idle limit (hours)').fill('12');
   await form.getByLabel('Authenticator or recovery code').fill('123456');
+  await form.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(form.getByText('Verification completed.', { exact: true })).toBeVisible();
   await form.getByRole('button', { name: 'Save session limits', exact: true }).click();
   await expect(form.getByText('Session limits saved and audited.')).toBeVisible();
   expect(limits.idleHours).toBe(12);

@@ -371,7 +371,7 @@ public static partial class ProjectDefinitionReader
         var lines = Tokenize(yaml, issues);
         var knownTopLevel = new HashSet<string>(StringComparer.Ordinal)
         {
-            "schemaVersion", "stack", "toolVersions", "commands", "testSuites",
+            "schemaVersion", "requiredCapabilities", "extensions", "stack", "toolVersions", "commands", "testSuites",
             "cachePaths", "capabilities", "environment", "devServer", "image", "release",
             "project", "quality", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
             "variables", "tenants", "channels", "runbooks", "databases", "delivery", "structure", "testSelection", "integrationBuild",
@@ -382,11 +382,12 @@ public static partial class ProjectDefinitionReader
             if (!knownTopLevel.Contains(key))
                 issues.Add(new(key, "unknown-field", $"Top-level field '{key}' is not supported."));
         }
+        ValidateCompatibilityFields(lines, issues);
         var commandFields = Section(lines, "commands")
             .Where(line => line.Indent == 2 && !line.Text.StartsWith("- ", StringComparison.Ordinal))
             .Select(line => KeyValue(line.Text).Key);
-        if (commandFields.Any(key => key is not ("prepare" or "build" or "test" or "lint")))
-            issues.Add(new("commands", "unknown-field", "Commands contain an unsupported field."));
+        foreach (var key in commandFields.Where(key => key is not ("prepare" or "build" or "test" or "lint")))
+            issues.Add(new($"commands.{key}", "unknown-field", $"Command field '{key}' is not supported."));
         var schemaVersion = Scalar(lines, "schemaVersion");
         var stack = StringList(lines, "stack");
         var tools = StringMap(lines, "toolVersions");
@@ -956,7 +957,7 @@ public static partial class ProjectDefinitionValidator
         ProjectDeployHostRegistry? hosts = null)
     {
         var issues = new List<ProjectDefinitionIssue>();
-        if (definition.SchemaVersion is not (1 or 2))
+        if (!RuntimeAssetContracts.Project.FormatMajors.Contains(definition.SchemaVersion))
             issues.Add(new("schemaVersion", "unsupported-version", $"schemaVersion must be 1 or 2, found {definition.SchemaVersion}."));
 
         if (definition.SchemaVersion == 1 && definition.Project is not null)

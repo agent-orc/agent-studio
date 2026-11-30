@@ -191,17 +191,26 @@ public sealed partial class TaskServerStore
             };
             if (request.Step == "complete")
             {
-                var payload = await ScalarAsync(connection, """
-                    SELECT payload_json FROM credential_registry
-                     WHERE installation_id = $installation AND host_id = $host
-                       AND credential_id = $credential AND generation = $expected;
-                    """, ct, transaction, ("$installation", previous.InstallationId),
-                    ("$host", previous.HostId), ("$credential", previous.CredentialId),
-                    ("$expected", previous.ExpectedGeneration)) as string;
-                if (payload is null || result.ObservedGeneration is null)
+                if (result.ObservedGeneration is null)
                     throw new TaskServerConflictException("stale-credential-generation",
                         "Credential generation changed before renewal completed.");
-                var current = JsonSerializer.Deserialize<CredentialRegistryRecordDto>(payload, CredentialRegistryJson)!;
+                CredentialRegistryRecordDto current;
+                string sourceInstance;
+                await using (var command = Command(connection, """
+                    SELECT payload_json, source_instance_id FROM credential_registry
+                     WHERE installation_id = $installation AND host_id = $host
+                       AND credential_id = $credential AND generation = $expected;
+                    """, transaction, ("$installation", previous.InstallationId),
+                    ("$host", previous.HostId), ("$credential", previous.CredentialId),
+                    ("$expected", previous.ExpectedGeneration)))
+                await using (var reader = await command.ExecuteReaderAsync(ct))
+                {
+                    if (!await reader.ReadAsync(ct))
+                        throw new TaskServerConflictException("stale-credential-generation",
+                            "Credential generation changed before renewal completed.");
+                    current = JsonSerializer.Deserialize<CredentialRegistryRecordDto>(reader.GetString(0), CredentialRegistryJson)!;
+                    sourceInstance = reader.GetString(1);
+                }
                 var unknownReasons = new Dictionary<string, string>(current.UnknownReasons)
                 {
                     ["expiresAt"] = "not-observed-for-new-generation",
@@ -212,6 +221,8 @@ public sealed partial class TaskServerStore
                 var advanced = current with {
                     Generation = result.ObservedGeneration,
                     Supersedes = previous.ExpectedGeneration,
+                    // A successful native login proves access for this generation. The probe carries no account digest.
+                    AccountRef = IsActiveNativeAccount(current, current.Provider) ? null : current.AccountRef,
                     LastOperationId = operationId,
                     LastRenewedBy = actorId,
                     LastRenewedAt = UtcNow,
@@ -237,6 +248,8 @@ public sealed partial class TaskServerStore
                     ("$credential", previous.CredentialId), ("$expected", previous.ExpectedGeneration)) != 1)
                     throw new TaskServerConflictException("stale-credential-generation",
                         "Credential generation changed before renewal completed.");
+                await ReconcileProviderAccountConfirmationAsync(connection, transaction, advanced, sourceInstance,
+                    current.Generation, ct);
                 // Successful renewal clears the previous generation's reminder.
                 await ReconcileCredentialRemindersAsync(connection, transaction, ct);
             }

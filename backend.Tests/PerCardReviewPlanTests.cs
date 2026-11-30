@@ -22,7 +22,7 @@ namespace AgentStudio.Tests;
 /// project map selects.
 /// </summary>
 [Trait("Category", "MachineBound")]
-public sealed class PerCardReviewPlanTests : IDisposable
+public sealed partial class PerCardReviewPlanTests : IDisposable
 {
     private const string ResultRef = "refs/heads/agent-studio/results/task";
     private const string BackendTest =
