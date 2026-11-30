@@ -204,6 +204,23 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["exitCode"], 0)
         self.assertEqual(receipt["buildScope"], "solution")
 
+    def test_author_ignores_changing_artifacts_from_another_results_directory(self):
+        checkout = self.make_author_checkout()
+        first_results = checkout / "first-results"
+        first = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(first_results))
+        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
+        log, = (first_results / "agent-check").glob("verify-*.log")
+        previous_size = log.stat().st_size
+
+        # Simulate another verifier appending to its registered log while this check runs.
+        second = self.run_author_fixture(
+            checkout, JOB_RESULTS_DIR=str(checkout / "second-results"), EDIT_INPUT=str(log),
+        )
+        self.assertGreater(log.stat().st_size, previous_size)
+        self.assertEqual(second["exitCode"], 0, second["diagnostics"])
+        self.assertEqual(second["inputFingerprint"], first["inputFingerprint"])
+        self.assertEqual(second["buildScope"], "project-graph")
+
     def test_author_accepts_unignored_tmpdir_inside_the_checkout(self):
         checkout = self.make_author_checkout()
         scratch = checkout / "local-tmp"
@@ -227,6 +244,13 @@ class AgentCheckTests(unittest.TestCase):
                 self.assertEqual(stale["buildScope"], "solution")
                 self.assertIn("Worktree inputs changed during verification. Run verification again.",
                               stale["diagnostics"])
+
+        stale = self.run_author_fixture(
+            checkout, JOB_RESULTS_DIR=str(checkout / "other-results"), EDIT_INPUT=str(fixture),
+        )
+        self.assertEqual(stale["exitCode"], 1, stale["diagnostics"])
+        self.assertIn("Worktree inputs changed during verification. Run verification again.",
+                      stale["diagnostics"])
 
     def test_author_rejects_drift_after_the_worker_finishes(self):
         checkout = self.make_author_checkout()

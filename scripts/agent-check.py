@@ -107,10 +107,10 @@ def dotnet_test(project, test_filter):
     return ["dotnet", "test", str(project), "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
 
 
-def author_request(args, results):
+def author_request(args):
     # Resolve the ref as a commit before passing it to any other Git command.
     base = scope.git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").decode().strip()
-    _, _, fingerprint, _, _ = scope.snapshot(base, results)
+    _, _, fingerprint, _, _ = scope.snapshot(base)
     return {"base": base, "fingerprint": fingerprint, "full": args.full, "tests": args.test}
 
 
@@ -412,7 +412,7 @@ def run_author(request, results, flight, output_lock):
         log_path = Path(log.name)
         scratch = Path(scratch)
         try:
-            head, base, fingerprint, changed, inputs = scope.snapshot(request["base"], results)
+            head, base, fingerprint, changed, inputs = scope.snapshot(request["base"])
             if fingerprint != request["fingerprint"]:
                 raise ValueError("Worktree inputs changed before verification started.")
             solution = scope.SOLUTION.read_text(encoding="utf-8-sig")
@@ -466,7 +466,7 @@ def run_author(request, results, flight, output_lock):
                     details.extend(failure_details(log_lines(start, log.tell(), log_path)))
                 if timed_out:
                     break
-            if scope.snapshot(request["base"], results)[2] != fingerprint:
+            if scope.snapshot(request["base"])[2] != fingerprint:
                 raise ValueError("Worktree inputs changed during verification. Run verification again.")
             if not timed_out and (not recovery or not build_failed):
                 output_lock.truncate(0)
@@ -483,7 +483,7 @@ def finish_author(author, result, results, label):
     details = result["details"]
     if not receipt["exitCode"]:
         try:
-            if scope.snapshot(author["base"], results)[2] != author["fingerprint"]:
+            if scope.snapshot(author["base"])[2] != author["fingerprint"]:
                 raise ValueError("Worktree inputs changed before the result was returned.")
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             details.append(str(error))
@@ -589,7 +589,7 @@ def main():
     author = None
     if args.check == "verify":
         try:
-            author = author_request(args, results)
+            author = author_request(args)
         except (OSError, subprocess.CalledProcessError) as error:
             print(f"agent-check verify | FAIL | Cannot snapshot inputs: {error}", file=sys.stderr)
             return 1
