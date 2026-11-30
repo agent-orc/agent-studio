@@ -5423,6 +5423,33 @@ A changed or missing tree still requires one check on the final candidate.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
 
+The AGT-4484 pilot is off by default. An owner can set
+`Pipeline__FastIntegrationBackendGuards=true` on the integration coordinator
+and restart it to enable the two backend scanner classes in the Fast
+post-merge strategy. Unset the variable or set it to `false` to revert. The
+gate workers need the same release. The exact publication diff selects the
+pilot for backend, backend test, or shared .NET input changes. If that diff
+cannot be resolved, the gate refuses publication. The existing post-merge
+verification schedule continues to apply.
+
+The pre-develop gate runs both classes on its checked-out tree with
+`--no-build`. A train can supply the build outputs only inside the worker's
+leased warm checkout, with the same tree, toolchain and all currently owed
+build commands. A missing artifact takes the build path in that gate. The
+worker discards an unreadable build marker. If the marker cannot be removed,
+the gate uses an isolated checkout, including when the pilot is off. The
+existing verdict cache can reuse a result when the tree, resolved command
+plan and toolchain match and the receipt proves both scanner classes
+completed. The integration rollback journal requires that evidence for its
+current publication attempt. A failed scanner or missing result refuses
+publication.
+
+The numbered pre-develop receipt includes `backend-guards.json` with the
+filter, selected case counts, failed cases, test wall time and the artifact
+path classification (`train`, `warm`, `rebuilt` or `cold`). The receipt also
+records queue, restore and build timings separately. Reused results retain
+their original case counts and mark the current verdict as a cache hit.
+
 The SSH merge bundle freezes its ref in a temporary shared local clone, using
 Git alternates only while writing the self-contained transfer bundle. This
 avoids copying the complete local object history before producing an
