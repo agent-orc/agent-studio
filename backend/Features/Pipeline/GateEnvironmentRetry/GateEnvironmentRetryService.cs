@@ -685,18 +685,25 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     /// </para>
     /// </summary>
     internal GateEnvironmentReviewLookup HasPassedReview(string taskKey, string? deliverySha)
+        => HasPassedReview(_authority, _logger, taskKey, deliverySha);
+
+    internal static GateEnvironmentReviewLookup HasPassedReview(
+        AttemptAuthorityService authority,
+        ILogger logger,
+        string taskKey,
+        string? deliverySha)
     {
         if (string.IsNullOrWhiteSpace(deliverySha)) return new(false, null);
         try
         {
             // The attempts API includes compacted history. A settled review can
             // leave the live authority file while its delivery remains retryable.
-            var projection = _authority.GetTaskProjection(taskKey, includeArchived: true);
+            var projection = authority.GetTaskProjection(taskKey, includeArchived: true);
             return MatchReview(projection, deliverySha);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex,
+            logger.LogWarning(ex,
                 "gate-environment-retry passed-review lookup failed task={TaskKey} deliverySha={DeliverySha}",
                 taskKey, deliverySha);
             return new(false, null, $"Review lookup failed: {ex.GetType().Name}: {ex.Message}");

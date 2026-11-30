@@ -76,6 +76,7 @@ public sealed class TaskIntegrationStatusService
     private readonly GitAncestryGraphCache _verificationGraphs = new();
     private readonly BatchGateStore _batchGates;
     private readonly PostMergeRunStore? _postMerge;
+    private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TimeProvider _clock;
 
     /// <summary>The delivered lanes this verdict applies to. Cards outside get no entry.</summary>
@@ -113,9 +114,11 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        AttemptAuthorityService? attemptAuthority = null)
         : this(git, settings, pipelineLog, logger, TimeProvider.System, registry,
-            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge)
+            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge,
+            attemptAuthority: attemptAuthority)
     {
     }
 
@@ -130,7 +133,8 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        AttemptAuthorityService? attemptAuthority = null)
     {
         _git = git;
         _settings = settings;
@@ -146,6 +150,7 @@ public sealed class TaskIntegrationStatusService
         _reachability = reachability;
         _batchGates = batchGates ?? new BatchGateStore();
         _postMerge = postMerge;
+        _attemptAuthority = attemptAuthority;
         _clock = timeProvider;
         _cache = new GenerationSingleFlightCache<RepoIntegration>(timeProvider);
         _contentCache = new GenerationSingleFlightCache<bool?>(timeProvider);
@@ -1702,9 +1707,15 @@ public sealed class TaskIntegrationStatusService
                     Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
                     && string.Equals(previous.DeliverySha, ReviewSubjectStore.Read(job.FolderPath)?.ResultSha,
                         StringComparison.OrdinalIgnoreCase);
-                if (triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
-                    mergeFailure = AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
-                        step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable);
+                if ((triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
+                    && AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
+                        step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable) is { } evidenceFailure)
+                {
+                    var passedReview = _attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger, job.Key ?? job.TaskKey,
+                            GateFailureRouter.DeliverySha(job)).Passed;
+                    mergeFailure = evidenceFailure with { ReplayAvailable = passedReview };
+                }
             }
             if (mergeFailure is not null)
             {

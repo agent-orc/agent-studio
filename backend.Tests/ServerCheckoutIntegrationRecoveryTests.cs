@@ -295,6 +295,40 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.Equal(1, gate.Calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_inconclusive_gate_park_offers_retry_only_with_a_passed_review(bool passedReview)
+    {
+        var gate = new InconclusiveGate();
+        var stack = Build(withCheckout: true, gate: gate);
+        var delivery = SeedDelivery(stack, TaskStates.Escalated, seedPassedReview: passedReview);
+        var job = stack.Scanner.FindJob(Id, _watchPath)!;
+        var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
+            "develop", CancellationToken.None, reviewedResultSha: delivery);
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
+
+        // Pre-replay parks have the original failure and no triage receipt.
+        ParkedBlockerMarker.Write(job.FolderPath, new ParkedBlockerRecord
+        {
+            BlockerType = GateFailureParkCategories.Undecidable,
+            Cause = LaneChangeCauses.AcceptanceIntegrationFailed,
+            Lane = TaskStates.Escalated,
+        });
+        stack.Scanner.InvalidateCache();
+        var parked = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Null(GateFailureRouter.ReadReceipt(parked.FolderPath));
+
+        var failure = stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure;
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateEvidenceUndecidable, failure?.Code);
+        Assert.Equal(passedReview, failure!.ReplayAvailable);
+
+        var retry = await stack.Retries.RetryNowAsync(parked);
+        Assert.Equal(passedReview ? GateEnvironmentRetryStatus.Replayed : GateEnvironmentRetryStatus.NoPassedReview,
+            retry.Status);
+        Assert.Equal(passedReview ? 2 : 1, gate.Calls);
+    }
+
     private string RetryUrl() => $"/api/tasks/{Id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}";
 
     private WebApplicationFactory<Program> EndpointFactory(Stack stack, bool withCheckout)
@@ -452,8 +486,9 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var authority = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
         var integration = new TaskIntegrationStatusService(
-            git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance);
+            git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance, attemptAuthority: authority);
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
@@ -469,7 +504,6 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance),
             new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
             NullLogger<TaskMutationService>.Instance);
-        var authority = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
         var retries = new GateEnvironmentRetryService(
             scanner,
             settings,
