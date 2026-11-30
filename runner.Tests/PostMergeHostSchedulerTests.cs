@@ -194,18 +194,23 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             || line.Contains("JsonException", StringComparison.Ordinal));
         Assert.Equal(2, host.Observations.Count);
         Assert.All(targets, target => Assert.True(Directory.Exists(Path.Combine(stateRoot, "post-merge", target.ProjectId, ".git"))));
+        var placements = host.Placements.ToArray();
+        var firstNightly = Array.FindIndex(placements, placement => placement.Kind == "nightly");
+        Assert.True(firstNightly >= 0);
+        Assert.All(targets, target => Assert.Contains((target.ProjectId, "window"), placements.Take(firstNightly)));
         if (gateAvailableAtClaim)
         {
             Assert.Empty(host.Runs);
-            Assert.Equal(4, host.Placements); // A due window and nightly for each project.
+            Assert.Equal(4, placements.Length); // A due window and nightly for each project.
             Assert.All(targets, target =>
                 Assert.False(File.Exists(Path.Combine(stateRoot, "post-merge", target.ProjectId, "tested.sha"))));
             Assert.All(host.Observations.Values, observation => Assert.Equal(!gateAvailableAtPlacement, observation.Starved));
             return;
         }
+        var beforeFirstNightly = host.Runs.TakeWhile(run => run.Kind != "nightly").ToArray();
         Assert.All(targets, target =>
         {
-            Assert.Contains(host.Runs, run => run.Project == target.Project && run.Kind == "window" && run.Status == "green");
+            Assert.Contains(beforeFirstNightly, run => run.Project == target.Project && run.Kind == "window" && run.Status == "green");
             Assert.Contains(host.Runs, run => run.Project == target.Project && run.Kind == "nightly" && run.Status == "green");
         });
         var before = host.Runs.Count;
@@ -279,7 +284,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public bool GateConnected { get; init; }
         public bool DenyPrimaryClaim { get; init; }
         public bool PrimaryPlacementOnly { get; init; }
-        public int Placements { get; private set; }
+        public ConcurrentQueue<(string ProjectId, string Kind)> Placements { get; } = new();
         public bool AllowManual { get; set; }
         public ConcurrentQueue<PostMergeRunRecord> Runs { get; } = new();
         public ConcurrentDictionary<string, PostMergeWindowObservation> Observations { get; } = new();
@@ -314,7 +319,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             }
             if (path.EndsWith("/placement", StringComparison.Ordinal))
             {
-                Placements++;
+                Placements.Enqueue((project, request.RequestUri.Query["?kind=".Length..]));
                 return Json(new PostMergePlacement(GateConnected ? "gate" : "run"));
             }
             if (path.EndsWith("/escalation-check", StringComparison.Ordinal)) return new(HttpStatusCode.NoContent);
