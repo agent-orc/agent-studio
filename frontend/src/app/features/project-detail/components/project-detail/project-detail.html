@@ -167,7 +167,8 @@
                [readOnly]="settingsDisabled('reviewRoundBudgets')"
                [ngModel]="numberDraft('maxDeliveredReviewRounds')"
                (ngModelChange)="editNumber('maxDeliveredReviewRounds', $event)"
-               (change)="saveNumber('maxDeliveredReviewRounds', $event, reviewRounds)" />
+               (change)="saveNumber('maxDeliveredReviewRounds', $event, reviewRounds)"
+               (blur)="discardUnchangedNumber('maxDeliveredReviewRounds')" />
         <span class="proj-detail__hint proj-detail__hint--inline">Default 4. Operator continuations use the same lifetime budget.</span>
       </div>
       <div class="proj-detail__model-row">
@@ -180,7 +181,8 @@
                [readOnly]="settingsDisabled('reviewRoundBudgets')"
                [ngModel]="numberDraft('maxAutoReissueAttempts')"
                (ngModelChange)="editNumber('maxAutoReissueAttempts', $event)"
-               (change)="saveNumber('maxAutoReissueAttempts', $event, reviewReissues)" />
+               (change)="saveNumber('maxAutoReissueAttempts', $event, reviewReissues)"
+               (blur)="discardUnchangedNumber('maxAutoReissueAttempts')" />
         <span class="proj-detail__hint proj-detail__hint--inline">Default 2 across operator epochs.</span>
       </div>
       @if (settingsError('automaticFailureContinuationsEnabled'); as message) {
@@ -269,14 +271,13 @@
         <input id="review-concern-rounds"
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-review-concern-rounds"
-               type="number"
-               min="0"
-               max="10"
+               type="number" min="0" max="10"
                #concernRounds="ngModel"
                [readOnly]="settingsDisabled('reviewFollowUp')"
                [ngModel]="numberDraft('maxReviewConcernRounds')"
                (ngModelChange)="editNumber('maxReviewConcernRounds', $event)"
-               (change)="saveNumber('maxReviewConcernRounds', $event, concernRounds)" />
+               (change)="saveNumber('maxReviewConcernRounds', $event, concernRounds)"
+               (blur)="discardUnchangedNumber('maxReviewConcernRounds')" />
         <span class="proj-detail__hint proj-detail__hint--inline">0 disables; default 1.</span>
       </div>
       <div class="proj-detail__model-row">
@@ -295,14 +296,13 @@
         <input id="scoped-review-delta"
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-scoped-review-delta"
-               type="number"
-               min="0"
-               max="1000"
+               type="number" min="0" max="1000"
                #scopedDelta="ngModel"
                [readOnly]="settingsDisabled('reviewFollowUp')"
                [ngModel]="numberDraft('scopedReviewMaximumDeltaFiles')"
                (ngModelChange)="editNumber('scopedReviewMaximumDeltaFiles', $event)"
-               (change)="saveNumber('scopedReviewMaximumDeltaFiles', $event, scopedDelta)" />
+               (change)="saveNumber('scopedReviewMaximumDeltaFiles', $event, scopedDelta)"
+               (blur)="discardUnchangedNumber('scopedReviewMaximumDeltaFiles')" />
       </div>
       <p class="proj-detail__hint">
         Build, tests, and lint always run again. The finding aspect always reruns; unaffected semantic aspects can be carried over only while the reviewed tree identity and evidence rules still match.

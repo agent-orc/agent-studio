@@ -350,6 +350,32 @@ describe('ProjectDetailComponent settings refresh', () => {
     fixture.destroy();
   });
 
+  it.each([
+    ['review-round-limit', '4', '9'],
+    ['scoped-review-delta', '20', '38'],
+  ])('keeps editing %s when an intermediate value matches the confirmed value', async (name, confirmed, edited) => {
+    const { fixture, control, http } = await open();
+    const input = control(name);
+    edit(input, edited);
+    edit(input, confirmed);
+
+    for (const [rounds, delta] of [[5, 21], [6, 22]]) {
+      vi.advanceTimersByTime(5_000);
+      http.expectOne(demoSnapshot).flush(snapshot(rounds, delta));
+      await fixture.whenStable();
+      expect(input.value).toBe(confirmed);
+    }
+
+    // Browsers can end an unchanged edit with or without a change event.
+    if (name === 'review-round-limit') input.dispatchEvent(new Event('change'));
+    input.dispatchEvent(new Event('blur'));
+    await fixture.whenStable();
+    expect(input.value).toBe(name === 'review-round-limit' ? '6' : '22');
+    http.expectNone('/api/projects/demo/review-round-budgets');
+    http.expectNone('/api/projects/demo/review-follow-up');
+    fixture.destroy();
+  });
+
   it('coalesces ticks with a pending read and write, then cancels obsolete reads on write, switch and destroy', async () => {
     const { fixture, host, control, http } = await open();
     vi.advanceTimersByTime(5_000);

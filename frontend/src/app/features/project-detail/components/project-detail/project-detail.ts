@@ -179,7 +179,10 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
   readonly liveReplyErrors: Record<string, string | null> = {};
 
   private readonly pendingSettings = signal<Partial<Record<SettingsWrite, Partial<ProjectSettingsRow>>>>({});
-  private readonly numericDrafts = signal<Partial<Record<NumericSetting, number | null>>>({});
+  private readonly numericDrafts = signal<Partial<Record<NumericSetting, {
+    initialValue: number;
+    value: number | null;
+  }>>>({});
   private readonly settingsErrors = signal<Partial<Record<SettingsWrite, string>>>({});
   readonly displayedSettings = computed<ProjectSettingsRow>(() => Object.assign(
     { ...DEFAULT_SETTINGS, ...this.settings() }, ...Object.values(this.pendingSettings()),
@@ -623,15 +626,22 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
 
   numberDraft(key: NumericSetting): number | null {
     const draft = this.numericDrafts()[key];
-    return draft === undefined ? this.displayedSettings()[key] : draft;
+    return draft ? draft.value : this.displayedSettings()[key];
   }
 
   editNumber(key: NumericSetting, value: number | null): void {
-    if (value === this.displayedSettings()[key]) {
-      this.clearNumericDraft(key);
-    } else {
-      this.numericDrafts.update(drafts => ({ ...drafts, [key]: value }));
-    }
+    this.numericDrafts.update(drafts => ({
+      ...drafts,
+      [key]: { initialValue: drafts[key]?.initialValue ?? this.displayedSettings()[key], value },
+    }));
+  }
+
+  discardUnchangedNumber(key: NumericSetting): boolean {
+    const draft = this.numericDrafts()[key];
+    if (!draft || draft.value !== draft.initialValue) return false;
+
+    this.clearNumericDraft(key);
+    return true;
   }
 
   private clearNumericDraft(key: NumericSetting): void {
@@ -643,6 +653,8 @@ export class ProjectDetailComponent implements OnChanges, OnInit, OnDestroy {
   }
 
   saveNumber(key: NumericSetting, event: Event, control: NgModel): void {
+    if (this.discardUnchangedNumber(key)) return;
+
     const budget = key === 'maxDeliveredReviewRounds' || key === 'maxAutoReissueAttempts';
     if (this.settingsDisabled(budget ? 'reviewRoundBudgets' : 'reviewFollowUp')) return;
 
