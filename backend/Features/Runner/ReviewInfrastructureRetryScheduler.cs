@@ -275,6 +275,11 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
     /// </summary>
     public AttemptWriteResult CreateFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
         bool linkTerminalReview = true)
+        => _lifecycle.CreateReviewAttemptInAutoReview(task,
+            PlanFreshSuccessor(review, task, deliveryKey, linkTerminalReview));
+
+    internal CreateReviewAttemptRequest PlanFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
+        bool linkTerminalReview)
     {
         var project = _projects.FindByStorageLocation(task.WatchPath)
                       ?? _projects.FindByIdOrDisplayName(task.ProjectName);
@@ -294,7 +299,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         if (reuseSources.Count > 0)
             plan = plan with { VerifyReuseFromAttemptIds = reuseSources };
 
-        return _lifecycle.CreateReviewAttemptInAutoReview(task, new CreateReviewAttemptRequest(
+        return new CreateReviewAttemptRequest(
             review.TaskKey,
             review.RepositoryId,
             review.Subject.ExpectedResultSha,
@@ -306,7 +311,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             linkTerminalReview ? review.AttemptId : null,
             review.Subject.RepositoryUrl,
             review.Subject.ResultRef,
-            plan));
+            plan);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

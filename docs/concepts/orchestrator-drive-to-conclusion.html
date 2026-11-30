@@ -600,6 +600,13 @@
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
         </tr>
+        <tr id="case-agt-4593-result-push-rejections">
+          <td>2026-11-29</td>
+          <td><code>AGT-4413</code>, <code>AGT-4426</code>, <code>AGT-4376</code><br><span class="small">result-push-rejections (fix <code>AGT-4593</code>)</span></td>
+          <td>No CLI crashed. Three salvage pushes received terminal rejections at 19:27:12, 19:34:12, and 19:47:20 UTC. Seven other pushes succeeded. The three cards reached <code>worktree-blocked</code> with local work retained.</td>
+          <td>The per-card gates carried the failure but Operations had no project-level view of the refused deliveries. Deploy 68 preceded the failures and is recorded as context.</td>
+          <td>Operations shows the first unsecured delivery. Two distinct attempts within ten minutes open one incident for the repository and push remote. The incident remains open until every affected ref is verified on the push remote at its retained commit or receives an explicit disposition. The monolith runner replays queued receipts under the original fenced identity after settlement or restart. If the state outbox is unwritable, it queues the rejection under the runner work directory. If neither directory is writable, settlement requires a server acknowledgement.</td>
+        </tr>
         <tr id="case-github-transient-push-failures">
           <td>2026-11-04</td>
           <td><code>AGT-3497</code>, <code>AGT-3495</code>, <code>AGT-3500</code>, <code>AGT-3476</code>, <code>AGT-3474</code>, <code>AGT-3501</code><br><span class="small">transient-github-push-failures (fix <code>AGT-3504</code>)</span></td>
@@ -3787,6 +3794,20 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-decision-desk-magazine-integration">
+          <td>2026-11-29</td>
+          <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>
+          <td>Delivery <code>eedf32280575</code> stopped at <code>merge-into-develop</code> after three strategies encountered conflicts in Studio route and tab files.</td>
+          <td>The Decision Desk delivery and the Magazine route work added branches at the same insertion points. The platform prepared an active merge with target <code>e478a3e127f9</code>.</td>
+          <td>The recovery keeps both route contracts and returns the resolved files for platform-owned publication.</td>
+        </tr>
+        <tr id="case-review-verdicts-on-missing-report">
+          <td>2026-11-29</td>
+          <td><code>AGT-4433</code><br><span class="small">missing-test-report-verdicts</span></td>
+          <td>Three review workers stopped when verify-11 twice exited zero without a test report.</td>
+          <td>The infrastructure exception retained command evidence and discarded completed verdicts. Each settlement classified the missing measurements as ReviewInfra and the third reached Escalated.</td>
+          <td>Stopped workers retain decided steps. A named failure that reproduces on a majority of candidate runs against a passing baseline supplies the test and counts to the product finding.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -3918,6 +3939,13 @@
           <td>No CLI crashed. A passing sibling printed run-summary text and a stack frame, and the mixed-run fixture reached <code>ReviewInfra</code>.</td>
           <td>Trimming the captured indentation made the printed summary look like the end of the sibling output.</td>
           <td>Indented summary text stays within the sibling output. Matching exact-test proof reaches <code>ProductFailure</code>. Detached stacks after a real boundary still yield incomplete evidence and reach <code>ReviewInfra</code>.</td>
+        </tr>
+        <tr id="case-remote-review-empty-vstest-selection">
+          <td>2026-11-29</td>
+          <td><code>AGT-4497</code><br><span class="small">remote-review-empty-vstest-selection</span></td>
+          <td>No CLI crashed. Reviews of AGT-4433 and AGT-4192 reached <code>ReviewInfra / TestReportUnavailable</code> and escalated after VSTest reported no matching tests.</td>
+          <td>The affected test slice selected classes its own filter excluded. Retrying the same filter repeated the empty run.</td>
+          <td>The planner removes excluded class selectors and omits empty slices. A matching VSTest no-match line produces a not-applicable <code>EmptyTestSelection</code> verdict with its filter, so the review can settle the remaining evidence.</td>
         </tr>
         <tr id="case-codex-usage-window-model-wait">
           <td>2026-11-28</td>
