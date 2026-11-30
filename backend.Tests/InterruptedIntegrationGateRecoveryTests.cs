@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -599,20 +600,8 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     {
         var worker = new HandoffWorker(_root);
         var initial = Build(false, worker: worker);
-        var folder = SeedDelivery(initial, "handoff", TaskStates.AutoReview);
-        var sha = Head("task/handoff");
-        Git(_repo, "push", "-q", "origin", "task/handoff");
-        ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
-        {
-            TaskKey = "AGT-2849-handoff", RunAttemptId = "run", AttemptChainId = "chain",
-            ResultSha = sha, ImmutableResultRef = "refs/heads/task/handoff",
-        });
-        var request = new RemoteDeliveryIntegrationRequest(Project, "handoff", folder, _watchPath,
-            "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, worker.Clock.GetUtcNow(), "review", sha);
-        Task<MergeIntoIntegrationResult> Merge(Stack stack) => stack.Runner.RunAsync(
-            Project, "handoff", folder, _watchPath, "develop", CancellationToken.None,
-            publicationFence: apply => { apply(); return true; },
-            reviewedResultSha: sha, handoffDelivery: request);
+        var (folder, request) = SeedHandoff(initial, worker);
+        Task<MergeIntoIntegrationResult> Merge(Stack stack) => MergeHandoff(stack, folder, request);
 
         var originalBase = Git(_origin, "rev-parse", "develop");
         Assert.False((await Merge(initial)).Outcome.IsSuccessfulIntegration());
@@ -662,13 +651,77 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         Assert.Null(IntegrationGateJournal.Read(folder));
     }
 
+    [Theory]
+    [InlineData("malformed-json")]
+    [InlineData("missing-result")]
+    [InlineData("transfer-io")]
+    [InlineData("transfer-timeout")]
+    public async Task UnusableDetachedVerdictReconcilesTheRefGrant(string failure)
+    {
+        var worker = new HandoffWorker(_root);
+        var initial = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(initial, worker);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+        Assert.False((await MergeHandoff(initial, folder, request)).Outcome.IsSuccessfulIntegration());
+        var journal = Assert.IsType<IntegrationGateJournalEntry>(IntegrationGateJournal.Read(folder));
+        var handoff = Assert.IsType<IntegrationGateHandoff>(journal.Handoff);
+        worker.Complete = true;
+        worker.DownloadFailure = failure;
+
+        var replacement = Build(false, worker: worker);
+        replacement.Recovery.RequireStartupRecovery();
+        if (failure.StartsWith("transfer-", StringComparison.Ordinal))
+        {
+            replacement.Recovery.RunOnce();
+            Assert.StartsWith("held:", replacement.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+            var pending = Assert.IsType<IntegrationGateHandoff>(IntegrationGateJournal.Read(folder)?.Handoff);
+            Assert.Equal(handoff.RunId, pending.RunId);
+            Assert.Equal(handoff.RefFence, pending.RefFence);
+            Assert.Null(pending.RecoveredGate);
+            Assert.Equal(journal.GatedSha, Line());
+            worker.Clock.SetUtcNow(handoff.Deadline);
+        }
+
+        replacement.Recovery.RunOnce();
+        Assert.Equal("ready", replacement.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, MergeStep(replacement, folder).FailureCode);
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        Assert.Equal(1, worker.Starts);
+        var competitor = new RefMutationLeaseService(Path.Combine(_root, "leases"));
+        using var lease = await competitor.AcquireAsync(Project, _repo, "develop", CancellationToken.None);
+        Assert.True(RefMutationLeaseService.IsCurrent(lease));
+    }
+
+    private (string Folder, RemoteDeliveryIntegrationRequest Request) SeedHandoff(Stack stack, HandoffWorker worker)
+    {
+        var folder = SeedDelivery(stack, "handoff", TaskStates.AutoReview);
+        var sha = Head("task/handoff");
+        Git(_repo, "push", "-q", "origin", "task/handoff");
+        ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
+        {
+            TaskKey = "AGT-2849-handoff", RunAttemptId = "run", AttemptChainId = "chain",
+            ResultSha = sha, ImmutableResultRef = "refs/heads/task/handoff",
+        });
+        var request = new RemoteDeliveryIntegrationRequest(Project, "handoff", folder, _watchPath,
+            "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, worker.Clock.GetUtcNow(), "review", sha);
+        return (folder, request);
+    }
+
+    private Task<MergeIntoIntegrationResult> MergeHandoff(Stack stack, string folder, RemoteDeliveryIntegrationRequest request)
+        => stack.Runner.RunAsync(Project, "handoff", folder, _watchPath, "develop", CancellationToken.None,
+            publicationFence: apply => { apply(); return true; },
+            reviewedResultSha: request.ReviewedResultSha, handoffDelivery: request);
+
     private sealed class HandoffWorker(string root)
     {
         private byte[]? _invocationBytes;
         private int _probes;
         public int Starts { get; private set; }
         public bool Complete { get; set; }
-        public TimeProvider Clock { get; } = new HandoffClock();
+        public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UnixEpoch);
+        public string? DownloadFailure { get; set; }
 
         public RemoteGateTransport Transport()
         {
@@ -703,6 +756,8 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                 _invocationBytes = File.ReadAllBytes(Path.Combine(cwd, "request.json"));
             else if (args[^1] == "response.json")
             {
+                if (DownloadFailure == "transfer-io") throw new IOException("Detached download failed");
+                if (DownloadFailure == "transfer-timeout") throw new TimeoutException("Detached download timed out");
                 var invocation = JsonSerializer.Deserialize<RemoteGateInvocation>(_invocationBytes!, RemoteBuildTestGateRunner.Json)!;
                 var result = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 1, "", "passed", true, false)
                 {
@@ -714,15 +769,12 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                     InvocationSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_invocationBytes!)),
                 };
                 File.WriteAllText(Path.Combine(cwd, "response.json"),
-                    JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
+                    DownloadFailure == "malformed-json" ? "{" :
+                    JsonSerializer.Serialize(DownloadFailure == "missing-result" ? response with { Result = null! } : response,
+                        RemoteBuildTestGateRunner.Json));
             }
             return Task.CompletedTask;
         }
-    }
-
-    private sealed class HandoffClock : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
     }
 
     private sealed class HandoffGateRunner(RemoteGateTransport transport) : IBuildTestGateRunner
