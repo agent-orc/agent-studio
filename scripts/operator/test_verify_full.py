@@ -1,10 +1,16 @@
+import errno
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import verify_full
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +49,8 @@ backend = "--blame-hang-timeout" in args
 failed = backend and mode == "red"
 aborted = backend and mode == "aborted"
 empty = backend and mode == "empty"
+pending = int(backend and mode == "pending")
+in_progress = int(backend and mode == "in-progress")
 if backend and mode == "missing":
     sys.exit(0)
 if failed:
@@ -75,7 +83,8 @@ report.write_text(f'''<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/
     <UnitTest id="b"><TestMethod className="Sample.Backend" /></UnitTest>
   </TestDefinitions>
   <ResultSummary outcome="{outcome}">
-    <Counters total="{0 if empty else 2}" passed="{0 if empty else 1 if failed else 2}" failed="{int(failed)}" />
+    <Counters total="{0 if empty else 2}" passed="{0 if empty else 1 if failed else 2}"
+        failed="{int(failed)}" pending="{pending}" inProgress="{in_progress}" />
     {run_info}
   </ResultSummary>
 </TestRun>''')
@@ -173,8 +182,57 @@ class VerifyFullTests(unittest.TestCase):
         self.assertEqual(receipt["steps"][-1]["name"], "test-backend")
         self.assertEqual(receipt["steps"][-1]["status"], "incomplete")
 
+    def make_attempt(self):
+        directory = self.root / "attempt"
+        directory.mkdir()
+        log = self.enterContext((directory / "attempt.log").open("w+", buffering=1))
+        step = verify_full.Step("fixture", (sys.executable, "-c", "pass"))
+        self.enterContext(patch.object(verify_full, "plan", return_value=[step]))
+        return verify_full.Attempt(self.repo, directory, self.commit, self.git("rev-parse", "HEAD^{tree}"), log)
+
+    def test_terminal_log_write_failure_preserves_incomplete_checkpoint(self):
+        attempt = self.make_attempt()
+        write = attempt.log.write
+
+        def fail_on_done(line):
+            if line.startswith("=== DONE "):
+                raise OSError(errno.ENOSPC, "Fixture log is full")
+            return write(line)
+
+        with patch.object(attempt.log, "write", side_effect=fail_on_done):
+            with self.assertRaisesRegex(OSError, "Fixture log is full"):
+                attempt.run(self.commit)
+
+        receipt = json.loads((attempt.directory / "receipt.json").read_text())
+        self.assertEqual(receipt["status"], "incomplete")
+        self.assertIsNone(receipt["finishedAtUtc"])
+        self.assertIsNone(receipt["exitCode"])
+        self.assertEqual(receipt["steps"][0]["status"], "green")
+        self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
+
+    def test_signal_during_final_host_sample_controls_receipt_log_and_exit(self):
+        attempt = self.make_attempt()
+        previous = signal.signal(signal.SIGTERM, attempt.interrupt)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        sample = verify_full.host_sample
+
+        def interrupt_during_sample():
+            signal.raise_signal(signal.SIGTERM)
+            return sample()
+
+        with patch.object(verify_full, "host_sample", side_effect=interrupt_during_sample):
+            self.assertEqual(attempt.run(self.commit), 143)
+
+        receipt = json.loads((attempt.directory / "receipt.json").read_text())
+        self.assertEqual(receipt["status"], "incomplete")
+        self.assertEqual(receipt["exitCode"], 143)
+        self.assertEqual(receipt["incompleteReason"], "Received SIGTERM.")
+        self.assertEqual(receipt["firstFailure"]["message"], "Received SIGTERM.")
+        self.assertIn(f"=== DONE {receipt['finishedAtUtc']} status=incomplete rc=143",
+                      Path(attempt.log.name).read_text())
+
     def test_invalid_test_evidence_is_incomplete(self):
-        for mode in ("empty", "missing", "aborted"):
+        for mode in ("empty", "missing", "aborted", "pending", "in-progress"):
             with self.subTest(mode=mode):
                 receipt, _ = self.run_gate(mode, 2, "incomplete")
                 step = next(step for step in receipt["steps"] if step["name"] == "test-backend")

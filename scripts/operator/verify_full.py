@@ -293,20 +293,22 @@ class Attempt:
             final_reason = final_reason or candidate_problem(self.repo, candidate)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             final_reason = str(error)
-        if self.interruption is not None:
-            final_reason = f"Received {signal.Signals(self.interruption).name}."
+        host_at_finish = host_sample()
+        interruption = self.interruption
+        if interruption is not None:
+            final_reason = f"Received {signal.Signals(interruption).name}."
         results = self.receipt["steps"]
         if not final_reason and any(step["status"] == "incomplete" for step in results):
             final_reason = "One or more verification steps are incomplete."
         if final_reason:
             self.failure(None, final_reason, "attempt-result")
         status = "incomplete" if final_reason else "red" if any(step["status"] == "red" for step in results) else "green"
-        code = 128 + self.interruption if self.interruption is not None else {"green": 0, "red": 1, "incomplete": 2}[status]
+        code = 128 + interruption if interruption is not None else {"green": 0, "red": 1, "incomplete": 2}[status]
         self.receipt.update(status=status, exitCode=code, incompleteReason=final_reason,
-                            wallSeconds=self.elapsed(), finishedAtUtc=utc_now(), hostAtFinish=host_sample())
-        self.checkpoint()
+                            wallSeconds=self.elapsed(), finishedAtUtc=utc_now(), hostAtFinish=host_at_finish)
         self.emit(f"=== DONE {self.receipt['finishedAtUtc']} status={status} rc={code} "
                   f"duration={self.receipt['wallSeconds']}s receipt={self.directory / 'receipt.json'}")
+        self.checkpoint()
         return code
 
 

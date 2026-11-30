@@ -103,7 +103,8 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code):
             and int(reported.get("passed", -1)) == counts["Passed"]
             and int(reported.get("failed", -1)) == counts["Failed"]
             and all(int(reported.get(key, 0)) == 0 for key in
-                    ("aborted", "error", "timeout", "passedButRunAborted", "notRunnable", "disconnected"))
+                    ("aborted", "error", "timeout", "passedButRunAborted", "notRunnable", "disconnected",
+                     "pending", "inProgress"))
             and not any(unexpected_run_error(info, failed_cases)
                         for info in summary.findall(f"{ns}RunInfos/{ns}RunInfo"))
             and counts["Passed"] + counts["Failed"] > 0
