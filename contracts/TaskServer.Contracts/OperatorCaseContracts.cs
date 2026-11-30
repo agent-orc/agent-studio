@@ -28,7 +28,9 @@ public sealed record OperatorCaseFamilyIssuance(Guid AuthorizationId, string Cas
     {
         var snapshot = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            export.SchemaVersion, export.Project, Cases = export.Cases.Select(view => view.Case).OrderBy(row => row.CaseId),
+            // The whole view is reviewed (revisions and comparisons included),
+            // so the issuance fence binds all of it, not only the summaries.
+            export.SchemaVersion, export.Project, Cases = export.Cases.OrderBy(view => view.Case.CaseId),
         });
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(snapshot));
     }

@@ -20,6 +20,9 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
         return security.CurrentFleetFamilyGrant(scope, pinnedGrant, issuer);
     }
 
+    internal Task<T> CommitAsync<T>(Func<T?> refusal, Func<Task<T>> commit, T changed, CancellationToken ct)
+        where T : class => security.CommitUnderAuthorityAsync(refusal, commit, changed, ct);
+
     internal bool CanRequestHost(OperatorFamilyScope scope, string host)
         => FleetActivation(scope) is { } activation && PersonaGroundsPolicy.AllowsHost(activation, host);
 
@@ -40,6 +43,55 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
 
 public sealed partial class AccessSecurityStore
 {
+    // Every saved IAM or persona change, revocation included, passes this
+    // fence. An admitted operator effect holds it from its final authority
+    // check until the keyed receiver has committed, so a revocation either
+    // lands before that check or waits until the effect is settled.
+    private readonly SemaphoreSlim _authorityFence = new(1, 1);
+    private long _authorityEpoch;
+
+    internal IDisposable BeginAuthorityChange()
+    {
+        _authorityFence.Wait();
+        return new AuthorityChange(this);
+    }
+
+    private sealed class AuthorityChange(AccessSecurityStore store) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            Interlocked.Increment(ref store._authorityEpoch);
+            store._authorityFence.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="refusal"/> (the authority check, which may take
+    /// the IAM and persona locks) and then <paramref name="commit"/> while no
+    /// authority change can be saved. The check runs outside the fence so a
+    /// change waiting on the fence while holding a store lock cannot deadlock;
+    /// an epoch change between check and fence repeats the check.
+    /// </summary>
+    internal async Task<T> CommitUnderAuthorityAsync<T>(Func<T?> refusal, Func<Task<T>> commit, T changed,
+        CancellationToken ct) where T : class
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var epoch = Interlocked.Read(ref _authorityEpoch);
+            if (refusal() is { } refused) return refused;
+            await _authorityFence.WaitAsync(ct);
+            try
+            {
+                if (Interlocked.Read(ref _authorityEpoch) == epoch && !OperatorKillRequested) return await commit();
+            }
+            finally { _authorityFence.Release(); }
+        }
+        return changed;
+    }
+
     // The existing publication grant is an activation/revocation fence. It
     // confers no effect authority. Only a separately issued family can do so.
     internal StandingGrant? CurrentFleetFamilyGrant(OperatorFamilyScope scope, string? pinnedGrant, string? issuer)

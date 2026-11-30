@@ -169,6 +169,38 @@ public sealed class OperatorAdmissionTests
         Assert.Equal(undo ? 2 : 1, f.ArtifactWriter.Keys.Length);
     }
 
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("stop-all")]
+    public async Task Authority_change_waits_until_the_admitted_keyed_write_has_committed(string change)
+    {
+        using var f = new Fixture();
+        var grant = await f.EnableAsync(f.Artifact);
+        var permit = await f.PermitAsync(f.Artifact);
+        var commit = new CommitPause();
+        f.ArtifactWriter.Commit = commit;
+        var pending = f.ApplyAsync(permit);
+        Task revocation;
+        try
+        {
+            await commit.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            revocation = Task.Run(() =>
+            {
+                if (change == "revoked") f.Security.RevokeStandingGrant(grant.Grant, new("fixture revocation"), f.Owner.User.Id);
+                else f.Personas.StopAll(f.Scope.Workspace, f.Owner);
+            });
+            await Task.Delay(300);
+            Assert.False(revocation.IsCompleted);
+            Assert.Empty(f.ArtifactWriter.Keys);
+        }
+        finally { commit.Release.TrySetResult(); }
+
+        Assert.Equal("applied", (await pending).Status);
+        await revocation.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(f.ArtifactWriter.Keys);
+        Assert.Equal("shadow", f.Reviews.Current(f.Scope, f.Artifact).State);
+    }
+
     [Fact]
     public async Task Crash_after_the_keyed_write_reconciles_before_expiry_or_replay()
     {

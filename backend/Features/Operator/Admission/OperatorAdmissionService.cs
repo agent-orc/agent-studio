@@ -153,13 +153,17 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
             CancellationToken cancellationToken)
         {
             var (caseMatches, target) = await ReadCurrentAsync(cancellationToken);
-            return await journal.CommitEffectAsync(state =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var decision = Decide(state, family, handler, permit, target, caseMatches, expected, undo, clock.GetUtcNow());
-                return decision.Outcome == OperatorAdmissionOutcome.WouldApply ? write(cancellationToken)
-                    : Task.FromResult(new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: decision.Reason));
-            });
+            // The journal lock fences family controls; the authority fence
+            // keeps grant, persona and kill changes out until the receiver
+            // has committed, so the final check stays current at the commit.
+            return await journal.CommitEffectAsync(state => authority.CommitAsync(() =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var decision = Decide(state, family, handler, permit, target, caseMatches, expected, undo, clock.GetUtcNow());
+                    return decision.Outcome == OperatorAdmissionOutcome.WouldApply ? null
+                        : new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: decision.Reason);
+                }, () => write(cancellationToken),
+                new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: "authority-changed"), cancellationToken));
         }
     }
 
