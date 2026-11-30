@@ -472,7 +472,8 @@ public static class TaskServerEndpoints
             var held = hosts.Any(host => host.RunnerId == runnerId && host.Status == "active"
                 && host.InstanceId == request.InstanceId
                 && HostQuotaCapabilityPolicy.Holds(host, request.Provider));
-            return quota.Report(runnerId, request, clock.GetUtcNow().UtcDateTime, held)
+            var key = held ? await store.ReadBoundProviderQuotaKeyAsync(runnerId, request.InstanceId, request.Provider, ct) : null;
+            return quota.Report(runnerId, request, clock.GetUtcNow().UtcDateTime, held, key)
                 ? Results.Ok(new { recorded = true })
                 : Results.Conflict(new ApiError("quota-report-rejected", "Quota probe lease or provider capability is invalid."));
         });
