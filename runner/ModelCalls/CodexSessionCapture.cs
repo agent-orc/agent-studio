@@ -427,11 +427,11 @@ internal sealed partial class CodexSessionCapture(
 
     private static string? ReadVersion(string executable, string workingDirectory, IDictionary<string, string?> environment)
     {
-        var result = RunnerCapabilityProbe.ReadCliVersionOutput(executable, 8_000, workingDirectory, environment);
+        var result = RunnerCapabilityProbe.ReadCliVersionOutput(executable, 8_000, workingDirectory, environment,
+            firstStdoutLineOnly: true);
         if (result is not { Success: true }) return null;
-        using var output = new StringReader(result.StdOut);
-        var line = output.ReadLine();
-        return line is { Length: <= 64 } && CliVersion().Match(line) is { Success: true } version
+        var line = result.StdOut;
+        return line.Length <= 64 && CliVersion().Match(line) is { Success: true } version
             ? version.Groups[1].Value : null;
     }
 

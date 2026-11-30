@@ -774,7 +774,7 @@ internal static class RunnerCapabilityProbe
     // Host-owned metadata probe. The execution layer still owns all agent turns.
     internal static ProcessResult? ReadCliVersionOutput(
         string executable, int timeoutMilliseconds, string? workingDirectory = null,
-        IDictionary<string, string?>? environment = null)
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
     {
         try
         {
@@ -798,15 +798,29 @@ internal static class RunnerCapabilityProbe
             }
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
+            Task<string> stdout;
+            Task<string>? stderr = null;
+            if (firstStdoutLineOnly)
+            {
+                // Drain both streams while the command runs. A descendant may keep either pipe open.
+                var firstLine = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                process.OutputDataReceived += (_, data) => firstLine.TrySetResult(data.Data ?? string.Empty);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                stdout = firstLine.Task;
+            }
+            else
+            {
+                stdout = process.StandardOutput.ReadToEndAsync();
+                stderr = process.StandardError.ReadToEndAsync();
+            }
             if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
-            if (!Task.WaitAll([stdout, stderr], 1_000)) return null;
-            return new ProcessResult(process.ExitCode, stdout.Result, stderr.Result);
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
         catch
         {
