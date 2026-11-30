@@ -11,6 +11,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     public const int DefaultThresholdMinutes = 30;
     public const int DefaultRetryOverdueMinutes = 5;
+    private const string TestReportUnavailable = "TestReportUnavailable";
 
     private readonly TaskScannerService _scanner;
     private readonly AttemptAuthorityService _authority;
@@ -33,6 +34,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     private readonly ILogger<AutoReviewStrandingWatchdog> _logger;
     private readonly TimeProvider _time;
     private readonly TimelineLog? _timeline;
+    private readonly ReviewInfrastructureRetryScheduler? _retryScheduler;
 
     public AutoReviewStrandingWatchdog(TaskScannerService scanner, AttemptAuthorityService authority,
         ReviewAttemptTaskLifecycleService reviews, BatchGateStore batches, BatchGatePilotService batchPilot,
@@ -44,7 +46,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         RemoteDeliveryIntegrationCoordinator? integration = null,
         V1ReviewExecutorRegistry? reviewExecutors = null, TimeProvider? time = null,
         IEngineDeliveryIntegration? engine = null,
-        EngineReportReviewService? reportReviews = null, TimelineLog? timeline = null)
+        EngineReportReviewService? reportReviews = null, TimelineLog? timeline = null,
+        ReviewInfrastructureRetryScheduler? retryScheduler = null)
     {
         _scanner = scanner;
         _authority = authority;
@@ -67,6 +70,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         _logger = logger;
         _time = time ?? TimeProvider.System;
         _timeline = timeline;
+        _retryScheduler = retryScheduler;
     }
 
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
@@ -793,6 +797,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             || review?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased
             || watchdogPark is null && !ReviewMatchesCurrentRun(review, run))
             return (false, "review-delivery-unavailable");
+        var fresh = review is { FailureClassification: TestReportUnavailable } && ReviewMatchesCurrentRun(review, run)
+            ? _retryScheduler?.PlanFreshSuccessor(review, card,
+                $"operator-review-retry:{review.AttemptId}:{card.EnteredLaneAt.Ticks}", linkTerminalReview: false)
+            : null;
         var moved = await _transitions.MoveAsync(card.Id, TaskStates.AutoReview, card.WatchPath, ct,
             cause: "system:auto-review-stranding-retry", expectedSourceState: TaskStates.Escalated,
             expectedSourceEnteredLaneAt: card.EnteredLaneAt,
@@ -800,7 +808,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             transitionCause: LaneChangeCauses.Delivered, transitionDetail: "auto-review-stranding-retry");
         if (moved.Status != MoveJobStatus.Success) return (false, "card-changed-since-park");
         var current = _scanner.FindJob(card.Id, card.WatchPath);
-        var started = current is not null && CreateReview(current, review, run, "operator-review-retry");
+        var started = current is not null && (fresh is null
+            ? CreateReview(current, review, run, "operator-review-retry")
+            : _reviews.CreateReviewAttemptInAutoReview(current, fresh).Accepted);
+        if (started && fresh is not null) MarkAwaitingReview(current!);
         if (watchdogPark is not null)
         {
             var updated = watchdogPark with { Undoable = false, RevertedBy = "review-retry",
@@ -822,21 +833,41 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         if (lastMove?.Details is not { } details
             || details.GetValueOrDefault("from") != TaskStates.AutoReview
             || details.GetValueOrDefault("to") != TaskStates.Escalated
-            || details.GetValueOrDefault("attemptId") != review.AttemptId
-            || details.GetValueOrDefault("fence") != review.LastFence.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            || details.GetValueOrDefault("authorityEpoch") != review.AuthorityEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            || lastMove.Ts < card.EnteredLaneAt || card.TaskJsonWriteTicks > lastMove.Ts.Ticks)
+            || lastMove.Ts < card.EnteredLaneAt)
             return false;
 
         var detail = details.GetValueOrDefault(LaneChangeCauses.DetailQualifierKey);
-        if (!(lastMove.Actor == "engine-decision" && detail == nameof(TransitionAction.Escalate))
-            && !(lastMove.Actor == TimelineActors.System
-                && detail == AgentStudio.TaskServer.Contracts.ReviewCheckoutReadPolicy.FailureClassification))
+        var fencedPark = details.GetValueOrDefault("attemptId") == review.AttemptId
+            && details.GetValueOrDefault("fence") == review.LastFence.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            && details.GetValueOrDefault("authorityEpoch") == review.AuthorityEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            && (lastMove.Actor == "engine-decision" && detail == nameof(TransitionAction.Escalate)
+                || lastMove.Actor == TimelineActors.System
+                && detail == AgentStudio.TaskServer.Contracts.ReviewCheckoutReadPolicy.FailureClassification);
+        // Older test-report parks used an unfenced system move after settlement.
+        // The accepted report and the unchanged lane entry identify that park.
+        var exhaustedTestReport = lastMove.Actor == TimelineActors.System
+            && detail == ParkedBlockerCatalog.ReviewInfrastructureExhausted
+            && review.FailureClassification == TestReportUnavailable
+            && review.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
+                && report.FailureClassification == TestReportUnavailable && report.ReceivedAt <= lastMove.Ts);
+        if (!fencedPark && !exhaustedTestReport)
             return false;
 
-        // The fenced move is the park receipt. Result scaffolds are
-        // sidecars of that move. The frozen brief and task metadata fence still
-        // protect the immutable delivery against an intervening edit.
+        var parkRecordedAt = lastMove.Ts;
+        if (exhaustedTestReport && _configuration["TaskRepository"] is { Length: > 0 } workspace
+            && details.GetValueOrDefault("reason") is { } reason)
+        {
+            // The monolith records provenance in task.json after the lane row.
+            // Its escalation receipt lands after that owned write.
+            var parkReason = HumanReviewEscalation.FormatReason(ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason);
+            parkRecordedAt = ReviewDecisionLog.ReadAll(workspace, card.ProjectName)
+                .Where(record => record.JobId == card.Id && record.Kind == ReviewDecisionKind.Escalate
+                    && record.CreatedAt >= lastMove.Ts && record.Reason == parkReason)
+                .Min(record => (DateTime?)record.CreatedAt) ?? lastMove.Ts;
+        }
+        if (card.TaskJsonWriteTicks > parkRecordedAt.Ticks) return false;
+
+        // The frozen brief and card write fence protect the immutable delivery.
         return review.Subject.Plan?.BriefSha256 is not { Length: > 0 } brief
             || string.Equals(brief, BriefVersionStore.ReadCurrent(card.FolderPath), StringComparison.OrdinalIgnoreCase);
     }

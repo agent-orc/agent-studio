@@ -204,6 +204,39 @@ public sealed record ReviewSubjectDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? OpenFindings { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewDeliveryRange? DeliveryRange { get; init; }
+}
+
+/// <summary>The delivery base attested by a fenced handoff or an accepted review of this subject.</summary>
+public sealed record ReviewDeliveryRange(string BaseSha, string? ReviewAttemptId = null, string? ReviewedTargetTipSha = null)
+{
+    public const string Unavailable = "DeliveryRangeUnavailable";
+
+    public static bool MissingFromContainedReview(ReviewReportRequest report)
+        => report.Outcome == "ReviewInfra" && report.FailureClassification == Unavailable
+           && report.Workspace.MergeBaseSha is { Length: 40 or 64 } sha
+           && string.Equals(sha, report.Workspace.ExpectedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    public static ReviewDeliveryRange? FromHandoff(ReviewSubjectDto subject, ImmutableResultEnvelope? envelope)
+        => envelope is not null && envelope.SourceRunAttemptId == subject.SourceRunId
+           && envelope.RepositoryId == subject.RepositoryId
+           && string.Equals(envelope.ResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && envelope.ImmutableRemoteRef == subject.ResultRef
+           && string.Equals(envelope.SourceBundleDigest, subject.SourceBundleSha256, StringComparison.OrdinalIgnoreCase)
+            ? new(envelope.BaseSha) : null;
+
+    public static ReviewDeliveryRange? FromReviewedWorkspace(
+        ReviewSubjectDto subject, string attemptId, ReviewWorkspaceProofDto workspace)
+        => workspace.RepositoryId == subject.RepositoryId && workspace.IntegrationRef == subject.Plan.IntegrationRef
+           && !workspace.DirtyBefore && !workspace.DirtyAfter
+           && string.Equals(workspace.ExpectedResultSha, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && string.Equals(workspace.ActualHead, subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+           && workspace.IntegrationTipSha is { Length: 40 or 64 } tip && tip.All(Uri.IsHexDigit)
+           && workspace.MergeBaseSha is { Length: 40 or 64 } sha && sha.All(Uri.IsHexDigit)
+           && !string.Equals(sha, workspace.ActualHead, StringComparison.OrdinalIgnoreCase)
+            ? new(sha, attemptId, tip) : null;
 }
 
 public sealed record ReviewAttemptDto(
@@ -241,7 +274,8 @@ public sealed record ReviewClaimRequest(
     string InstanceId,
     int RequestedTtlSeconds = 120,
     int AvailableSlots = 1,
-    IReadOnlyList<string>? RequiredCapabilities = null);
+    IReadOnlyList<string>? RequiredCapabilities = null,
+    long? RuntimeCapacityAppliedVersion = null);
 
 /// <summary>
 /// An empty review claim always carries <see cref="Reason"/> (AGT-2987). When
@@ -262,7 +296,8 @@ public sealed record ReviewClaimResponse(
     IReadOnlyList<ReviewUnclaimableAttemptDto>? UnclaimableAttempts = null,
     string? AdmissionReason = null,
     // AGT-3840: capability keys the operator asked this executor to re-probe.
-    IReadOnlyList<string>? ReprobeCapabilities = null);
+    IReadOnlyList<string>? ReprobeCapabilities = null,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 /// <summary>Typed cause of an empty review claim (AGT-2987).</summary>
 public static class ReviewClaimEmptyReasons
@@ -624,7 +659,15 @@ public sealed record ReviewWorkspaceProofDto(
     string? IntegrationRef = null,
     string? MergeBaseSha = null,
     string? IntegrationTipSha = null,
-    IReadOnlyList<string>? ChangedPaths = null);
+    IReadOnlyList<string>? ChangedPaths = null)
+{
+    // ChangedPaths retains the target-baseline scope for deterministic diagnosis.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? DeliveryChangedPaths { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string>? ReviewedPaths => DeliveryChangedPaths ?? ChangedPaths;
+}
 
 public sealed record ReviewEnvironmentDto(
     string HostId,
@@ -702,6 +745,7 @@ public sealed record ReviewVerdictDto(
     DeliveryFailureDiagnosisResult? Diagnosis = null,
     string? CarriedOverFrom = null)
 {
+    /// <summary>On a settled block, null permits aspect-level fallback and an empty list records that no structured claim qualified.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

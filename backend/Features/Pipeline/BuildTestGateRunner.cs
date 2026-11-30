@@ -109,6 +109,9 @@ public sealed record BuildTestGateRequest(
     public bool IntegrationPriority { get; init; }
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
+    public string? BackendGuardTree { get; init; }
+    public bool CaptureBackendGuardBuild { get; init; }
+    public bool UseBackendGuardBuild { get; init; }
 
     /// <summary>
     /// AGT-3423: the expected slot hold from the project's recent gate history,
@@ -248,6 +251,8 @@ public sealed record BuildTestGateResult(
     public string? GateProfileDigest { get; init; }
     public int? PipelineDefinitionVersion { get; init; }
     public string? ToolchainIdentity { get; init; }
+    public IntegrationBackendGuardEvidence? BackendGuards { get; init; }
+    public string? IntegrationGateOwner { get; init; }
     /// <summary>Evidence created by the original execution, also on a cache hit.</summary>
     public string? OriginEvidencePath { get; init; }
     public string? GateRunId { get; init; }
@@ -559,6 +564,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         BuildTestGateResult? completed = null;
         string? workspace = null;
         string? testedSha = null;
+        var cacheSubject = request.BackendGuardTree;
+        string? guardTree = null;
+        var guardArtifact = "cold";
+        var useTrainArtifact = false;
+        var warmWorkspace = request.WarmIntegrationWorkspace;
+        IntegrationBackendGuardCheck.BuildArtifact? priorBuild = null;
         var selfHealed = false;
         var preparationCacheRetryPerformed = false;
         long fallbackQueueWaitMs = 0;
@@ -629,9 +640,24 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (completed is null && request.RequireExactSubject)
             {
                 checkoutWatch.Restart();
+                if (warmWorkspace)
+                {
+                    try
+                    {
+                        priorBuild = IntegrationBackendGuardCheck.TakeArtifact(WarmWorkspacePath(repositoryPath),
+                            allowReuse: request.BackendGuardTree is not null && request.UseBackendGuardBuild);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // An ordinary build could change the assembly while leaving
+                        // the old proof in place. Use a separate checkout this time.
+                        warmWorkspace = false;
+                        _logger.LogWarning(ex, "Warm integration build marker could not be removed. Using an isolated checkout.");
+                    }
+                }
                 var prepared = await PrepareExactWorkspaceAsync(
                     repositoryPath, request.ExpectedSha, request.SubjectRef, gateRunId,
-                    infrastructureTimeout, ct, request.SourcePaths, request.WarmIntegrationWorkspace).ConfigureAwait(false);
+                    infrastructureTimeout, ct, request.SourcePaths, warmWorkspace).ConfigureAwait(false);
                 checkoutMs = checkoutWatch.ElapsedMilliseconds;
                 if (prepared.Lease is null)
                 {
@@ -692,10 +718,23 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (workspace is not null && TestQuarantineFile.Read(workspace).Entries.Count > 0)
                 request = request with { DisableVerdictCache = true };
 
+            if (completed is null && (request.BackendGuardTree is not null || request.CaptureBackendGuardBuild))
+            {
+                var tree = await RunGitAsync(workspace!, ["rev-parse", "HEAD^{tree}"], infrastructureTimeout, ct)
+                    .ConfigureAwait(false);
+                guardTree = tree.ExitCode == 0 && SafeSha.IsMatch(tree.StandardOutput.Trim())
+                    ? tree.StandardOutput.Trim() : null;
+                if (request.BackendGuardTree is not null && guardTree != request.BackendGuardTree)
+                    completed = InfrastructureFailure(BuildTestGateFailureKind.MissingSource,
+                        "The backend scanner gate could not confirm the exact integration tree.", tree.StandardError);
+            }
+            cacheSubject ??= testedSha;
+
             // A hit must bypass project preparation as well as verification.
             // The SHA fixes repository-owned command definitions. Resolve the
             // same deterministic scope used after preparation before lookup.
-            if (completed is null && !request.DisableVerdictCache && request.RequireExactSubject
+            if (completed is null && request.BackendGuardTree is null && !request.CaptureBackendGuardBuild
+                && !request.DisableVerdictCache && request.RequireExactSubject
                 && SafeSha.IsMatch(testedSha ?? "")
                 && string.Equals(request.ExpectedSha, testedSha, StringComparison.OrdinalIgnoreCase))
             {
@@ -745,14 +784,47 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }
             }
 
-            var integrationPlan = completed is null ? IntegrationCompilePlan.TryPlan(workspace!, request,
-                VerifyCommandPlanner.Plan(workspace!, profile), changedFiles) : null;
+            var preparationPlan = completed is null ? VerifyCommandPlanner.Plan(workspace!, profile) : null;
+            var integrationPlan = preparationPlan is not null ? IntegrationCompilePlan.TryPlan(workspace!, request,
+                preparationPlan, changedFiles) : null;
             var affectedPreparation = completed is null
-                ? ProjectAffectedVerifyPlanner.TryPlan(workspace!, VerifyCommandPlanner.Plan(workspace!, profile),
+                ? ProjectAffectedVerifyPlanner.TryPlan(workspace!, preparationPlan!,
                     changedFiles, request.Lane,
                     TestSelectionPlanner.ResolveLevel(request.TestExecution, request.Lane, request.RequiredTestLevel))
                 : null;
-            if (completed is null && integrationPlan is null && (affectedPreparation?.PreparationCommands is null
+            StagedVerifyPlan? scannerPlan = null;
+            IReadOnlyList<VerifyCommand>? scannerCommands = null;
+            if (completed is null && request.BackendGuardTree is not null)
+            {
+                scannerPlan = ComposeRenderGate.Annotate(integrationPlan ?? DeterministicTestScope.Plan(
+                    workspace!, preparationPlan!, changedFiles, request.ChangedFileStatuses,
+                    request.TestExecution, request.Lane, request.RequiredTestLevel), composeRender);
+                scannerPlan = scannerPlan with
+                {
+                    Audit = scannerPlan.Audit with
+                    {
+                        SelectedCommands = [.. scannerPlan.Audit.SelectedCommands,
+                            TestSelectionPlanner.Describe(IntegrationBackendGuardCheck.Command)],
+                        SelectedTestClasses = IntegrationBackendGuardCheck.TestClasses,
+                    },
+                };
+                var owedCommands = ComposeRenderGate.Append(
+                    scannerPlan.Commands.Where(command => ShouldRunForChange(command, changedFiles)).ToList(), composeRender);
+                var buildsTestAssembly = owedCommands.Any(command => command.Command == IntegrationBackendGuardCheck.SolutionBuild
+                    && command.WorkingSubdir.Length == 0);
+                scannerCommands = buildsTestAssembly
+                    ? [.. owedCommands, IntegrationBackendGuardCheck.Command]
+                    : [.. owedCommands, IntegrationBackendGuardCheck.TestProjectBuild, IntegrationBackendGuardCheck.Command];
+                toolchainIdentity = ProbeBackendGuardToolchain(scannerCommands, workspace!, toolchainIdentity);
+                useTrainArtifact = request.UseBackendGuardBuild && toolchainIdentity is not null
+                    && priorBuild is { Commands: { } builtCommands } && priorBuild.Tree == guardTree
+                    && priorBuild.ToolchainIdentity == toolchainIdentity
+                    && owedCommands.All(command => command.WorkingSubdir.Length == 0 && builtCommands.Contains(command.Command));
+                guardArtifact = useTrainArtifact ? "train"
+                    : workspaceLease?.ReusedWarmWorkspace != true ? "cold"
+                    : request.UseBackendGuardBuild ? "rebuilt" : "warm";
+            }
+            if (completed is null && !useTrainArtifact && integrationPlan is null && (affectedPreparation?.PreparationCommands is null
                 || affectedPreparation.Audit.FullSuiteRequired))
             {
                 var preparationManifestPath = PreparationManifestPath(
@@ -808,7 +880,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (completed is null)
             {
                 var plan = VerifyCommandPlanner.Plan(workspace!, profile);
-                if (plan.IsEmpty && !composeRender.Required)
+                if (plan.IsEmpty && !composeRender.Required && request.BackendGuardTree is null)
                 {
                     _logger.LogInformation(
                         "BuildTestGateRunner: no verify commands derivable for {Repo}; gate runs without a build check",
@@ -826,12 +898,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }
                 else
                 {
-                    var staged = ComposeRenderGate.Annotate(integrationPlan ?? DeterministicTestScope.Plan(
+                    var staged = scannerPlan ?? ComposeRenderGate.Annotate(integrationPlan ?? DeterministicTestScope.Plan(
                         workspace!, plan, changedFiles, request.ChangedFileStatuses,
                         request.TestExecution, request.Lane, request.RequiredTestLevel), composeRender);
-                    var commands = ComposeRenderGate.Append(
+                    var commands = scannerCommands ?? ComposeRenderGate.Append(
                         staged.Commands.Where(c => ShouldRunForChange(c, changedFiles)).ToList(),
                         composeRender);
+                    if (request.CaptureBackendGuardBuild && warmWorkspace)
+                        toolchainIdentity = ProbeBackendGuardToolchain([.. commands, IntegrationBackendGuardCheck.Command],
+                            workspace!, toolchainIdentity);
                     if (request.NarrowCheck is { } narrow)
                         commands = GateNarrowCheckPlan.Apply(commands, narrow) ?? [];
                     // The digest covers the resolved command plan as well as the
@@ -839,7 +914,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     // a verdict merely because the tree SHA is unchanged.
                     if (!request.DisableVerdictCache && request.RequireExactSubject && SafeSha.IsMatch(testedSha ?? "")
                         && string.Equals(request.ExpectedSha, testedSha, StringComparison.OrdinalIgnoreCase)
-                        && commands.Count > 0)
+                        && commands.Count > 0 && (request.BackendGuardTree is null || toolchainIdentity is not null))
                     {
                         try
                         {
@@ -847,13 +922,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             profileDigest = GateResultCache.ProfileDigest(
                                 request, profile, mode, commands, toolchainIdentity);
                             cacheExecutionLease ??= await _verdictCache.AcquireExecutionAsync(
-                                cacheProject, testedSha!, profileDigest, ct).ConfigureAwait(false);
+                                cacheProject, cacheSubject!, profileDigest, ct).ConfigureAwait(false);
                             BuildTestGateResult? cached = null;
                             if (staged.Audit.UnmappedSourceDirectories.Count == 0)
                             {
                                 using (await _verdictCache.AcquireAsync(cacheProject, ct).ConfigureAwait(false))
-                                    cached = _verdictCache.TryRead(cacheProject, testedSha!, profileDigest);
+                                    cached = _verdictCache.TryRead(cacheProject, cacheSubject!, profileDigest);
                             }
+                            if (request.BackendGuardTree is { } requiredTree && cached?.Verdict == BuildTestGateVerdict.Ok
+                                && !IntegrationBackendGuardCheck.HasProof(cached, requiredTree, toolchainIdentity))
+                                cached = null;
                             if (cached is not null)
                             {
                                 completed = cached with
@@ -872,13 +950,14 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                                 repositoryPath);
                         }
                     }
-                    IReadOnlyList<GatePreparationCommand> preparation = projectPreparation?.Configured == true
+                    IReadOnlyList<GatePreparationCommand> preparation = useTrainArtifact || projectPreparation?.Configured == true
                         ? []
                         : staged.PreparationCommands is { } selectedPreparation
                             ? selectedPreparation.Select(command => new GatePreparationCommand(
                                 VerifyEcosystem.Custom, "", command, VerifyCommandShell.Bash, [])).ToArray()
                             : GatePreparationPlanner.Plan(workspace!, profile, commands);
-                    completed ??= commands.Count == 0
+                    IReadOnlyList<VerifyCommand> executionCommands = useTrainArtifact ? [IntegrationBackendGuardCheck.Command] : commands;
+                    completed ??= executionCommands.Count == 0
                         ? Skipped(request.NarrowCheck is { } empty
                             ? $"narrow check {empty.Kind} matched no verify command ({plan.Source})"
                             : $"no verify commands apply to the changed files ({plan.Source}); level={staged.Audit.Level}")
@@ -887,7 +966,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             TestSelection = staged.Audit,
                         }
                         : await RunCommandsAsync(
-                            workspace!, preparation, commands, plan.Source, mode, timeout,
+                            workspace!, preparation, executionCommands,
+                            plan.Source, mode, timeout,
                             [], projectPreparation, ct, ShardContext(request),
                             guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines)
                             .ConfigureAwait(false);
@@ -910,7 +990,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         }
                         var completedAudit = DeterministicTestScope.WithDigest(staged with
                         {
-                            Audit = CompleteAudit(staged.Audit, commands, completed.Processes),
+                            Audit = CompleteAudit(staged.Audit, executionCommands, completed.Processes),
                         }, request.ChangedFileStatuses).Audit;
                         completed = completed with
                         {
@@ -937,13 +1017,27 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }, BuildTestGateFailureKind.Code);
             }
 
+            if (request.BackendGuardTree is { } requiredGuardTree)
+            {
+                if (completed!.VerdictSource != GateVerdictSource.CacheHit)
+                    completed = completed with
+                    {
+                        BackendGuards = IntegrationBackendGuardCheck.Evidence(requiredGuardTree, toolchainIdentity, guardArtifact,
+                            completed.Processes.FirstOrDefault(process => process.Command == IntegrationBackendGuardCheck.Command.Command)),
+                    };
+                completed = IntegrationBackendGuardCheck.RequireEvidence(
+                    completed with { TestedSha = testedSha, ToolchainIdentity = toolchainIdentity },
+                    request.ExpectedSha!, requiredGuardTree);
+            }
+
             // An invalid definition is a fact of the delivery's own tree, not an
             // experiment outcome. The diagnosis would compare it against a
             // baseline and history and, on a first occurrence, retype it as an
             // environment failure that asks for a host repair (AOW-15).
             if (completed is { Verdict: BuildTestGateVerdict.Fail }
                 && !string.IsNullOrWhiteSpace(request.JobId)
-                && !IsDefinitionFailure(projectPreparation))
+                && !IsDefinitionFailure(projectPreparation) && completed.BackendGuards?.TestMs is null
+                && (request.BackendGuardTree is null || completed.FailedStepKind == VerifyCommandKind.Build))
             {
                 completed = await DiagnoseGateFailureAsync(
                     request, repositoryPath, workspace, completed, profile, changedFiles,
@@ -952,13 +1046,32 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
 
             if (workspaceLease is not null)
             {
-                if (completed?.Verdict == BuildTestGateVerdict.Ok && request.WarmIntegrationWorkspace)
+                if (completed?.Verdict == BuildTestGateVerdict.Ok && warmWorkspace)
                 {
                     var clean = await RunGitAsync(workspace!, ["diff", "--quiet", "HEAD", "--"],
                         infrastructureTimeout, ct).ConfigureAwait(false);
                     var finalSha = await ReadHeadShaAsync(workspace!, infrastructureTimeout, ct).ConfigureAwait(false);
                     if (clean.ExitCode == 0 && string.Equals(finalSha, testedSha, StringComparison.OrdinalIgnoreCase))
+                    {
                         workspaceLease.KeepWarm = true;
+                        if (request.CaptureBackendGuardBuild && guardTree is not null && toolchainIdentity is not null
+                            && completed.VerdictSource == GateVerdictSource.Executed
+                            && completed.Processes.Any(process => process.Command == IntegrationBackendGuardCheck.SolutionBuild
+                                && process.CommandKind == VerifyCommandKind.Build && CompletedNormally(process) && process.ExitCode == 0))
+                        {
+                            try
+                            {
+                                IntegrationBackendGuardCheck.RecordArtifact(workspace!, guardTree, toolchainIdentity,
+                                    completed.Processes.Where(process => process.Phase == "verification"
+                                        && process.WorkingDirectory == workspace && CompletedNormally(process) && process.ExitCode == 0)
+                                        .Select(process => process.Command).ToArray());
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                _logger.LogWarning(ex, "Backend scanner build artifact could not be retained");
+                            }
+                        }
+                    }
                     else completed = completed with { Verdict = BuildTestGateVerdict.Fail,
                         FailureKind = BuildTestGateFailureKind.MissingSource,
                         Reason = "Warm integration commands changed the tested tree or HEAD; publication refused." };
@@ -1029,7 +1142,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 && completed.VerdictSource == GateVerdictSource.Executed)
             {
                 using (await _verdictCache.AcquireAsync(cacheProject, ct).ConfigureAwait(false))
-                    completed = _verdictCache.Record(cacheProject, testedSha!, profileDigest, completed);
+                    completed = _verdictCache.Record(cacheProject, cacheSubject!, profileDigest, completed);
             }
             completed = completed with { StageDurationsMs = GateStageTimings.Measure(completed, checkoutMs), StageTimingsVersion = 1 };
             return completed;
@@ -1082,6 +1195,19 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     resolvedAt.UtcDateTime,
                     completed?.FailureFingerprint));
             }
+        }
+    }
+
+    private string? ProbeBackendGuardToolchain(IReadOnlyList<VerifyCommand> commands, string workspace, string? identity)
+    {
+        try
+        {
+            return identity ?? GateResultCache.LocalToolchainIdentity(commands, workspace);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Backend scanner toolchain identity unavailable for {Workspace}", workspace);
+            return null;
         }
     }
 
@@ -1640,6 +1766,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             else ranBackend = true;
             output.AppendLine($"# working directory: {workingDirectory}");
             var guardStep = GuardFirstGatePlan.IsGuardStep(command);
+            var backendGuardStep = command == IntegrationBackendGuardCheck.Command;
             if (guardStep) output.AppendLine("# guard-first step: architecture and guard tests before the full suite");
 
             BuildTestGateProcessEvidence process;
@@ -1697,7 +1824,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 // AGT-W57 D4: failures of actively quarantined tests do not
                 // block; they are recorded for the run and fleet reports. A
                 // sharded step already settled quarantine and re-runs per shard.
-                if (kind == BuildTestGateFailureKind.Code && command.Kind == VerifyCommandKind.Test && shardedKind is null)
+                if (kind == BuildTestGateFailureKind.Code && command.Kind == VerifyCommandKind.Test && shardedKind is null
+                    && !backendGuardStep)
                 {
                     var partition = TestQuarantinePolicy.Partition(
                         GateFlakyRerunPolicy.ParseFailedTests($"{process.StandardOutput}\n{process.StandardError}"),
@@ -1716,7 +1844,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 // the same build, charged to the same gate-run budget. A green
                 // re-run keeps the gate green and records the names as flaky; a
                 // second red leaves the original verdict untouched.
-                var rerun = shardedKind is not null
+                var rerun = backendGuardStep
+                    ? GateFlakyRerunDecision.No("fast integration scanner result is mandatory")
+                    : shardedKind is not null
                     ? GateFlakyRerunDecision.No("per-shard")
                     : GateFlakyRerunPolicy.Decide(
                         command.Kind,
@@ -2207,7 +2337,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 Directory.SetLastWriteTimeUtc(workspace, DateTime.UtcNow);
             }
             await EnsureGateWorkspaceWritableAsync(workspace, bounded.Token).ConfigureAwait(false);
-            var lease = new ExactWorkspaceLease(repositoryPath, workspace, "missing", _logger, _staleLocks);
+            var lease = new ExactWorkspaceLease(repositoryPath, workspace, "missing", _logger, _staleLocks)
+                { ReusedWarmWorkspace = existingWarm };
             string? testedSha;
             try
             {
@@ -2358,6 +2489,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         private readonly GitStaleLockGuard _staleLocks;
         private bool _removed;
         public bool KeepWarm { get; set; }
+        public bool ReusedWarmWorkspace { get; init; }
 
         public ExactWorkspaceLease(string repositoryPath, string path, string testedSha, ILogger logger,
             GitStaleLockGuard staleLocks)

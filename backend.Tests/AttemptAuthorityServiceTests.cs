@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -519,6 +521,158 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         Assert.True(recovered.CurrentFence("AGT-1") > run.LastFence);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Restart_after_tail_truncation_preserves_recovery_fences(bool damageBackupJournal)
+    {
+        var now = new DateTime(2026, 10, 12, 10, 0, 0, DateTimeKind.Utc);
+        var path = Path.Combine(_root, AttemptAuthorityService.RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """
+            {"schemaVersion":7,"authorityEpoch":1,"lastFenceByTask":{"AGT-HISTORY":8000000000}}
+            """);
+        var service = NewService(() => now);
+        var run = service.AcquireRun("AGT-RUN", "PROJ-1", null, "runner", "host", 120, "run").RunAttempt!;
+        var source = service.AcquireRun("AGT-REVIEW", "PROJ-1", null, "runner", "host", 120, "source").RunAttempt!;
+        Assert.Equal(AttemptWriteStatus.Accepted, service.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(source.AttemptId, source.LastFence, source.AuthorityEpoch, "settle"),
+            Outcome = "done",
+            ResultSha = "result",
+        }).Status);
+        var journal = path + ".journal";
+        if (damageBackupJournal)
+        {
+            service.CheckpointForMigration();
+            journal += ".bak";
+        }
+        var review = service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            "AGT-REVIEW", "PROJ-1", "result", source.AttemptId, "requirements", "policy", [], "review")).ReviewAttempt!;
+        review = service.ClaimReview(review.AttemptId, "reviewer", "host", 120, "claim").ReviewAttempt!;
+        var validLength = new FileInfo(journal).Length;
+        File.AppendAllText(journal, "torn tail");
+        var originalSnapshot = File.ReadAllText(path);
+        var crashRoot = Path.Combine(_root, "interrupted");
+        var crashPath = Path.Combine(crashRoot, AttemptAuthorityService.RelativePath);
+        var logger = new JournalTruncationLogger(() =>
+        {
+            Assert.Equal(validLength, new FileInfo(journal).Length);
+            Assert.Equal(originalSnapshot, File.ReadAllText(path));
+            var metadata = Path.GetDirectoryName(path)!;
+            foreach (var file in Directory.EnumerateFiles(metadata, "*", SearchOption.AllDirectories))
+            {
+                var copy = Path.Combine(Path.GetDirectoryName(crashPath)!, Path.GetRelativePath(metadata, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                using var from = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var to = File.Create(copy);
+                from.CopyTo(to);
+            }
+        });
+        now = now.AddSeconds(1);
+        var uninterrupted = NewService(() => now, logger: logger);
+        Assert.True(File.Exists(crashPath));
+        Assert.True(run.Lease!.ExpiresAt > now);
+        Assert.True(review.Lease!.ExpiresAt > now);
+
+        var recovered = NewService(() => now, repository: crashRoot);
+        AssertFenced(recovered, run.AuthorityEpoch + 1);
+        AssertFenced(uninterrupted, recovered.AuthorityEpoch);
+        AssertFenced(NewService(() => now, repository: crashRoot), recovered.AuthorityEpoch);
+
+        // The fallback must preserve the recovery too once the intent is retired.
+        File.Delete(crashPath);
+        AssertFenced(NewService(() => now, repository: crashRoot), recovered.AuthorityEpoch + 1);
+
+        void AssertFenced(AttemptAuthorityService authority, long epoch)
+        {
+            var recoveredRun = authority.GetRun(run.AttemptId)!;
+            var recoveredReview = authority.GetReview(review.AttemptId)!;
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredRun.State);
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredReview.State);
+            Assert.Null(recoveredRun.Lease);
+            Assert.Null(recoveredReview.Lease);
+            Assert.Equal(epoch, authority.AuthorityEpoch);
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence("AGT-RUN"));
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence("AGT-REVIEW"));
+            Assert.Equal(8_000_000_000L, authority.CurrentFence("AGT-HISTORY"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_recovery_intent_after_torn_append_discards_the_uncommitted_lease(bool retainIntent)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var now = new DateTime(2026, 10, 12, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var run = service.AcquireRun("AGT-LIVE", "PROJ-1", null, "runner", "host", 120, "live").RunAttempt!;
+        var (_, pendingReview) = CompletedRunWithReview(service, "result");
+        var review = service.ClaimReview(pendingReview.AttemptId, "reviewer", "host", 120, "claim").ReviewAttempt!;
+        service.CheckpointForMigration();
+        var path = Path.Combine(_root, AttemptAuthorityService.RelativePath);
+        var journal = path + ".journal";
+        var intent = path + ".journal-recovery.json";
+        Assert.False(File.Exists(journal));
+
+        var flushes = 0;
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 42, _ =>
+        {
+            if (flushes++ == 0)
+            {
+                // Leave a short frame at the active path when append rollback
+                // truncates the original file through its still-open handle.
+                File.Move(journal, journal + ".interrupted");
+                File.WriteAllBytes(journal, [0x01]);
+            }
+            else if (!retainIntent)
+            {
+                File.Delete(intent);
+            }
+            Marshal.SetLastPInvokeError(5);
+            return -1;
+        }, _ => { }))
+        {
+            var failure = Assert.Throws<DirectoryDurabilityException>(() => Acquire());
+            Assert.Equal(intent, failure.FilePath);
+            Assert.Equal(2, flushes);
+        }
+
+        Assert.Equal(1, new FileInfo(journal).Length);
+        Assert.Equal(retainIntent, File.Exists(intent));
+        Assert.Null(service.GetTaskProjection("AGT-NEW").CurrentRunAttempt);
+        Assert.Equal(0, service.CurrentFence("AGT-NEW"));
+        AssertFenced(service);
+        Assert.Throws<IOException>(() => Acquire());
+        Assert.False(File.Exists(intent));
+        Assert.Null(service.GetTaskProjection("AGT-NEW").CurrentRunAttempt);
+        AssertFenced(NewService(() => now));
+        var acquired = Acquire();
+        Assert.Equal(AttemptWriteStatus.Accepted, acquired.Status);
+        Assert.Equal(acquired.AttemptId, NewService(() => now).GetTaskProjection("AGT-NEW").CurrentRunAttempt!.AttemptId);
+
+        AttemptWriteResult Acquire() =>
+            service.AcquireRun("AGT-NEW", "PROJ-1", null, "runner", "host", 120, "new");
+
+        void AssertFenced(AttemptAuthorityService authority)
+        {
+            var epoch = run.AuthorityEpoch + 1;
+            Assert.Equal(epoch, authority.AuthorityEpoch);
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence(run.TaskKey));
+            Assert.Equal(epoch * 1_000_000_000L, authority.CurrentFence(review.TaskKey));
+            var recoveredRun = authority.GetRun(run.AttemptId)!;
+            var recoveredReview = authority.GetReview(review.AttemptId)!;
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredRun.State);
+            Assert.Equal(AttemptLifecycleState.Superseded, recoveredReview.State);
+            Assert.Null(recoveredRun.Lease);
+            Assert.Null(recoveredReview.Lease);
+            Assert.False(authority.ReadBoardAuthoritySnapshot().Runs!.ContainsKey(run.TaskKey));
+            Assert.Null(authority.ReadBoardReviewActivity()[review.TaskKey].LeaseExpiresAt);
+        }
+    }
+
     [Fact]
     public void Renewal_appends_a_small_durable_delta_instead_of_rewriting_a_large_snapshot()
     {
@@ -570,9 +724,10 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
     }
 
     [Fact]
-    public void Deferred_review_claim_is_immediately_claimable_again_with_a_new_fence()
+    public void Deferred_review_claim_waits_across_hosts_and_restart_before_a_new_fence()
     {
-        var service = NewService();
+        var now = DateTime.UnixEpoch;
+        var service = NewService(() => now);
         var (_, review) = CompletedRunWithReview(service, "sha-a");
         var claimed = service.ClaimReview(
             review.AttemptId,
@@ -587,6 +742,17 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Pending, deferred.State);
         Assert.Null(deferred.Lease);
 
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "other", "host-b", 60, "another-claim").Status);
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "third", "host-c", 60, "restart-claim").Status);
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.NotFound,
+            service.ClaimNextReview("other", "host-b", "instance-b", 60).Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(review.AttemptId, "other", "host-b", 60, "other").Status);
+        now = now.AddMinutes(1);
         var reclaimed = service.ClaimReview(
             review.AttemptId,
             "reviewer",
@@ -596,6 +762,41 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
             "instance-a").ReviewAttempt!;
         Assert.Equal(review.AttemptId, reclaimed.AttemptId);
         Assert.True(reclaimed.LastFence > claimed.LastFence);
+    }
+
+    [Fact]
+    public void Refusing_executors_yield_to_a_capable_peer_after_the_shared_cooldown()
+    {
+        var now = DateTime.UnixEpoch;
+        var service = NewService(() => now);
+        var sha = new string('a', 40);
+        var run = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "coding-host", 60, "run").RunAttempt!;
+        SettleRunWithEnvelope(service, run, sha, "complete");
+        var review = service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            run.TaskKey, "PROJ-1", sha, run.AttemptId, "requirements", "policy", [], "review")).ReviewAttempt!;
+        AttemptWriteResult Poll(string executor, string instance) =>
+            service.ClaimNextReview(executor, "shared-host", instance, 120);
+
+        foreach (var executor in new[] { "first", "second" })
+        {
+            var claim = Poll(executor, "original");
+            Assert.Equal(AttemptWriteStatus.Accepted, claim.Status);
+            Assert.True(service.DeferReviewClaim(review.AttemptId, executor, "original",
+                claim.ReviewAttempt!.LastFence));
+            Assert.Equal(AttemptWriteStatus.NotFound, Poll("capable", "ready").Status);
+            now = now.AddSeconds(5);
+        }
+
+        service = NewService(() => now);
+        foreach (var executor in new[] { "first", "second" })
+        {
+            Assert.Equal(AttemptWriteStatus.NotFound, Poll(executor, "restarted").Status);
+            Assert.Equal(AttemptWriteStatus.InvalidState,
+                service.ClaimReview(review.AttemptId, executor, "shared-host", 120, "direct").Status);
+        }
+        var accepted = Poll("capable", "ready");
+        Assert.Equal(AttemptWriteStatus.Accepted, accepted.Status);
+        Assert.Equal(review.AttemptId, accepted.ReviewAttempt!.AttemptId);
     }
 
     [Fact]
@@ -2384,7 +2585,7 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         var first = service.ClaimNextReview("reviewer", "review-host", "instance", 60);
         Assert.Equal("AGT-ONE", first.ReviewAttempt!.TaskKey);
         Assert.True(service.DeferReviewClaim(first.ReviewAttempt.AttemptId,
-            "reviewer", "instance", quotaDeferred: true));
+            "reviewer", "instance"));
         var second = service.ClaimNextReview("reviewer", "review-host", "instance", 60);
         Assert.Equal("AGT-TWO", second.ReviewAttempt!.TaskKey);
         now = now.AddMinutes(1);
@@ -2775,20 +2976,42 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         }
     }
 
+    private sealed class JournalTruncationLogger(Action capture) : ILogger<AttemptAuthorityService>
+    {
+        private bool _captured;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            if (_captured || (!message.StartsWith("attempt-authority-journal-recovered ", StringComparison.Ordinal)
+                && !message.StartsWith("attempt-authority-journal-tail-truncated ", StringComparison.Ordinal)))
+                return;
+            _captured = true;
+            capture();
+        }
+    }
+
     private AttemptAuthorityService NewService(
         Func<DateTime>? now = null,
         IAtomicJsonFileWriter? writer = null,
-        int? terminalRetentionCount = null)
+        int? terminalRetentionCount = null,
+        ILogger<AttemptAuthorityService>? logger = null,
+        string? repository = null)
     {
-        Directory.CreateDirectory(_root);
+        repository ??= _root;
+        Directory.CreateDirectory(repository);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["TaskRepository"] = _root,
+            ["TaskRepository"] = repository,
             ["AttemptAuthority:TerminalRetentionCount"] = terminalRetentionCount?.ToString(),
         }).Build();
         return new AttemptAuthorityService(
             config,
-            NullLogger<AttemptAuthorityService>.Instance,
+            logger ?? NullLogger<AttemptAuthorityService>.Instance,
             now,
             writer);
     }

@@ -220,7 +220,8 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
 
         var plan = ScheduledPlan(task, item.AttemptId, review.Subject.ExpectedResultSha);
         if (plan is null) return false;
-        var created = CreateSuccessor(review, task, $"review-infra-retry:{item.AttemptId}", true, plan);
+        var request = SuccessorRequest(review, $"review-infra-retry:{item.AttemptId}", true, plan);
+        var created = _lifecycle.CreateReviewAttemptInAutoReview(task, request);
 
         if (!created.Accepted)
         {
@@ -286,7 +287,12 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
     /// </summary>
     public AttemptWriteResult CreateFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
         bool linkTerminalReview = true)
-        => CreateSuccessor(review, task, deliveryKey, linkTerminalReview, BuildPlan(task, review.Subject.ExpectedResultSha));
+        => _lifecycle.CreateReviewAttemptInAutoReview(task,
+            PlanFreshSuccessor(review, task, deliveryKey, linkTerminalReview));
+
+    internal CreateReviewAttemptRequest PlanFreshSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
+        bool linkTerminalReview)
+        => SuccessorRequest(review, deliveryKey, linkTerminalReview, BuildPlan(task, review.Subject.ExpectedResultSha));
 
     private Contract.ReviewPlanDto? ScheduledPlan(TaskInfo task, string attemptId, string resultSha)
     {
@@ -343,14 +349,14 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
                 _git, repositoryPath, integrationRef, resultSha));
     }
 
-    private AttemptWriteResult CreateSuccessor(ReviewAttemptDto review, TaskInfo task, string deliveryKey,
+    private static CreateReviewAttemptRequest SuccessorRequest(ReviewAttemptDto review, string deliveryKey,
         bool linkTerminalReview, Contract.ReviewPlanDto plan)
     {
         var reuseSources = ReviewVerifyReusePolicy.SourceAttemptIds(review);
         if (reuseSources.Count > 0)
             plan = plan with { VerifyReuseFromAttemptIds = reuseSources };
 
-        return _lifecycle.CreateReviewAttemptInAutoReview(task, new CreateReviewAttemptRequest(
+        return new CreateReviewAttemptRequest(
             review.TaskKey,
             review.RepositoryId,
             review.Subject.ExpectedResultSha,
@@ -362,7 +368,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             linkTerminalReview ? review.AttemptId : null,
             review.Subject.RepositoryUrl,
             review.Subject.ResultRef,
-            plan));
+            plan);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

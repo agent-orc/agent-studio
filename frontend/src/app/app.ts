@@ -1976,6 +1976,9 @@ export class App implements OnInit, OnDestroy {
       case 'feed':
         this.studioTabState.open({ kind: 'feed' });
         break;
+      case 'decision-desk':
+        this.studioTabState.open({ kind: 'decision-desk' });
+        break;
       case 'magazine': {
         const canonical = studioRouteForTab(route);
         if (canonical) replaceStudioRoute(canonical);

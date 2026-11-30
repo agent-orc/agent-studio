@@ -546,8 +546,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             RunSpec: acceptance.MechanicalFreshRoute is { } hostRoute
                 ? new RunSpecDto(hostRoute.CliType, hostRoute.Model, hostRoute.ThinkingLevel,
                     ContextMode: CodingAgentRunner.Model.CliContextModes.Clean,
-                    FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title)
-                : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title),
+                    FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
+                : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
@@ -869,7 +871,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // A required mechanical route wins. Otherwise operator fields
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
-                ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title)
+                ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -877,7 +880,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: claim.FollowUp,
                     BriefVersion: claim.Run.BriefVersion,
-                    TaskTitle: claim.Task.Title),
+                    TaskTitle: claim.Task.Title,
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,
@@ -1198,7 +1202,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         {
             var body = await response.Content.ReadAsStringAsync(ct);
             var error = TryReadError<RepositoryCredentialError>(body);
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
+            var code = error?.Error;
+            // Older local servers use the same write refusal as the service credential route.
+            // The reloading service handler can replace the host key before sending the request.
+            if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
+                && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
+                    hostKey, StringComparison.Ordinal))
+                code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code)
             {
                 RepositoryAppConnected = error?.AppConnected,
             };
@@ -1413,7 +1424,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         try
         {
             return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId }, ct, allowEmptyResponse: true);
+                new { runnerId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
         {
@@ -1774,7 +1785,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             FromContract(response?.StopRequest));
     }
 
-    public async Task<Contract.LeaseDto> ReconcileOutboxAuthorityAsync(
+    internal async Task<RunLeaseInfoDto> ReconcileOutboxAuthorityAsync(
         RunOutboxAuthority authority,
         int requestedTtlSeconds,
         CancellationToken ct)
@@ -1805,22 +1816,20 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             throw new InvalidDataException(
                 $"Task Server renewed mismatched outbox authority for run '{authority.RunId}'.");
         }
-        _v1Leases[authority.TaskKey] = (
-            authority.RunId,
-            new RunLeaseInfoDto(
-                authority.TaskKey,
-                authority.RunnerId,
-                authority.RunnerId,
-                _options?.Hostname ?? "recovery",
-                Environment.ProcessId,
-                _options?.BackendName ?? "task-server",
-                authority.LeaseId,
-                authority.Fence,
-                lease.AcquiredAt,
-                lease.ExpiresAt,
-                authority.RunId),
-            authority.InstanceId);
-        return lease;
+        var restored = new RunLeaseInfoDto(
+            authority.TaskKey,
+            authority.RunnerId,
+            authority.RunnerId,
+            _options?.Hostname ?? "recovery",
+            Environment.ProcessId,
+            _options?.BackendName ?? "task-server",
+            authority.LeaseId,
+            authority.Fence,
+            lease.AcquiredAt,
+            lease.ExpiresAt,
+            authority.RunId);
+        _v1Leases[authority.TaskKey] = (authority.RunId, restored, authority.InstanceId);
+        return restored;
     }
 
     /// <summary>
@@ -2006,6 +2015,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     {
         if (string.Equals(line.Stream, "system", StringComparison.OrdinalIgnoreCase))
         {
+            if (line.Text.StartsWith(Contract.StatusCommandRunSummary.LogPrefix, StringComparison.Ordinal))
+                return Contract.StatusCommandRunSummary.EventKind;
             if (Contract.ProtocolNoveltyTelemetry.TryParseMarker(line.Text, out _))
                 return Contract.LifecycleEventKinds.ProtocolUnknownFrame;
             if (line.Text.Contains("runner transport disconnected", StringComparison.Ordinal))

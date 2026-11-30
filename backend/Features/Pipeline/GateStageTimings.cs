@@ -29,6 +29,7 @@ internal static class GateStageTimings
             return stages;
         }
         if (result.PreparationManifest is { } manifest) stages["restore"] = manifest.DurationMs;
+        if (result.BackendGuards?.TestMs is { } testMs) stages["backendGuards"] = testMs;
         foreach (var process in result.Processes)
         {
             var build = process.CommandKind == VerifyCommandKind.Build
