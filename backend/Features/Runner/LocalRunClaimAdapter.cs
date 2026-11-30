@@ -18,12 +18,15 @@ public sealed class LocalRunClaimAdapter(
 
     internal SemaphoreSlim StopGate(string taskKey) => leases.LocalStopGate(taskKey);
 
-    public RunLeaseResponse TryAcquire(string taskKey, Action onAuthorityLost)
+    public RunLeaseResponse TryAcquire(string taskKey, Action onAuthorityLost,
+        TaskInfo? card = null, string? branch = null)
     {
-        var result = leases.TryAcquire(new RunLeaseAcquireRequest(
+        var request = new RunLeaseAcquireRequest(
             taskKey, identity.RunnerId, identity.RunnerName, identity.Hostname,
             Environment.ProcessId, identity.BackendName, RequestedTtlSeconds: 120,
-            RepositoryId: $"local:{taskKey}", IdempotencyKey: $"local:{identity.RunnerId}:{Guid.NewGuid():N}"));
+            RepositoryId: $"local:{taskKey}", IdempotencyKey: $"local:{identity.RunnerId}:{Guid.NewGuid():N}");
+        var result = card is null ? leases.TryAcquire(request)
+            : leases.GuardClaim(card, branch ?? "", () => leases.TryAcquire(request));
         if (!result.Granted || result.Lease is null) return result;
         var stop = new CancellationTokenSource();
         if (!_held.TryAdd(taskKey, new HeldRun(result.Lease, stop)))

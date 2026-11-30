@@ -245,7 +245,8 @@ public static class LeaseEndpoints
                                    ?? (string.IsNullOrWhiteSpace(project?.Id) ? task.ProjectName : project.Id),
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                 };
-                var acquired = leases.TryAcquire(canonical);
+                var acquired = leases.GuardClaim(task,
+                    repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch, () => leases.TryAcquire(canonical));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
                         req.TaskKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
@@ -725,6 +726,18 @@ public static class LeaseEndpoints
                                 RunnerClaimStatus.Empty,
                                 Message: replayLane.Message)));
                         }
+                        var replayedProject = projects.FindByStorageLocation(replayedTask.WatchPath)
+                                              ?? projects.FindByIdOrDisplayName(replayedTask.ProjectName);
+                        var replayedRepository = RemoteProjectRepositoryResolver.Resolve(
+                            replayedProject, settings.Get(replayedTask.ProjectName).IntegrationBranch);
+                        if (replayedRepository is null)
+                            return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                                Message: "The original claim repository is no longer configured.")));
+                        var admittedReplay = leases.GuardClaim(replayedTask, replayedRepository.DefaultBranch, () => replay);
+                        if (!admittedReplay.Granted)
+                            return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                                Message: admittedReplay.Message)));
+
                         if (replayLane.Action == RemoteClaimReplayLaneAction.RepairToProgress)
                         {
                             var replayMove = await transitions.MoveAsync(
@@ -778,18 +791,6 @@ public static class LeaseEndpoints
                             return Results.Ok(WithCapacity(new RunnerClaimResponse(
                                 RunnerClaimStatus.Empty,
                                 Message: "The original claim lane did not converge to Progress.")));
-                        }
-
-                        var replayedProject = projects.FindByStorageLocation(replayedTask.WatchPath)
-                                              ?? projects.FindByIdOrDisplayName(replayedTask.ProjectName);
-                        var replayedRepository = RemoteProjectRepositoryResolver.Resolve(
-                            replayedProject,
-                            settings.Get(replayedTask.ProjectName).IntegrationBranch);
-                        if (replayedRepository is null)
-                        {
-                            return Results.Ok(WithCapacity(new RunnerClaimResponse(
-                                RunnerClaimStatus.Empty,
-                                Message: "The original claim repository is no longer configured.")));
                         }
 
                         // A replay re-serves a lease this host already holds, so
@@ -1037,6 +1038,11 @@ public static class LeaseEndpoints
                         continue;
                     }
                     var taskProjectSettings = settings.Get(task.ProjectName);
+                    if (leases.ConflictHold(task, taskProjectSettings.IntegrationBranch) is { } conflictHold)
+                    {
+                        RecordRejection(task, "linked-integration-conflict", conflictHold);
+                        continue;
+                    }
                     var projectSlot = ProjectExecutionPolicy.EvaluateProjectSlot(
                         occupiedByProject, task.ProjectName, taskProjectSettings);
                     if (!projectSlot.HasSlot)
@@ -1544,7 +1550,8 @@ public static class LeaseEndpoints
                     return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                         Message: "The live dispatch plan or lease changed; retry the claim.")));
                 }
-                var acquire = leases.TryAcquire(new RunLeaseAcquireRequest(
+                var acquire = leases.GuardClaim(candidate, repository.DefaultBranch,
+                    () => leases.TryAcquire(new RunLeaseAcquireRequest(
                     taskKey, req.RunnerId.Trim(), req.RunnerName.Trim(), req.Hostname,
                     req.Pid, req.BackendName, req.RequestedTtlSeconds,
                     repository.RepositoryId,
@@ -1554,7 +1561,7 @@ public static class LeaseEndpoints
                     ClientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId,
                     LeaseInstanceId = req.CapabilityInstanceId,
                     BriefVersion = briefVersion,
-                });
+                }));
                 if (!acquire.Granted || acquire.Lease is null)
                 {
                     logger.LogWarning(
@@ -2286,6 +2293,17 @@ public static class LeaseEndpoints
                     }
                     else
                     {
+                        if (context.RequestServices.GetService<IntegrationConflictOwnership>() is { } conflicts
+                            && !conflicts.RecordVerifiedResolution(task, req.FencingToken,
+                                deliveryRange.IntegrationBranch ?? req.IntegrationBranch ?? "",
+                                new ContinuationBaseRecord(deliveryBranch, resultSha,
+                                    AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.ContinueRoundResult,
+                                    attemptId, DateTime.UtcNow,
+                                    RetainUntilIntegrated: true), git, repoRoot))
+                            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                                title: "Conflict resolution persistence failed",
+                                detail: "The fenced resolution could not be saved. Retry completion.");
+
                         // AGT-3968: the runner reports the round's start head as
                         // its base, and that head already holds the runner's
                         // develop merge. A round that adds no commit of its own
@@ -3278,6 +3296,17 @@ public static class LeaseEndpoints
                         git, git.ResolveRepoRootForWatchPath(task.WatchPath), ready.FolderPath, recoveryBase,
                         resolutionReported)
                     : ContinuationBaseStore.SaveAttemptResult(ready.FolderPath, recoveryBase);
+            }
+            if (recoveryBaseSaved && resolutionReported && hasRecoveryResult
+                && context.RequestServices.GetService<IntegrationConflictOwnership>() is { } conflictOwnership)
+            {
+                var ready = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                var pin = ContinuationBaseStore.Read(ready.FolderPath);
+                if (pin is { AttemptId: var sourceAttempt } && sourceAttempt == attemptId
+                    && string.Equals(pin.CommitSha, recoverySha, StringComparison.OrdinalIgnoreCase))
+                    recoveryBaseSaved = conflictOwnership.RecordVerifiedResolution(ready, req.FencingToken,
+                        req.IntegrationBranch ?? task.IntegrationBranch ?? "", pin, git,
+                        git.ResolveRepoRootForWatchPath(task.WatchPath));
             }
             if (!recoveryBaseSaved)
                 return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,

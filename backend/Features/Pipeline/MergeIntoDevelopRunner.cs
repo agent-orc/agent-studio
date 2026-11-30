@@ -451,6 +451,18 @@ public sealed partial class MergeIntoDevelopRunner
             // and must not retarget acceptance after project settings or
             // origin/HEAD change.
             var branch = _git.ResolveIntegrationBranch(developerRoot, integrationBranch);
+            var conflictCard = _taskScanner?.FindJob(jobId, watchPath);
+            var conflictOwnership = _taskScanner is null ? null : new IntegrationConflictOwnership(_taskScanner);
+            var sharedConflict = conflictCard is null ? null : conflictOwnership!.ForDelivery(conflictCard, branch);
+            if (sharedConflict?.Owner is not null
+                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, sharedConflict, developerRoot, publicationFence, ct)
+                    is { } conflictReplay)
+            {
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, delivery.Ref, branch, strategy,
+                    conflictReplay, null, null, startedAt, ct).ConfigureAwait(false);
+            }
+
             // Capture publication before any gate runs. The merge outcome can be
             // a fresh local merge even when origin already carries an equivalent
             // delivery, so that outcome cannot establish when it was published.
@@ -808,6 +820,29 @@ public sealed partial class MergeIntoDevelopRunner
                 return false;
             }
 
+            var conflictApprovalRefused = false;
+            string? conflictApprovalError = null;
+            bool SaveConflictApproval(string publicationBranch, string? publicationSha)
+            {
+                if (sharedConflict?.Resolution is null || conflictCard is null
+                    || !conflictOwnership!.IsResolution(conflictCard, sharedConflict)
+                    || sharedConflict.Target != publicationBranch || !ReviewSubjectStore.IsValidResultSha(publicationSha))
+                    return true;
+                var conflictApproval = ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
+                    publicationSha!, preMainResult ?? preDevelopResult, sharedConflict);
+                try
+                {
+                    return conflictApproval is null
+                        || conflictOwnership.Approve(conflictCard, sharedConflict, conflictApproval);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    _logger.LogWarning(ex, "Conflict publication approval could not be saved for {JobId}", jobId);
+                    conflictApprovalError = "The verified conflict candidate could not be saved before publication.";
+                    return false;
+                }
+            }
+
             // Recheck inside the publication fence as well: acceptance can win
             // after the gate returns but before the fence enqueues its push.
             var staleGateResult = HasSupersededGateResult();
@@ -825,6 +860,11 @@ public sealed partial class MergeIntoDevelopRunner
                         }
                         if (admittedPushBranch is not null)
                         {
+                            if (!SaveConflictApproval(admittedPushBranch, admittedPushSha))
+                            {
+                                conflictApprovalRefused = true;
+                                return;
+                            }
                             if (PublishWithinGate(project, pipelineType, repoRoot, admittedPushBranch))
                                 inlinePush = PushIntegrationBranchSerializedAsync(
                                     project, jobId, jobFolderPath, watchPath,
@@ -877,13 +917,27 @@ public sealed partial class MergeIntoDevelopRunner
                     rollback! with { FailureCode = AcceptedIntegrationFailureCodes.IntegrationError },
                     null, null, startedAt, ct, recordStep: false).ConfigureAwait(false);
             }
-            if (!pushDecidedByFence && pushBranch is not null
-                && PublishWithinGate(project, pipelineType, repoRoot, pushBranch))
+            if (!pushDecidedByFence && pushBranch is not null)
             {
-                inlinePush = await PushIntegrationBranchSerializedAsync(
-                    project, jobId, jobFolderPath, watchPath, pushBranch,
-                    approvedPushSha, ct).ConfigureAwait(false);
-                pushDecidedByFence = true;
+                if (!SaveConflictApproval(pushBranch, approvedPushSha))
+                    conflictApprovalRefused = true;
+                else if (PublishWithinGate(project, pipelineType, repoRoot, pushBranch))
+                {
+                    inlinePush = await PushIntegrationBranchSerializedAsync(
+                        project, jobId, jobFolderPath, watchPath, pushBranch,
+                        approvedPushSha, ct).ConfigureAwait(false);
+                    pushDecidedByFence = true;
+                }
+            }
+            if (conflictApprovalRefused)
+            {
+                var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var clean);
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, taskBranch, branch, strategy,
+                    clean ? MergeIntoIntegrationResult.Failed(conflictApprovalError is null
+                            ? AcceptedIntegrationFailureCodes.StaleAttempt : AcceptedIntegrationFailureCodes.IntegrationError,
+                        conflictApprovalError ?? "The conflict publication was refused by the current ownership fence.") : rollback!,
+                    null, null, startedAt, ct).ConfigureAwait(false);
             }
             if (inlinePush is not null)
             {
@@ -946,6 +1000,13 @@ public sealed partial class MergeIntoDevelopRunner
                     approvedPushSha = null;
                 }
             }
+            if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
+                && conflictOwnership!.IsResolution(conflictCard, sharedConflict)
+                && result.ContainmentSha is { } contained && !result.VerificationPending
+                && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
+                    verification?.Gate, sharedConflict) is { } containedApproval)
+                conflictOwnership.Confirm(conflictCard, sharedConflict, containedApproval);
+
             // A cleanly rolled-back supersession is routine, not a failure; only
             // a failed rollback needs the operator.
             var unverifiedBranch = verification?.Decision.Action == IntegrationVerificationAction.FailUnverified;
@@ -2682,6 +2743,7 @@ public sealed partial class MergeIntoDevelopRunner
                     + $"POST /api/projects/{project}/checkout/sync after resolving its obstacles.";
                 _logger.LogInformation("merge-into-develop push: {ReleaseWarning}", releaseWarning);
             }
+            ConfirmConflictPush(jobId, watchPath, releaseRoot, releaseBranch!, approvedSha, result.Sha);
             RecordPublishedGate(project, jobId, jobFolderPath, watchPath, releaseRoot, integrationBranch, result.Sha);
         }
         try

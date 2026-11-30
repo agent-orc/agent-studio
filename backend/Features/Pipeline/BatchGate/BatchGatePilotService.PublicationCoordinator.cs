@@ -602,6 +602,19 @@ public sealed partial class BatchGatePilotService
         {
             _logger.LogWarning(ex, "batch-suite-coverage-unavailable batch={BatchId}", manifest.BatchId);
         }
+        if (_store.ReadPublication(manifest.BatchId) is { } publication
+            && publication.BatchRunId == run.BatchRunId && publication.VerifiedRemoteSha == run.CandidateSha
+            && publication.MembershipDigest == manifest.MembershipDigest
+            && _scanner.FindJob(member.TaskKey) is { } card && card.FolderPath == folder)
+        {
+            var conflicts = new IntegrationConflictOwnership(_scanner);
+            if (conflicts.ForDelivery(card, manifest.Scope.IntegrationBranch) is { Resolution: { } resolution } conflict
+                && conflicts.IsResolution(card, conflict) && resolution.AttemptId == member.RunAttempt
+                && string.Equals(resolution.CommitSha, replay.OriginalResultSha, StringComparison.OrdinalIgnoreCase)
+                && !conflicts.Confirm(card, conflict,
+                    new ConflictPublication(run.CandidateSha, run.BatchRunId, "Batch gate passed on the published candidate.")))
+                throw new IOException("The linked conflict publication could not be recorded.");
+        }
         var mapping = new TaskIntegrationRecord
         {
             Id = $"batch-map:{manifest.BatchId}:{run.BatchRunId}:{replay.TaskKey}",

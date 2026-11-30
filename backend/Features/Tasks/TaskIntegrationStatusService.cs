@@ -99,6 +99,7 @@ public sealed class TaskIntegrationStatusService
     private readonly ConcurrentDictionary<string, (long Version, IntegrationVerificationRecord? Record)> _verificationRecords
         = new(FileSystemPathComparer.Instance);
     private readonly ConcurrentDictionary<string, string> _netChangeSources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IntegrationConflictOwnership? _conflicts;
     private int _computationCount;
     private int _lookupCount;
 
@@ -113,9 +114,10 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null)
         : this(git, settings, pipelineLog, logger, TimeProvider.System, registry,
-            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge)
+            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge, conflicts: conflicts)
     {
     }
 
@@ -130,7 +132,8 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null)
     {
         _git = git;
         _settings = settings;
@@ -146,6 +149,7 @@ public sealed class TaskIntegrationStatusService
         _reachability = reachability;
         _batchGates = batchGates ?? new BatchGateStore();
         _postMerge = postMerge;
+        _conflicts = conflicts;
         _clock = timeProvider;
         _cache = new GenerationSingleFlightCache<RepoIntegration>(timeProvider);
         _contentCache = new GenerationSingleFlightCache<bool?>(timeProvider);
@@ -286,8 +290,12 @@ public sealed class TaskIntegrationStatusService
                 roots[watchPath] = root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             return root;
         }
-        foreach (var job in jobs.Where(job => !deliveredOnly || DeliveredLanes.Contains(job.State)))
+        var linkedReceipts = new Dictionary<TaskInfo, ConflictPublication>();
+        foreach (var job in jobs)
         {
+            var linked = _conflicts?.ReadPublication(job, ConfiguredIntegrationBranch(job));
+            if (linked is not null) linkedReceipts[job] = linked;
+            if (deliveredOnly && !DeliveredLanes.Contains(job.State) && linked is null) continue;
             if (TestStatusOverride?.Invoke(job) is { } testStatus)
             {
                 result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
@@ -330,6 +338,27 @@ public sealed class TaskIntegrationStatusService
 
         foreach (var (job, card) in work)
         {
+            if (linkedReceipts.TryGetValue(job, out var publication)
+                && card.PrimaryKey is { } key && reaches.TryGetValue(key, out var reach)
+                && reach.HasPublishedBranch && AncestorSetContains(reach.PublishedAncestors, publication.Sha))
+            {
+                result[job.TaskKey] = Integrated(Short(publication.Sha), reach.IntegrationBranch,
+                    DeliveryRefFor(job), $"Linked integration conflict published by gate {publication.GateId}.") with
+                {
+                    ContainingPublishedTip = reach.PublishedHead,
+                    CurrentResultReleased = AncestorSetContains(reach.ReleaseAncestors, publication.Sha),
+                    TargetRefFingerprint = $"{key.Root}:{key.Branch}:{reach.PublishedHead}",
+                    Verification = new TaskIntegrationVerification
+                    {
+                        State = IntegrationVerificationStates.Verified,
+                        Sha = publication.Sha,
+                        Evidence = IntegrationVerificationEvidence.PublishedGate,
+                        GateVerdict = nameof(BuildTestGateVerdict.Ok),
+                        Reason = publication.Reason,
+                    },
+                };
+                continue;
+            }
             var classified = !AcceptanceIntegrationPolicy.IsIntegrationRequired(job)
                 ? new TaskIntegrationStatus
                 {

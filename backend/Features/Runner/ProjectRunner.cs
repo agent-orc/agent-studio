@@ -3061,7 +3061,7 @@ public class ProjectRunner
                 {
                     try { _router.Get(info.CliType).Stop(GetJobKey(jobId), RunStopReason.Cancelled); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not stop task after authority loss: {JobId}", jobId); }
-                });
+                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ProjectName).IntegrationBranch);
                 if (!claim.Granted)
                 {
                     if (acquiredPickupLockFolder is not null)

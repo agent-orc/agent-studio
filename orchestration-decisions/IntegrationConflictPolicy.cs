@@ -6,10 +6,27 @@ public sealed record IntegrationRecoveryReservation(
 
 public enum IntegrationConflictAction { None, StartAgentRound, LeaveForHumanReview }
 
+public enum ConflictClaimAction { Acquire, Replay, Wait }
+
+public sealed record ConflictOwner(string CardId, string AttemptId, long Fence, long AuthorityEpoch);
+
 /// <summary>Conflict recovery limits, retry admission and overlapping delivery order.</summary>
 public static class IntegrationConflictPolicy
 {
     public const int MaximumRounds = 2;
+
+    public static ConflictClaimAction Claim(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+    {
+        if (owner is null) return ConflictClaimAction.Acquire;
+        if (owner == claimant) return ConflictClaimAction.Replay;
+        return owner.CardId == claimant.CardId && previousAttemptRetired && !hasPublication
+            && usesRecordedResolution
+            ? ConflictClaimAction.Acquire : ConflictClaimAction.Wait;
+    }
+
+    public static bool Owns(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => owner is not null && owner.CardId == cardId && owner.AttemptId == attemptId && owner.Fence == fence;
 
     public static IntegrationConflictAction Round(string outcome, int used, int maximum = MaximumRounds)
     {

@@ -3787,6 +3787,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4539-linked-conflict-ownership">
+          <td>2026-11-30</td>
+          <td><code>AGT-4539</code><br><span class="small">linked-conflict-ownership</span></td>
+          <td>Both AGT-4364 and AGT-4489 reached publication. The repair's publication had the same tree as its parent.</td>
+          <td>The original's operator continuation and the linked repair could both claim the original reviewed conflict.</td>
+          <td>The first fenced claim owns the conflict. Both cards can reuse the exact verified publication. After a restart the target confirms a push whose receipt has yet to be recorded.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
