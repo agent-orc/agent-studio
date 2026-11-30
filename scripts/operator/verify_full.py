@@ -1,6 +1,7 @@
 """Run the operator's deploy-candidate checks and retain evidence for each attempt."""
 
 import argparse
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
@@ -12,6 +13,7 @@ import resource
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -144,6 +146,7 @@ class Attempt:
         self.process = None
         self.kill_timer = None
         self.interruption = None
+        self.finalized = False
         self.receipt = {
             "schemaVersion": 1, "candidate": {"commit": candidate, "tree": tree},
             "startedAtUtc": utc_now(), "finishedAtUtc": None, "wallSeconds": None,
@@ -160,18 +163,21 @@ class Attempt:
         self.log.write(line + "\n")
         print(line, flush=True)
 
-    def failure(self, step, line, source):
+    def failure(self, step, line, source, *, persist=True):
         if self.receipt["firstFailure"] is None:
             self.receipt["firstFailure"] = {
                 "step": step, "atUtc": utc_now(), "elapsedSeconds": self.elapsed(),
                 "source": source, "message": line.strip(),
             }
-            self.checkpoint()
+            if persist:
+                self.checkpoint()
 
     def elapsed(self):
         return round(time.monotonic() - self.started, 3)
 
     def interrupt(self, signum, _frame):
+        if self.finalized:
+            return
         if self.interruption is None:
             self.interruption = signum
         if self.process is not None:
@@ -293,22 +299,61 @@ class Attempt:
             final_reason = final_reason or candidate_problem(self.repo, candidate)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             final_reason = str(error)
-        host_at_finish = host_sample()
-        interruption = self.interruption
-        if interruption is not None:
-            final_reason = f"Received {signal.Signals(interruption).name}."
         results = self.receipt["steps"]
         if not final_reason and any(step["status"] == "incomplete" for step in results):
             final_reason = "One or more verification steps are incomplete."
-        if final_reason:
-            self.failure(None, final_reason, "attempt-result")
-        status = "incomplete" if final_reason else "red" if any(step["status"] == "red" for step in results) else "green"
-        code = 128 + interruption if interruption is not None else {"green": 0, "red": 1, "incomplete": 2}[status]
-        self.receipt.update(status=status, exitCode=code, incompleteReason=final_reason,
-                            wallSeconds=self.elapsed(), finishedAtUtc=utc_now(), hostAtFinish=host_at_finish)
-        self.emit(f"=== DONE {self.receipt['finishedAtUtc']} status={status} rc={code} "
-                  f"duration={self.receipt['wallSeconds']}s receipt={self.directory / 'receipt.json'}")
-        self.checkpoint()
+        completed_status = "red" if any(step["status"] == "red" for step in results) else "green"
+        return self.finalize(final_reason, completed_status, host_sample())
+
+    def finalize(self, final_reason, completed_status, host_at_finish):
+        receipt_path = self.directory / "receipt.json"
+        backup = self.directory / "receipt.checkpoint"
+        log_end = self.log.tell()
+        # Keep the incomplete checkpoint available if a late signal forces a second publication.
+        backup.hardlink_to(receipt_path)
+        published = False
+        try:
+            while True:
+                interruption = self.interruption
+                reason = f"Received {signal.Signals(interruption).name}." if interruption is not None else final_reason
+                if reason:
+                    self.failure(None, reason, "attempt-result", persist=False)
+                status = "incomplete" if reason else completed_status
+                code = 128 + interruption if interruption is not None else {"green": 0, "red": 1, "incomplete": 2}[status]
+                self.receipt.update(status=status, exitCode=code, incompleteReason=reason,
+                                    wallSeconds=self.elapsed(), finishedAtUtc=utc_now(), hostAtFinish=host_at_finish)
+                line = (f"=== DONE {self.receipt['finishedAtUtc']} status={status} rc={code} "
+                        f"duration={self.receipt['wallSeconds']}s receipt={receipt_path}\n")
+                self.log.write(line)
+                self.log.flush()
+                if interruption == self.interruption:
+                    self.checkpoint()
+                    published = True
+                    self.finalized = True
+                    if interruption == self.interruption:
+                        break
+                    # Withdraw the superseded verdict before removing its terminal log line.
+                    backup.replace(receipt_path)
+                    published = False
+                self.log.seek(log_end)
+                self.log.truncate()
+        except OSError:
+            if published:
+                backup.replace(receipt_path)
+            else:
+                with suppress(OSError):
+                    backup.unlink(missing_ok=True)
+            self.log.seek(log_end)
+            self.log.truncate()
+            raise
+        finally:
+            with suppress(OSError):
+                receipt_path.with_suffix(".tmp").unlink(missing_ok=True)
+        with suppress(OSError):
+            backup.unlink(missing_ok=True)
+        # The archived log is authoritative. A closed console cannot change the published verdict.
+        with suppress(OSError):
+            os.write(sys.stdout.fileno(), line.encode("utf-8"))
         return code
 
 

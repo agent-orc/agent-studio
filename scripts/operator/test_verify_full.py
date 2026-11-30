@@ -183,8 +183,7 @@ class VerifyFullTests(unittest.TestCase):
         self.assertEqual(receipt["steps"][-1]["status"], "incomplete")
 
     def make_attempt(self):
-        directory = self.root / "attempt"
-        directory.mkdir()
+        directory = Path(tempfile.mkdtemp(dir=self.root))
         log = self.enterContext((directory / "attempt.log").open("w+", buffering=1))
         step = verify_full.Step("fixture", (sys.executable, "-c", "pass"))
         self.enterContext(patch.object(verify_full, "plan", return_value=[step]))
@@ -196,6 +195,7 @@ class VerifyFullTests(unittest.TestCase):
 
         def fail_on_done(line):
             if line.startswith("=== DONE "):
+                write(line[:10])
                 raise OSError(errno.ENOSPC, "Fixture log is full")
             return write(line)
 
@@ -209,6 +209,72 @@ class VerifyFullTests(unittest.TestCase):
         self.assertIsNone(receipt["exitCode"])
         self.assertEqual(receipt["steps"][0]["status"], "green")
         self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
+
+    def test_terminal_receipt_replace_failure_leaves_no_done_record(self):
+        attempt = self.make_attempt()
+        replace = Path.replace
+
+        def fail_final_replace(source, target):
+            if target.name == "receipt.json" and json.loads(source.read_text())["finishedAtUtc"]:
+                raise OSError(errno.ENOSPC, "Fixture terminal replace failed")
+            return replace(source, target)
+
+        with patch.object(Path, "replace", autospec=True, side_effect=fail_final_replace):
+            with self.assertRaisesRegex(OSError, "Fixture terminal replace failed"):
+                attempt.run(self.commit)
+
+        receipt = json.loads((attempt.directory / "receipt.json").read_text())
+        self.assertEqual(receipt["status"], "incomplete")
+        self.assertIsNone(receipt["finishedAtUtc"])
+        self.assertEqual(receipt["steps"][0]["status"], "green")
+        self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
+
+    def test_signal_during_terminal_publication_controls_receipt_log_and_exit(self):
+        for surface in ("log", "receipt", "receipt-with-failed-retry"):
+            with self.subTest(surface=surface):
+                attempt = self.make_attempt()
+                previous = signal.signal(signal.SIGTERM, attempt.interrupt)
+                self.addCleanup(signal.signal, signal.SIGTERM, previous)
+                write = attempt.log.write
+                replace = Path.replace
+
+                def interrupt_during_log(line):
+                    if "=== DONE " in line and "status=green" in line:
+                        signal.raise_signal(signal.SIGTERM)
+                    return write(line)
+
+                def interrupt_during_replace(source, target):
+                    if target.name == "receipt.json" and surface == "receipt-with-failed-retry":
+                        if json.loads(source.read_text())["exitCode"] == 143:
+                            raise OSError(errno.ENOSPC, "Fixture interrupted receipt replace failed")
+                    result = replace(source, target)
+                    if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
+                        signal.raise_signal(signal.SIGTERM)
+                    return result
+
+                if surface == "log":
+                    mock = patch.object(attempt.log, "write", side_effect=interrupt_during_log)
+                else:
+                    mock = patch.object(Path, "replace", autospec=True, side_effect=interrupt_during_replace)
+                with mock:
+                    if surface == "receipt-with-failed-retry":
+                        with self.assertRaisesRegex(OSError, "Fixture interrupted receipt replace failed"):
+                            attempt.run(self.commit)
+                    else:
+                        self.assertEqual(attempt.run(self.commit), 143)
+
+                receipt = json.loads((attempt.directory / "receipt.json").read_text())
+                self.assertEqual(receipt["status"], "incomplete")
+                log = Path(attempt.log.name).read_text()
+                if surface == "receipt-with-failed-retry":
+                    self.assertIsNone(receipt["exitCode"])
+                    self.assertIsNone(receipt["finishedAtUtc"])
+                    self.assertNotIn("=== DONE ", log)
+                    continue
+                self.assertEqual(receipt["exitCode"], 143)
+                self.assertEqual(receipt["firstFailure"]["message"], "Received SIGTERM.")
+                self.assertIn(f"=== DONE {receipt['finishedAtUtc']} status=incomplete rc=143", log)
+                self.assertEqual(log.count("=== DONE "), 1)
 
     def test_signal_during_final_host_sample_controls_receipt_log_and_exit(self):
         attempt = self.make_attempt()
