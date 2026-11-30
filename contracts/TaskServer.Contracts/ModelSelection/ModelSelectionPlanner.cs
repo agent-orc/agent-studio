@@ -299,7 +299,7 @@ public static class ModelSelectionPlanner
     public static ClaimRouteSelection ClaimRoute(
         MechanicalFreshRunRoute? mechanicalRoute,
         ContinuationIntentProjection? continuationIntent,
-        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null)
+        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null, SelectionPins? primaryRoute = null)
     {
         if (modelSelection is { ShouldLaunch: true })
             return new(modelSelection.Route.CliType, modelSelection.Route.Model, modelSelection.Route.ThinkingLevel,
@@ -308,6 +308,9 @@ public static class ModelSelectionPlanner
             return new(mechanicalRoute.CliType, mechanicalRoute.Model, mechanicalRoute.ThinkingLevel,
                 CleanContext: true, HasRoute: true);
         var selected = continuationIntent is { Receipt.ExplicitSelection: true } intent ? intent : null;
+        if (selected is null && providerFallback is null && primaryRoute is not null)
+            return new(primaryRoute.CliType, primaryRoute.Model, primaryRoute.ThinkingLevel,
+                CleanContext: false, HasRoute: true);
         var fields = selected?.Selection;
         var fallback = selected is null ? providerFallback : null;
         return new(

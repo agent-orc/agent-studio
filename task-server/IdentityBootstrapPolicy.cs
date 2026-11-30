@@ -119,6 +119,7 @@ public static class StudioRolePolicy
 /// </summary>
 public static class ProjectRepositoryPolicy
 {
+    public static readonly TimeSpan ProbeLifetime = TimeSpan.FromMinutes(10);
     public const string ProbeRequired = "repository-probe-required";
     public const string ProbeDenied = "repository-probe-denied";
 
@@ -179,13 +180,14 @@ public static class ProjectRepositoryPolicy
         }
     }
 
-    public static string DecideProbe(string registeredUrl, ProjectRepositoryProbeRequest probe)
+    public static string DecideProbe(string registeredUrl, ProjectRepositoryProbeRequest probe, bool readOnly = false)
     {
         if (probe.UsedFallbackRemote) return ProjectRepositoryProbeVerdicts.FallbackRemoteOnly;
         if (!SameOrigin(registeredUrl, probe.ObservedFetchUrl)
-            || !SameOrigin(registeredUrl, probe.ObservedPushUrl))
+            || ((!readOnly || probe.ObservedPushUrl is not null) && !SameOrigin(registeredUrl, probe.ObservedPushUrl)))
             return ProjectRepositoryProbeVerdicts.OriginMismatch;
         if (!probe.FetchSucceeded) return ProjectRepositoryProbeVerdicts.FetchFailed;
+        if (readOnly) return ProjectRepositoryProbeVerdicts.AdmittedRead;
         if (!probe.PushSucceeded) return ProjectRepositoryProbeVerdicts.PushFailed;
         return ProjectRepositoryProbeVerdicts.Admitted;
     }

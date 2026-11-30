@@ -153,11 +153,18 @@ public sealed record ProjectRepositoryProbeDto(
 
 public sealed record ProjectRepositoryStatusDto(
     ProjectRepositoryDto Registration,
-    IReadOnlyList<ProjectRepositoryProbeDto> Probes);
+    IReadOnlyList<ProjectRepositoryProbeDto> Probes,
+    ProjectPlacementDto? CodingPlacement = null,
+    IReadOnlyList<string>? ReviewProviders = null,
+    bool RequireDifferentHostFailureDomain = false,
+    bool RequireHostProjectPolicy = false);
 
 public static class ProjectRepositoryProbeVerdicts
 {
     public const string Admitted = "admitted";
+    public const string AdmittedRead = "admitted-read";
+    public static bool IsAdmitted(string verdict) => verdict is Admitted or AdmittedRead;
+
     public const string FetchFailed = "fetch-failed";
     public const string PushFailed = "push-failed";
     public const string FallbackRemoteOnly = "fallback-remote-only";

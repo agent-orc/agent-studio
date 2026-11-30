@@ -52,6 +52,35 @@ public sealed class ProjectPlacementTests
     }
 
     [Fact]
+    public async Task Ready_sample_keeps_its_selected_provider_and_requires_fresh_write_proof()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, 0);
+        const string origin = "https://github.com/org/demo.git";
+        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "main"), "owner", default);
+        await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Sample", State: "2-ready")
+            { CliType = "codex" }, "owner", default);
+        var write = new ProjectRepositoryProbeRequest(origin, origin, true, true, false);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await HostAsync(store, clock, "coder", "box", "platform:linux");
+        Assert.Equal(ProjectRepositoryPolicy.ProbeRequired,
+            (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default, readOnly: true);
+        Assert.Equal(ProjectRepositoryPolicy.ProbeDenied,
+            (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
+        var claim = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal("codex", ModelSelectionPlanner.ClaimRoute(claim.MechanicalFreshRoute, claim.ContinuationIntent,
+            claim.ModelFallback, claim.ModelSelection, claim.PrimaryRoute).CliType);
+    }
+
+    [Fact]
     public async Task Matching_peer_claims_after_drain_without_task_rewrite()
     {
         using var temp = new TempDirectory();

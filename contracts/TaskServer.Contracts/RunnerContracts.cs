@@ -152,7 +152,8 @@ public sealed record ClaimResponse(
     // base required for the worktree; see ContinuationBaseReasons.
     string? ContinuationBaseReason = null,
     SelectionResult? ModelSelection = null,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null,
+    SelectionPins? PrimaryRoute = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

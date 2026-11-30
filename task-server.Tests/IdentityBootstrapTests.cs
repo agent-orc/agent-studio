@@ -871,6 +871,45 @@ public sealed class IdentityBootstrapTests
     }
 
     [Fact]
+    public async Task Review_origin_read_is_admitted_without_granting_a_coding_claim_or_write_credentials()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new IdentityFactory(temp.Path, OwnerCode);
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge);
+        using var ownerClient = Client(factory, StudioToken, owner.SessionToken);
+        var workspace = await (await ownerClient.PostAsJsonAsync("/api/v1/workspaces",
+            new CreateWorkspaceRequest("Main"))).Content.ReadFromJsonAsync<WorkspaceDto>();
+        const string origin = "https://github.com/org/demo.git";
+        (await ownerClient.PostAsJsonAsync("/api/v1/projects/registrations",
+            Registration("demo", origin, workspace!.WorkspaceId))).EnsureSuccessStatusCode();
+        var enrolment = await EnrolAsync(ownerClient, "runner:review", "review", role: RunnerCredentialRoles.Review);
+        using var bootstrap = Client(factory, null);
+        var exchanged = await (await bootstrap.PostAsJsonAsync("/api/v1/enrolments/exchange",
+            new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId)))
+            .Content.ReadFromJsonAsync<ExchangedEnrolment>();
+        using var review = Client(factory, exchanged!.Issued.Credential);
+        const string route = "/api/v1/runners/review/project-probes/demo";
+        var read = new ProjectRepositoryProbeRequest(origin, null, true, false, false);
+        foreach (var (probe, verdict) in new[] {
+            (read, ProjectRepositoryProbeVerdicts.AdmittedRead),
+            (read with { ObservedFetchUrl = origin + "-other" }, ProjectRepositoryProbeVerdicts.OriginMismatch),
+            (read with { UsedFallbackRemote = true }, ProjectRepositoryProbeVerdicts.FallbackRemoteOnly),
+            (read with { FetchSucceeded = false }, ProjectRepositoryProbeVerdicts.FetchFailed),
+        })
+        {
+            var result = await (await review.PostAsJsonAsync(route, probe)).Content.ReadFromJsonAsync<ProjectRepositoryProbeDto>();
+            Assert.Equal(verdict, result!.Verdict);
+            Assert.Equal(verdict == ProjectRepositoryProbeVerdicts.AdmittedRead, result.Admitted);
+            Assert.Equal(ProjectRepositoryPolicy.ProbeDenied, ProjectRepositoryPolicy.ClaimRefusal(true, result.Verdict));
+        }
+        var denied = await review.PostAsJsonAsync("/api/v1/runners/review/repository-credentials", new { access = "write" });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        var error = await denied.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("write-access-denied", error.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task Deleting_a_registered_project_releases_its_repository_and_drops_stale_probe_receipts()
     {
         using var temp = new TempDirectory();
@@ -986,10 +1025,10 @@ public sealed class IdentityBootstrapTests
         => (await client.GetFromJsonAsync<TaskDto>($"{ProductTasksPath}/{taskId}"))!;
 
     private static async Task<IssuedEnrolment> EnrolAsync(
-        HttpClient owner, string principalId, string? runnerId, string kind = TaskServerPrincipalKinds.Runner, int? ttl = null)
+        HttpClient owner, string principalId, string? runnerId, string kind = TaskServerPrincipalKinds.Runner, int? ttl = null, string? role = null)
     {
         var response = await owner.PostAsJsonAsync("/api/v1/management/enrolments",
-            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl));
+            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl, Role: role));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<IssuedEnrolment>())!;
     }

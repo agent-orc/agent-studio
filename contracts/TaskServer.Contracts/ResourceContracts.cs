@@ -92,6 +92,8 @@ public sealed record CreateWorkspaceRequest(string Name, string? WorkspaceId = n
 public sealed record CreateProjectRequest(string WorkspaceId, string Name, string TaskKeyPrefix, string? ProjectId = null);
 public sealed record CreateTaskRequest(string Title, string? Body = null, string State = "0-backlog", string? TaskId = null, string? TaskKey = null)
 {
+    public string? CliType { get; init; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? CompatibilityFields { get; init; }
 }

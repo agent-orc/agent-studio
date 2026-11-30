@@ -248,13 +248,15 @@ It runs `git ls-remote` for the integration ref and a dry-run push
 against the **registered** origin, then posts the receipt to
 `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`. The verdict is
 `admitted` only if the observed fetch and push URLs equal the registered origin
-and both succeed. A probe that passed through a runner fallback remote
+and both succeed. The review daemon fetches the registered origin and receives
+an `admitted-read` verdict. That receipt admits read access for review only.
+A probe that passed through a runner fallback remote
 (`runner.env.template` fallback Git URLs) is stored as
 `fallback-remote-only`, not admitted. Fallback remotes are diagnostic only.
 `GET /api/v1/projects/{projectId}/repository` lists the registration and
 every host's latest receipt.
 Claim admission for a registered project reads the selected runner's latest
-receipt. A missing or failed receipt denies that runner's claim. A successful
+receipt. Coding requires an admitted write receipt less than ten minutes old. A successful
 probe from another runner does not admit this host. Re-probe after a repository
 or credential change; the latest result replaces the earlier receipt. Legacy
 projects without a registration retain their existing placement behavior.

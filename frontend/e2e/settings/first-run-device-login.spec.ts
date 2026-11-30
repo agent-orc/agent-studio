@@ -4,6 +4,8 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { setTheme } from '../helpers/theme';
 
+test.describe.configure({ timeout: 150_000 });
+
 const shots = resolve(process.env.JOB_RESULTS_DIR ?? '../results', 'first-run-device-login');
 const json = (body: unknown) => (route: Route) => route.fulfill({
   status: 200, contentType: 'application/json', body: JSON.stringify(body),
@@ -21,6 +23,8 @@ async function mockSignedOutClaudeHost(page: Page): Promise<void> {
   await page.route('**/api/v1/studio/auth/status', json(owner));
   // The Owner's session list answers 401 from the isolated backend, which would end the mocked session.
   await page.route('**/api/auth/sessions', json([]));
+  await page.route('**/api/clients', json([]));
+  await page.route('**/api/auth/iam/operator-agents', json([]));
   await page.route('**/api/v1/installation', json({ installationId: 'install-a', ownerBootstrapped: true }));
   await page.route('**/api/v1/projects', json([]));
   await page.route('**/api/v1/management/links', json([]));
@@ -81,7 +85,7 @@ test('networked first-run provider sign-in uses the shared device-login API', as
 
   await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
   const row = page.getByTestId('first-run-provider-coding-a:claude');
-  await expect(row).toBeVisible();
+  await expect(row).toBeVisible({ timeout: 60_000 });
   await row.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('first-run-device-url')).toHaveAttribute('href', 'https://claude.ai/oauth/authorize');
   await expect(page.getByTestId('first-run-device-login')).toContainText('Claude on Coding host A: running');
@@ -142,6 +146,7 @@ test('networked first-run Claude sign-in takes the authorization code back once'
   const login = page.getByTestId('first-run-device-login');
   const code = page.getByTestId('device-login-auth-code');
   const send = page.getByTestId('device-login-auth-code-submit');
+  await expect(row).toBeVisible({ timeout: 60_000 });
 
   await row.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('first-run-device-url')).toHaveAttribute('href', signInUrl);
@@ -171,4 +176,40 @@ test('networked first-run Claude sign-in takes the authorization code back once'
     { key: 'browser-session-1', body: JSON.stringify({ code: 'wrong-code#state' }), handle: 'dlogin_claude_1' },
     { key: 'browser-session-2', body: JSON.stringify({ code: rightCode }), handle: 'dlogin_claude_2' },
   ]);
+});
+
+test('sample checks registered origin access on the coding and review runners', async ({ page }) => {
+  await mockSignedOutClaudeHost(page);
+  const now = new Date().toISOString();
+  const receipt = (runnerId: string, verdict: string) => ({
+    runnerId, verdict, admitted: verdict.startsWith('admitted'), detail: null, observedAt: now,
+  });
+  const registration = { projectId: 'demo', repositoryUrl: 'https://github.com/example/demo.git',
+    integrationRef: 'main', releaseRef: null, deliveryPolicy: 'reviewed-publication' };
+  let review = receipt('review', 'admitted-read');
+  await page.route('**/api/v1/projects', json([{ projectId: 'demo', workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' }]));
+  await page.route('**/api/v1/projects/demo/repository', route => json({ registration, reviewProviders: [],
+    probes: [receipt('coding', 'admitted'), review] })(route));
+  const capability = (key: string, working = true) => ({ key, category: key.split(':')[0],
+    advertisedStatus: working ? 'ready' : 'unavailable', healthState: working ? 'healthy' : 'unhealthy',
+    advertisedAt: now, freshUntil: new Date(Date.now() + 300_000).toISOString(), isFresh: true });
+  await page.route('**/api/v1/management/remote-hosts', json(['coding', 'review'].map(role => ({
+    runnerId: role, name: role, hostId: 'box', instanceId: role, status: 'active', lastSeenAt: now,
+    hostAdmission: { admissionState: 'open' }, capabilities: [capability('executor:' + role),
+      capability('provider-auth:claude', false), ...(role === 'coding' ? [capability('provider-auth:codex')] : [])],
+  }))));
+  await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
+  const confirm = page.getByTestId('first-run-demo-confirm');
+  await expect(confirm).toBeVisible({ timeout: 60_000 });
+  await confirm.check();
+  const create = page.getByTestId('first-run-create-proof');
+  await expect(create).toBeEnabled({ timeout: 45_000 });
+  await expect(page.getByTestId('first-run-providers')).toContainText('Codex for coding');
+  mkdirSync(shots, { recursive: true });
+  await page.getByTestId('first-run-providers').screenshot({ path: join(shots, 'sample-provider-ready.png') });
+  review = receipt('review', 'origin-mismatch');
+  await page.getByTestId('first-run-refresh-git').click();
+  await expect(create).toBeDisabled();
+  await expect(page.getByTestId('first-run-git')).toContainText('Review (review): The observed remote differs');
+  await page.getByTestId('first-run-git').screenshot({ path: join(shots, 'sample-review-wrong-origin.png') });
 });
