@@ -81,8 +81,8 @@ public sealed record StagedVerifyPlan(
     TestSelectionAudit Audit)
 {
     public IReadOnlyList<string>? PreparationCommands { get; init; }
-    internal IReadOnlyDictionary<string, IReadOnlyList<DotNetReviewTestClass>> ReviewClasses { get; init; }
-        = new Dictionary<string, IReadOnlyList<DotNetReviewTestClass>>(StringComparer.OrdinalIgnoreCase);
+    internal IReadOnlyDictionary<string, IReadOnlyList<DotNetReviewSource>> ReviewSources { get; init; }
+        = new Dictionary<string, IReadOnlyList<DotNetReviewSource>>(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>

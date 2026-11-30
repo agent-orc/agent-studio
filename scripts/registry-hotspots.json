@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",
+      "lines": 1404,
+      "bytes": 76064
+    },
+    {
       "path": "backend.Tests/Architecture/Fixtures/git-read-route-census.tsv",
       "status": "measured-backlog",
       "strategy": "Split reviewed route classifications into feature files; retain the existing generator and keyed order-insensitive comparison.",

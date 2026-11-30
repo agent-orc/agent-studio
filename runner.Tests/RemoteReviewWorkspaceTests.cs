@@ -3045,10 +3045,10 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     public async Task Candidate_explicit_empty_filter_records_the_selection_without_retrying()
     {
         var (_, subjectSha) = await SeedSubjectBranchAsync();
-        const string filter = "(Category!=MachineBound)&(FullyQualifiedName~GuardOnlyTests)&Category!=Guard";
+        var filter = "FullyQualifiedName~" + new string('X', 260);
         var command = BaselineCommand(
-            "dotnet() { printf 'No test matches the given testcase filter `%s` in Fixture.Tests.dll\\n' \"$4\"; }; "
-            + $"dotnet test Fixture.Tests.csproj --filter '{filter}'", reportPassingTest: false);
+            "dotnet() { printf 'No test matches the given testcase filter `%.256s...` in Fixture.Tests.dll\\n' \"$6\"; }; "
+            + $"dotnet test Fixture.Tests.csproj -f net10.0 --filter '{filter}'", reportPassingTest: false);
         var (workspace, subject) = Workspace("attempt-empty-test-filter", subjectSha, [command], 26228,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
         await workspace.PrepareAsync(null!, default);

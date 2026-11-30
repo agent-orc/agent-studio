@@ -125,7 +125,7 @@ internal static class ReviewBaseChecks
                         replacement.RequiredClasses))))) continue;
             // Remove cases only where the matching invocation runs their replacement.
             // Other projects, directories, build options and filters can select different cases.
-            var pruned = PruneClassSelection(repositoryPath, command, selection.ReviewClasses, exclusions);
+            var pruned = PruneClassSelection(repositoryPath, command, selection.ReviewSources, exclusions);
             if (pruned is not null)
                 commands.Add(exclusions.Length > 0 && GateFlakyRerunPolicy.IsTargetableDotNetTest(pruned.Command)
                     ? pruned with { Command = Narrow(pruned.Command, exclusions) } : pruned);
@@ -163,9 +163,9 @@ internal static class ReviewBaseChecks
 
     private static StagedVerifyPlan PruneClassSelections(string repositoryPath, StagedVerifyPlan selection)
     {
-        if (selection.ReviewClasses.Count == 0) return selection;
+        if (selection.ReviewSources.Count == 0) return selection;
         var commands = selection.Commands.Select(command =>
-                PruneClassSelection(repositoryPath, command, selection.ReviewClasses, ""))
+                PruneClassSelection(repositoryPath, command, selection.ReviewSources, ""))
             .OfType<VerifyCommand>().ToArray();
         return commands.SequenceEqual(selection.Commands) ? selection : DeterministicTestScope.WithDigest(selection with
         {
@@ -179,7 +179,7 @@ internal static class ReviewBaseChecks
     }
 
     private static VerifyCommand? PruneClassSelection(string repositoryPath, VerifyCommand command,
-        IReadOnlyDictionary<string, IReadOnlyList<DotNetReviewTestClass>> inventories, string exclusions)
+        IReadOnlyDictionary<string, IReadOnlyList<DotNetReviewSource>> inventories, string exclusions)
     {
         if (command.Kind != VerifyCommandKind.Test || command.RequiredTests is not null || inventories.Count == 0
             || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)) return command;
@@ -191,12 +191,11 @@ internal static class ReviewBaseChecks
         var project = projects[0].Value.Trim().Trim('"', '\'').Replace('\\', '/');
         var root = Path.GetFullPath(repositoryPath);
         var path = Path.GetRelativePath(root, Path.Combine(root, command.WorkingSubdir, project)).Replace('\\', '/');
-        if (!inventories.TryGetValue(path, out var classes) || classes.Count == 0) return command;
+        if (!inventories.TryGetValue(path, out var sources) || sources.Count == 0) return command;
 
         var baseline = slice.Groups["baseline"].Value;
         // Only conjunctive exclusions are sufficient to prove a class is absent.
-        var terms = (baseline.Contains('|') ? "" : baseline.Replace("(", "").Replace(")", ""))
-            .Split('&', StringSplitOptions.TrimEntries).Concat(exclusions.Split('&')).ToArray();
+        var terms = baseline.Split('&').Concat(exclusions.Split('&')).ToArray();
         var excludedCategories = terms.Where(term => term.StartsWith("Category!=", StringComparison.Ordinal))
             .Select(term => term["Category!=".Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var excludedNames = terms.Where(term => term.StartsWith("FullyQualifiedName!~", StringComparison.Ordinal))
@@ -207,26 +206,17 @@ internal static class ReviewBaseChecks
         var retained = selectors.Where(selector =>
         {
             var name = selector["FullyQualifiedName~".Length..];
-            var matches = classes.Where(testClass => testClass.QualifiedName is { } qualified
-                    ? (qualified + ".").Contains(name, StringComparison.OrdinalIgnoreCase)
-                    : name.Contains(testClass.Name, StringComparison.OrdinalIgnoreCase)
-                      || testClass.Name.Contains(name, StringComparison.OrdinalIgnoreCase))
-                .GroupBy(testClass => testClass.QualifiedName, StringComparer.Ordinal).ToArray();
-            return matches.Length == 0 || matches.Any(group => !Excluded(group));
+            // The generated short-name predicate also matches namespaces, longer
+            // type names and methods anywhere in the same assembly.
+            if (name.Contains('.')) return true;
+            var matches = sources.Where(source => source.MayMatch(name)).ToArray();
+            return matches.Length == 0 || matches.Any(source => !source.WhollyExcluded(name, excludedCategories, excludedNames));
         }).ToArray();
         if (retained.Length == selectors.Length) return command;
         if (retained.Length == 0) return null;
         var replacement = $"\"({baseline})&({string.Join('|', retained)})\"";
         return command with { Command = command.Command[..filter.Index] + replacement
             + command.Command[(filter.Index + filter.Length)..] };
-
-        bool Excluded(IGrouping<string?, DotNetReviewTestClass> group)
-            => group.Key is { } qualified && (excludedNames.Any(name =>
-                    (qualified + ".").Contains(name, StringComparison.OrdinalIgnoreCase))
-                || group.Any(part => part.Categories.Any(excludedCategories.Contains))
-                || !group.Any(part => part.MayInheritTests)
-                    && group.SelectMany(part => part.TestCategories).ToArray() is { Length: > 0 } tests
-                    && tests.All(categories => categories.Any(excludedCategories.Contains)));
     }
 
     private static (string, string, VerifyCommandShell) InvocationKey(VerifyCommand command)
@@ -279,7 +269,7 @@ internal static class ReviewBaseChecks
         @"\s--filter(?:\s+|=)(?<value>""[^""]*""|'[^']*'|\S+)", RegexOptions.CultureInvariant);
 
     private static readonly Regex ClassSlice = new(
-        @"\A\((?<baseline>.+)\)&\((?<classes>FullyQualifiedName~[\w.]+(?:\|FullyQualifiedName~[\w.]+)*)\)\z",
+        @"\A\((?<baseline>[\w.!~=]+(?:&[\w.!~=]+)*)\)&\((?<classes>FullyQualifiedName~[\w.]+(?:\|FullyQualifiedName~[\w.]+)*)\)\z",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex ProjectArgument = new(

@@ -12,7 +12,7 @@ public sealed class ReviewTestReportPolicyTests
     public void Explicit_empty_guard_selection_is_valid_even_when_delivery_adds_tests(string filter)
     {
         var command = new ReviewCommandDto("verify-8", "build-tests", "sh",
-            ["-lc", $"dotnet test engine.Tests.csproj --no-build --filter \"{filter}\""], CompareToBaseline: true);
+            ["-lc", $"dotnet test engine.Tests.csproj -f net10.0 --no-build --filter \"{filter}\""], CompareToBaseline: true);
         var result = new ProcessResult(0,
             $"No test matches the given testcase filter `{filter}` in engine.Tests.dll", string.Empty);
         Assert.False(ReviewTestReportPolicy.Missing(command, result, setupChanged: true));
@@ -28,7 +28,7 @@ public sealed class ReviewTestReportPolicyTests
     public void Explicit_empty_ordinary_or_broadened_selection_records_the_exact_filter(string filter)
     {
         var command = new ReviewCommandDto("verify-9", "build-tests", "dotnet",
-            ["test", "engine.Tests.csproj", "--no-build", "--filter", filter], CompareToBaseline: true);
+            ["test", "engine.Tests.csproj", "-f", "net10.0", "--no-build", "--filter", filter], CompareToBaseline: true);
         var output = $"No test matches the given testcase filter `{filter}` in engine.Tests.dll";
         var result = new ProcessResult(0, string.Empty, output);
         Assert.Equal(filter, ReviewTestReportPolicy.EmptySelectionFilter(command, result));

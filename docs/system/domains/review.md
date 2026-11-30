@@ -50,12 +50,15 @@ command. A known documentation-only diff keeps its usual plan.
 
 When the planner can prove that a selected .NET class is wholly excluded by
 its command filter, it removes that class selector. A slice with no remaining
-selectors is omitted. The fixed guard and review-base commands retain their
-coverage, and machine-bound tests follow the declared suite's filter. A
-successful VSTest command that explicitly reports no match for its filter
-records `EmptyTestSelection` as not applicable and includes the filter in its
-verdict. A silent exit still needs a report. Required classes still need
-completed case receipts.
+selectors is omitted. Ambiguous matches, including runnable methods with the
+selected name or linked test sources outside the indexed directory, keep the
+selector. The fixed guard and review-base commands retain their coverage.
+Machine-bound tests follow the declared suite's filter.
+
+A successful VSTest command that explicitly reports no match records
+`EmptyTestSelection` as not applicable. The verdict includes the full filter
+even when VSTest abbreviates it in the console. A silent exit still needs a
+report. Required classes still need completed case receipts.
 
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.

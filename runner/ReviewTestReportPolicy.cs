@@ -46,18 +46,31 @@ internal static partial class ReviewTestReportPolicy
         var filter = ReadFilter(command, invocation);
         if (string.IsNullOrWhiteSpace(filter)) return null;
         var output = result.StdOut + "\n" + result.StdErr;
-        return NoMatchingTests().Matches(output).Any(match => match.Groups["filter"].Value == filter)
+        return NoMatchingTests().Matches(output).Any(match => MatchesReportedFilter(match.Groups["filter"].Value, filter))
             && !ReviewTestFailureAttribution.TestHostAborted(output)
             && !ReviewBaselineTestResultPolicy.HasResult(RemoteReviewWorkspace.ParsedTestFailures(result), result.StdOut, result.StdErr)
             ? filter : null;
+    }
+
+    private static bool MatchesReportedFilter(string reported, string filter)
+    {
+        // VSTest displays the first 256 characters and an ellipsis for longer
+        // filters. The verdict still cites the complete command argument.
+        const int displayLimit = 256;
+        return reported == filter || filter.Length > displayLimit && reported == filter[..displayLimit] + "...";
     }
 
     private static string ReadFilter(ReviewCommandDto command, string invocation)
     {
         if (string.Equals(Path.GetFileNameWithoutExtension(command.FileName), "dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            for (var index = 0; index < command.Arguments.Count - 1; index++)
-                if (command.Arguments[index] is "--filter" or "-f") return command.Arguments[index + 1];
+            for (var index = 0; index < command.Arguments.Count; index++)
+            {
+                var argument = command.Arguments[index];
+                if (argument == "--filter" && index + 1 < command.Arguments.Count) return command.Arguments[index + 1];
+                if (argument.StartsWith("--filter=", StringComparison.Ordinal)) return argument["--filter=".Length..];
+            }
+            return "";
         }
         return FilterArgument().Match(invocation).Groups["filter"].Value;
     }
@@ -69,7 +82,7 @@ internal static partial class ReviewTestReportPolicy
         RegexOptions.CultureInvariant)]
     private static partial Regex NoMatchingTests();
 
-    [GeneratedRegex(@"(?:^|\s)(?:--filter|-f)(?:\s+|=)(?:""(?<filter>[^""]+)""|'(?<filter>[^']+)'|(?<filter>\S+))",
+    [GeneratedRegex(@"(?:^|\s)--filter(?:\s+|=)(?:""(?<filter>[^""]+)""|'(?<filter>[^']+)'|(?<filter>\S+))",
         RegexOptions.CultureInvariant)]
     private static partial Regex FilterArgument();
 

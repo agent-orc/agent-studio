@@ -130,8 +130,9 @@ public static class PerCardVerifyPlanner
         return DeterministicTestScope.WithDigest(selection with
         {
             Commands = commands,
-            ReviewClasses = candidates.ToDictionary(project => project.TestProject, project => project.ReviewClasses,
-                StringComparer.OrdinalIgnoreCase),
+            ReviewSources = changedFiles?.Any(path => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                || GeneratedTestProjectMap.GlobalInput(path) is not null) == true ? selection.ReviewSources
+                : candidates.ToDictionary(project => project.TestProject, project => project.ReviewSources, StringComparer.OrdinalIgnoreCase),
             Audit = selection.Audit with
             {
                 Level = commands.Any(command => command.TestScope == DotNetReviewScope)
