@@ -5,6 +5,7 @@ using AgentStudio.Review;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -13,7 +14,7 @@ namespace AgentStudio.Tests;
 /// tokens from pipeline executions, the fixed token share f, the aspect share
 /// a and the PK5 A wave census. Legacy rows without token fields stay unknown.
 /// </summary>
-public sealed class ReviewBaselineTests : IDisposable
+public sealed class ReviewBaselineTests(ITestOutputHelper output) : IDisposable
 {
     private static readonly DateTime Now = new(2026, 11, 2, 12, 0, 0, DateTimeKind.Utc);
     private readonly string _root = Path.Combine(Path.GetTempPath(), "review-baseline-" + Guid.NewGuid().ToString("N"));
@@ -325,6 +326,64 @@ public sealed class ReviewBaselineTests : IDisposable
         Assert.Equal(3, tools.Cards);
         Assert.Equal(5, tools.WallMinutes.PerRoundMedian);
         Assert.All(report.FixedShare, estimate => Assert.Equal(0, estimate.Samples));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Unchanged_review_baseline_poll()
+    {
+        var watchPath = Path.Combine(_root, "tasks");
+        for (var index = 0; index < 180; index++)
+        {
+            var id = $"poll-{index}";
+            Seed(watchPath, id, null, new PipelineExecutionRecord
+            {
+                JobId = id,
+                Steps = [Aspect("aspect-code-quality", id, Now.AddDays(-1), 60_000, 4_000, 100, 0)],
+            });
+            ReviewObservationStore.AppendReview(Path.Combine(watchPath, TaskStates.HumanReview, id),
+                new ReviewObservation(id, id, "grade", null, Now.AddDays(-1), "gpt-6-sol", null,
+                    1_000, 200, 0, 0, 30_000, "pass", new ReviewFindingCounts(), null, "proof"));
+        }
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WatchPaths:0:Name"] = "Demo",
+            ["WatchPaths:0:Path"] = watchPath,
+            ["WatchPaths:0:RootPath"] = watchPath,
+        }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
+        scanner.SetIndexCache(new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config));
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
+        var clock = new FakeTimeProvider(new DateTimeOffset(Now));
+        var service = new ReviewBaselineService(scanner, pipeline, TokenTestServices.Pricing(),
+            new ProjectCycleTimeService(scanner, new TimelineLog(NullLogger<TimelineLog>.Instance), pipeline,
+                NullLogger<ProjectCycleTimeService>.Instance),
+            new GitCardFactReader(), clock);
+        // Production polling runs against an already published task index.
+        Assert.Equal(180, scanner.ScanAllJobs().Count);
+
+        Task Poll()
+        {
+            Assert.Equal(180, service.Build("Demo", watchPath, 30).Waves.ReviewedCards);
+            return Task.CompletedTask;
+        }
+
+        await PollCost.MeasureAsync(output, "review-baseline-first", Poll);
+        var second = await PollCost.MeasureAsync(output, "review-baseline-second", Poll);
+        Assert.Equal((0, 0), second);
+
+        ReviewObservationStore.AppendReview(Path.Combine(watchPath, TaskStates.HumanReview, "poll-0"),
+            new ReviewObservation("added", "poll-0", "deep", null, Now.AddDays(-1), "gpt-6-sol", null,
+                2_000, 200, 0, 0, 30_000, "pass", new ReviewFindingCounts(), null, "proof"));
+        var changed = await PollCost.MeasureAsync(output, "review-baseline-after-card-change", () =>
+        {
+            Assert.Contains(service.Build("Demo", watchPath, 30).Steps, step => step.Step == "deep-review");
+            return Task.CompletedTask;
+        });
+        Assert.Equal((0, 1), changed);
     }
 
     private void Seed(string watchPath, string slug, string? dossier, PipelineExecutionRecord? pipeline)

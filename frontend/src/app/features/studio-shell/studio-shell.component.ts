@@ -66,7 +66,7 @@ import { ExplorerSectionsService } from './services/explorer-sections.service';
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
-import { StudioTab, studioTabKey } from './studio-shell.types';
+import { MagazineTab, StudioTab, studioTabKey } from './studio-shell.types';
 import { tabAccessibleName, taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
 import { requestErrorMessage } from './studio-shell.request-error';
 import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from './services/task-tab-scope';
@@ -157,6 +157,15 @@ export class StudioShellComponent {
   openTeam(): void { this.tabState.open({ kind: 'team', personaId: null }); }
   openInstallationMagazine(): void { this.tabState.open({ kind: 'magazine', scope: 'installation', label: 'Installation' }); }
   openWorkspaceMagazine(id: string, label: string): void { this.tabState.open({ kind: 'magazine', scope: `workspace:${id}`, label }); }
+  magazineLabel(tab: MagazineTab): string {
+    if (tab.scope === 'installation') return 'Installation';
+    if (tab.scope.startsWith('workspace:')) {
+      return this.registryWorkspaces().find(workspace => `workspace:${workspace.id}` === tab.scope)?.displayName
+        ?? tab.label ?? 'Workspace';
+    }
+    return this.registryProjects().find(project => `project:${project.id}` === tab.scope)?.displayName
+      ?? tab.label ?? 'Project';
+  }
   magazineProjects(): MagazineChild[] { return this.registryProjects().map(project => ({ scope: `project:${project.id}`, label: project.displayName })); }
   magazineChildren(scope: string): MagazineChild[] {
     if (scope === 'installation') return this.registryWorkspaces().map(ws => ({ scope: `workspace:${ws.id}`, label: ws.displayName }));
@@ -1123,7 +1132,7 @@ export class StudioShellComponent {
       case 'feed':
         return 'Activity across projects';
       case 'magazine':
-        return `${tab.label} · Magazine`;
+        return `${this.magazineLabel(tab)} · Magazine`;
       case 'workbenches':
         return 'Dossiers';
       case 'task': {

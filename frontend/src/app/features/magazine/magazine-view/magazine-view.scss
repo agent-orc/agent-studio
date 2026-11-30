@@ -6,6 +6,7 @@
 .magazine__kicker, .magazine__kind { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-40); text-transform: uppercase; letter-spacing: .08em; }
 .magazine__list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap: var(--studio-spacing-4); }
 .magazine__entry { display: flex; flex-direction: column; text-align: left; gap: var(--studio-spacing-2); padding: var(--studio-spacing-5); border: 1px solid var(--studio-border); border-radius: var(--studio-compat-radius-3); background: var(--studio-bg-elevated); color: inherit; cursor: pointer; }
+.magazine__entry:is(:link, :visited) { text-decoration: none; }
 .magazine__entry:hover, .magazine__entry:focus-visible { border-color: var(--studio-accent); outline-color: var(--studio-accent); }
 .magazine__entry-title { font: 600 var(--studio-compat-type-25)/1.25 Georgia, serif; }
 .magazine__entry-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
@@ -41,7 +42,9 @@
 .magazine__empty { margin-top: var(--studio-spacing-5); padding: var(--studio-spacing-6); border: 1px solid var(--studio-border); border-radius: var(--studio-compat-radius-3); background: var(--studio-bg-elevated); }
 .magazine__scopes { margin-top: var(--studio-spacing-6); }
 .magazine__scopes > div { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
-.magazine__scopes button, .magazine__back, .magazine__support button, .magazine__earlier button, .magazine__evidence button { color: var(--studio-accent); background: transparent; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.magazine__reader-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-3); }
+.magazine__scopes button, .magazine__back, .magazine__copy, .magazine__support :is(a, button), .magazine__earlier a, .magazine__evidence button { color: var(--studio-accent-strong); background: transparent; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.magazine__copy { font: inherit; padding: 0; }
 .magazine__article { width: min(70ch, 100%); margin: 0 auto; }
 .magazine__article-head { padding: var(--studio-spacing-6) 0; border-bottom: 1px solid var(--studio-border); }
 .magazine__lede { font: var(--studio-compat-type-41)/1.6 Georgia, serif; color: var(--studio-fg-muted); }

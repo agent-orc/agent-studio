@@ -277,6 +277,7 @@ public sealed class RunnerOptions
 
     /// <summary>Hard cap on a single CLI run before the runner gives up and reports a blocked completion.</summary>
     public int RunTimeoutSeconds { get; init; }
+    public int ModelAcceptanceProbeTimeoutSeconds { get; init; } = RunnerModelAcceptanceProbe.DefaultTimeoutSeconds;
 
     /// <summary>
     /// Bootstrap/fallback host slot ceiling. A versioned Task Server persists
@@ -651,6 +652,8 @@ public sealed class RunnerOptions
                 ? drainTimeoutValue
                 : EnvInt("RUNNER_DRAIN_TIMEOUT_SECONDS", 3600),
             RunTimeoutSeconds = EnvInt("RUNNER_RUN_TIMEOUT_SECONDS", AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds),
+            ModelAcceptanceProbeTimeoutSeconds = Math.Min(600, EnvInt("RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS",
+                RunnerModelAcceptanceProbe.DefaultTimeoutSeconds)),
             HostMaxParallelism = hostMaxParallelism,
             HostCodingSlots = EnvIntAllowingZero("RUNNER_HOST_CODING_SLOTS", hostMaxParallelism),
             HostReviewSlots = EnvIntAllowingZero("RUNNER_HOST_REVIEW_SLOTS", hostMaxParallelism),

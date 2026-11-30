@@ -22,7 +22,7 @@ public sealed class BatchGateSnapshotBuilder
     internal int DiffReadCount => Volatile.Read(ref _diffReads);
 
     /// <summary>A null diff could not be computed and must not look like a small delivery.</summary>
-    private sealed record CachedDiff(BatchGateDeliveryDiff? Diff, DateTimeOffset ReadAtUtc);
+    private sealed record CachedDiff(BatchGateDeliveryDiff? Diff, DateTimeOffset ReadAtUtc, string? BaseTip);
 
     public BatchGateSnapshotBuilder(BatchGateStore store, AttemptAuthorityService authority,
         TaskScannerService scanner, GitService git, ILogger? logger = null)
@@ -40,11 +40,12 @@ public sealed class BatchGateSnapshotBuilder
         int queuedPartners = 0)
     {
         var history = History(project);
+        var tips = new Dictionary<string, string?>(FileSystemPathComparer.Instance);
         var ready = waiting.Where(item => PendingExclusion(item) is null).Select(item =>
         {
             var task = _scanner.FindJob(item.Subject.TaskKey, item.WatchPath);
             var diff = Diff(item.RepositoryPath, branch, item.Subject.TaskKey,
-                item.Subject.ResultSha, now);
+                item.Subject.ResultSha, now, TipFor(item.RepositoryPath, branch, tips));
             return new BatchPlanCard(item.Subject.TaskKey,
                 item.Subject.ReviewCompletedAtUtc, history.Risk(diff, item.Subject.TaskKey, task),
                 diff?.Paths ?? [], task?.Tags ?? []);
@@ -70,7 +71,7 @@ public sealed class BatchGateSnapshotBuilder
                     return null;
                 var repo = _git.ResolveRepoRootForWatchPath(task.WatchPath);
                 var diff = Diff(repo, branch, review.TaskKey,
-                    review.Subject.ExpectedResultSha, now);
+                    review.Subject.ExpectedResultSha, now, TipFor(repo, branch, tips));
                 var started = new DateTimeOffset(DateTime.SpecifyKind(review.CreatedAt, DateTimeKind.Utc));
                 return new BatchPlanUpcoming(review.TaskKey, "review",
                     started + medianReview, history.Risk(diff, review.TaskKey, task),
@@ -95,8 +96,7 @@ public sealed class BatchGateSnapshotBuilder
     /// Risk and paths of the waiting cards as the planner tick last read them,
     /// with the read time. Starts no Git process: a card the tick has not read
     /// yet is absent, a diff the tick could not compute keeps its unknown risk,
-    /// and an entry past the tick's five-minute reuse window is still returned
-    /// as the last known value (AGT-3413).
+    /// and a stale entry is still returned as the last known value (AGT-3413).
     /// </summary>
     public IReadOnlyDictionary<string, BatchGateCachedRisk> Cached(string project,
         IReadOnlyList<BatchGatePendingRecord> waiting)
@@ -123,14 +123,17 @@ public sealed class BatchGateSnapshotBuilder
     public void Refresh(string branch, IEnumerable<BatchGatePendingRecord> waiting,
         DateTimeOffset now)
     {
+        var tips = new Dictionary<string, string?>(FileSystemPathComparer.Instance);
         foreach (var item in waiting.Where(item => PendingExclusion(item) is null))
-            Diff(item.RepositoryPath, branch, item.Subject.TaskKey, item.Subject.ResultSha, now);
+            Diff(item.RepositoryPath, branch, item.Subject.TaskKey, item.Subject.ResultSha, now,
+                TipFor(item.RepositoryPath, branch, tips));
     }
 
     /// <summary>Planner-owned changed paths, including the unknown-diff case.</summary>
     public IReadOnlyList<string>? Paths(BatchGatePendingRecord item, DateTimeOffset now)
         => Diff(item.RepositoryPath, item.Subject.IntegrationBranch,
-            item.Subject.TaskKey, item.Subject.ResultSha, now)?.Paths;
+            item.Subject.TaskKey, item.Subject.ResultSha, now,
+            _git.GetBranchTip(item.RepositoryPath, BatchGateDeliveryDiff.IntegrationRef(item.Subject.IntegrationBranch)))?.Paths;
 
     internal string? PendingExclusion(BatchGatePendingRecord pending)
     {
@@ -148,29 +151,33 @@ public sealed class BatchGateSnapshotBuilder
     private static bool ContinuationPending(TaskInfo task)
         => task.PendingIntent is not null || task.State == TaskStates.Progress;
 
+    private string? TipFor(string? repo, string branch, Dictionary<string, string?> tips)
+        => repo is null ? null : tips.TryGetValue(repo, out var tip)
+            ? tip : tips[repo] = _git.GetBranchTip(repo, BatchGateDeliveryDiff.IntegrationRef(branch));
+
     /// <summary>
     /// The card's own diff from the result SHA, never from a ref name. A
     /// missing repository counts as an unavailable diff.
     /// </summary>
     private BatchGateDeliveryDiff? Diff(string? repo, string branch, string taskKey,
-        string sha, DateTimeOffset now)
+        string sha, DateTimeOffset now, string? tip)
     {
         var key = DiffKey(repo, branch, sha);
-        if (_diffs.TryGetValue(key, out var cached)
-            && now - cached.ReadAtUtc < TimeSpan.FromMinutes(5))
+        if (_diffs.TryGetValue(key, out var cached) && cached.BaseTip == tip
+            && (cached.Diff is not null || now - cached.ReadAtUtc < TimeSpan.FromMinutes(5)))
             return cached.Diff;
         Interlocked.Increment(ref _diffReads);
         BatchGateDeliveryDiff? diff = null;
-        if (repo is not null)
+        if (repo is not null && tip is not null)
         {
-            try { diff = BatchGateDeliveryDiff.Read(_git, repo, branch, sha); }
+            try { diff = BatchGateDeliveryDiff.ReadAtTip(_git, repo, tip, sha); }
             catch (Exception) { diff = null; }
         }
         if (diff is null)
             _logger?.LogWarning("batch-gate-diff-unavailable task={TaskKey} sha={Sha}",
                 taskKey, sha);
         if (_diffs.Count > 1024) _diffs.Clear();
-        _diffs[key] = new CachedDiff(diff, now);
+        _diffs[key] = new CachedDiff(diff, now, tip);
         return diff;
     }
 
