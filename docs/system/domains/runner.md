@@ -1206,7 +1206,7 @@ unreported claim expires with its lease and is queued again.
   deploy helper's post-restart completion check fails with
   `reason=artifacts-rejected` when the first accepted task's uploads were
   refused with 409 ([runbook](../../operations/setup/linux-runner-host.md)).
-- `backend/Services/TaskRunnerService.cs`: project runner ownership and public
+- [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
   and `backend/Shared/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
@@ -1261,7 +1261,7 @@ unreported claim expires with its lease and is queued again.
 - `deploy/windows/agent-runner-tunnel/`: documented emergency rollback assets.
   They are never called by the product and must not run alongside an enabled
   `RunnerLinks` entry.
-- `backend/Services/Runner/ProjectRunner.cs`: per-project pickup tick, active
+- [`backend/Features/Runner/ProjectRunner.cs`](../../../backend/Features/Runner/ProjectRunner.cs): per-project pickup tick, active
   job latch, progress-first resume, dead-letter handling, and CLI spawn path.
 - `backend/Shared/Models/PickupHold.cs`: pure dependency-hold classification.
   `satisfiable-soon` means the prerequisite is executing or has an active
@@ -1379,9 +1379,9 @@ unreported claim expires with its lease and is queued again.
   both `develop` and `main`. Missing refs, active worktrees, changed tips, and
   origin refresh failures retain the branch. Remote deletes use an exact-tip
   force-with-lease.
-- `backend/Services/Runner/AgentOutcomeAnalyzer.cs`: terminal sentinel and
+- [`backend/Shared/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
   issue-kind classification.
-- `backend/Services/Runner/RunOutcomePolicy.cs`: deterministic outcome action
+- [`backend/Features/Runner/RunOutcomePolicy.cs`](../../../backend/Features/Runner/RunOutcomePolicy.cs): deterministic outcome action
   mapping.
 - `backend/Features/Runner/RunTimeline.cs`: additive projection from durable
   `session-events.jsonl` rows, Attempt Authority, the unified timeline, and CLI
@@ -1418,7 +1418,7 @@ unreported claim expires with its lease and is queued again.
   fix round takes precedence over queued intent classification on remote claims.
   Legacy rows have null provenance;
   readers show `not recorded` and never guess from `kind`.
-- `backend/Services/Runner/OrchestratorChatLog.cs`: typed orchestrator messages
+- [`backend/Features/Runner/OrchestratorChatLog.cs`](../../../backend/Features/Runner/OrchestratorChatLog.cs): typed orchestrator messages
   written into `logs/cli-output.log`.
 - `backend/Features/Tasks/CliOutputLogFile.cs` and
   `CliOutputLogMaintenanceService.cs`: the single bounded write boundary for
@@ -1519,11 +1519,11 @@ unreported claim expires with its lease and is queued again.
   the injectable `OrchestratorDefaultsProvider` the read sites call (ADR-0061).
   The autonomy read sites are `ProjectRunner` (orchestrator model override) and
   `OrchestratorPrepHostedService` / `IntakeHostedService` (autonomy level).
-- `backend/Services/Runner/OrchestratorReplyParser.cs`: `{REPLY | STEER |
+- [`backend/Features/Runner/OrchestratorReplyParser.cs`](../../../backend/Features/Runner/OrchestratorReplyParser.cs): `{REPLY | STEER |
   BLOCK}` grammar.
-- `backend/Services/Runner/RunQuarantineBreaker.cs`: no-progress failure streak
+- [`backend/Features/Runner/RunQuarantineBreaker.cs`](../../../backend/Features/Runner/RunQuarantineBreaker.cs): no-progress failure streak
   circuit breaker.
-- `backend/Services/Runner/EvidenceGate.cs`: visual and acceptance evidence
+- [`backend/Features/Runner/EvidenceGate.cs`](../../../backend/Features/Runner/EvidenceGate.cs): visual and acceptance evidence
   gates before auto-accept.
 - `backend/Features/Runner/CrashRecoveryService.cs`: recovery for orphaned run
   state after process failure. An orphan working-tree finding stays pending until
@@ -1564,7 +1564,7 @@ unreported claim expires with its lease and is queued again.
   deletions above three times insertions (and above 100 lines) requires a
   second confirmation. The dialog uses `detectedAt` as the finding date and
   labels `createdAt` as the oldest file change.
-- `backend/Services/Supervisor/*`: Layer 2 advisory loop, meta-cycle, and rare
+- [`backend/Features/Supervisor/`](../../../backend/Features/Supervisor/): Layer 2 advisory loop, meta-cycle, and rare
   intervention primitives.
 - `runner/*`: the standalone `agent-host` daemon. A dependency-free console
   process that runs as either a separately registered `coding` or `review`
