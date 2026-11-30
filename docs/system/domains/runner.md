@@ -3469,10 +3469,10 @@ At request time Studio hashes the raw bytes of each `deploy/runbooks/<step>.sh`
 at the same commit as the runbook definition. Approval preserves that plan.
 The target host keeps operator-installed copies at
 `/etc/agent-host/runbooks/<project>/<step>.sh`. Before reading secrets or
-starting any step, a host with `bound-runbook-v1` verifies all installed copies
-and stages the verified bytes privately. It runs those copies with `/bin/sh`.
+starting any step, a Linux host with `bound-runbook-v1` verifies all installed
+copies and seals each verified copy in memory for execution with `/bin/sh`.
 Scripts should use explicit paths for any external dependencies because the
-private copies run from a temporary path. Request a fresh run for approvals
+sealed copies run from descriptor paths. Request a fresh run for approvals
 created before script binding. The host supplies
 `AGENT_STUDIO_PROJECT`, `AGENT_STUDIO_ENVIRONMENT`,
 `AGENT_STUDIO_DESTINATION`, a per-run `AGENT_STUDIO_RUNBOOK_RUN` marker,

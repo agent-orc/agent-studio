@@ -24,7 +24,7 @@ public sealed class RuntimeAssetReadGuardTests
     // A new file in either policy directory is visible even before it has a
     // contract. Include split path segments and repository path constants.
     private static readonly Regex PathReference = new(
-        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath)|\.persona\.json|deploy/runbooks/|ReadFileDigestsAtRevision|SnapshotPath\(|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
+        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath)|\.persona\.json|deploy/runbooks/|ReadFileDigestsAtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
 
     private static readonly Regex StringConstant = new(@"\bconst\s+string\s+(?<name>\w+)\s*=(?<value>[^;]+);");
 
@@ -136,9 +136,6 @@ public sealed class RuntimeAssetReadGuardTests
                 var end = body.IndexOf(';', read.Index);
                 var statement = body[statementStart..(end < 0 ? body.Length : end)];
                 var reference = statement;
-                if (operation == "Process.Start" && type?.Name == "RunbookHostExecutor"
-                    && body.Contains("SnapshotPath(", StringComparison.Ordinal))
-                    reference = "scriptRoot";
                 if (owner is null && !PathReference.IsMatch(reference))
                 {
                     var bindings = Regex.Matches(body[..read.Index], @"\b(?:var|string)\s+(\w+)\s*=([^;]+);")

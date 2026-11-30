@@ -13,11 +13,16 @@ public sealed class AuthorCheckCommandHostTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    public async Task Socket_binds_legacy_builds_and_requires_an_approved_plan_for_named_checks(
-        bool negotiated, bool approved)
+    [InlineData(false, true, "build", null)]
+    [InlineData(false, true, "frontend-lint", null)]
+    [InlineData(false, true, "test", 15)]
+    [InlineData(false, false, "test", 15)]
+    [InlineData(false, true, "test", 121)]
+    [InlineData(true, true, "frontend-lint", 15)]
+    [InlineData(true, true, "test", 15)]
+    [InlineData(true, false, "test", 15)]
+    public async Task Socket_accepts_both_client_formats_and_checks_the_approved_plan(
+        bool negotiated, bool approved, string name, int? timeoutSeconds)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -45,23 +50,26 @@ public sealed class AuthorCheckCommandHostTests
             var id = Guid.NewGuid();
             var digest = new string('a', 64);
             var additions = Array.Empty<string>();
+            var testClass = name == "test" ? new AuthorCheckTestClass("Example.Tests.SampleTests") : null;
             if (negotiated)
             {
                 await SendAsync(stream, new { capabilities = true }, deadline.Token);
                 using var probe = JsonDocument.Parse((await reader.ReadLineAsync(deadline.Token))!);
                 Assert.Equal(PortableScriptCapabilities.NamedAuthorCheck, probe.RootElement.GetProperty("capability").GetString());
                 Assert.Null(fixture.Submission);
-                await SendAsync(stream, new { requestId = id, name = "frontend-lint", additions,
-                    timeoutSeconds = 15, helperSha256 = digest }, deadline.Token);
+                await SendAsync(stream, new { requestId = id, name, additions, testClass,
+                    timeoutSeconds, helperSha256 = digest }, deadline.Token);
             }
             else
             {
-                await SendAsync(stream, new { requestId = id, name = "build", additions, reconnect = false }, deadline.Token);
+                await SendAsync(stream, new { requestId = id, name, additions, reconnect = false,
+                    testClass, timeoutSeconds }, deadline.Token);
             }
             using var result = JsonDocument.Parse(await reader.ReadToEndAsync(deadline.Token));
-            if (!approved)
+            if (!approved || timeoutSeconds > profile.TimeoutSeconds)
             {
-                Assert.Contains("approved project definition", result.RootElement.GetProperty("error").GetString());
+                Assert.Contains(approved ? "approved plan limit" : "approved project definition",
+                    result.RootElement.GetProperty("error").GetString());
                 Assert.Null(fixture.Submission);
                 return;
             }
@@ -69,8 +77,11 @@ public sealed class AuthorCheckCommandHostTests
             var submission = Assert.IsType<AuthorCheckSubmission>(fixture.Submission);
             Assert.Equal(parent, submission.Parent);
             Assert.Equal(id, submission.RequestId);
-            Assert.Equal(AuthorCheckProtocol.PlanDigest("plan", submission.Name), submission.Selection!.PlanDigest);
-            Assert.Equal(negotiated ? 15 : null, submission.Selection.TimeoutSeconds);
+            Assert.Equal(name, submission.Name);
+            Assert.Equal(AuthorCheckProtocol.PlanDigest("plan", name), submission.Selection!.PlanDigest);
+            Assert.Equal(AuthorCheckProtocol.ProfileDigest(profile), submission.Selection.ProfileDigest);
+            Assert.Equal(testClass, submission.Selection.TestClass);
+            Assert.Equal(timeoutSeconds, submission.Selection.TimeoutSeconds);
             Assert.Equal(new AuthorCheckCommandEvidence(RunnerReleaseIdentity.CurrentBinary, negotiated ? digest : null),
                 submission.CommandEvidence);
         }

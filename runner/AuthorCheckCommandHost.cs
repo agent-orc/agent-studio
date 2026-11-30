@@ -106,8 +106,8 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
                 || (command.Reconnect && (command.Additions.Length > 0 || command.TestClass is not null
                     || command.TimeoutSeconds is not null)))
                 throw new InvalidDataException("The author-check request or explicit file selection is invalid.");
-            if (negotiated ? !AuthorCheckProtocol.IsHex(command.HelperSha256, 64)
-                    : command.HelperSha256 is not null || RequiresNamedChecks(command))
+            // Legacy clients send the selection in the first frame and have no helper digest.
+            if (negotiated ? !AuthorCheckProtocol.IsHex(command.HelperSha256, 64) : command.HelperSha256 is not null)
                 throw new InvalidDataException("named-author-check-v1 is required for this request.");
             if (AuthorCheckProtocol.SelectionError(command.Name, command.TestClass, command.TimeoutSeconds) is { } error)
                 throw new InvalidDataException(error);

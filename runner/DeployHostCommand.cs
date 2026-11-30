@@ -15,7 +15,7 @@ namespace AgentRunner;
 public static class DeployHostCommand
 {
     private sealed class RetryableRegistryException : Exception;
-    private sealed record Claim(string HostId, string RunbookCapability, HostBinaryIdentity HostBinary);
+    private sealed record Claim(string HostId, string? RunbookCapability, HostBinaryIdentity HostBinary);
     private sealed record Job(string Id, string Project, string EnvironmentId, string HostId,
         string Artifact, string Template, string Destination, string? HealthUrl,
         string[] SecretRefs, int ContainerPort, string? PreviousArtifact, string Status, string LeaseToken,
@@ -68,7 +68,9 @@ public static class DeployHostCommand
         using var client = transport ?? new HttpClient();
         client.BaseAddress ??= new Uri(args[0].TrimEnd('/') + "/");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim", new Claim(args[1], PortableScriptCapabilities.BoundRunbook, RunnerReleaseIdentity.CurrentBinary), cancellationToken);
+        using var claimed = await client.PostAsJsonAsync("api/deploy/jobs/claim",
+            new Claim(args[1], OperatingSystem.IsLinux() ? PortableScriptCapabilities.BoundRunbook : null,
+                RunnerReleaseIdentity.CurrentBinary), cancellationToken);
         if (claimed.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
             // F6: the refusal names the job's host and the credential's host; no step has run.

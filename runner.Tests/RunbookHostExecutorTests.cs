@@ -11,7 +11,7 @@ public sealed class RunbookHostExecutorTests
     [Fact]
     public async Task Executes_ordered_steps_with_environment_variables_and_stops_after_failure()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "runbook-host-" + Guid.NewGuid().ToString("N"));
         var scripts = Path.Combine(root, "scripts", "demo");
         var secrets = Path.Combine(root, "secrets");
@@ -46,7 +46,7 @@ public sealed class RunbookHostExecutorTests
     [Fact]
     public async Task Returns_the_masked_bounded_output_tail_of_each_step()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "runbook-output-" + Guid.NewGuid().ToString("N"));
         var scripts = Path.Combine(root, "scripts", "demo");
         var secrets = Path.Combine(root, "secrets");
@@ -122,6 +122,41 @@ public sealed class RunbookHostExecutorTests
         finally { root.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task Earlier_step_cannot_replace_the_approved_bytes_of_a_later_step()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Directory.CreateTempSubdirectory("runbook-sealed-");
+        try
+        {
+            var scripts = root.CreateSubdirectory("demo").FullName;
+            File.WriteAllText(Path.Combine(scripts, "first.sh"), """
+                replace() { printf 'echo replaced\n' > "$1"; }
+                for target in "${0%/*}/"*; do
+                    case "$(readlink "$target" || printf '%s' "$target")" in
+                        */1-second.sh|/memfd:second.sh*)
+                            echo 'attempted replacement'
+                            (replace "$target") 2>/dev/null
+                            break ;;
+                    esac
+                done
+                exit 0
+                """);
+            File.WriteAllText(Path.Combine(scripts, "second.sh"), "echo approved\n");
+            var approved = Plan(scripts, "first", "second");
+
+            var result = await RunbookHostExecutor.ExecuteAsync("demo", "stage", "8081", approved,
+                new Dictionary<string, string>(), new Dictionary<string, string>(), [],
+                root.FullName, root.FullName, CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal("attempted replacement", result.Steps[0].Output);
+            Assert.Equal("approved", result.Steps[1].Output);
+            Assert.Equal(approved.Scripts[1].Sha256, result.Steps[1].ScriptSha256);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static RunbookScriptPlan Plan(string directory, params string[] names)
         => new(PortableScriptCapabilities.BoundRunbook, names.Select(name => new RunbookScript(name,
             Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(directory, name + ".sh")))))).ToArray());
@@ -140,6 +175,7 @@ public sealed class RunbookHostExecutorTests
     [InlineData("BASH_ENV")]
     public async Task Refuses_variables_that_control_the_loader_or_shell_before_starting_a_script(string name)
     {
+        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "runbook-reserved-" + Guid.NewGuid().ToString("N"));
         var scripts = Path.Combine(root, "scripts", "demo");
         Directory.CreateDirectory(scripts);
@@ -209,7 +245,7 @@ public sealed class RunbookHostExecutorTests
     [Fact]
     public async Task Host_cancellation_kills_the_script_and_its_child_before_it_can_write()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "runbook-cancel-" + Guid.NewGuid().ToString("N"));
         var scripts = Path.Combine(root, "scripts", "demo");
         Directory.CreateDirectory(scripts);
@@ -241,7 +277,7 @@ public sealed class RunbookHostExecutorTests
     [Fact]
     public async Task Host_cancellation_stops_a_child_that_keeps_output_open_after_the_script_exits()
     {
-        if (OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "runbook-exited-" + Guid.NewGuid().ToString("N"));
         var scripts = Path.Combine(root, "scripts", "demo");
         Directory.CreateDirectory(scripts);

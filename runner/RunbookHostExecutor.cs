@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentRunner;
 
@@ -21,6 +22,13 @@ public static class RunbookHostExecutor
 {
     private const int SigKill = 9;
     private const int MaxTerminationSweeps = 20;
+    private const uint MemfdCloseOnExec = 0x0001;
+    private const uint MemfdAllowSealing = 0x0002;
+    private const int AddSeals = 1033;
+    private const int SealSeal = 0x0001;
+    private const int SealShrink = 0x0002;
+    private const int SealGrow = 0x0004;
+    private const int SealWrite = 0x0008;
     /// <summary>Inherited by every descendant, including one that starts a new session.</summary>
     private const string RunMarkerVariable = "AGENT_STUDIO_RUNBOOK_RUN";
     private static readonly TimeSpan StepTimeout = TimeSpan.FromMinutes(9);
@@ -40,8 +48,12 @@ public static class RunbookHostExecutor
             || !plan.IsValid() || plan.Scripts.Any(script => !Identifier(script.Name)))
             throw new InvalidOperationException("The runbook has no supported script binding.");
 
-        // Execute only the private copies whose bytes matched the approved plan.
-        var snapshot = Directory.CreateTempSubdirectory("studio-runbook-");
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException("Bound runbook execution requires Linux.");
+
+        // Seal every verified copy before any step starts. A process running as the
+        // deploy account cannot overwrite a sealed copy or replace its descriptor path.
+        var snapshots = new List<SafeFileHandle>(plan.Scripts.Count);
         try
         {
             var remaining = RunbookScriptPlan.MaxScriptBytes;
@@ -61,7 +73,7 @@ public static class RunbookHostExecutor
                     var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
                     if (digest != script.Sha256)
                         return PreflightFailure(index, script.Name, "runbook-script-mismatch", digest);
-                    await File.WriteAllBytesAsync(SnapshotPath(snapshot, index, script), bytes, cancellationToken);
+                    snapshots.Add(SealScript(script.Name, bytes));
                     remaining -= bytes.Length;
                 }
                 catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
@@ -74,21 +86,40 @@ public static class RunbookHostExecutor
                 }
             }
             return await ExecuteVerifiedAsync(project, environment, destination, plan.Scripts, variables, secretVariables,
-                environmentSecretRefs, snapshot, secretRoot, cancellationToken);
+                    environmentSecretRefs, snapshots, secretRoot, cancellationToken);
         }
-        finally { snapshot.Delete(recursive: true); }
+        finally
+        {
+            foreach (var snapshot in snapshots) snapshot.Dispose();
+        }
     }
 
     private static RunbookHostResult PreflightFailure(int index, string name, string error, string? digest = null)
         => new(false, [new(index, false, $"{error}: {name}.sh", digest, error)]);
 
-    private static string SnapshotPath(DirectoryInfo snapshot, int index, RunbookScript script)
-        => Path.Combine(snapshot.FullName, FormattableString.Invariant($"{index}-{script.Name}.sh"));
+    private static SafeFileHandle SealScript(string name, byte[] bytes)
+    {
+        var fd = CreateMemoryFile(name + ".sh", MemfdCloseOnExec | MemfdAllowSealing);
+        if (fd < 0) throw new IOException("Could not create the runbook script snapshot.");
+        var snapshot = new SafeFileHandle(fd, ownsHandle: true);
+        try
+        {
+            RandomAccess.Write(snapshot, bytes, fileOffset: 0);
+            if (SetFileSeals(snapshot, AddSeals, SealSeal | SealShrink | SealGrow | SealWrite) != 0)
+                throw new IOException("Could not seal the runbook script snapshot.");
+            return snapshot;
+        }
+        catch
+        {
+            snapshot.Dispose();
+            throw;
+        }
+    }
 
     private static async Task<RunbookHostResult> ExecuteVerifiedAsync(string project, string environment, string destination,
         IReadOnlyList<RunbookScript> steps, IReadOnlyDictionary<string, string> variables,
         IReadOnlyDictionary<string, string> secretVariables, IReadOnlyList<string> environmentSecretRefs,
-        DirectoryInfo snapshot, string secretRoot, CancellationToken cancellationToken)
+        IReadOnlyList<SafeFileHandle> snapshots, string secretRoot, CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -136,11 +167,12 @@ public static class RunbookHostExecutor
                 results.Add(new(index, false, "The runbook time limit ended before this step started.", digest));
                 break;
             }
-            var script = SnapshotPath(snapshot, index, steps[index]);
+            // The host holds this descriptor open while /bin/sh reads the sealed bytes.
+            var script = FormattableString.Invariant($"/proc/{Environment.ProcessId}/fd/{snapshots[index].DangerousGetHandle()}");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
             timeout.CancelAfter(StepTimeout);
             // A separate session lets cancellation signal descendants even if the shell exits first.
-            var start = new ProcessStartInfo(OperatingSystem.IsWindows() ? "sh" : "setsid")
+            var start = new ProcessStartInfo("setsid")
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -148,7 +180,7 @@ public static class RunbookHostExecutor
                 RedirectStandardError = true,
             };
             // An absolute shell path keeps the inherited PATH from choosing the interpreter.
-            if (!OperatingSystem.IsWindows()) start.ArgumentList.Add("/bin/sh");
+            start.ArgumentList.Add("/bin/sh");
             start.ArgumentList.Add(script);
             foreach (var (name, value) in values) start.Environment[name] = value;
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Runbook step could not start.");
@@ -251,11 +283,6 @@ public static class RunbookHostExecutor
 
     private static void Terminate(Process process, string runMarker)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            return;
-        }
         if (SendSignal(-process.Id, SigKill) != 0 && !process.HasExited) process.Kill(entireProcessTree: true);
         // A descendant that called setsid left the process group but still carries the run marker.
         // Repeat until a sweep finds nothing, so a child forked during a sweep is caught by the next.
@@ -328,4 +355,10 @@ public static class RunbookHostExecutor
 
     [DllImport("libc", EntryPoint = "kill")]
     private static extern int SendSignal(int processId, int signal);
+
+    [DllImport("libc", EntryPoint = "memfd_create")]
+    private static extern int CreateMemoryFile([MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint flags);
+
+    [DllImport("libc", EntryPoint = "fcntl")]
+    private static extern int SetFileSeals(SafeFileHandle file, int command, int seals);
 }
