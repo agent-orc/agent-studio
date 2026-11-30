@@ -729,6 +729,8 @@ public sealed class AspectRunnerService
             var context = new PromptCallContext(inputs.Project, $"aspect-{def.Id}", model);
             if (string.Equals(def.Id, "code-quality", StringComparison.OrdinalIgnoreCase))
                 values["code_quality_checklist"] = _prompts.RenderCodeQualityChecklist(context);
+            if (string.Equals(def.Id, "documentation-impact", StringComparison.OrdinalIgnoreCase))
+                values["documentation_impact_severity"] = _prompts.RenderDocumentationImpactSeverity(context);
 
             var rendered = _prompts.Render(
                 def.PromptTemplate,
