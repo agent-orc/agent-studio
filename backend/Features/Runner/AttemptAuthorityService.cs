@@ -1,3 +1,4 @@
+using AgentStudio.OrchestrationDecisions;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -205,7 +206,6 @@ public sealed partial class AttemptAuthorityService
     /// out-of-order deferrals of concurrent claims exact (AGT-2987).
     /// </summary>
     private readonly Dictionary<(string AttemptId, long Fence), DateTime> _deferrableReviewClaims = new();
-    private readonly Dictionary<string, DateTime> _quotaDeferredReviews = new(StringComparer.Ordinal);
     /// <summary>Sets the priority of this card and its current or future review attempt.</summary>
     public bool SetReviewPriority(string taskKey, string priority, Func<bool>? isInAutoReview = null)
     {
@@ -1085,6 +1085,10 @@ public sealed partial class AttemptAuthorityService
         if (!IsCurrentReview(review) || Terminal(review.State))
             return new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId, ReviewAttempt: ToDto(review));
         var now = _utcNow();
+        var deferredUntil = review.DeferredUntilFor(executorId);
+        if (deferredUntil > now)
+            return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
+                $"Review claim deferred until {deferredUntil:O}.", ReviewAttempt: ToDto(review));
         if (review.Lease is { } live && live.ExpiresAt > now)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId, $"ReviewAttempt is leased by '{live.ExecutorId}'.", ReviewAttempt: ToDto(review));
 
@@ -1274,9 +1278,9 @@ public sealed partial class AttemptAuthorityService
             {
                 var candidate = _state.ReviewAttempts
                     .Where(review => IsCurrentReview(review) && !Terminal(review.State))
+                    .Where(review => review.PlanFailure?.Waits(now) != true)
                     .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
-                    .Where(review => !_quotaDeferredReviews.TryGetValue(review.AttemptId, out var until)
-                        || until <= now)
+                    .Where(review => review.DeferredUntilFor(executorId).GetValueOrDefault() <= now)
                     // A subject whose source run carries no Result-Envelope cannot be
                     // materialized by any executor. Inside the terminalization grace it
                     // is not yet evidence of a pre-plane completion either (the
@@ -1512,7 +1516,7 @@ public sealed partial class AttemptAuthorityService
     /// so the same executor instance can claim the attempt after recovery.
     /// </summary>
     public bool DeferReviewClaim(string attemptId, string executorId, string instanceId,
-        bool quotaDeferred = false)
+        long? fence = null, string? planError = null)
     {
         lock (_gate)
         {
@@ -1521,22 +1525,31 @@ public sealed partial class AttemptAuthorityService
                 || review.State != AttemptLifecycleState.Leased
                 || review.Lease is null
                 || !Same(review.Lease.ExecutorId, executorId)
-                || !Same(review.Lease.ClientId, instanceId))
+                || !Same(review.Lease.ClientId, instanceId)
+                || (fence.HasValue && review.Lease.Fence != fence))
             {
                 return false;
             }
 
             if (!Blank(review.CurrentClaimDeliveryKey))
                 review.IdempotencyKeys.Remove(review.CurrentClaimDeliveryKey!);
-            _deferrableReviewClaims.Remove((review.AttemptId, review.Lease.Fence));
+            var now = _utcNow();
+            var claim = (review.AttemptId, review.Lease.Fence);
+            if (planError is null)
+            {
+                review.ExecutorDeferrals.RemoveAll(entry => entry.Until <= now);
+                review.ExecutorDeferrals.Add(new(review.Lease.ExecutorId, now.AddMinutes(1)));
+                review.ClaimDeferredUntil = now.AddSeconds(5);
+            }
+            else
+            {
+                review.PlanFailure = NextPlanFailure(review.PlanFailure, planError);
+            }
             review.CurrentClaimDeliveryKey = null;
             review.Lease = null;
             review.State = AttemptLifecycleState.Pending;
-            if (quotaDeferred)
-                _quotaDeferredReviews[review.AttemptId] = _utcNow().AddMinutes(1);
-            else
-                _quotaDeferredReviews.Remove(review.AttemptId);
             PersistLocked();
+            _deferrableReviewClaims.Remove(claim);
             return true;
         }
     }
@@ -1788,6 +1801,7 @@ public sealed partial class AttemptAuthorityService
                 ? review.TerminalReason ?? review.FailureClassification ?? "review infrastructure failure"
                 : reason!;
 
+            if (review.PendingInfrastructureRetryAt is null) review.PlanFailure = null;
             review.PendingInfrastructureRetryAt = dueAt;
             review.PendingInfrastructureRetryNumber = retryNumber;
             review.PendingInfrastructureRetryReason = resolvedReason;
@@ -1803,6 +1817,80 @@ public sealed partial class AttemptAuthorityService
                 Delay: backoff,
                 Reason: resolvedReason);
         }
+    }
+
+    private ReviewPlanFailure NextPlanFailure(ReviewPlanFailure? prior, string reason)
+        => ReviewPlanFailure.Next(prior, reason, _utcNow(), ReviewInfrastructureRetryBudget, ReviewInfrastructureRetryBackoff);
+
+    internal ReviewPlanFailure? PlanFailure(string attemptId)
+    {
+        lock (_gate) return FindReview(attemptId) is { } review ? review.PlanFailure : FindRun(attemptId)?.PlanFailure;
+    }
+
+    internal ReviewPlanFailure? DeferredPlanFailure(string attemptId)
+        => PlanFailure(attemptId) is { } failure && failure.Waits(_utcNow()) ? failure : null;
+
+    internal ReviewPlanFailure? RecordPlanFailure(string attemptId, string reason)
+    {
+        lock (_gate)
+        {
+            ReviewPlanFailure failure;
+            if (FindReview(attemptId) is { } review && IsCurrentReview(review)
+                && (review.State == AttemptLifecycleState.Pending || review.PendingInfrastructureRetryAt is not null))
+            {
+                if (review.PlanFailure?.Waits(_utcNow()) == true) return review.PlanFailure;
+                failure = review.PlanFailure = NextPlanFailure(review.PlanFailure, reason);
+                if (review.PendingInfrastructureRetryAt is not null && failure.RetryAtUtc is { } next)
+                {
+                    review.PendingInfrastructureRetryAt = next;
+                    review.PendingInfrastructureRetryReason = reason;
+                }
+            }
+            else if (FindRun(attemptId) is { } run && IsCurrentRun(run) && CurrentReview(run.TaskKey) is null)
+            {
+                if (run.PlanFailure?.Waits(_utcNow()) == true) return run.PlanFailure;
+                failure = run.PlanFailure = NextPlanFailure(run.PlanFailure, reason);
+            }
+            else return null;
+            PersistLocked();
+            return failure;
+        }
+    }
+
+    // Called inside the lane mutex, immediately before the synchronous lane write.
+    // A replan, replacement attempt or cancelled schedule must win entirely before or after it.
+    internal IDisposable? TryGuardExhaustedPlan(string attemptId, ReviewPlanFailure observed)
+    {
+        Monitor.Enter(_gate);
+        try
+        {
+            var current = FindReview(attemptId) is { } review && IsCurrentReview(review)
+                && IsReviewedDeliveryCurrentLocked(review)
+                && (review.State == AttemptLifecycleState.Pending || review.PendingInfrastructureRetryAt is not null)
+                ? review.PlanFailure
+                : FindRun(attemptId) is { } run && IsCurrentRun(run) && CurrentReview(run.TaskKey) is null
+                    ? run.PlanFailure : null;
+            if (current is { RetryAtUtc: null } && ReferenceEquals(current, observed))
+                return new PlanFailureGuard(_gate);
+        }
+        catch
+        {
+            Monitor.Exit(_gate);
+            throw;
+        }
+        Monitor.Exit(_gate);
+        return null;
+    }
+
+    private sealed class PlanFailureGuard(object gate) : IDisposable
+    {
+        public void Dispose() => Monitor.Exit(gate);
+    }
+
+    internal IReadOnlyList<ReviewAttemptDto> PendingReviewsWithExhaustedPlans()
+    {
+        lock (_gate) return _state.ReviewAttempts.Where(review => review.State == AttemptLifecycleState.Pending
+            && review.PlanFailure is { RetryAtUtc: null } && IsCurrentReview(review)).Select(ToDto).ToArray();
     }
 
     /// <summary>
@@ -2230,6 +2318,9 @@ public sealed partial class AttemptAuthorityService
             {
                 review.Subject.Plan = SealReviewPlan(plan, review.Subject.ExpectedResultSha);
                 review.Subject.Digest = null;
+                review.PlanFailure = null;
+                review.CapabilityBlockedSince = null;
+                review.MissingCapabilities = null;
                 if (_state.CurrentSubjectByTask.ContainsKey(review.TaskKey))
                     _state.CurrentSubjectByTask[review.TaskKey] = review.Subject;
             }
@@ -4502,6 +4593,7 @@ public sealed partial class AttemptAuthorityService
 
     private sealed class RunAttemptRecord
     {
+        public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
@@ -4524,6 +4616,7 @@ public sealed partial class AttemptAuthorityService
 
     private sealed class ReviewAttemptRecord
     {
+        public ReviewPlanFailure? PlanFailure { get; set; }
         public string Priority { get; set; } = "normal";
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
@@ -4560,6 +4653,10 @@ public sealed partial class AttemptAuthorityService
         public string? FailureClassification { get; set; }
         public string? TestedResultSha { get; set; }
         public string? TerminalReason { get; set; }
+        public DateTime? ClaimDeferredUntil { get; set; }
+        public List<ReviewExecutorDeferral> ExecutorDeferrals { get; set; } = [];
+        public DateTime? DeferredUntilFor(string executorId) =>
+            Later(ClaimDeferredUntil, ExecutorDeferrals.Find(entry => Same(entry.ExecutorId, executorId.Trim()))?.Until);
         public string? CurrentClaimDeliveryKey { get; set; }
         public string? ResourceNamespace { get; set; }
         public int PortBase { get; set; }
@@ -4570,9 +4667,15 @@ public sealed partial class AttemptAuthorityService
         /// <summary>UTC time the bounded-backoff infrastructure retry becomes due, or
         /// null while none is scheduled. See <see cref="ScheduleReviewInfrastructureRetry"/>.</summary>
         public DateTime? PendingInfrastructureRetryAt { get; set; }
+
+        public DateTime? CapabilityBlockedSince { get; set; }
+        public IReadOnlyList<string>? MissingCapabilities { get; set; }
+
         public int? PendingInfrastructureRetryNumber { get; set; }
         public string? PendingInfrastructureRetryReason { get; set; }
     }
+
+    private sealed record ReviewExecutorDeferral(string ExecutorId, DateTime Until);
 
     private sealed class ReviewReClaimDeliveryRecord
     {
