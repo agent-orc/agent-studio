@@ -429,6 +429,13 @@
           <td>Both reviews settled as <code>ReviewInfra / ReviewMaterialUnavailable</code>. The card parked at 12:33 UTC and the unchanged-delivery retry returned <code>card-changed-since-park</code> after the park refreshed its result scaffold.</td>
           <td>At 13:00 UTC the operator routed concept-fit to Claude and returned the card for unchanged redelivery. AGT-4429 adds startup proof, a host-attributed checkout-read failure, and retry placement away from the failed host. Operator retry recognizes the engine's fenced park and the watchdog's post-park card state.</td>
         </tr>
+        <tr id="case-deploy-66-integration-handoff">
+          <td>2026-11-28</td>
+          <td><code>AGT-4546</code><br><span class="small">deploy-66-integration-handoff</span></td>
+          <td>No CLI crashed. AGT-4182 entered integration 55 seconds after the lane was sampled idle. The Deploy 66 restart cut its build gate.</td>
+          <td>Startup rolled the unchecked candidate back. A rerun integrated the same reviewed delivery 13 minutes and 31 seconds after the interruption was recorded.</td>
+          <td>A journaled SSH gate now retains its original candidate and verdict through coordinator replacement. Publication acknowledges the exact remote result or returns a changed base to integration.</td>
+        </tr>
         <tr id="case-post-merge-lint-signer-socket">
           <td>2026-11-28</td>
           <td><code>AGT-4336</code><br><span class="small">post-merge-lint-signer-socket</span></td>

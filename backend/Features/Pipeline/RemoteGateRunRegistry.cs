@@ -9,7 +9,7 @@ internal sealed record RemoteGateRunRecord(
     string RunId, string Host, string Root, DateTimeOffset StartedAtUtc,
     string OwnerProcessInstance, string InstallationId,
     int OwnerProcessId = 0, long OwnerProcessStartTicks = 0,
-    string? Project = null, string? WatchPath = null);
+    string? Project = null, string? WatchPath = null, DateTimeOffset? RetainUntil = null);
 
 /// <summary>Durable ownership ledger for SSH workers that can outlive Studio.</summary>
 internal sealed class RemoteGateRunRegistry
@@ -49,10 +49,10 @@ internal sealed class RemoteGateRunRegistry
     internal static RemoteGateRunRegistry Disabled(TimeProvider time) => new(time);
 
     internal RemoteGateRunRecord Record(string runId, string host, string remoteRoot,
-        string? project = null, string? watchPath = null)
+        string? project = null, string? watchPath = null, DateTimeOffset? retainUntil = null)
     {
         var record = new RemoteGateRunRecord(runId, host, remoteRoot, _time.GetUtcNow(),
-            ProcessInstance, InstallationId, ProcessId, ProcessStartTicks, project, watchPath);
+            ProcessInstance, InstallationId, ProcessId, ProcessStartTicks, project, watchPath, retainUntil);
         if (!_disabled) Write(record);
         return record;
     }
@@ -78,6 +78,19 @@ internal sealed class RemoteGateRunRegistry
                 }
             }
             return records;
+        }
+    }
+
+    internal void ReleaseHandoff(string runId)
+    {
+        if (_disabled) return;
+        lock (Locks.GetOrAdd(_root, _ => new object()))
+        {
+            var path = Path.Combine(_root, runId + ".json");
+            if (!File.Exists(path)) return;
+            var record = JsonSerializer.Deserialize<RemoteGateRunRecord>(File.ReadAllText(path));
+            if (record is { RetainUntil: not null } && record.InstallationId == InstallationId)
+                Write(record with { RetainUntil = null });
         }
     }
 

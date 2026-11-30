@@ -107,6 +107,8 @@ public sealed record BuildTestGateRequest(
     public bool ReserveBatchSlot { get; init; }
     /// <summary>Integration compile checks use the reserved cross-process merge slot.</summary>
     public bool IntegrationPriority { get; init; }
+
+    internal IntegrationGateHandoffBinding? IntegrationHandoff { get; init; }
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
 

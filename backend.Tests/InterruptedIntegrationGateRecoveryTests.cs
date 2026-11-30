@@ -592,6 +592,147 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             Assert.Equal(Line(), Git(_origin, "rev-parse", "develop"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReviewDeliveryPreservesItsWorkerAndPublicationAcrossTwoReplacements(bool changeBase)
+    {
+        var worker = new HandoffWorker(_root);
+        var initial = Build(false, worker: worker);
+        var folder = SeedDelivery(initial, "handoff", TaskStates.AutoReview);
+        var sha = Head("task/handoff");
+        Git(_repo, "push", "-q", "origin", "task/handoff");
+        ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
+        {
+            TaskKey = "AGT-2849-handoff", RunAttemptId = "run", AttemptChainId = "chain",
+            ResultSha = sha, ImmutableResultRef = "refs/heads/task/handoff",
+        });
+        var request = new RemoteDeliveryIntegrationRequest(Project, "handoff", folder, _watchPath,
+            "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, worker.Clock.GetUtcNow(), "review", sha);
+        Task<MergeIntoIntegrationResult> Merge(Stack stack) => stack.Runner.RunAsync(
+            Project, "handoff", folder, _watchPath, "develop", CancellationToken.None,
+            publicationFence: apply => { apply(); return true; },
+            reviewedResultSha: sha, handoffDelivery: request);
+
+        var originalBase = Git(_origin, "rev-parse", "develop");
+        Assert.False((await Merge(initial)).Outcome.IsSuccessfulIntegration());
+        var original = Assert.IsType<IntegrationGateJournalEntry>(IntegrationGateJournal.Read(folder));
+        Assert.NotNull(original.Handoff);
+        Assert.Equal(1, worker.Starts);
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+
+        var replacement = Build(false, worker: worker);
+        replacement.Recovery.RequireStartupRecovery();
+        replacement.Recovery.RunOnce();
+        Assert.StartsWith("held:", replacement.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        Assert.Equal("ready", replacement.Recovery.GetStartupRecoveryStatus(_repo, "another-line"));
+        var competitor = new RefMutationLeaseService(Path.Combine(_root, "leases"));
+        await Assert.ThrowsAsync<RefMutationLeaseService.RepositoryHoldException>(() =>
+            competitor.AcquireAsync(Project, _repo, "develop", CancellationToken.None));
+        using (var other = await competitor.AcquireAsync(Project, _repo, "another-line", CancellationToken.None))
+            Assert.True(RefMutationLeaseService.IsCurrent(other));
+
+        worker.Complete = true;
+        replacement.Recovery.RunOnce();
+        Assert.Equal(original.GatedSha, Line());
+        Assert.Equal("ready", replacement.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        if (changeBase)
+        {
+            File.WriteAllText(Path.Combine(_repo, "new-base.txt"), "New base");
+            Git(_repo, "add", "new-base.txt");
+            Git(_repo, "commit", "-q", "-m", "New origin base");
+            Git(_repo, "push", "-q", "origin", "develop");
+        }
+
+        replacement.Runner.AfterHandoffPushForTesting = () => throw new IOException("Coordinator stopped after push");
+        var interrupted = await Merge(replacement);
+        Assert.Equal("Coordinator stopped after push", interrupted.Error);
+        var published = Git(_origin, "rev-parse", "develop");
+        Assert.NotEqual(originalBase, published);
+        Assert.Equal(changeBase ? 2 : 1, worker.Starts);
+        Assert.Equal(!changeBase, published == original.GatedSha);
+        Assert.NotNull(IntegrationGateJournal.Read(folder)?.Handoff);
+
+        var last = Build(false, worker: worker);
+        last.Recovery.RunOnce();
+        Assert.True((await Merge(last)).Outcome.IsSuccessfulIntegration());
+        Assert.Equal(published, Git(_origin, "rev-parse", "develop"));
+        Assert.Equal(changeBase ? 2 : 1, worker.Starts);
+        Assert.Equal(published, MergeStep(last, folder).ApprovedIntegrationSha);
+        Assert.Null(IntegrationGateJournal.Read(folder));
+    }
+
+    private sealed class HandoffWorker(string root)
+    {
+        private byte[]? _invocationBytes;
+        private int _probes;
+        public int Starts { get; private set; }
+        public bool Complete { get; set; }
+        public TimeProvider Clock { get; } = new HandoffClock();
+
+        public RemoteGateTransport Transport()
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RemoteGate:SshHost"] = "fixture-gate",
+                ["RemoteGate:WorkerPath"] = "/opt/gates/worker.dll",
+            }).Build();
+            return new RemoteGateTransport(config, NullLogger<RemoteGateTransport>.Instance,
+                Clock, Path.Combine(root, "transport"),
+                path => Directory.Delete(path, recursive: true), runProcess: RunProcess,
+                runRegistry: new RemoteGateRunRegistry(Path.Combine(root, "run-records"), Clock));
+        }
+
+        private Task RunProcess(string program, IReadOnlyList<string> args, string cwd,
+            TimeSpan timeout, CancellationToken ct, Action<string>? output)
+        {
+            if (program == "ssh")
+            {
+                var command = args[^1];
+                if (command.Contains("CACHE_WARM", StringComparison.Ordinal))
+                    output!("CACHE_WARM");
+                if (command.Contains("nohup flock worker-start.lock", StringComparison.Ordinal))
+                    Starts++;
+                if (command.Contains("echo READY", StringComparison.Ordinal))
+                {
+                    if (_probes++ == 0) throw new IOException("Coordinator stopped during the gate");
+                    if (Complete) output!("READY");
+                }
+            }
+            else if (args[^1].EndsWith("/request.json", StringComparison.Ordinal))
+                _invocationBytes = File.ReadAllBytes(Path.Combine(cwd, "request.json"));
+            else if (args[^1] == "response.json")
+            {
+                var invocation = JsonSerializer.Deserialize<RemoteGateInvocation>(_invocationBytes!, RemoteBuildTestGateRunner.Json)!;
+                var result = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 1, "", "passed", true, false)
+                {
+                    ExpectedSha = invocation.Request.ExpectedSha, TestedSha = invocation.Request.ExpectedSha,
+                    GateId = invocation.Request.GateId,
+                };
+                var response = new RemoteGateResponse(1, invocation.RunId, invocation.BundleSha256, result)
+                {
+                    InvocationSha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(_invocationBytes!)),
+                };
+                File.WriteAllText(Path.Combine(cwd, "response.json"),
+                    JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class HandoffClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+    }
+
+    private sealed class HandoffGateRunner(RemoteGateTransport transport) : IBuildTestGateRunner
+    {
+        public Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request,
+            IReadOnlyList<string>? changedFiles, BuildProfile? profile, PostStepMode mode,
+            TimeSpan timeout, CancellationToken ct)
+            => transport.RunAsync(request, changedFiles, profile, mode, timeout, ct);
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     private TaskIntegrationStatus Status(Stack stack, string id)
@@ -609,7 +750,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     /// A delivered card in Human Review whose work sits on its own task branch,
     /// exactly as an integrate-on-delivery run leaves it.
     /// </summary>
-    private string SeedDelivery(Stack stack, string id)
+    private string SeedDelivery(Stack stack, string id, string state = TaskStates.HumanReview)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + id, "develop");
         File.WriteAllText(Path.Combine(_repo, id + ".txt"), id + "\n");
@@ -618,7 +759,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var deliverySha = Git(_repo, "rev-parse", "HEAD");
         Git(_repo, "checkout", "-q", "develop");
 
-        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, id);
+        var folder = Path.Combine(_watchPath, state, id);
         Directory.CreateDirectory(folder);
         File.WriteAllText(
             Path.Combine(folder, "task.json"),
@@ -628,7 +769,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                     id,
                     key = "AGT-2849-" + id,
                     title = id,
-                    state = TaskStates.HumanReview,
+                    state,
                     order = 1,
                     agent = "codex",
                     cliType = "codex",
@@ -651,7 +792,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     private string Line() => Head(GitService.IntegrationLaneRef("develop"));
 
     private Stack Build(bool gateDies, bool gateRed = false, bool recoverOnAdmission = true, Action<string>? mutationBoundary = null,
-        StartupRepairAdmission? startupRepairs = null)
+        StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -677,14 +818,18 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance);
         var worktrees = new IntegrationWorktreeProvider(git);
         var leases = new RefMutationLeaseService(Path.Combine(_root, "leases"), mutationBoundary);
+        var transport = worker?.Transport();
         var recovery = new InterruptedIntegrationGateRecoveryService(scanner, git, worktrees,
-            pipeline, timeline, NullLogger<InterruptedIntegrationGateRecoveryService>.Instance, leases);
+            pipeline, timeline, NullLogger<InterruptedIntegrationGateRecoveryService>.Instance, leases, transport);
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
             NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
-            preDevelopBuildGate: new PreDevelopBuildGate(new DyingBuildTestGateRunner(gateDies, gateRed)),
+            preDevelopBuildGate: new PreDevelopBuildGate(transport is null
+                ? new DyingBuildTestGateRunner(gateDies, gateRed) : new HandoffGateRunner(transport)),
+            pushQueue: worker is null ? null : new IntegrationPushQueue(),
+            batchReservations: worker is null ? null : new BatchIntegrationReservationService(),
             integrationWorktrees: worktrees, refMutationLeases: leases,
             interruptedGateRecovery: recoverOnAdmission ? recovery : null,
             startupRepairs: startupRepairs);

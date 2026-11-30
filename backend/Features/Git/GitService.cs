@@ -3767,7 +3767,8 @@ public partial class GitService
         string repoRoot,
         string branch,
         CancellationToken ct = default,
-        string? approvedSha = null)
+        string? approvedSha = null,
+        string? expectedOrigin = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3828,9 +3829,12 @@ public partial class GitService
             return Task.FromResult(new GitPushResult(true, sha, "no-remote", null));
 
         using var remoteGate = EnterIntegrationRemoteGate(repoRoot, ct);
-        var (_, fetchErr, fetchCode) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
+        var fetchRef = expectedOrigin is null ? branch : $"+refs/heads/{branch}:refs/remotes/origin/{branch}";
+        var (_, fetchErr, fetchCode) = RunGitArgs(repoRoot, ct, "fetch", "origin", fetchRef);
         if (fetchCode != 0 && ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", fetchErr.Trim()));
+        if (fetchCode != 0 && expectedOrigin is not null)
+            return Task.FromResult(new GitPushResult(false, sha, "failed", fetchErr.Trim()));
 
         var (_, remoteErr, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", $"origin/{branch}");
         if (remoteCode == 0)
@@ -3846,11 +3850,20 @@ public partial class GitService
             _logger.LogInformation("Integration-branch push did not find origin/{Branch} before pushing: {Error}", branch, remoteErr.Trim());
         }
 
-        // Non-force push of the exact object resolved above (the gate-approved
+        if (expectedOrigin is not null
+            && (!string.Equals(GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}"), expectedOrigin, StringComparison.OrdinalIgnoreCase)
+                || !IsAncestor(repoRoot, expectedOrigin, sha)))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The integration branch changed on origin after the gate was dispatched."));
+
+        // Push the exact object resolved above (the gate-approved
         // merge result, or the branch tip when no approval SHA was handed in). A
         // non-fast-forward (diverged remote) is reported, never overwritten.
-        var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", "origin", $"{sha}:refs/heads/{branch}");
+        var destination = $"{sha}:refs/heads/{branch}";
+        var (pushOut, pushErr, pushCode) = expectedOrigin is null
+            ? RunGitArgs(repoRoot, ct, "push", "origin", destination)
+            : RunGitArgs(repoRoot, ct, "push", $"--force-with-lease=refs/heads/{branch}:{expectedOrigin}",
+                "origin", destination);
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3878,6 +3891,7 @@ public partial class GitService
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
         var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
             || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
+            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
             || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
                 : "failed";

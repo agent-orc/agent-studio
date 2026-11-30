@@ -19,6 +19,8 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     private readonly ILogger<IntegrationPushBackstopHostedService> _logger;
     private readonly GitService? _git;
     private readonly BatchIntegrationReservationService? _reservations;
+    private readonly RemoteDeliveryIntegrationCoordinator? _delivery;
+    private readonly InterruptedIntegrationGateRecoveryService? _recovery;
 
     /// <param name="git">
     /// Proves a superseded push (see <see cref="RecordSupersededPush"/>). Legacy
@@ -32,7 +34,9 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         IConfiguration configuration,
         ILogger<IntegrationPushBackstopHostedService> logger,
         GitService? git = null,
-        BatchIntegrationReservationService? reservations = null)
+        BatchIntegrationReservationService? reservations = null,
+        RemoteDeliveryIntegrationCoordinator? delivery = null,
+        InterruptedIntegrationGateRecoveryService? recovery = null)
     {
         _scanner = scanner;
         _settings = settings;
@@ -42,6 +46,8 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         _logger = logger;
         _git = git;
         _reservations = reservations;
+        _delivery = delivery;
+        _recovery = recovery;
     }
 
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
@@ -206,9 +212,56 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
             job.ProjectName, job.Id, approvedSha, branch);
     }
 
+    private void ResumeHandoffs(CancellationToken ct)
+    {
+        if (_delivery is null || _recovery is null) return;
+        foreach (var job in _scanner.ScanAllAutomationJobsWithArchive())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (IntegrationGateJournal.Read(job.FolderPath) is not { Handoff: { } handoff } journal)
+                continue;
+            try
+            {
+                if (!_recovery.PrepareHandoffReplay(job.FolderPath, journal, ct)) continue;
+            }
+            catch (IOException ex)
+            {
+                _logger.LogWarning(ex, "Integration handoff recovery is waiting for {JobId}", job.Id);
+                continue;
+            }
+
+            // Claim through the same reviewed-delivery coordinator and
+            // publication fence as the original request.
+            _delivery.TryEnqueueUnlessInFlight(handoff.Delivery with
+            {
+                JobFolderPath = job.FolderPath,
+                WatchPath = job.WatchPath,
+                IntegrationBranch = journal.IntegrationBranch,
+            }, discardCompletedReplay: true, out _);
+        }
+    }
+
+    private async Task WatchHandoffsAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        do
+        {
+            try { ResumeHandoffs(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { _logger.LogWarning(ex, "Integration handoff replay failed"); }
+        }
+        while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false));
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await _scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
+        await Task.WhenAll(WatchHandoffsAsync(stoppingToken), WatchPushesAsync(stoppingToken))
+            .ConfigureAwait(false);
+    }
+
+    private async Task WatchPushesAsync(CancellationToken stoppingToken)
+    {
         var interval = TimeSpan.FromMinutes(Math.Clamp(
             _configuration.GetValue<int?>("Integration:PushBackstopIntervalMinutes") ?? 15,
             1,

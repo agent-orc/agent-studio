@@ -18,6 +18,12 @@ visible in the Studio itself (live release, cards, failed or stalled step),
 report its start, steps and end as described in
 [instance-deploy-records.md](instance-deploy-records.md).
 
+For a reviewed delivery with a journaled single-host SSH build gate, the
+coordinator switch can preserve the running gate and replay its publication.
+Keep the gate host and its run directory available while the replacement
+acknowledges the handoff. The networked sequence publishes a compatible gate
+worker before replacing the coordinator. See [integration gate handoff](../system/domains/pipeline.md#integration-gate-handoff-during-coordinator-replacement).
+
 ## Guided review-host update in Execution Hosts
 
 When a review role runs another commit or image than the server expects,

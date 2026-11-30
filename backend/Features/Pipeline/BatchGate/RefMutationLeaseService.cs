@@ -22,8 +22,11 @@ public sealed class RefMutationLeaseService
         _root = root ?? LocalStateRoot.Combine("agentstudio", "ref-mutation-leases");
     }
 
-    public async Task<Lease> AcquireAsync(
-        string project, string repository, string branch, CancellationToken ct)
+    public Task<Lease> AcquireAsync(string project, string repository, string branch, CancellationToken ct)
+        => AcquireAsync(project, repository, branch, ct, handoffOwner: null);
+
+    internal async Task<Lease> AcquireAsync(
+        string project, string repository, string branch, CancellationToken ct, string? handoffOwner)
     {
         // All publish targets of one project share the same mutation boundary.
         // Branch remains an audit argument at the call site, but is not part of
@@ -53,6 +56,14 @@ public sealed class RefMutationLeaseService
             }
             try
             {
+                var handoffPath = HandoffPath(folder, branch);
+                var reservation = ReadOptional(handoffPath);
+                if ((reservation is not null && (handoffOwner is null
+                        || !reservation.StartsWith(handoffOwner + "\n", StringComparison.Ordinal)))
+                    || (TaskIntegrationBranch.Name(branch) is "main" or "master"
+                        && ReadOptional(HandoffPath(folder, "develop")) is not null))
+                    throw new RepositoryHoldException(project, repository, handoffPath,
+                        "An integration handoff owns this ref.");
                 var path = Path.Combine(folder, "fence");
                 var historyPath = Path.Combine(folder, "fence.history");
                 long previous;
@@ -75,7 +86,7 @@ public sealed class RefMutationLeaseService
                 // generation, but can never reissue a fence that reached a caller.
                 ReplaceDurably(historyPath, history, "history");
                 ReplaceDurably(path, fence.ToString(CultureInfo.InvariantCulture), "fence");
-                return new Lease(stream, semaphore, fence, path);
+                return new Lease(stream, semaphore, fence, path, handoffPath);
             }
             catch
             {
@@ -89,6 +100,34 @@ public sealed class RefMutationLeaseService
             throw;
         }
     }
+
+    private static string HandoffPath(string folder, string branch)
+        => Path.Combine(folder, "handoff-" + Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes(TaskIntegrationBranch.Name(branch)))));
+
+    internal void ReserveHandoff(Lease lease, string owner)
+    {
+        if (!IsCurrent(lease))
+            throw new IOException("The current ref grant is unavailable for handoff.");
+        var reservation = ReadOptional(lease.HandoffPath);
+        var value = HandoffValue(owner, lease.Fence);
+        if (reservation == value) return;
+        if (reservation is not null)
+            throw new IOException("A different handoff already owns the ref grant.");
+        ReplaceDurably(lease.HandoffPath, value, "handoff");
+    }
+
+    internal static bool OwnsHandoff(Lease lease, string owner, long originalFence)
+        => IsCurrent(lease) && string.Equals(ReadOptional(lease.HandoffPath),
+            HandoffValue(owner, originalFence), StringComparison.Ordinal);
+
+    internal static void ReleaseHandoff(Lease lease, string owner, long originalFence)
+    {
+        if (OwnsHandoff(lease, owner, originalFence)) File.Delete(lease.HandoffPath);
+    }
+
+    private static string HandoffValue(string owner, long fence)
+        => owner + "\n" + fence.ToString(CultureInfo.InvariantCulture);
 
     private static long ReadHighWater(string path, string historyPath, string project, string repository)
     {
@@ -183,16 +222,18 @@ public sealed class RefMutationLeaseService
     {
         private readonly FileStream _stream;
         private readonly SemaphoreSlim _semaphore;
-        internal Lease(FileStream stream, SemaphoreSlim semaphore, long fence, string fencePath)
+        internal Lease(FileStream stream, SemaphoreSlim semaphore, long fence, string fencePath, string handoffPath)
         {
             _stream = stream;
             _semaphore = semaphore;
             Fence = fence;
             FencePath = fencePath;
+            HandoffPath = handoffPath;
         }
 
         public long Fence { get; }
         internal string FencePath { get; }
+        internal string HandoffPath { get; }
         internal bool Disposed { get; private set; }
         public void Dispose()
         {

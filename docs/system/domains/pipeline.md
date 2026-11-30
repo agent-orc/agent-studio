@@ -1396,6 +1396,27 @@ Cancelled workers report `REMOTE_GATE_SLOT <runId> release`, and recovery logs
 the typed `remote gate run orphaned and cancelled` event with the run id, host,
 and age. It also appends the event to the project's activity feed.
 
+### Integration gate handoff during coordinator replacement
+
+A reviewed delivery that merges on the current origin tip and publishes inline
+can hand off its single-host SSH pre-develop gate (AGT-4546). Before detaching
+the worker, Studio flushes the candidate commit and tree, original base, reviewed
+delivery, worker and invocation digest to the integration journal. It reserves
+that branch under the current ref mutation fence. The SSH worker has a bounded
+lifetime independent of the coordinator and writes its original verdict and
+invocation digest to the run directory. The orphan sweep retains that directory
+through the run budget and a bounded recovery window.
+
+The replacement verifies branch custody, the current reviewed delivery, and
+the exact worker verdict. The publication backstop replays the original request
+through the reviewed-delivery coordinator. Publication compares the origin
+ref with the original base and acknowledges an already-published candidate
+without pushing again. If origin moved before publication, the old candidate
+is retired and integration makes a fresh decision on the new base. An owned
+handoff limits recovery admission to its branch and dependent release branch.
+Legacy journals, multi-host shards and other gate transports retain their
+existing recovery behavior.
+
 ## Exact-SHA gate verdict cache
 
 `BuildTestGateRunner` reuses a deterministic terminal verdict only for an exact

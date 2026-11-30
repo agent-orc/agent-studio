@@ -189,7 +189,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             ? conceptDelivery.IntegrateAsync(card, request, merge)
             : merge();
 
-    private static bool OwnsRequest(RemoteDeliveryIntegrationRequest request, IConfiguration? configuration)
+    internal static bool OwnsRequest(RemoteDeliveryIntegrationRequest request, IConfiguration? configuration)
         => !request.MonolithOwnedResume || configuration is null
             || MonolithTransitionSwitch.OwnsAutoReview(configuration);
 
@@ -884,7 +884,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             request.IntegrationStrategy,
             request.PipelineType,
             publicationFence,
-            request.ReviewedResultSha).ConfigureAwait(false);
+            request.ReviewedResultSha, request).ConfigureAwait(false);
 
         var job = scanner.FindJob(request.JobId, request.WatchPath);
         if (job is null) return result;

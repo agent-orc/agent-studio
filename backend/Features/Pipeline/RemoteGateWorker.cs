@@ -32,8 +32,9 @@ public static class RemoteGateWorker
             || !Regex.IsMatch(Path.GetFileName(directory), "^[0-9a-f]{32}$")
             || new FileInfo(requestPath).Length > 2 * 1024 * 1024)
             throw new InvalidDataException("Remote gate request path or size is invalid.");
+        var invocationBytes = await File.ReadAllBytesAsync(requestPath);
         var invocation = JsonSerializer.Deserialize<RemoteGateInvocation>(
-            await File.ReadAllTextAsync(requestPath), RemoteBuildTestGateRunner.Json)
+            invocationBytes, RemoteBuildTestGateRunner.Json)
             ?? throw new InvalidDataException("Remote gate invocation is empty.");
         Validate(invocation, Path.GetFileName(directory));
         WarnIfOversubscribed(invocation.GateSlots, invocation.ProcessorCount);
@@ -95,7 +96,7 @@ public static class RemoteGateWorker
             Interlocked.Exchange(ref shutdownRequested, 1);
             lifetime.Cancel();
         });
-        var watch = WatchCancellationAsync(directory, invocation.InstallationId, lifetime, cancelWatcher.Token,
+        var watch = WatchCancellationAsync(directory, invocation.DetachedIntegration ? "" : invocation.InstallationId, lifetime, cancelWatcher.Token,
             TimeProvider.System);
         using var logging = LoggerFactory.Create(builder => builder.AddSimpleConsole());
         var logger = logging.CreateLogger<RemoteGateWorkerLog>();
@@ -267,7 +268,11 @@ public static class RemoteGateWorker
         result = AttachCancellationSource(result, Volatile.Read(ref shutdownRequested) != 0);
         result = result with { Executor = "remote-worker:" + Environment.MachineName };
         var response = new RemoteGateResponse(1, invocation.RunId, invocation.BundleSha256, result)
-        { WorkerCompletedAtUtc = DateTimeOffset.UtcNow };
+        {
+            WorkerCompletedAtUtc = DateTimeOffset.UtcNow,
+            InvocationSha256 = invocation.DetachedIntegration
+                ? Convert.ToHexStringLower(SHA256.HashData(invocationBytes)) : null,
+        };
         var responsePath = Path.Combine(directory, "response.json");
         await File.WriteAllTextAsync(responsePath + ".tmp", JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
         File.Move(responsePath + ".tmp", responsePath, overwrite: true);
