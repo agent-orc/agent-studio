@@ -370,7 +370,7 @@ exits with a matching zero-attempt acknowledgement. Use the
 [gate enrollment and canary runbook](../../operations/remote-hosts.md#enrol-a-gate-adapter-and-run-a-merge-canary)
 to try one project's merge gate under `RemoteGate:Transport=canary` and return
 to the bridge. The bridge remains the default. Existing claimed workers with
-a coding or review credential must follow the
+an unset, coding or review credential role must follow the
 [credential upgrade steps](../../operations/remote-hosts.md#upgrade-an-existing-claimed-gate-worker).
 
 ## Dynamic placement work container executor, DP-S3
@@ -815,7 +815,7 @@ instance-scoped artifact store.
 
 `RUNNER_ROLE=gate` starts `RemoteGateDaemon` as a polling Agent Host service.
 Use a stable `RUNNER_ID`, a unique runner instance, the normal Task Server URL
-and runner credential with `tasks:read`, `runs:write`, `reviews:claim`, and
+and an owner-enrolled gate credential with `tasks:read`, `runs:write`, `reviews:claim`, and
 `reviews:write` scopes, and a gate work directory separate from coding and
 review work. The host registers the `gate-executor` role and advertises fresh
 `gate-executor`, `gate:git` or `gate:source-bundle`, repository, and toolchain
