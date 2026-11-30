@@ -31,6 +31,13 @@
       "bytes": 61514
     },
     {
+      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split per-card plan tests into partial fixtures for fixed checks, impact mapping and strategy selection. Share repository setup and plan builders.",
+      "lines": 1450,
+      "bytes": 79072
+    },
+    {
       "path": "backend.Tests/PostMergeIncidentServiceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split tests into partial fixtures for repair creation and closure, guardian receipts and owner questions, and per-test quarantine, lift and relapse. Keep receipt builders and project setup shared.",

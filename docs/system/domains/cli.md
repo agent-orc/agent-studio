@@ -41,10 +41,10 @@ reset parsing and capability admission; see the
 
 - [Model Routing Policy](./model-routing-policy.md) is the canonical selection
   policy above the live model catalog and quota fallback machinery.
-- `backend/Services/Cli/`: CLI drivers and shared execution base.
-- `backend/Services/Cli/CliRouter.cs`: `cliType` routing.
-- `backend/Services/Quota/*QuotaProbe.cs`: per-CLI quota probes.
-- `backend/Services/Quota/QuotaService.cs`: aggregate quota surface.
+- [`backend/Features/Cli/`](../../../backend/Features/Cli/): CLI drivers and shared execution base.
+- [`backend/Features/Cli/Execution/CliRouter.cs`](../../../backend/Features/Cli/Execution/CliRouter.cs): `cliType` routing.
+- [`backend/Features/Cli/Quota/`](../../../backend/Features/Cli/Quota/): per-CLI quota probes.
+- [`backend/Features/Cli/Quota/QuotaService.cs`](../../../backend/Features/Cli/Quota/QuotaService.cs): aggregate quota surface.
 - `backend/Features/Cli/Repair/LocalCliRepairService.cs`: Windows local-host
   detection and bounded repair when a configured Claude or Codex global npm
   package is absent, its required `.cmd` command shim disappeared, or its
@@ -62,7 +62,7 @@ reset parsing and capability admission; see the
   `DELETE /api/cli/{cliType}/session`, are retired.
   `RoutePermissionInventoryTests` verifies that usage remains mapped and the
   retired routes return HTTP 404.
-- `backend/Services/Runner/OrchestratorSession.cs` and
+- [`backend/Features/Runner/OrchestratorSession.cs`](../../../backend/Features/Runner/OrchestratorSession.cs) and
   `OrchestratorRunner.cs`: runner-to-CLI orchestration boundary.
 - `backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs` and `CodexOneShot.cs`:
   central one-prompt adapters used by model-backed pipeline steps. Codex uses
