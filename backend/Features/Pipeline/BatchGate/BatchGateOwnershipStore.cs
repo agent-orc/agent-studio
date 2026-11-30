@@ -34,16 +34,19 @@ public sealed record BatchGateOwnership(
 /// <summary>Card-local admission marker. Its presence makes lane release fail closed.</summary>
 public static class BatchGateOwnershipStore
 {
+    private static readonly AgentStudio.Shared.FileVersionedReadCache<BatchGateOwnership> ReadCache = new();
     private const string Name = "batch-gate-ownership.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static BatchGateOwnership? Read(string taskFolder)
+        => ReadCache.Read(Path.Combine(TaskPaths.LogsDir(taskFolder), Name), ReadFile);
+
+    private static BatchGateOwnership? ReadFile(string path)
     {
-        var path = Path.Combine(TaskPaths.LogsDir(taskFolder), Name);
-        return File.Exists(path)
-            ? JsonSerializer.Deserialize<BatchGateOwnership>(File.ReadAllBytes(path), Json)
-              ?? throw new InvalidDataException("batch-gate-evidence-missing")
-            : null;
+        if (!File.Exists(path)) return null;
+        AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
+        return JsonSerializer.Deserialize<BatchGateOwnership>(File.ReadAllBytes(path), Json)
+            ?? throw new InvalidDataException("batch-gate-evidence-missing");
     }
 
     public static void Write(string taskFolder, BatchGateOwnership ownership)
@@ -74,6 +77,7 @@ public static class BatchGateOwnershipStore
             stream.Flush(flushToDisk: true);
         }
         File.Move(temp, path, overwrite: true);
+        ReadCache.Invalidate(path);
         BatchGateDurableWrites.Completed(path);
     }
 
@@ -88,6 +92,7 @@ public static class BatchGateOwnershipStore
         if (Read(taskFolder)?.ReviewAttemptId != reviewAttemptId) return;
         BatchGateDurableWrites.Starting(path);
         File.Delete(path);
+        ReadCache.Invalidate(path);
         BatchGateDurableWrites.Completed(path);
     }
 

@@ -40,6 +40,9 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
     [InlineData("POST", "/api/v1/studio/auth/logout", "/api/auth/logout", null)]
     [InlineData("POST", "/api/v1/studio/auth/change-password", "/api/auth/change-password", null)]
     [InlineData("GET", "/api/v1/studio/board", "/api/tasks/grouped", null)]
+    [InlineData("POST", "/api/v1/studio/tasks", "/api/tasks", null)]
+    [InlineData("PUT", "/api/v1/projects/-/tasks/AGT-1/magazine-deliverable", "/api/tasks/AGT-1/magazine-deliverable", null)]
+    [InlineData("POST", "/api/v1/projects/-/tasks/AGT-1/magazine-deliverable/preview", "/api/tasks/AGT-1/magazine-deliverable/preview", null)]
     [InlineData("GET", "/api/v1/workspaces", "/api/workspaces", null)]
     [InlineData("POST", "/api/v1/workspaces", "/api/workspaces", null)]
     [InlineData("GET", "/api/v1/projects", "/api/projects", null)]
@@ -189,6 +192,25 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
             Assert.Contains(path, upstream.Paths);
         }
 
+        using var created = await browser.PostAsJsonAsync("/api/tasks", new
+        {
+            watchPath = "/workspace/cards", title = "Ordinary card", mode = "coding",
+            promptMarkdown = "Keep the original brief.", targetState = "2-ready",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        Assert.Contains("/api/v1/studio/tasks", upstream.Paths);
+        Assert.Equal("/workspace/cards", upstream.OrdinaryCreate?.GetProperty("watchPath").GetString());
+        Assert.Equal("Keep the original brief.", upstream.OrdinaryCreate?.GetProperty("promptMarkdown").GetString());
+        Assert.Equal("2-ready", upstream.OrdinaryCreate?.GetProperty("targetState").GetString());
+
+        using var commissioned = await browser.PostAsJsonAsync("/api/tasks", new
+        {
+            project = "native-project", title = "Research commission", mode = "research",
+            magazineDeliverable = new { scope = "workspace:native-workspace" },
+        });
+        Assert.Equal(HttpStatusCode.OK, commissioned.StatusCode);
+        Assert.Equal("local-operator", upstream.MagazineAuthor);
+
         // The legacy handlers stay closed behind a standalone Task Server.
         Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/api/tasks/grouped")).StatusCode);
     }
@@ -240,13 +262,38 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
         Assert.NotNull(job);
         Assert.Equal(job.JobId, (await browser.GetFromJsonAsync<OrchestratorDecisionJobDto>(
             $"/api/v1/orchestration/decision-jobs/{job.JobId}"))?.JobId);
-        var claimResponse = await browser.PostAsJsonAsync("/api/runner/orchestrator-decisions/claim",
-            new OrchestratorDecisionJobClaimRequest("runner-1", "runner-1"));
+        using var runnerClient = CreateClient(factory);
+        var runner = security.EnrollRunner(security.CreateEnrollment(new RunnerEnrollmentRequest(
+            "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion], null, null)).Code);
+        var runnerId = runner.Runner.Id;
+        runnerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
+        const string instance = "decision-instance";
+        const string generation = "decision-login";
+        var account = ProviderAccountDigest.Create("codex", "proxy-test-account");
+        var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        registry.Register(runnerId, new RegisterRunnerRequest(runnerId, "decision-host", instance, "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(runnerId, instance,
+            CapabilityProtocol.CurrentSchemaVersion, at, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli"),
+                new(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", CredentialGeneration: generation),
+                new(CapabilityProtocol.ModelAcceptance("codex", grounds.ModelRoute.Model), "model-acceptance",
+                    CredentialGeneration: generation, CredentialObservedAt: at, ProbeSequence: 1),
+            ]));
+        var quota = factory.Services.GetRequiredService<HostQuotaCoordinator>();
+        var probe = quota.Claim(runnerId, new(instance, "codex", account), at, true, new HashSet<string> { runnerId });
+        Assert.True(probe.Granted);
+        Assert.True(quota.Report(runnerId, new(instance, "codex", account, probe.ProbeId!, at, null, null,
+            [new("Weekly", 25, at.AddDays(1), null)], null), at, true));
+
+        var claimResponse = await runnerClient.PostAsJsonAsync("/api/runner/orchestrator-decisions/claim",
+            new OrchestratorDecisionJobClaimRequest(runnerId, "decision-runner", instance, new(account, generation)));
         claimResponse.EnsureSuccessStatusCode();
         var claim = (await claimResponse.Content.ReadFromJsonAsync<OrchestratorDecisionJobClaimResponse>())?.Work;
         Assert.NotNull(claim);
-        var completionResponse = await browser.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
-            new OrchestratorDecisionJobCompletion(claim.JobId, claim.ClaimToken, "runner-1", true,
+        var completionResponse = await runnerClient.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
+            new OrchestratorDecisionJobCompletion(claim.JobId, claim.ClaimToken, runnerId, true,
                 """{"chosenActions":[],"confidence":0.8,"reasoning":"Capacity is stable.","citedFacts":[],"assessment":"Stable","report":"No action needed."}""",
                 grounds.ModelRoute.Model, [new("call-1", grounds.ModelRoute.Model, 100, 0, 0, 20, false)],
                 at, at.AddSeconds(2), null, false));
@@ -385,11 +432,17 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
     private sealed class RecordingUpstream : HttpMessageHandler
     {
         public List<string> Paths { get; } = [];
+        public string? MagazineAuthor { get; private set; }
+        public JsonElement? OrdinaryCreate { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             lock (Paths) Paths.Add(request.RequestUri!.AbsolutePath);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { proxied = true }) });
+            if (request.Headers.TryGetValues(AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.EdgeAuthorHeader, out var authors))
+                MagazineAuthor = authors.Single();
+            else if (request.Method == HttpMethod.Post && request.RequestUri.AbsolutePath == "/api/v1/studio/tasks")
+                OrdinaryCreate = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { proxied = true }) };
         }
     }
 

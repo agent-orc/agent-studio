@@ -18,6 +18,12 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteTaskRunner
 {
+    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot)
+        => _client.CanDeliverCodexCalls && slot.ProjectId is { } project
+            && slot.LeaseInstanceId is { } instance && slot.RunId is { } run
+            ? new(_options.StateDir, slot.Lease.RunnerId, _options.Hostname, project, run, slot.Lease.LeaseId,
+                instance, slot.Lease.FencingToken) : null;
+
     internal static int? EffectiveRunTimeoutSeconds(RunSpecDto? runSpec, bool mechanicalResume)
         => mechanicalResume
             ? Math.Min(runSpec?.RunTimeoutSeconds ?? int.MaxValue,
@@ -32,6 +38,7 @@ public sealed class RemoteTaskRunner
     private readonly Action<string> _log;
     private readonly RunnerStateStore _state;
     private readonly RunnerProcessInventoryTracker _inventory;
+    private readonly MonolithResultPushOutbox _resultPushOutbox;
 
     public RemoteTaskRunner(
         RunnerOptions options,
@@ -45,6 +52,7 @@ public sealed class RemoteTaskRunner
         _log = log;
         _state = state ?? new RunnerStateStore(options.StateDir);
         _inventory = inventory ?? new RunnerProcessInventoryTracker();
+        _resultPushOutbox = new MonolithResultPushOutbox(options, client, log);
     }
 
     /// <returns>Process exit code: 0 on a clean handoff, non-zero when the run could not complete.</returns>
@@ -70,6 +78,7 @@ public sealed class RemoteTaskRunner
         var clientId = await _client.RegisterAsync(_options.RunnerName, "service", shutdown);
         _log($"registered runner identity '{_options.RunnerName}' as client '{clientId}'");
         await new DurableHandoffRecovery(_options, _client, _log).RecoverAllAsync(shutdown);
+        await _resultPushOutbox.ReplayAsync(shutdown);
 
         _log($"acquiring lease for task '{taskKey}' as runner '{_options.RunnerId}' ({_options.RunnerName})");
         var acquire = await _client.AcquireLeaseAsync(new RunLeaseAcquireRequest(
@@ -264,7 +273,7 @@ public sealed class RemoteTaskRunner
                 slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
                 CancellationToken.None);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException && !workspace.HasUnretainedResultPushReceipt)
         {
             _log(
                 $"operator-stop-salvage-failed task={slot.TaskKey} attempt={slot.AttemptId} " +
@@ -510,6 +519,7 @@ public sealed class RemoteTaskRunner
             outbox,
             authority);
         workspace.PushRetryRecorded = line => shipper.Add("system", line);
+        workspace.ResultPushRecorded = receipt => RecordResultPushAsync(lease, outbox, receipt);
         var shipperTask = shipper.RunAsync(TimeSpan.FromSeconds(5), stopRun.Token);
         var artifactLimits = await _client.GetArtifactTransferLimitsAsync(taskKey, stopRun.Token);
         _log(
@@ -886,6 +896,11 @@ public sealed class RemoteTaskRunner
         }
         catch (WorktreeSalvageException ex)
         {
+            if (workspace.HasUnretainedResultPushReceipt)
+            {
+                teardownAttempted = true;
+                return 1;
+            }
             var latestSlot = _state.LoadAll().FirstOrDefault(item =>
                                  string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal))
                              ?? slot;
@@ -1060,6 +1075,7 @@ public sealed class RemoteTaskRunner
             // Preserve that content under a generation-specific quarantine ref.
             if (!daemonHandedOff
                 && !finalizationDeferred
+                && !workspace.HasUnretainedResultPushReceipt
                 && heartbeat.LeaseLost
                 && Directory.Exists(workspace.RepoPath))
             {
@@ -1101,6 +1117,7 @@ public sealed class RemoteTaskRunner
             // independent token because SIGINT has already cancelled the run.
             if (!daemonHandedOff
                 && !finalizationDeferred
+                && !workspace.HasUnretainedResultPushReceipt
                 && outbox is null
                 && !teardownAttempted
                 && Directory.Exists(workspace.RepoPath))
@@ -1148,7 +1165,7 @@ public sealed class RemoteTaskRunner
                     // Even a lost lease cannot hide an unsecured host-local
                     // checkout. The gate is safety evidence, not an ownership
                     // claim over the run's successful outcome.
-                    if (!handedBack)
+                    if (!handedBack && !workspace.HasUnretainedResultPushReceipt)
                     {
                         await ReportUnsecuredWorktreeAsync(taskKey, lease, ex);
                         handedBack = true;
@@ -1162,7 +1179,8 @@ public sealed class RemoteTaskRunner
 
             // Completion is fenced by the live lease, so release only after the
             // normal or fail-closed handoff has finished.
-            if (!daemonHandedOff && !finalizationDeferred && (outbox is null || handedBack))
+            if (!daemonHandedOff && !finalizationDeferred && !workspace.HasUnretainedResultPushReceipt
+                && (outbox is null || handedBack))
             {
                 var released = releaseOnly
                     ? await ReleaseWithRetryAsync(
@@ -1525,7 +1543,7 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log);
+                log: _log, modelCallCapture: ModelCallCapture(slot));
         }
         catch (Exception ex)
         {
@@ -1802,6 +1820,7 @@ public sealed class RemoteTaskRunner
                             LastOutputSequence = 0,
                             Phase = "launching",
                         });
+                        var previousSpec = DurableAgentProcess.TryReadSpec(slot.WorkerDirectory);
                         var resumed = DurableAgentProcess.Start(
                             _options,
                             resumeSlot.WorkerDirectory,
@@ -1816,8 +1835,9 @@ public sealed class RemoteTaskRunner
                             // same preparation cache binding, which a reattaching
                             // daemon can only read back from the first attempt's
                             // own worker specification.
-                            environment: DurableAgentProcess.TryReadEnvironment(slot.WorkerDirectory),
-                            log: _log);
+                            environment: previousSpec?.Environment,
+                            statusGuardDirectory: previousSpec?.StatusGuardDirectory,
+                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot));
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,
@@ -1838,6 +1858,8 @@ public sealed class RemoteTaskRunner
                             operatorStopRequested);
                     }
 
+                    if (result.StatusCommands is { IsValid: true } statusCommands)
+                        shipper.Add("system", new StatusCommandRunSummary(slot.AttemptId, statusCommands).ToLogLine());
                     shipper.Add(
                         "system",
                         $"[runner] CLI exited {classified.Decision.RawFacts.ExitCode?.ToString() ?? "without an exit code"}; launchFailed={classified.Decision.RawFacts.LaunchFailed} typedOutcome={classified.Decision.Outcome} recovery={classified.Decision.RecoveryAction} classifier={classified.Decision.ClassifierVersion} legacyOutcome={classified.Outcome.Kind}");
@@ -2785,6 +2807,19 @@ public sealed class RemoteTaskRunner
 
     private static bool IsManifestDigest(string? value) =>
         value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    private async Task RecordResultPushAsync(
+        RunLeaseInfoDto lease, DurableRunOutbox? outbox, ResultPushReceipt receipt)
+    {
+        if (outbox is not null)
+        {
+            outbox.RecordResultPush(receipt);
+            return;
+        }
+
+        if (!_client.UsesDurableTaskServer)
+            await _resultPushOutbox.RecordAsync(lease, receipt);
+    }
 
     private async Task ReportUnsecuredWorktreeAsync(
         string taskKey,

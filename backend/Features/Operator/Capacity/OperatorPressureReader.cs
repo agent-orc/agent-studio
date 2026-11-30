@@ -10,7 +10,7 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Operator;
 
-internal sealed class OperatorPressureReader(IConfiguration configuration, IHttpClientFactory clients,
+public sealed class OperatorPressureReader(IConfiguration configuration, IHttpClientFactory clients,
     V1ReviewExecutorRegistry runners, ClientIdentityStore identities, HostTelemetryStore telemetry,
     AttemptAuthorityService reviews, PullGateStore pullGates, SshGateHostProbe sshGate, GateSlotUsageTracker gateSlots,
     ShardedRemoteGateTransport shardedGates,
@@ -29,8 +29,7 @@ internal sealed class OperatorPressureReader(IConfiguration configuration, IHttp
                 ready.Select(row => CodingAdmission(row.Task, row.Forecast, [], now, scoped: true)).ToArray());
 
         var remote = TaskServerPlaneProxy.IsConfigured(configuration);
-        var hostRead = remote ? ReadRemoteAsync<RunnerCapabilitySnapshotDto[]>("/api/v1/management/remote-hosts", ct)
-            : Task.FromResult<RunnerCapabilitySnapshotDto[]?>(runners.ListCapabilitySnapshots().ToArray());
+        var hostRead = ReadHostInventoryAsync(ct);
         var reviewRead = remote ? ReadRemoteAsync<AutoReviewQueueResponse>("/api/v1/studio/runner/auto-review-queue", ct)
             : Task.FromResult<AutoReviewQueueResponse?>(null);
         var receipts = ledger.LatestQuotaAdmissions(now);
@@ -133,7 +132,18 @@ internal sealed class OperatorPressureReader(IConfiguration configuration, IHttp
         }
     }
 
-    private async Task<T?> ReadRemoteAsync<T>(string path, CancellationToken ct) where T : class
+    internal Task<RunnerCapabilitySnapshotDto[]?> ReadHostInventoryAsync(CancellationToken ct)
+        => TaskServerPlaneProxy.IsConfigured(configuration)
+            ? ReadRemoteAsync<RunnerCapabilitySnapshotDto[]>("/api/v1/management/remote-hosts", ct)
+            : Task.FromResult<RunnerCapabilitySnapshotDto[]?>(runners.ListCapabilitySnapshots().ToArray());
+
+    internal CapacityHostPressure ReadHostPosture(string host, string executor, DateTime? heartbeat,
+        HostTelemetrySnapshotDto? sample, DateTime now)
+        => OperatorPressureProjection.Host(host, executor, "executor", "fleet-pressure", heartbeat,
+            sample ?? Latest(executor), null, null, null, [], now,
+            filesystems => telemetry.ReadDiskPressure(executor, filesystems));
+
+    internal async Task<T?> ReadRemoteAsync<T>(string path, CancellationToken ct) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(2));

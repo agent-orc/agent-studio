@@ -1,10 +1,8 @@
+import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { AuthService } from '../../../services/auth.service';
-import { getPasskey } from '../../../services/webauthn';
 import type { TerminalSignInConfirmation, TerminalSignInLookup } from '../models/terminal-sign-in.model';
-import type { GrantStepUp } from './standing-grants.service';
 
 const SIGN_INS = '/api/auth/iam/operator-sign-ins';
 
@@ -24,7 +22,6 @@ export interface TerminalSignInChoice {
 @Injectable({ providedIn: 'root' })
 export class TerminalSignInService {
   private readonly http = inject(HttpClient);
-  private readonly auth = inject(AuthService);
 
   readonly lookup = signal<TerminalSignInLookup | null>(null);
   readonly confirmed = signal<TerminalSignInConfirmation | null>(null);
@@ -50,9 +47,8 @@ export class TerminalSignInService {
     }, () => this.lookup.set(null));
   }
 
-  async confirm(choice: TerminalSignInChoice, stepUp: GrantStepUp): Promise<TerminalSignInConfirmation | null> {
+  async confirm(choice: TerminalSignInChoice): Promise<TerminalSignInConfirmation | null> {
     return this.run('The sign-in was not confirmed.', async () => {
-      await this.verify(stepUp);
       const confirmed = await firstValueFrom(this.http.post<TerminalSignInConfirmation>(`${SIGN_INS}/confirm`, choice));
       this.confirmed.set(confirmed);
       return confirmed;
@@ -76,8 +72,7 @@ export class TerminalSignInService {
     } catch (failure: unknown) {
       const body = failure instanceof HttpErrorResponse ? failure.error as { error?: unknown; message?: unknown } | null : null;
       this.errorCode.set(typeof body?.error === 'string' ? body.error : null);
-      this.error.set(typeof body?.message === 'string' && body.message ? body.message
-        : failure instanceof HttpErrorResponse && failure.status === 0 ? 'Studio is reconnecting; try again.' : fallback);
+      this.error.set(stepUpMessage(failure, failure instanceof HttpErrorResponse && failure.status === 0 ? 'Studio is reconnecting; try again.' : fallback));
       onError?.();
       return null;
     } finally {
@@ -85,12 +80,4 @@ export class TerminalSignInService {
     }
   }
 
-  private async verify(stepUp: GrantStepUp): Promise<void> {
-    if ('passkey' in stepUp) {
-      const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-      await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-    } else {
-      await firstValueFrom(this.auth.stepUp(stepUp.code));
-    }
-  }
 }

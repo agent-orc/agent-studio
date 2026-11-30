@@ -1,9 +1,12 @@
 using System.Text.Json;
 using AgentStudio.Bus;
+using AgentStudio.Cli;
+using AgentStudio.Diagnostics;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
 using AgentStudio.Projects;
 using AgentStudio.Security;
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 
@@ -112,18 +115,31 @@ public static class OrchestratorDecisionEndpoints
         })).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         app.MapPost("/api/runner/orchestrator-decisions/claim", (HttpContext context,
-            OrchestratorDecisionJobClaimRequest request, OrchestratorDecisionStore store) =>
-            RunnerMatches(context, request.RunnerId) ? Wire(store.Claim(request)) : Results.Unauthorized())
+            OrchestratorDecisionJobClaimRequest request, OrchestratorDecisionStore store,
+            V1ReviewExecutorRegistry hosts, HostQuotaCoordinator hostQuota, QuotaService quota,
+            IModelSelectionService selection, IConfiguration configuration, TimeProvider time) =>
+            RunnerMatches(context, request.RunnerId)
+                ? Wire(ClaimDecisionJob(request, store, hosts, hostQuota, quota, selection, configuration, time))
+                : Results.Unauthorized())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
         app.MapPost("/api/runner/orchestrator-decisions/complete", async (HttpContext context,
             OrchestratorDecisionJobCompletion completion, OrchestratorDecisionStore store,
-            AgentMessageBusBridge bus, CancellationToken ct) =>
+            IModelSelectionService selection, AgentMessageBusBridge bus, CancellationToken ct) =>
         {
             if (!RunnerMatches(context, completion.RunnerId)) return Results.Unauthorized();
             var job = store.GetJob(completion.JobId);
             var projection = store.CompleteWithProjection(completion);
             if (!projection.Accepted)
                 return Results.Conflict(new { accepted = false, error = "stale decision-job claim" });
+            if (projection.Admission?.LedgerId is { } selectionId && projection.Result is { } result
+                && (result.Success || result.TransportFailure || result.Tokens.Total > 0))
+            {
+                try { selection.RecordExecution(selectionId, result.Provider, result.TransportFailure); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    SilentCatch.Warn(exception, "Decision job execution receipt write failed");
+                }
+            }
             var receipt = job is null ? null : store.ReceiptForOccurrence(job.OccurrenceId);
             if (receipt is not null)
                 foreach (var call in projection.NewLateCalls)
@@ -345,6 +361,87 @@ public static class OrchestratorDecisionEndpoints
     internal static bool AllowsProject(HttpContext context, string? projectId, ProjectRegistry projects)
         => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
             || ProjectAccessAuthorization.Allows(human.User, projectId, projects);
+
+    private static OrchestratorDecisionJobClaimResponse ClaimDecisionJob(OrchestratorDecisionJobClaimRequest request,
+        OrchestratorDecisionStore store, V1ReviewExecutorRegistry hosts, HostQuotaCoordinator hostQuota,
+        QuotaService quota, IModelSelectionService selection, IConfiguration configuration, TimeProvider time)
+    {
+        var instance = request.CapabilityInstanceId;
+        if (string.IsNullOrWhiteSpace(instance) || hosts.InstanceIdOf(request.RunnerId) != instance)
+            return new(DecisionJobClaimStatuses.Empty);
+
+        var now = time.GetUtcNow().UtcDateTime;
+        var host = hosts.ListCapabilitySnapshots().FirstOrDefault(item =>
+            item.RunnerId == request.RunnerId && item.InstanceId == instance);
+        if (host is null) return new(DecisionJobClaimStatuses.Empty);
+        var local = SecurityProfiles.IsLocal(configuration);
+        var readings = local ? hostQuota.Readings() : [];
+        var ttl = TimeSpan.FromSeconds(configuration.GetValue("Quota:TtlSeconds", HostQuotaCoordinator.DefaultTtlSeconds));
+        var codex = AccountSnapshot("codex");
+        var claude = AccountSnapshot("claude");
+        var hardPin = string.Equals(configuration["Orchestration:DecisionModel:PinMode"], "hard",
+            StringComparison.OrdinalIgnoreCase);
+
+        return store.Claim(request, job =>
+        {
+            if (job.Attempt == 2 && hardPin) return null;
+            var decision = selection.Select(new ModelSelectionCall(new SelectionRequest
+            {
+                Consumer = SelectionConsumers.OneShot("orchestrator-decision"),
+                WorkClass = SelectionWorkClasses.Decision,
+                Project = job.ProjectId,
+                TaskKey = job.TaskId,
+                AttemptId = job.JobId,
+                IsExplicitPin = true,
+                Pins = new(job.Cli, job.Model, job.ThinkingLevel,
+                    hardPin || job.Attempt == 2 ? SelectionPinMode.Hard : SelectionPinMode.Preference),
+                Host = new(host.HostId),
+            }, "orchestrator-decision-claim", HostAccepts: Accepts,
+                DecisionKey: $"{job.JobId}:{instance}:{job.ClaimedAt:O}",
+                SnapshotOverride: cli => cli == "codex" ? codex : cli == "claude" ? claude : null));
+            var result = decision.Result;
+            return result.ShouldLaunch ? new(result.Route, result.Outcome, decision.PinMode,
+                result.Rule, result.Reason, result.LedgerId) : null;
+        });
+
+        bool Accepts(string cli, string? model)
+        {
+            if (string.IsNullOrWhiteSpace(model) || request.AccountFor(cli)?.Generation is not { Length: > 0 } generation)
+                return false;
+            var auth = host.Capabilities.FirstOrDefault(item => item.Key == CapabilityProtocol.ProviderAuthentication(cli));
+            return auth is not null && auth.CredentialGeneration == generation
+                && !((auth.HealthOutcome ?? auth.Signal) == "quota_exhausted"
+                    && (auth.LimitedUntil is null || auth.LimitedUntil > now))
+                && host.Capabilities.Any(item => item.Key == CapabilityProtocol.ModelAcceptance(cli, model)
+                    && item.IsFresh && item.CredentialGeneration == generation)
+                && hosts.HoldsQuotaCapability(request.RunnerId, instance, cli, healthyOnly: true)
+                && hosts.ModelAdmission(request.RunnerId, instance, cli, model) == ModelAcceptanceAdmission.Accepted;
+        }
+
+        QuotaSnapshot AccountSnapshot(string cli)
+        {
+            if (request.AccountFor(cli) is { IsAlias: false, Digest: { } key, Generation.Length: > 0 }
+                && HostQuotaCoordinator.Valid(cli, key) && key != ProviderAccountDigest.Create(cli, null))
+            {
+                if (!local && quota.GetRoutingEvidence(cli).Accounts.FirstOrDefault(item =>
+                        item.SubscriptionKey == key && item.Windows.Any(window => window.UsedPct is not null)) is { } current)
+                    return current;
+                if (local && readings.FirstOrDefault(item => item.Provider == cli && item.SubscriptionKey == key
+                        && HostQuotaCoordinator.IsFreshForAdmission(item.ObservedAt, item.Error, now, ttl)
+                        && item.Windows.Any(window => window.UsedPct is not null)) is { } reading)
+                    return new QuotaSnapshot
+                    {
+                        CliType = cli, SubscriptionKey = key, FetchedAt = reading.ObservedAt,
+                        Windows = reading.Windows.Select(window => new QuotaWindow
+                        {
+                            Label = window.Label, UsedPct = window.UsedPct, ResetAt = window.ResetAt,
+                        }).ToList(),
+                    };
+            }
+            // A null snapshot would let the planner treat quota as uncapped.
+            return new QuotaSnapshot { CliType = cli, Error = "No fresh quota for the claiming host's subscription." };
+        }
+    }
 
     private static bool RunnerMatches(HttpContext context, string runnerId)
         => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal

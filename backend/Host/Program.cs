@@ -161,8 +161,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaReportRatingStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.OpsPostureSnapshotStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaOccurrenceService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
+builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();
+builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.InstallationWardenHandoffs>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
@@ -977,6 +981,7 @@ builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
+builder.Services.AddSingleton<ReviewClaimStallRecovery>();
 builder.Services.AddSingleton<AdaptiveReviewParallelismAdvisor>();
 builder.Services.AddSingleton<CodingYieldAdvisor>();
 builder.Services.AddSingleton<ReviewInfrastructureRetryScheduler>();
@@ -1162,6 +1167,7 @@ if (!publicDemoExecutionProfile)
 }
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineExecutionLog>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthDetector>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.ResultPushJournal>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineHealthService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.IPipelineHealthSensor>(sp =>
     sp.GetRequiredService<AgentStudio.Pipeline.PipelineHealthService>());
@@ -1663,9 +1669,17 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<DecisionDeskReadModel>();
+builder.Services.AddSingleton<DecisionDeskReceiptStore>();
+builder.Services.AddSingleton<DecisionDeskActions>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>());
+    builder.Services.AddSingleton<AgentStudio.Personas.IFleetOperatorFacts, AgentStudio.Personas.FleetOperatorFacts>();
+    builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorScope>();
+    builder.Services.AddSingleton<AgentStudio.Personas.FleetOperatorJournal>();
+    builder.Services.AddHostedService<AgentStudio.Personas.FleetOperatorSubscriber>();
+}
 // AGT-3207: the AI Operator acts on the stall events (A0/A1), proposes A2
 // actions and never takes A3 ones; receipts, follow-up checks, rate limits.
 builder.Services.AddSingleton<AgentStudio.Watcher.StallInterventionStore>();

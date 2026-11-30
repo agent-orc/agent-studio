@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string> } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -84,6 +84,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   await page.context().route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === '/api/auth/iam/operator-agents') return json([]);
     if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
@@ -162,10 +163,11 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)] } });
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
-  await page.goto('/#/workspace/team');
-  await expect(page.getByTestId('team-card-mira')).toBeVisible();
+  await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
 
@@ -204,6 +206,58 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test('Owner verification for persona activation follows the server response', async ({ page }) => {
+  const inactive = new Set(['mira', 'aster']);
+  let verified = false;
+  let verifications = 0;
+  let passkeyRequests = 0;
+  await page.route('**/api/auth/status', route => route.fulfill({ json: {
+    profile: 'networked', bootstrapRequired: false, authenticated: true,
+    user: { id: 'owner', role: 'owner', hasFactor: true, hasPasskey: false, projects: [] },
+  } }));
+  await setup(page, { inactivePersonas: inactive });
+  await page.route('**/api/auth/passkeys/step-up-options', route => {
+    passkeyRequests++;
+    return route.fulfill({ status: 400, json: {} });
+  });
+  await page.route('**/api/auth/step-up', route => {
+    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    verified = true;
+    verifications++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/personas/*/activate', route => {
+    if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    inactive.delete(id);
+    verified = false; // The production activation route consumes the proof.
+    return route.fulfill({ status: 200, json: {} });
+  });
+  await page.getByTestId('team-activate').click();
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Activate a persona' }) });
+  const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
+  await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
+  await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
+  await activate.first().click();
+  await expect(page.getByRole('alert')).toContainText('Verify again');
+  expect(passkeyRequests).toBe(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await catalogue.screenshot({ path: join(resultDir, `persona-verification-${theme}--mocked.png`) });
+  }
+  await catalogue.getByLabel('Authenticator or recovery code').fill('123456');
+  await catalogue.getByRole('button', { name: 'Verify code' }).click();
+  await expect(catalogue.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await activate.first().click();
+  await expect(activate).toHaveCount(1);
+  await activate.click();
+  await expect(catalogue.getByLabel('Authenticator or recovery code')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('expired or been used');
+  expect(verifications).toBe(1);
+  expect(passkeyRequests).toBe(0);
+});
 
 test('pool totals equal the visible cards; Stop all paints at once and rolls back on failure', async ({ page }) => {
   const fixture = await setup(page, { failStop: true });

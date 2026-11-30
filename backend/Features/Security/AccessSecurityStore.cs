@@ -675,8 +675,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             throw new SecurityOperationException(403, "second-factor-required", "Register a second factor before signing in.");
         if (string.IsNullOrWhiteSpace(code))
             throw new SecurityOperationException(401, "second-factor-required", "A second factor is required.");
-        if (OpenTotp(user) is { } seed
-            && SecondFactorCodes.MatchTotpStep(seed, code, Now) is { } acceptedStep
+        var matchedStep = OpenTotp(user) is { } seed ? SecondFactorCodes.MatchTotpStep(seed, code, Now) : null;
+        if (matchedStep is { } acceptedStep
             && (user.LastAcceptedTotpStep is null || acceptedStep > user.LastAcceptedTotpStep))
         {
             state.Users[state.Users.IndexOf(user)] = user with { LastAcceptedTotpStep = acceptedStep };
@@ -698,6 +698,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             }
             return remaining;
         }
+        if (sessionId is not null && matchedStep is not null)
+            throw new SecurityOperationException(401, "totp-already-used", "This authenticator code has already been used. Wait for the next code.");
         throw new SecurityOperationException(401, "invalid-second-factor", "The second factor is invalid.");
     }
 

@@ -17,6 +17,7 @@ public sealed partial class TaskServerStore
                     TaskServerScopes.TasksWrite,
                     TaskServerScopes.OperationsIssue,
                     TaskServerScopes.Management,
+                    TaskServerScopes.ModelCallsImport,
                     TaskServerScopes.EventsSubscribe,
                 ],
                 StringComparer.Ordinal),
@@ -263,6 +264,8 @@ public sealed partial class TaskServerStore
     internal static IReadOnlySet<string> DefaultScopes(string kind, bool repositoryWrite = false)
     {
         var scopes = AllowedScopesByKind[NormalizeKind(kind)].ToHashSet(StringComparer.Ordinal);
+        // Unattended imports require an explicit grant, including on Studio principals.
+        scopes.Remove(TaskServerScopes.ModelCallsImport);
         if (!repositoryWrite) scopes.Remove(TaskServerScopes.RepositoriesWrite);
         return scopes;
     }

@@ -21,7 +21,7 @@ Source: `backend/Features/Management/Connectivity/` (`StructureProjection`,
 | Studio server | `machine:{Structure:MachineId}`, default `machine:studio-server` | What the API observes about its own machine |
 | API, web, edge, engine | `component:{machineId}:api`, `:web`, `:edge`, `:engine` | The API itself, engine readiness, forwarded requests, and a host container report |
 | Container a host's container runtime lists | `observed-container:{hostId}:{name}` | Host container report |
-| Control connection of a host | `link:machine:{hostId}>component:{machineId}:api:control` | Host telemetry. A receiver-observed peer can update its kind to `runner-to-server`. |
+| Observed runner connection | `link:machine:{hostId}>component:{machineId}:api:control` | Host telemetry or a receiver-observed heartbeat. |
 | Supervised runner link | `link:machine:{machineId}>machine:{hostId}:{kind}` | `RunnerLinks` state |
 
 A node that reports and is not declared has `provenance: "observed"` and the
@@ -209,10 +209,10 @@ Links still refer to that API by its component ID.
 [Recorded workspace response](../../../testdata/structure/workspace.json)
 
 In schema 2 a reported runner control connection has kind `control`. Schema 3
-keeps that kind for legacy reports. When a heartbeat includes receiver-observed
-peer information, the same link has kind `runner-to-server` and keeps its
-existing `link:{from}>{to}:control` ID. A peer observation with no existing
-control link creates a `runner-to-server` link with that kind in its ID.
+keeps that kind for legacy reports. An observed runner connection always uses
+`link:{from}>{to}:control` when there is no matching declaration. When a
+heartbeat includes receiver-observed peer information, the connection has kind
+`runner-to-server`. The ID is the same even when the control status is unknown.
 For several runners on one host, the newest receiver timestamp supplies the
 shared link's health, address class, transport and accompanying round trip.
 The heartbeat expires after 90 seconds. A matching declared connection keeps

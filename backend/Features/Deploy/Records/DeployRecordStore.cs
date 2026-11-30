@@ -92,8 +92,11 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         try
         {
             using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            return JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
+            var records = JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
                 ?? throw new JsonException("Expected an array of deploy records.");
+            for (var i = 0; i < records.Count; i++)
+                records[i] = records[i].RedactNotes();
+            return records;
         }
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
@@ -101,7 +104,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
 
     private DeployRecord Observe(DeployRecordReport report, DeployRecord? previous)
     {
-        var row = new DeployRecord(report)
+        var row = new DeployRecord(report).RedactNotes() with
         {
             FromCommit = report.FromCommit?.ToLowerInvariant(), ToCommit = report.ToCommit.ToLowerInvariant(),
             StartedAtUtc = report.StartedAtUtc.ToUniversalTime(), EndedAtUtc = report.EndedAtUtc?.ToUniversalTime(),
