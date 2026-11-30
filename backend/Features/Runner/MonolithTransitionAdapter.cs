@@ -33,6 +33,10 @@ public static class MonolithTransitionAdapter
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
         => ReviewMeasurementPolicy.NormalizeReport(request, plan);
 
+    internal static bool ReviewPlanReaderMayBuild(
+        ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
+        => ReviewPlanCompatibilityPolicy.MayBuild(hold, readerVersion, inputRevision);
+
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
     public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);

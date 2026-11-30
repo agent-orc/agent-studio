@@ -161,9 +161,10 @@ public static class PerCardVerifyPlanner
     /// <summary>Applied only by the fast coding-review entry point, after fallback.</summary>
     internal static StagedVerifyPlan WithReviewBase(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles,
-        IReadOnlyDictionary<string, string>? frontendTree = null, List<ReviewBaseChecks.Warning>? warnings = null)
+        IReadOnlyDictionary<string, string>? frontendTree = null, List<ReviewBaseChecks.Warning>? warnings = null,
+        int reviewBaseReaderVersion = ReviewBaseChecks.ReaderVersion)
     {
-        selection = ReviewBaseChecks.Apply(repositoryPath, declared, selection, changedFiles, warnings);
+        selection = ReviewBaseChecks.Apply(repositoryPath, declared, selection, changedFiles, reviewBaseReaderVersion, diagnostics: warnings);
         var angular = FrontendWorkPackagePlanner.Plan(repositoryPath, changedFiles ?? [], frontendTree)
             is { } slice ? slice with { TestScope = FrontendWorkPackagePlanner.ReviewScope } : null;
         if (angular is null)
