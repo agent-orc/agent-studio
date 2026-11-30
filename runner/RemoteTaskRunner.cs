@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -1353,22 +1354,26 @@ public sealed class RemoteTaskRunner
             }
         }
         WorkerCgroup? cgroup = null;
-        if (slot.PhysicalGrant is { } launchGrant)
+        ProjectPreparationResult? projectPreparation;
+        try
         {
-            try { cgroup = WorkerCgroup.PreparePhysical(_options, slot.WorkerDirectory, launchGrant, _log); }
-            catch (PhysicalLaunchException exception)
+            (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? preparationLaunch = null;
+            if (slot.PhysicalGrant is { } grant)
             {
-                throw new RemoteClaimPreparationException(exception.Message, exception);
+                cgroup = WorkerCgroup.PreparePhysical(_options, slot.WorkerDirectory, grant, _log);
+                preparationLaunch = (cgroup, grant);
             }
+            projectPreparation = await RunProjectPreparationAsync(
+                workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+                message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch);
         }
-        var projectPreparation = await RunProjectPreparationAsync(
-            workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
-            message => shipper.Add("system", "[runner] " + message), stopRun.Token, cgroup);
+        catch (PhysicalLaunchException exception)
+        {
+            throw new RemoteClaimPreparationException(exception.Message, exception);
+        }
         stopRun.Token.ThrowIfCancellationRequested();
         if (projectPreparation is { Configured: true, Succeeded: false })
         {
-            if (slot.PhysicalGrant is { } failedGrant && WorkerCgroup.AttachFailed(projectPreparation.Output))
-                _client.HoldPhysicalLaunch(failedGrant.AllocationVersion, "The prepare command could not attach to its cgroup.");
             throw new RemoteClaimPreparationException(
                 $"Repository preparation failed ({projectPreparation.FailureSignature ?? "unknown"}): " +
                 (projectPreparation.FailureReason ?? "prepare command failed"),
@@ -1619,17 +1624,32 @@ public sealed class RemoteTaskRunner
 
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
         GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
-        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct, WorkerCgroup? cgroup = null)
+        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
+        (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null)
     {
         if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
-        return await ProjectPreparationExecutor.RunAsync(
-            workspace.RepoPath,
-            workspace.PreparationCachePath,
-            Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-            workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId,
-            cgroup is null ? null : cgroup.WrapStart);
+        Task<ProjectPreparationResult> RunAsync(Action<ProcessStartInfo>? configureLaunch = null)
+            => ProjectPreparationExecutor.RunAsync(
+                workspace.RepoPath, workspace.PreparationCachePath,
+                Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
+                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId, configureLaunch);
+
+        if (physicalLaunch is not { } launch) return await RunAsync();
+
+        var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
+        try
+        {
+            var receipt = Path.Combine(receiptDirectory.FullName, "attached");
+            var result = await RunAsync(start => launch.Cgroup.WrapStart(start, receipt));
+            // An exit code means the launcher ran. Definition errors, cancellation,
+            // and start failures have no exit code and retain their preparation outcome.
+            if (result.ExitCode is not null && !File.Exists(receipt))
+                throw new PhysicalLaunchException(launch.Grant, "The prepare command did not confirm cgroup attachment.");
+            return result;
+        }
+        finally { receiptDirectory.Delete(recursive: true); }
     }
 
     private async Task<RemoteExecutionResult> AwaitDetachedAsync(

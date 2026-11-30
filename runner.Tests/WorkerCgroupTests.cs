@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -16,7 +17,8 @@ internal static class RunnerOptionsFixture
         int codingSlots,
         int reviewSlots,
         double burst = WorkerResourceEnvelope.DefaultCpuBurst,
-        bool envelopeEnabled = true)
+        bool envelopeEnabled = true,
+        string? workDir = null)
         => new()
         {
             ServerUrl = "http://127.0.0.1:5030",
@@ -24,7 +26,7 @@ internal static class RunnerOptionsFixture
             RunnerName = "agent-runner-envelope-test",
             Hostname = "envelope-test-host",
             BackendName = "envelope-test",
-            WorkDir = Path.Combine(Path.GetTempPath(), "agent-runner-envelope-test"),
+            WorkDir = workDir ?? Path.Combine(Path.GetTempPath(), "agent-runner-envelope-test"),
             BaseBranch = "main",
             ClaudeCliBin = "claude",
             HostMaxParallelism = Math.Max(1, codingSlots),
@@ -128,6 +130,62 @@ public sealed class WorkerCgroupTests : IDisposable
             physical, "/usr/bin/touch", [marker], _root, new Dictionary<string, string?>(), CancellationToken.None));
         Assert.Equal(physical, failure.Grant);
         Assert.False(File.Exists(marker));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Coding_preparation_distinguishes_launcher_refusal_from_repository_output(bool attachmentWritable)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        var workspace = new GitWorkspace(options, "preparation", Ignore);
+        var config = Path.Combine(workspace.RepoPath, ".agent-studio");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "project.yml"), """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+            """);
+        File.WriteAllText(Path.Combine(config, "prepare"), """
+            #!/bin/sh
+            touch prepare-started
+            echo 'worker cgroup attach failed'
+            echo 'test envelope attach failed' >&2
+            exit 125
+            """);
+        var groupRoot = FakeDelegatedRoot();
+        var limits = new PhysicalLaunchLimits(128L << 20, 360);
+        var grant = new PhysicalHostGrant("host", 7, 3, limits);
+        var group = WorkerCgroup.TryCreate(groupRoot, Path.Combine(_root, "attempt"), "preparation",
+            WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 },
+            Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var knob in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, knob), "max");
+            });
+        Assert.NotNull(group);
+        if (!attachmentWritable) Directory.CreateDirectory(group.ProcsPath);
+
+        Task<ProjectPreparationResult?> PrepareAsync() => RemoteTaskRunner.RunProjectPreparationAsync(
+            workspace, null, false, _root, null, Ignore, CancellationToken.None, (group, grant));
+
+        if (attachmentWritable)
+        {
+            var result = Assert.IsType<ProjectPreparationResult>(await PrepareAsync());
+            Assert.False(result.Succeeded);
+            Assert.True(result.ExitCode == 125, result.FailureReason);
+            Assert.Contains("worker cgroup attach failed", result.Output);
+            Assert.Contains("test envelope attach failed", result.Output);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<PhysicalLaunchException>(PrepareAsync);
+            Assert.Equal(grant, failure.Grant);
+        }
+        Assert.Equal(attachmentWritable, File.Exists(Path.Combine(workspace.RepoPath, "prepare-started")));
     }
 
     [Theory]

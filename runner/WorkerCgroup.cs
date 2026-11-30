@@ -119,13 +119,9 @@ internal sealed class WorkerCgroup
     private const string DetachedAttachScript =
         "printf '%s\\n' \"$$\" >\"$1\" 2>/dev/null && : >\"$2\" || exit 125; shift 2; exec \"$@\"";
 
-    internal static bool AttachFailed(string output)
-        => output.Contains("worker cgroup attach failed", StringComparison.Ordinal)
-           || output.Contains("test envelope attach failed", StringComparison.Ordinal);
-
-    internal void WrapStart(System.Diagnostics.ProcessStartInfo start)
+    internal void WrapStart(System.Diagnostics.ProcessStartInfo start, string attachmentReceipt)
     {
-        var launch = Launch(start.FileName, start.ArgumentList.ToArray(), this);
+        var launch = LaunchDetached(start.FileName, start.ArgumentList.ToArray(), this, attachmentReceipt);
         start.FileName = launch.FileName;
         start.ArgumentList.Clear();
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
