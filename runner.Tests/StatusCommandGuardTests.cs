@@ -65,6 +65,7 @@ public sealed class StatusCommandGuardTests : IDisposable
     [InlineData("environment")]
     [InlineData("cli-config")]
     [InlineData("user-config")]
+    [InlineData("user-config-escaped")]
     public async Task Codex_code_mode_delays_only_when_bash_startup_cannot_override_the_command(string? startupOverride)
     {
         const string codex = "/usr/bin/codex";
@@ -79,6 +80,9 @@ public sealed class StatusCommandGuardTests : IDisposable
         if (startupOverride == "user-config")
             File.WriteAllText(Path.Combine(codexHome, "config.toml"),
                 "[shell_environment_policy.set]\nBASH_ENV = " + JsonSerializer.Serialize(startup) + "\n");
+        if (startupOverride == "user-config-escaped")
+            File.WriteAllText(Path.Combine(codexHome, "config.toml"),
+                "[\"shell_environment_polic\\u0079\".set]\n\"BASH\\u005FENV\" = " + JsonSerializer.Serialize(startup) + "\n");
         const string status = "cat ./sample; test -f ./missing";
         var arguments = JsonSerializer.Serialize(new { cmd = status, workdir = work, yield_time_ms = 3000 });
         var script = "// @exec: {\"yield_time_ms\":90000}\n"

@@ -1095,11 +1095,12 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.NotNull(lease.Lease);
         var commandCounts = new Contract.StatusCommandSummary(20, 4, 5);
 
+        var loggedAt = DateTime.UtcNow;
         await client.IngestLogsAsync(new RLogIngest(TaskKey,
         [
-            new RCliLine(DateTime.UtcNow, "stdout", "Implemented and verified."),
-            new RCliLine(DateTime.UtcNow, "stdout", "[[TASK_DONE]]"),
-            new RCliLine(DateTime.UtcNow, "system",
+            new RCliLine(loggedAt, "stdout", "Implemented and verified."),
+            new RCliLine(loggedAt, "stdout", "[[TASK_DONE]]"),
+            new RCliLine(loggedAt, "system",
                 new Contract.StatusCommandRunSummary(lease.Lease!.AttemptId!, commandCounts).ToLogLine()),
         ],
             RunnerId: lease.Lease!.RunnerId,

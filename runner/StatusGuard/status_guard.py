@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import sys
 import time
+import tomllib
 
 
 TOOLS = frozenset("tail head cat rg grep ls test [ ps pgrep date wc pwd".split())
@@ -190,6 +191,37 @@ def guard(database, interval, command, cwd):
     return ""
 
 
+STARTUP_VARIABLE = re.compile(r"\b(?:BASH_ENV|ENV)\b")
+
+
+def declares_startup_override(content):
+    # Decode the TOML as Codex does, so escaped or quoted keys are compared
+    # by their real names. A file that does not parse is treated as unsafe.
+    try:
+        document = tomllib.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return True
+
+    def mentions_startup(value):
+        if isinstance(value, dict):
+            return any(STARTUP_VARIABLE.search(key) or mentions_startup(item) for key, item in value.items())
+        if isinstance(value, list):
+            return any(mentions_startup(item) for item in value)
+        return isinstance(value, str) and STARTUP_VARIABLE.search(value) is not None
+
+    def policies(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "shell_environment_policy":
+                    yield item
+                yield from policies(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from policies(item)
+
+    return any(mentions_startup(policy) for policy in policies(document))
+
+
 def codex_startup_override(cwd):
     # The Codex hook and tool have different environments. Inspect the local
     # config layers for startup variable declarations without sourcing them.
@@ -206,8 +238,7 @@ def codex_startup_override(cwd):
                     if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                         return True
                     content = stream.read(1024 * 1024 + 1)
-                if len(content) > 1024 * 1024 or (
-                        b"shell_environment_policy" in content and re.search(rb"\b(?:BASH_ENV|ENV)\b", content)):
+                if len(content) > 1024 * 1024 or declares_startup_override(content):
                     return True
             except FileNotFoundError:
                 continue
