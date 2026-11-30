@@ -8,10 +8,14 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
-    private Task RecordClaimModelSelectionAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string runId, string taskId, long fence, SelectionResult selection, CancellationToken ct)
-        => AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
+    private async Task RecordClaimModelSelectionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runId, string taskId, long fence, string executorId, string host, SelectionResult selection, CancellationToken ct)
+    {
+        await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
+            [(selection, null, null)], ct);
+        await AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
             new { selectionId = selection.LedgerId, provider = selection.Route.CliType, selection }, ct);
+    }
 
     private async Task<SelectionResult?> SelectTaskRouteAsync(SqliteConnection connection, SqliteTransaction transaction,
         string taskId, string runnerId, string provider, string? model, string? thinking, CancellationToken ct,
@@ -94,8 +98,7 @@ public sealed partial class TaskServerStore
 
     private async Task<(ReviewSubjectDto? Subject, string? Reason, string? ReasonCode)> RouteReviewAsync(
         SqliteConnection connection, SqliteTransaction transaction, ReviewSubjectDto subject, string attemptId,
-        string runnerId,
-        IReadOnlySet<string> capabilities, CancellationToken ct)
+        string runnerId, IReadOnlySet<string> capabilities, CancellationToken ct)
     {
         if (_modelRouteAdmission is null) return (subject, null, null);
         var commands = new List<ReviewCommandDto>();

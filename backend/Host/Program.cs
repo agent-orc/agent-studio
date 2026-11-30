@@ -198,6 +198,8 @@ builder.Services.AddHostedService<EngineApplierCanaryService>();
 var connectorProfile = ConnectorProfile.IsEnabled(builder.Configuration);
 builder.Services.AddSingleton<NetworkedLoginAddressHealth>();
 builder.Services.AddTaskServerPlaneProxy(builder.Configuration);
+builder.Services.AddSingleton<AgentStudio.Runner.ReviewCapabilityBlockerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Runner.ReviewCapabilityBlockerService>());
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -2057,7 +2059,8 @@ app.Use(async (context, next) =>
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
 // stay on the Studio receipt plane. Model routing is also Studio-owned.
-// Case routes proxy after project authorization.
+// Case and review capability routes use their own permission checks before
+// calling the standalone authority.
 // The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
@@ -2076,7 +2079,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
-            && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null)
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             await context.Response.WriteAsJsonAsync(new { code = "route-not-on-task-server" });

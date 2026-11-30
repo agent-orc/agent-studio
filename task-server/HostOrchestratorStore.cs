@@ -331,7 +331,8 @@ public sealed partial class TaskServerStore
                 await ClaimMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct);
             await BindPermitContinuationAsync(connection, transaction, taskId, createdRunId, fence, ct);
             if (selectedRoute is not null)
-                await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, selectedRoute, ct);
+                await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
+                    request.HostId, selectedRoute, ct);
             await AuditAsync(connection, transaction, actorId, "work.permit.accepted", "run", createdRunId,
                 JsonSerializer.Serialize(new
                 {

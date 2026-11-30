@@ -1972,11 +1972,8 @@ public sealed partial class TaskServerStore
             }
 
             if (modelSelection is not null)
-            {
-                await StoreModelRouteAssignmentsAsync(connection, transaction, task.TaskId, runId, request.RunnerId,
-                    capabilityRunner.HostId, [(modelSelection, null, null)], ct);
-                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, modelSelection, ct);
-            }
+                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
+                    capabilityRunner.HostId, modelSelection, ct);
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");

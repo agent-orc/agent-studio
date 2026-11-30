@@ -101,7 +101,8 @@ public sealed partial class TaskServerStore
             var isAlias = observation.IsAlias || (keepIdentity && prior!.IsAlias);
             var rememberedDigest = keepIdentity ? prior!.LastIdentifiedDigest : null;
             if (binding != previous || prior is null || prior.InstanceId != request.InstanceId
-                || prior.IsAlias != isAlias || prior.RegistryConflict != conflict || prior.RememberedDigest != rememberedDigest)
+                || prior.IsAlias != isAlias || prior.RegistryConflict != conflict
+                || prior.RememberedDigest != rememberedDigest)
                 binding = binding with { Revision = Guid.NewGuid().ToString("N") };
             await SaveProviderAccountAsync(connection, transaction,
                 new(binding with { ObservedAt = UtcNow }, request.InstanceId, isAlias, conflict, rememberedDigest), ct);

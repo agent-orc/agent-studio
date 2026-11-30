@@ -370,6 +370,8 @@ public sealed class RemoteReviewWorkspace
         string? lastCandidateStep = null;
         string? reviewMaterial = null;
         var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
+        var reviewedTargetPaths = resume?.ReviewedTargetPaths;
+        var reviewedTargetMergeBaseSha = resume?.ReviewedTargetMergeBaseSha;
         // AGT-3971: the lead aspect's first streamed usage releases its siblings.
         var firstUsageObservers = new System.Collections.Concurrent.ConcurrentDictionary<string, Action<RemoteAgentUsage>>(
             StringComparer.Ordinal);
@@ -451,19 +453,18 @@ public sealed class RemoteReviewWorkspace
                 {
                     var material = await LoadReviewMaterialAsync(
                         ReviewMaterialMaximumFiles, ReviewMaterialMaximumLines, ct);
+                    var paths = material.TotalFiles == material.ChangedFiles.Count
+                        ? material.ChangedFiles
+                        : await DeliveryChangedPathsAsync(ct);
+                    if (paths.Count != material.TotalFiles)
+                        throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
+                            $"The verified delivery range {material.BaseSha}..{material.HeadSha} "
+                            + "could not supply the complete changed-file list.");
                     reviewMaterial = RenderReviewMaterial(material);
-                    containedDeliveryPaths = null;
-                    if (string.Equals(_baselineSha, material.HeadSha, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var paths = material.TotalFiles == material.ChangedFiles.Count
-                            ? material.ChangedFiles
-                            : await DeliveryChangedPathsAsync(ct);
-                        if (paths.Count != material.TotalFiles)
-                            throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
-                                $"The verified delivery range {material.BaseSha}..{material.HeadSha} "
-                                + "could not supply the complete changed-file list.");
-                        containedDeliveryPaths = paths;
-                    }
+                    var contained = string.Equals(_baselineSha, material.HeadSha, StringComparison.OrdinalIgnoreCase);
+                    containedDeliveryPaths = contained ? paths : null;
+                    reviewedTargetPaths = contained ? null : paths;
+                    reviewedTargetMergeBaseSha = contained ? null : material.BaseSha;
                 }
                 catch (ReviewInfrastructureException exception) when (exception.Classification == ReviewDeliveryRange.Unavailable)
                 {
@@ -1365,7 +1366,7 @@ public sealed class RemoteReviewWorkspace
             if (string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase))
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
-                    containedDeliveryPaths ?? await DeliveryChangedPathsAsync(ct),
+                    containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
@@ -1492,7 +1493,9 @@ public sealed class RemoteReviewWorkspace
                     commands.ToArray(),
                     artifacts.ToArray(),
                     verdicts.ToArray(),
-                    containedDeliveryPaths),
+                    containedDeliveryPaths,
+                    reviewedTargetPaths,
+                    reviewedTargetMergeBaseSha),
                 ct);
         }
 
@@ -1502,7 +1505,7 @@ public sealed class RemoteReviewWorkspace
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var hasBlockingSemanticVerdict = verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
                                                                 && ReviewGradingPolicy.IsBlockingToken(verdict.Status));
-        var changedPaths = containedDeliveryPaths
+        var changedPaths = containedDeliveryPaths ?? reviewedTargetPaths
             ?? (hasBlockingSemanticVerdict ? await DeliveryChangedPathsAsync(ct) : []);
         if (hasBlockingSemanticVerdict && _deliveryBaseSha is not null
             && string.Equals(_baselineSha, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
@@ -1514,12 +1517,13 @@ public sealed class RemoteReviewWorkspace
                     verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
         }
         // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
-        var missingCheckpointMaterial = resume is not null && reviewMaterial is null
+        var missingCheckpointMaterial = resume is not null && reviewedTargetPaths is null
             && !hasBlockingSemanticVerdict && commands.Any(command => semanticAspects.Contains(command.Aspect));
         var currentProof = await CurrentProofAsync(ct);
         var proof = currentProof with
         {
-            MergeBaseSha = currentProof.MergeBaseSha ?? (containedDeliveryPaths is null ? null : _subject.ExpectedResultSha),
+            MergeBaseSha = reviewedTargetMergeBaseSha ?? currentProof.MergeBaseSha
+                ?? (containedDeliveryPaths is null ? null : _subject.ExpectedResultSha),
             ChangedPaths = containedDeliveryPaths is not null ? [] : missingCheckpointMaterial ? null : changedPaths,
             DeliveryChangedPaths = containedDeliveryPaths,
         };
@@ -1776,9 +1780,14 @@ public sealed class RemoteReviewWorkspace
             var execution = await RunCommandAsync(command.StepId, command.FileName,
                 ["-lc", command.Arguments[1] + $" --results-directory \"$1\" --logger 'trx;LogFileName={ReviewDotNetTestRun.FileName}'",
                     "review-vstest", results], command.TimeoutSeconds, directory, ct, environment);
-            var run = ReviewDotNetTestRun.Read(Path.Combine(results, ReviewDotNetTestRun.FileName), filter,
+            var reportPath = Path.Combine(results, ReviewDotNetTestRun.FileName);
+            var run = ReviewDotNetTestRun.Read(reportPath, filter,
                 head, tree, execution.Process, execution.Signal);
-            return execution with { Process = execution.Process with { ReviewTestRun = run } };
+            return execution with { Process = execution.Process with
+            {
+                ReviewTestRun = run,
+                ReviewTestReportPath = reportPath,
+            } };
         }
         finally
         {
@@ -5118,7 +5127,9 @@ internal sealed record ReviewExecutionCheckpoint(
     IReadOnlyList<ReviewCommandEvidenceDto>? Commands = null,
     IReadOnlyList<ReviewArtifactEvidenceDto>? Artifacts = null,
     IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
-    IReadOnlyList<string>? ContainedDeliveryPaths = null);
+    IReadOnlyList<string>? ContainedDeliveryPaths = null,
+    IReadOnlyList<string>? ReviewedTargetPaths = null,
+    string? ReviewedTargetMergeBaseSha = null);
 
 internal sealed record CommandExecution(
     ProcessResult Process,

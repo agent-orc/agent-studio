@@ -1221,4 +1221,6 @@ that exact attempt and fence. At the independently enforced hard deadline the
 server can return the grant without treating the worker as a verifier. Author
 checks use their own post-work kind, with no review, gate, or lane action.
 On a profiled host, a check charges its pinned half-cores to the parent
-allocation. The fixed bridge-gate reserve covers bridge work on that host.
+allocation. Admission leaves enough CPU for the larger of the review and gate
+charges, plus a shared enrollment slot where configured. The fixed bridge-gate
+reserve covers bridge work on that host and is accounted for separately.
