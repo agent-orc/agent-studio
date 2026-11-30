@@ -2121,6 +2121,17 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **One-off research cards.** In Team’s Persona catalogue, select **Run as
+  research card** for an inactive built-in persona. The project picker
+  (`GET .../personas/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../personas/{personaId}/research-card` takes
+  `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
+  requires normal card creation and workspace Magazine publication authority.
+  The response contains the Ready research card’s `taskKey`. Reuse the request
+  ID with the same selection to recover that key after a lost response. A new
+  commission uses a new request ID. The card inherits the research pipeline
+  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  activations, grants, and schedules untouched.
 - **Audit.** Every change appends `persona.activate`, `persona.pause`,
   `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
   the IAM audit with target `persona:<workspace>/<personaId>`.

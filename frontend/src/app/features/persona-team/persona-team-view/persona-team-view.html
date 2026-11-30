@@ -19,7 +19,7 @@
         @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
         <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
         <button type="button" [appPendingButton]="busy() === 'Stop all personas'" [disabled]="!!busy()" (click)="stopAll()" data-testid="team-stop-all">Stop all personas</button>
-        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Activate persona</button>
+        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Persona catalogue</button>
       } @else if (current(); as person) {
         <button type="button" (click)="ask()" data-testid="persona-ask">Ask</button>
         @if (person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
@@ -55,11 +55,17 @@
       <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
     </section>
     @if (tab() === 'charter') {
-      <section class="team-catalogue"><h2>Activate a persona</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
+      <section class="team-catalogue"><h2>Persona catalogue</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
         @for (entry of entries(); track entry.id) {
           @if (!entry.activation || entry.activation.state === 'inactive') {
             <div class="team-row"><div><strong>{{ entry.title }}</strong><small>{{ roleLabel(entry.aspect) }} · {{ entry.descriptor.charter }}</small></div>
-              <button type="button" [disabled]="!!busy()" (click)="change(entry, 'activate')">Activate</button></div>
+              <div class="team-actions">
+                @if (entry.source === 'catalogue') {
+                  <button type="button" (click)="researchPersona.set(entry)">Run as research card</button>
+                }
+                <button type="button" [disabled]="!!busy()" (click)="change(entry, 'activate')">Activate</button>
+              </div>
+            </div>
           }
         }
         <button type="button" (click)="tab.set('feed')">Close</button>
@@ -180,3 +186,9 @@
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
 </main>
+
+@if (researchPersona(); as persona) {
+  <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
+    [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
+    (closed)="researchPersona.set(null)" />
+}
