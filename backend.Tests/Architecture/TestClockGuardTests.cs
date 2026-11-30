@@ -168,6 +168,8 @@ public sealed partial class TestClockGuardTests
     [InlineData("var row = \"[23:59:31] [stdout] Started\";", 2)]
     [InlineData("var stamp = \"[23:59:31.000]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
     [InlineData("var stamp = start.ToString(\"HH:mm:ss.fff\");\nvar row = $\"[{stamp}] [system] Started\";", 3)]
+    [InlineData("var stamp = $\"{start:HH:mm:ss.fff}\";\nvar row = $\"[{stamp}] [system] Started\";", 3)]
+    [InlineData("var stamp = $\"{start:HH:mm:ss}\";\nvar row = $\"{stamp} [system] Started\";", null)]
     [InlineData("var row = $\"[{start.ToString(\"HH:mm:ss.fff\")}] [system] Started\";", 2)]
     [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", 2)]
     [InlineData("sb.Append('[').Append(start.ToString(\"HH:mm:ss.fff\")).Append(']').Append(' ');\nsb.Append(\"[system] Started\");", 2)]
@@ -316,7 +318,7 @@ public sealed partial class TestClockGuardTests
 
     [GeneratedRegex(
         @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|\$""\[" + InterpolatedTime
-        + @"\]"")|""" + LegacyTime + @"""|" + FormattedTime + @")\s*;")]
+        + @"\]"")|""" + LegacyTime + @"""|\$""" + InterpolatedTime + @"""|" + FormattedTime + @")\s*;")]
     private static partial Regex TimeOnlyTimestampValue();
 
     [GeneratedRegex(@"\b20\d\d-[01]\d-[0-3]\d|\bnew\s+(?:System\.)?Date(?:Time(?:Offset)?|Only)\s*\(\s*20\d\d\s*,")]
