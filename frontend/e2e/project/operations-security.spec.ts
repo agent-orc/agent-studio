@@ -16,7 +16,10 @@ const STORAGE = '/srv/tasks/studio';
 const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..', 'test-results', 'operations-security');
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
-async function openOperations(page: Page, posture: { status: number; body: unknown }): Promise<void> {
+async function openOperations(page: Page, posture: { status: number; body: unknown },
+  taskServerCpu?: () => unknown): Promise<void> {
+  page.setDefaultNavigationTimeout(90_000);
+  page.setDefaultTimeout(45_000);
   await page.clock.setFixedTime(new Date(SECURITY_POSTURE_FIXTURE_NOW));
   await page.addInitScript(({ project }) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1,
@@ -54,6 +57,12 @@ async function openOperations(page: Page, posture: { status: number; body: unkno
   };
   await page.route('**/api/v1/workspaces**', route => route.fulfill(json([{ id: 'ws', displayName: 'Workspace', projects: [project] }])));
   await page.route('**/api/v1/projects', route => route.fulfill(json([project])));
+  await page.route('**/api/workspaces/ws/quota/admission', route => route.fulfill(json({
+    workspaceId: 'ws', projects: [], workspace: {
+      projectId: null, project: null, status: 'ok', message: null, overrideActive: false,
+      codingAllowed: true, hostingAllowed: true, limited: false,
+    },
+  })));
   // The other panels of the Operations area expect their object shapes, not the catch-all empty list.
   await page.route(url => url.pathname === '/api/v1/operations/structure', route => route.fulfill(json({ nodes: [], links: [] })));
   await page.route('**/api/v1/operations/structure/library', route => route.fulfill(json({ registries: [], consumers: [] })));
@@ -66,10 +75,10 @@ async function openOperations(page: Page, posture: { status: number; body: unkno
     dora: { successfulProductionDeploys: 0, deploysPerWeek: null, medianCardToProductionHours: null, cardsMeasured: 0,
       changeFailureRate: null, medianRecoveryHours: null, recoveriesMeasured: 0 },
   })));
+  await page.route('**/api/operator/task-server-cpu', route => route.fulfill(
+    taskServerCpu ? json(taskServerCpu()) : json({}, 404)));
   await page.route('**/api/security/posture', route => route.fulfill(json(posture.body, posture.status)));
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"], vite-error-overlay')
-    .forEach(element => ((element as HTMLElement).style.display = 'none')));
   await expect(page.getByTestId('project-operations-area')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('project-operations').getByTestId('operations-security')).toHaveCount(0);
   await page.getByTestId('project-operations').getByRole('link', { name: 'Settings → Operations' }).click();
@@ -122,4 +131,45 @@ test.describe('Operations security section', () => {
     await expect(page.getByTestId('workspace-operations')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('operations-security')).toHaveCount(0);
   });
+});
+
+test('Task Server CPU warning keeps its identity through stale samples and clears on recovery', async ({ page }) => {
+  fs.mkdirSync(results, { recursive: true });
+  await page.clock.install({ time: new Date(SECURITY_POSTURE_FIXTURE_NOW) });
+  const incident = { hostId: 'run-host', service: 'task-server', openedAt: SECURITY_POSTURE_FIXTURE_NOW };
+  let cpu = {
+    hostId: 'run-host', service: 'task-server', hostCores: 12, hostCpuPercent: 91.8,
+    coresUsed: 3.66 as number | null, meanCores: 2.86 as number | null, sampleAgeSeconds: 8,
+    sampleState: 'fresh', git: { completedSpawns: 60, slowSpawns: 8 },
+    incident: incident as typeof incident | null,
+  };
+  await openOperations(page, { status: 403, body: {} }, () => cpu);
+  const section = page.getByTestId('task-server-cpu');
+  const warning = section.getByText('Sustained CPU warning');
+  await expect(warning).toBeVisible();
+  await expect(section).toContainText('3.66 cores');
+  await expect(section).toContainText('2.86 cores');
+  await expect(section).toContainText('12 logical cores');
+  await expect(section).toContainText('8 s ago');
+  await expect(section).toContainText('60 completed · 8 slow');
+  for (const [width, height] of [[1280, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await section.screenshot({ path: path.join(results, `task-server-cpu-${theme}-${width}.png`), animations: 'disabled' });
+    }
+  }
+
+  cpu = { ...cpu, coresUsed: null, meanCores: null, sampleAgeSeconds: 35, sampleState: 'stale' };
+  await page.clock.fastForward(15_000);
+  await expect(section).toContainText('CPU sample stale');
+  await expect(section).toContainText('35 s ago');
+  await expect(section).not.toContainText('3.66 cores');
+  await expect(warning).toBeVisible();
+
+  cpu = { ...cpu, coresUsed: 1, sampleAgeSeconds: 2, sampleState: 'fresh', incident: null };
+  await page.clock.fastForward(15_000);
+  await expect(section).toContainText('1.00 cores');
+  await expect(warning).toHaveCount(0);
 });

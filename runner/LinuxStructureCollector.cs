@@ -124,7 +124,7 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
 
     private CgroupReading Counters(string dir)
     {
-        var usage = Long(ReadFile(Path.Combine(dir, "cpu.stat"))?.Split('\n').FirstOrDefault(row => row.StartsWith("usage_usec ", StringComparison.Ordinal))?[11..]);
+        var usage = CgroupCpuCounter.ParseMicroseconds(ReadFile(Path.Combine(dir, "cpu.stat")));
         double? cores = null;
         if (usage is { } value)
         {

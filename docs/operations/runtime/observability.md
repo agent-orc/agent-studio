@@ -148,3 +148,25 @@ Before you touch any of the moving parts:
 4. If you propose a **production-deployment hook**, do not change this file in the same PR. Land the workbench capture first, then write a separate addendum that references the production producer.
 
 The single-source-of-truth rule from [AGENTS.md](../../../AGENTS.md): if the doc and the code disagree, the doc is wrong. Fix it.
+
+## Task Server CPU warning
+
+Settings → Operations shows the monolith Task Server API cgroup's latest
+CPU delta in cores, its two-minute mean, the host's logical core count and
+CPU utilization, and the age of the last CPU delta. It also shows cumulative
+completed and slow Git commands instrumented by the API since startup. A
+slow command takes at least 1.5 seconds of wall time.
+
+The warning opens at a two-minute mean of at least 2.0 cores and clears
+after one consecutive minute of samples below 1.5 cores. The sampler uses
+the host load throttle's 15-second default cadence and divides cgroup CPU
+time by actual elapsed time. A missing measurement, a gap of two sampling
+intervals, or a counter reset breaks the measurement window. An open warning
+survives these gaps until recovery is measured. The sampler starts a new
+window after confirmed recovery and when the API process starts. Pipeline
+health logs the opening and recovery for the installation host and service.
+
+The read-only `GET /api/operator/task-server-cpu` endpoint requires
+installation-wide operate permission. It reads the latest in-memory
+snapshot. Linux cgroup v2 provides the scoped CPU counter. The standalone
+Task Server is outside this monolith sampler's scope.

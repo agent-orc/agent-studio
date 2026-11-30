@@ -1,9 +1,22 @@
+using AgentStudio.Host;
+using AgentStudio.Runner;
+using AgentStudio.Security;
+
 namespace AgentStudio.Pipeline;
 
 public static class PipelineHealthEndpoints
 {
     public static void MapPipelineHealthEndpoints(this WebApplication app)
     {
+        if (!TaskServerPlaneProxy.IsConfigured(app.Configuration))
+        {
+            app.MapGet("/api/operator/task-server-cpu", (HttpContext context, TaskServerCpuMonitor cpu) =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(cpu.Snapshot());
+            }).RequirePermission(IamPermissions.WorkspaceOperate);
+        }
+
         app.MapGet("/api/projects/{projectName}/pipeline-health", (
             string projectName,
             IPipelineHealthSensor health) =>
