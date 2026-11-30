@@ -63,12 +63,16 @@ public sealed class RuntimeAssetReadGuardTests
     [Theory]
     [InlineData("=> File.ReadAllText(Path.Combine(repo, AssetPath));")]
     [InlineData("{ var path = Path.Combine(repo, AssetPath); return File.ReadAllText(path); }")]
+    [InlineData("=> File.ReadAllText(Path.Combine(repo, PathAlias));")]
+    [InlineData("{ var path = Path.Combine(repo, SecondAlias); return File.ReadAllText(path); }")]
     public void Class_level_path_constant_requires_registration_only_for_its_reader(string body)
     {
         var source = $$"""
             class NewOwner
             {
+                private const string SecondAlias = PathAlias;
                 private const string AssetPath = ".quality/agent-studio.json";
+                private const string PathAlias = AssetPath;
 
                 public string Read(string repo) {{body}}
                 public string ReadNotes()
@@ -83,8 +87,9 @@ public sealed class RuntimeAssetReadGuardTests
             class OtherReader
             {
                 private const string AssetPath = "notes.txt";
+                private const string PathAlias = AssetPath;
 
-                public string ReadNotes() => File.ReadAllText(AssetPath);
+                public string ReadNotes() => File.ReadAllText(PathAlias);
             }
             """;
 
@@ -106,11 +111,15 @@ public sealed class RuntimeAssetReadGuardTests
             .Where(method => !types.Any(type => type.Name == method.Name && type.End == method.End))
             .ToArray();
         var pathConstants = StringConstant.Matches(masked).Cast<Match>()
-            .Select(match => (Match: match, Value: code[match.Groups["value"].Index..(match.Index + match.Length - 1)]))
-            .Where(binding => PathReference.IsMatch(binding.Value) &&
-                !methods.Any(method => method.Start <= binding.Match.Index && method.End >= binding.Match.Index + binding.Match.Length))
-            .ToLookup(binding => types.LastOrDefault(type =>
-                type.Start <= binding.Match.Index && type.End >= binding.Match.Index + binding.Match.Length));
+            .Where(match => !methods.Any(method => method.Start <= match.Index && method.End >= match.Index + match.Length))
+            .Select(match => (Match: match, Name: match.Groups["name"].Value,
+                Value: code[match.Groups["value"].Index..(match.Index + match.Length - 1)]))
+            .GroupBy(binding => types.LastOrDefault(type =>
+                type.Start <= binding.Match.Index && type.End >= binding.Match.Index + binding.Match.Length))
+            .Where(group => group.Key is not null)
+            .SelectMany(group => ResolvePathConstants(group.Select(binding => (binding.Name, binding.Value)))
+                .Select(binding => (Type: group.Key, binding.Name, binding.Value)))
+            .ToLookup(binding => binding.Type);
         foreach (var method in methods)
         {
             var type = types.LastOrDefault(type => type.Start <= method.Start && type.End >= method.End);
@@ -156,7 +165,7 @@ public sealed class RuntimeAssetReadGuardTests
                             .Select(match => CSharpSourceScanner.MaskCommentsAndLiterals(match.Groups[2].Value));
                         var constant = constants.FirstOrDefault(item =>
                         {
-                            var identifier = $@"\b{item.Match.Groups["name"].Value}\b";
+                            var identifier = $@"\b{item.Name}\b";
                             return Regex.IsMatch(arguments, identifier) ||
                                 initializers.Any(value => Regex.IsMatch(value, identifier));
                         });
@@ -182,6 +191,32 @@ public sealed class RuntimeAssetReadGuardTests
                 yield return $"{pattern}\t{kind}\t{path}:{method.Name}\t{operation}";
             }
         }
+    }
+
+    private static IEnumerable<(string Name, string Value)> ResolvePathConstants(
+        IEnumerable<(string Name, string Value)> declarations)
+    {
+        var constants = declarations.ToLookup(binding => binding.Name, binding => binding.Value.Trim(), StringComparer.Ordinal);
+        foreach (var constant in constants)
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var reference = ResolvePathReference(constant.Key, constants, visited);
+            if (reference is not null)
+                yield return (constant.Key, reference);
+        }
+    }
+
+    private static string? ResolvePathReference(string name, ILookup<string, string> constants, HashSet<string> visited)
+    {
+        if (!visited.Add(name)) return null;
+
+        foreach (var initializer in constants[name])
+        {
+            if (PathReference.IsMatch(initializer)) return initializer;
+            var reference = ResolvePathReference(initializer, constants, visited);
+            if (reference is not null) return reference;
+        }
+        return null;
     }
 
     private static string ReferencedPattern(string body)
