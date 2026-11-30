@@ -145,6 +145,24 @@ public sealed class IntegrationPublisherTests : IDisposable
         Assert.Equal(IntegrationOutcomeKinds.Integrated, repair.Outcome);
     }
 
+    [Fact]
+    public async Task Runtime_content_cannot_publish_without_a_deployed_reader_receipt()
+    {
+        var (origin, work) = await RepositoryAsync();
+        var baseline = await RevParseAsync(origin, "refs/heads/develop");
+        var result = await CommitAsync(work, RuntimeAssetContracts.ReviewPath, "[]", "Review policy");
+        await Git(work, "push", origin, "HEAD:refs/heads/results/review-policy");
+
+        var held = await IntegrationPublisher.PublishAsync(
+            Command(origin, "develop", "refs/heads/results/review-policy", result), 1,
+            Path.Combine(_workspace.Path, "state"), _log.Add, default);
+
+        Assert.Equal(IntegrationOutcomeKinds.RuntimeCompatibilityHeld, held.Outcome);
+        Assert.Contains("runtime-compatibility-unavailable", held.Detail);
+        Assert.Equal(baseline, await RevParseAsync(origin, "refs/heads/develop"));
+        Assert.Equal(result, await RevParseAsync(origin, "refs/heads/results/review-policy"));
+    }
+
     private static IntegrationCommandDto Command(
         string origin, string integrationRef, string resultRef, string resultSha)
         => new("int_test", "prj", "tsk", "orch", "run", "review", "repo", origin, integrationRef,

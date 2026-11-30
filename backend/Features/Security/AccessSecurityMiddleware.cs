@@ -1462,6 +1462,7 @@ public sealed class AccessSecurityMiddleware
         }
         if (path.StartsWith("/api/v1/integrations/", StringComparison.OrdinalIgnoreCase))
         {
+            if (HttpMethods.IsGet(method) && path.EndsWith("/runtime-readers", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/claims", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/lease/renew", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Lease;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;

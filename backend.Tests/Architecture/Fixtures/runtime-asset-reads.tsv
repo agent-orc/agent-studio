@@ -26,3 +26,4 @@
 <scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	Process.Start
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	new StreamReader
+.agent-studio/review-base.json	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:CheckReview	File.ReadAllText

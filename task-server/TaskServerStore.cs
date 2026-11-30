@@ -971,6 +971,7 @@ public sealed partial class TaskServerStore
                         "runner-role-conflict",
                         "A registered coding or review service identity cannot remove or change its executor role.");
             }
+            await RememberReplacedRuntimeReaderAsync(connection, transaction, id, request.InstanceId.Trim(), ct);
             await ExecuteAsync(connection, """
                 INSERT INTO runners(
                     id, name, host_id, instance_id, runner_version, protocol_version,
@@ -4911,6 +4912,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runners", "runtime_capacity_applied_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runners", "runtime_capacity_applied_version", "INTEGER", ct);
         await EnsureColumnAsync(connection, "runners", "release_identity_json", "TEXT", ct);
+        await ApplyRuntimeReaderMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "runners", "instance_started_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "signal", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "failure_since", "TEXT", ct);

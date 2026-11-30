@@ -65,6 +65,16 @@ public sealed partial class BatchGatePilotService
             "publication-remote-proof-ambiguous", state.BatchRunId, state.RefMutationFence);
     }
 
+    private bool HoldForRuntimeCompatibility(BatchGateManifest manifest, BatchGateRunRecord run,
+        long fence, long refFence, GitPushResult result)
+    {
+        if (!result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal)) return false;
+        var reason = $"{result.Status}: {result.Error}";
+        if (_store.LatestState(manifest.BatchId).Reason != reason)
+            State(manifest, BatchPhase.Publishing, run.CandidateSha, fence, reason, run.BatchRunId, refFence);
+        return true;
+    }
+
     private async Task RecoverPublishedAsync(CancellationToken ct)
     {
         var settled = SettledMembers();
@@ -156,6 +166,7 @@ public sealed partial class BatchGatePilotService
                         PublicationStep(manifest, recoveredRun, "publishing");
                         var remote = _git.FetchBatchIntegrationTip(pendingRepo.RepositoryPath,
                             manifest.Scope.IntegrationBranch, ct);
+                        string? compatibilityReceipt = null;
                         if (string.Equals(remote, manifest.BaseSha, StringComparison.OrdinalIgnoreCase))
                         {
                             var admitted = manifest.Members.Where(member =>
@@ -176,6 +187,9 @@ public sealed partial class BatchGatePilotService
                                 recoveredRun.CandidateSha, ct,
                                 () => _leases.IsCurrent(lease)
                                     && RefMutationLeaseService.IsCurrent(refLease));
+                            if (HoldForRuntimeCompatibility(manifest, recoveredRun, lease.Fence, refLease.Fence, pushed))
+                                continue;
+                            compatibilityReceipt = pushed.RuntimeCompatibilityReceipt;
                             remote = pushed.Success ? pushed.Sha : _git.FetchBatchIntegrationTip(
                                 pendingRepo.RepositoryPath, manifest.Scope.IntegrationBranch, ct);
                         }
@@ -194,7 +208,7 @@ public sealed partial class BatchGatePilotService
                             recoveredRun.CandidateSha, recoveredRun.CandidateSha,
                             recoveredRun.CoordinatorFence,
                             state.RefMutationFence ?? refLease.Fence,
-                            _time.GetUtcNow());
+                            _time.GetUtcNow()) { RuntimeCompatibilityReceipt = compatibilityReceipt };
                         _store.RecordPublication(publication);
                         PublicationStep(manifest, recoveredRun, "receipt");
                     }
@@ -408,6 +422,7 @@ public sealed partial class BatchGatePilotService
                 assembly.CandidateSha, ct,
                 () => _leases.IsCurrent(lease) && RefMutationLeaseService.IsCurrent(refLease)
                     && FlightClaimLive(manifest));
+            if (HoldForRuntimeCompatibility(manifest, run, lease.Fence, refLease.Fence, published)) return;
             if (!published.Success)
             {
                 if (published.Status is "integration-unverified" or "lease-lost" or "stale-base")
@@ -434,7 +449,10 @@ public sealed partial class BatchGatePilotService
             _store.RecordPublication(new BatchGatePublication(
                 manifest.BatchId, manifest.MembershipDigest, run.BatchRunId,
                 manifest.BaseSha, assembly.CandidateSha, published.Sha,
-                lease.Fence, refLease.Fence, _time.GetUtcNow()));
+                lease.Fence, refLease.Fence, _time.GetUtcNow())
+            {
+                RuntimeCompatibilityReceipt = published.RuntimeCompatibilityReceipt,
+            });
             PublicationStep(manifest, run, "receipt");
             RecordPublishedBaseVerdict(manifest, run);
             State(manifest, BatchPhase.Published, assembly.CandidateSha, lease.Fence);

@@ -55,7 +55,10 @@ public sealed record BatchGateRunVerdict(
 public sealed record BatchGatePublication(
     string BatchId, string MembershipDigest, string BatchRunId,
     string PreTipSha, string TestedCandidateSha, string VerifiedRemoteSha,
-    long CoordinatorFence, long RefMutationFence, DateTimeOffset VerifiedAtUtc);
+    long CoordinatorFence, long RefMutationFence, DateTimeOffset VerifiedAtUtc)
+{
+    public string? RuntimeCompatibilityReceipt { get; init; }
+}
 
 /// <summary>
 /// One member's replay onto the candidate. <see cref="Strategy"/> is

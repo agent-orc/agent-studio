@@ -29,3 +29,47 @@ For example, a major 2 review document can contain the following fields.
 Deploy dual readers first. Continue publishing the existing array and project versions while older readers are in service. Introduce an envelope, extension field or required capability only after every affected reader supports it. During rollback, finish or park work with outstanding proof obligations, then restore the last compatible asset bytes before reverting binaries. In particular, a reader predating `requiredClasses` needs the earlier array bytes. Removing requirements from an in-flight plan would discard its proof obligations.
 
 The [historical fixture runner](../../../scripts/test-historical-runtime-assets.sh) builds the pre-AGT-4483 reader from its pinned Git revision. It uses the same matrix as the current reader, including the actual policy blobs on both sides of that change. The [architecture guard](../../../backend.Tests/Architecture/RuntimeAssetReadGuardTests.cs) inventories raw C# read sites in the asset owners and identifiable policy paths in consuming hosts. Register a new read with its source and path pattern in the [read-site manifest](../../../backend.Tests/Architecture/Fixtures/runtime-asset-reads.tsv).
+
+## Integration publication
+
+Single-delivery, batch and standalone remote publication require a runtime compatibility
+receipt when the candidate exposes changed project definitions, referenced runtime files,
+fixed review checks or quality analysis policy. Classification uses the target and candidate
+Git objects, including removed paths. Built-in persona descriptors and installed named
+runbook steps take effect through deployment and keep their installation contracts.
+
+The Studio observes its running build, registered local runners and pull-gate workers.
+The Task Server supplies its running assembly identity, eligible registered releases
+and unresolved coding, review and gate worker instances. A replaced runner identity
+is retained for an unresolved worker. A pull-gate job retains its worker identity
+from claim through cleanup. For SSH gate hosts without registration, record the
+installed release under `RuntimeCompatibility:SshReleases:<host>` with `Release`,
+`Revision` and `Integrity` where available. Update this record with the installation
+while the host is drained. An unknown applicable reader holds publication.
+
+Provision an operator-owned, absolute artifact directory using
+`RuntimeCompatibility:ArtifactRoot` in Studio and
+`RUNTIME_COMPATIBILITY_ARTIFACT_ROOT` on the standalone publisher. Its
+`catalog.json` is an array of records with `role` (`studio`, `task-server`, `runner`
+or `gate`), `release`, full Git `revision`, `integrity` when reported by the
+running process, `archive`, archive `sha256` and `entryPoint`. Provision archives
+from the corresponding immutable deployed releases. Keep the dependency files
+beside the entry point at the archive root. A current executable supports the
+fixture probe command. A legacy framework-dependent release can specify its
+managed DLL for the isolated assembly probe. An unavailable archive or unsupported
+probe holds publication. Only trusted deployment tooling or operators can write the
+catalog, archives and receipt directory.
+
+The probe uses candidate Git bytes in a private fixture. The released project
+reader parses the definition, and the Studio reader exercises review planning and
+quality selection when affected. For required review classes, the resulting plan
+must carry test receipt obligations. Probes do not run project commands.
+
+The durable receipt binds the target ref and tip, candidate commit and tree,
+input content digests, release and archive identities, capability set and receipt
+version. Reuse checks the archived bytes and reads the live cohort again. The remote
+push compares the expected tip atomically and still requires fast-forward ancestry.
+Unavailable, incompatible and changed evidence preserve both the published ref
+and the candidate. Standalone integration executors must register the receipt
+protocol capability. Drain outstanding standalone publication leases before
+upgrading a fleet from a release that can publish without this protocol.

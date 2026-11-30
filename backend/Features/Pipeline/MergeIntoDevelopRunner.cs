@@ -2665,8 +2665,8 @@ public sealed partial class MergeIntoDevelopRunner
             outcome: result.Status, receipt: result.Sha,
             stageDurationsMs: new Dictionary<string, long> { ["push"] = pushTimer.ElapsedMilliseconds });
         _logger.LogInformation(
-            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries}",
-            project, jobId, integrationBranch, result.Status, environmentalRetries);
+            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries} runtimeReceipt={RuntimeReceipt}",
+            project, jobId, integrationBranch, result.Status, environmentalRetries, result.RuntimeCompatibilityReceipt);
         string? releaseWarning = null;
         if (result.Success
             && result.Status is ("pushed" or "already-remote")

@@ -245,7 +245,11 @@
         }
       },
       "agentstudio.clihosting": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "AgentStudio.TaskServer.Contracts": "[0.9.5, )",
+          "Orchestration.Decisions": "[0.9.5, )"
+        }
       },
       "agentstudio.retention": {
         "type": "Project"
@@ -265,6 +269,7 @@
       "task-server": {
         "type": "Project",
         "dependencies": {
+          "AgentStudio.CliHosting": "[0.9.5, )",
           "AgentStudio.Retention": "[0.9.5, )",
           "AgentStudio.TaskServer.Contracts": "[0.9.5, )",
           "Microsoft.Data.Sqlite": "[10.0.9, )",

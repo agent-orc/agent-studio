@@ -1,9 +1,13 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Recovery;
 using AgentStudio.Tokens;
 using Microsoft.Extensions.Options;
 using System.Text.Json;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Runtime;
 
 namespace AgentStudio.Pipeline;
 
@@ -24,8 +25,11 @@ public static class PullGateDaemon
         using var client = new HttpClient { BaseAddress = new Uri(serverUrl.TrimEnd('/') + "/"),
             Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var build = BuildIdentity.Load(new ConfigurationBuilder().Build());
+        var identity = StudioRuntimeReaders.FromBuild(RuntimeReaderRoles.Gate, Guid.NewGuid().ToString("N"),
+            build, PublishedArtifactSha.Load(AppContext.BaseDirectory, build));
         return await PollAsync(client, name, (claim, ct) => ExecuteAsync(client, claim, ct),
-            Task.Delay, Console.Error.WriteLine, shutdown);
+            Task.Delay, Console.Error.WriteLine, shutdown, identity);
     }
 
     internal static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(2);
@@ -33,7 +37,7 @@ public static class PullGateDaemon
 
     internal static async Task<int> PollAsync(HttpClient client, string name,
         Func<PullGateClaim, CancellationToken, Task> execute,
-        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown)
+        Func<TimeSpan, CancellationToken, Task> delay, Action<string> log, CancellationToken shutdown, RuntimeReaderIdentity? identity = null)
     {
         var active = new List<Task>();
         var serverSlots = 1;
@@ -42,7 +46,7 @@ public static class PullGateDaemon
             try
             {
                 using (var registration = await client.PostAsJsonAsync("api/pull-gates/register",
-                    new PullGateRegistration(name), Json, shutdown))
+                    new PullGateRegistration(name, identity), Json, shutdown))
                 {
                     registration.EnsureSuccessStatusCode();
                     serverSlots = (await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown))?.Slots ?? 1;

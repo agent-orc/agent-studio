@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using AgentStudio.CliHosting.RuntimeAssets;
+using AgentStudio.Git;
+using AgentStudio.Review;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tasks;
+using AgentStudio.TestSupport;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+public sealed class RuntimeAssetPublicationTests : IDisposable
+{
+    private readonly TempWorkspace _work = new("runtime-asset-publication");
+    private const string Revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+
+    [Fact]
+    public async Task Single_and_batch_publication_preserve_target_on_unavailable_evidence()
+    {
+        var (repo, origin, baseline, candidate) = Seed();
+        var git = CreateGit();
+        var single = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        var batch = git.PublishBatchCandidate(repo, "develop", baseline, candidate, default);
+
+        Assert.Equal("runtime-compatibility-unavailable", single.Status);
+        Assert.Equal(single.Status, batch.Status);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+        Assert.Equal(candidate, Run(repo, "rev-parse", "develop"));
+    }
+
+    [Fact]
+    public async Task Receipt_reuse_binds_the_cohort_and_exact_remote_tip()
+    {
+        if (OperatingSystem.IsWindows()) return; // The release fixture is a portable sh executable.
+        var (repo, origin, baseline, candidate) = Seed();
+        var artifacts = _work.Directory("artifacts");
+        var receipts = _work.Directory("receipts");
+        var probeLog = Path.Combine(_work.Path, "probe-count");
+        var artifact = Path.Combine(artifacts, "studio.zip");
+        using (var archive = ZipFile.Open(artifact, ZipArchiveMode.Create))
+        using (var script = new StreamWriter(archive.CreateEntry("probe").Open()))
+        {
+            script.WriteLine("#!/bin/sh");
+            script.WriteLine($"echo probed >> '{probeLog.Replace("'", "'\"'\"'")}'");
+            script.WriteLine("echo '{\"Compatible\":true,\"Detail\":null}'");
+        }
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "studio-test", revision = Revision, integrity = "verified",
+                archive = "studio.zip", sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(artifact))),
+                entryPoint = "probe" },
+        }));
+
+        var calls = 0;
+        var intermediate = Run(repo, "rev-parse", candidate + "^");
+        var publication = new RuntimeAssetPublication(artifacts, receipts, _ =>
+        {
+            calls++;
+            if (calls == 4)
+                Run(repo, "push", "origin", $"{intermediate}:refs/heads/develop");
+            return Task.FromResult(new RuntimeReaderCohort([new("studio", "live", "studio-test", Revision,
+                "verified", [calls == 2 ? "changed-capability" : "capability"])]));
+        }, typeof(GitService).Assembly);
+        var git = CreateGit(publication);
+
+        var stale = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        Assert.Equal("runtime-compatibility-changed", stale.Status);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+
+        var moved = git.PublishBatchCandidate(repo, "develop", baseline, candidate, default);
+        Assert.Equal("stale-base", moved.Status);
+        Assert.Equal(intermediate, Run(origin, "rev-parse", "develop"));
+        Assert.Single(Directory.GetFiles(receipts, "*.json"));
+        Assert.Single(File.ReadAllLines(probeLog));
+
+        Run(repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/observed/*");
+        var published = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        Assert.True(published.Success, published.Error);
+        Assert.Equal(candidate, Run(origin, "rev-parse", "develop"));
+        Assert.NotNull(published.RuntimeCompatibilityReceipt);
+        Assert.Equal(2, Directory.GetFiles(receipts, "*.json").Length);
+        Assert.Equal(2, File.ReadAllLines(probeLog).Length);
+    }
+
+    [Fact]
+    public void Candidate_reader_accepts_the_real_AGT4483_policy_with_mandatory_receipts()
+    {
+        var fixtures = Path.Combine(RepositoryRoot.Find(), "backend.Tests/Fixtures/runtime-assets");
+        var settings = _work.Directory(".agent-studio");
+        File.Copy(Path.Combine(fixtures, "project.yml"), Path.Combine(settings, "project.yml"));
+        File.WriteAllText(Path.Combine(settings, "prepare"), "true");
+        File.Copy(Path.Combine(fixtures, "review-required.json"), Path.Combine(settings, "review-base.json"));
+
+        var verdict = RuntimeAssetProbe.Check(new(_work.Path, true, true, false), typeof(GitService).Assembly);
+
+        Assert.True(verdict.Compatible, verdict.Detail);
+    }
+
+    private (string Repo, string Origin, string Baseline, string Candidate) Seed()
+    {
+        var repo = _work.Directory("source");
+        var origin = _work.Directory("origin.git");
+        Run(origin, "init", "--bare");
+        Run(repo, "init", "-b", "develop");
+        Run(repo, "config", "user.name", "Test");
+        Run(repo, "config", "user.email", "test@example.invalid");
+        Run(repo, "commit", "--allow-empty", "-m", "baseline");
+        var baseline = Run(repo, "rev-parse", "HEAD");
+        Run(repo, "remote", "add", "origin", origin);
+        Run(repo, "push", "origin", "develop");
+        File.WriteAllText(Path.Combine(repo, "README.md"), "intermediate");
+        Run(repo, "add", "README.md");
+        Run(repo, "commit", "-m", "intermediate");
+        Directory.CreateDirectory(Path.Combine(repo, ".agent-studio"));
+        var fixtures = Path.Combine(RepositoryRoot.Find(), "backend.Tests/Fixtures/runtime-assets");
+        File.Copy(Path.Combine(fixtures, "review-required.json"), Path.Combine(repo, RuntimeAssetContracts.ReviewPath));
+        Run(repo, "add", ".");
+        Run(repo, "commit", "-m", "runtime content");
+        return (repo, origin, baseline, Run(repo, "rev-parse", "HEAD"));
+    }
+
+    private GitService CreateGit(RuntimeAssetPublication? publication = null)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _work.Path }).Build();
+        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration);
+        var scanner = new TaskScannerService(configuration, NullLogger<TaskScannerService>.Instance, summary);
+        return new GitService(NullLogger<GitService>.Instance, scanner, configuration,
+            runtimeAssetPublication: publication);
+    }
+
+    private static string Run(string directory, params string[] args)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        Assert.True(process.WaitForExit(10_000));
+        Assert.True(process.ExitCode == 0, errors.GetAwaiter().GetResult());
+        return output.GetAwaiter().GetResult().Trim();
+    }
+
+    public void Dispose() => _work.Dispose();
+}

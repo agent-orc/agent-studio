@@ -2,7 +2,7 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Pipeline;
 
-public sealed record PullGateRegistration(string Name);
+public sealed record PullGateRegistration(string Name, AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null);
 public sealed record PullGateHeartbeat(string? Progress);
 
 public static class PullGateEndpoints
@@ -15,7 +15,7 @@ public static class PullGateEndpoints
         {
             var principal = GatePrincipal(context, security);
             return principal is null ? Results.Unauthorized()
-                : Safe(() => Results.Ok(store.Register(principal.RunnerId, request.Name)));
+                : Safe(() => Results.Ok(store.Register(principal.RunnerId, request.Name, request.RuntimeReader)));
         });
         gates.MapPost("/claim", (HttpContext context, PullGateStore store,
             AccessSecurityStore security) =>

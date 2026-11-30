@@ -219,7 +219,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             var options = _options ?? throw new InvalidOperationException("Runner options are unavailable for v1 registration.");
             var runnerId = options.RunnerId;
             string[] capabilities = options.Role == "integration"
-                ? [Contract.IntegrationCapabilities.Executor]
+                ? [Contract.IntegrationCapabilities.Executor, Contract.IntegrationCapabilities.RuntimeCompatibility]
                 : options.Role == "post"
                 ? AuthorCheckWorker.Configured
                     ? [Contract.PostWorkCapabilities.Executor, Contract.AuthorCheckProtocol.Kind]
@@ -1009,14 +1009,27 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
            ?? throw new TaskServerException(500, "Empty integration claim response.");
 
     public async Task<Contract.PostMergeProjectState> GetPostMergeStateAsync(string projectId,
-        CancellationToken ct)
+        CancellationToken ct, bool includeRuntimeReaders = false)
     {
         var path = $"/api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
+        if (includeRuntimeReaders) path += "?runtimeReaders=true";
         var url = _options?.PostMergeStateUrl is { } baseUrl ? baseUrl + path : path;
         using var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.PostMergeProjectState>(TaskServerContractJson, ct)
             ?? throw new TaskServerException(500, "Empty post-merge project state.");
+    }
+
+    public async Task<Contract.RuntimeReaderCohort> GetRuntimeReadersAsync(string projectId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync("/api/v1/integrations/runtime-readers", ct);
+        response.EnsureSuccessStatusCode();
+        var server = await response.Content.ReadFromJsonAsync<Contract.RuntimeReaderCohort>(TaskServerContractJson, ct);
+        if (server is null || !server.Readers.Any(reader => reader.Role == Contract.RuntimeReaderRoles.TaskServer))
+            throw new InvalidDataException("Active Task Server identity is unavailable.");
+        var studio = (await GetPostMergeStateAsync(projectId, ct, includeRuntimeReaders: true)).RuntimeReaders
+            ?? throw new InvalidDataException("Active Studio reader cohort is unavailable.");
+        return new([.. studio.Readers, .. server.Readers]);
     }
 
     public async Task<Contract.PublicationLeaseDto> RenewPublicationLeaseAsync(

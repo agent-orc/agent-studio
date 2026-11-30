@@ -34,6 +34,9 @@ public static class IntegrationResultPolicy
         if (normalized == IntegrationOutcomeKinds.StaleBase && attemptsUsed < maximumAttempts)
             return new(IntegrationResultAction.Requeue, null,
                 $"The integration ref moved during publication; retry {attemptsUsed + 1} of {maximumAttempts} on the new tip.");
+        if (normalized == IntegrationOutcomeKinds.RuntimeCompatibilityHeld)
+            return new(IntegrationResultAction.Requeue, null,
+                "Waiting for runtime compatibility evidence for the deployed readers.");
         if (normalized is IntegrationOutcomeKinds.BlockedFailingArea or "blockedfailingarea")
             return new(IntegrationResultAction.Requeue, null,
                 "This delivery overlaps an active quarantine hold; wait for the repair while unrelated deliveries continue.");

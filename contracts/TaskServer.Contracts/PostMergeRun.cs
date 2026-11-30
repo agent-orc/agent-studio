@@ -185,6 +185,7 @@ public sealed record PostMergeProjectState(
     /// </summary>
     public string? WindowSuites { get; init; }
     public string? LineStop { get; init; }
+    public RuntimeReaderCohort? RuntimeReaders { get; init; }
     public string? InconclusiveRunId { get; init; }
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];

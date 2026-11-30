@@ -1115,6 +1115,9 @@ public static class TaskServerEndpoints
         // holds the project's publication lease; the report applies the lane.
         var integrations = api.MapGroup("/integrations")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        integrations.MapGet("/runtime-readers", async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadRuntimeReadersAsync(ct)))
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.Management);
         integrations.MapGet("", async (string? taskId, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListIntegrationsAsync(taskId, ct)));
         integrations.MapPost("/claims", async (

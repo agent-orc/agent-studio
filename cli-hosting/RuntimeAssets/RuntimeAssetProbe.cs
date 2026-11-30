@@ -1,0 +1,145 @@
+using System.Collections;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.CliHosting.RuntimeAssets;
+
+public sealed record RuntimeAssetProbeRequest(string Fixture, bool Project, bool Review, bool Quality);
+public sealed record RuntimeAssetProbeResult(bool Compatible, string? Detail);
+
+/// <summary>Runs production readers over a private fixture without starting a service or executing project commands.</summary>
+public static class RuntimeAssetProbe
+{
+    public const string Flag = "--runtime-asset-probe";
+    public const string LegacyFlag = "--runtime-asset-assembly-probe";
+
+    public static bool TryRun(string[] args, Assembly host, out int exitCode)
+    {
+        exitCode = 0;
+        if (args is not ([Flag, _] or [LegacyFlag, _, _])) return false;
+        try
+        {
+            var request = JsonSerializer.Deserialize<RuntimeAssetProbeRequest>(File.ReadAllText(args[1]))
+                ?? throw new InvalidDataException("Runtime asset probe request is empty.");
+            var reader = args.Length == 2 ? host
+                : new ReleaseLoadContext(args[2]).LoadFromAssemblyPath(args[2]);
+            var result = Check(request, reader);
+            Console.WriteLine(JsonSerializer.Serialize(result));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or TypeLoadException or BadImageFormatException
+            or MissingMemberException or FileLoadException or ArgumentException or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"Runtime asset probe unavailable: {ex.Message}");
+            exitCode = 2;
+        }
+        return true;
+    }
+
+    public static RuntimeAssetProbeResult Check(RuntimeAssetProbeRequest request, Assembly reader)
+    {
+        var path = RuntimeAssetTree.Definition;
+        try
+        {
+            if (request.Project && File.Exists(Path.Combine(request.Fixture, path)))
+                CheckProject(request.Fixture, reader);
+
+            path = RuntimeAssetContracts.ReviewPath;
+            if (request.Review && File.Exists(Path.Combine(request.Fixture, path)))
+                CheckReview(request.Fixture, reader);
+
+            path = RuntimeAssetContracts.QualityPath;
+            if (request.Quality)
+                Invoke(RequiredType(reader, "AgentStudio.Pipeline.QualityAnalysisPolicy"), "Resolve",
+                    request.Fixture, new[] { "backend/RuntimeAssetFixture.cs" });
+            return new(true, null);
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is JsonException
+            or InvalidDataException or InvalidOperationException or ArgumentException)
+        {
+            return new(false, $"{path}: {ex.InnerException!.Message}");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException)
+        {
+            return new(false, $"{path}: {ex.Message}");
+        }
+    }
+
+    private static void CheckProject(string root, Assembly reader)
+    {
+        var contracts = reader.GetName().Name == typeof(ProjectDefinitionReader).Assembly.GetName().Name
+            ? reader : (AssemblyLoadContext.GetLoadContext(reader) ?? AssemblyLoadContext.Default)
+                .LoadFromAssemblyName(typeof(ProjectDefinitionReader).Assembly.GetName());
+        var result = Invoke(RequiredType(contracts, typeof(ProjectDefinitionReader).FullName!), "ReadWorkspace", root)!;
+        if (Property(result, "IsValid") is true) return;
+        var issues = ((IEnumerable)Property(result, "Issues")!).Cast<object>().Take(4)
+            .Select(issue => $"{Property(issue, "Path")}: {Property(issue, "Message")}");
+        throw new InvalidDataException(string.Join(" ", issues));
+    }
+
+    private static void CheckReview(string root, Assembly reader)
+    {
+        var planner = RequiredType(reader, "AgentStudio.Pipeline.VerifyCommandPlanner");
+        var declared = Invoke(planner, "Plan", root, null)!;
+        if (Property(declared, "Source") as string != "project.yml")
+            throw new InvalidDataException("The reader could not plan from the declared project definition.");
+        var apply = RequiredType(reader, "AgentStudio.Pipeline.ReviewBaseChecks")
+            .GetMethod("Apply", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException("ReviewBaseChecks.Apply");
+        var planType = apply.GetParameters()[2].ParameterType;
+        var commandsType = planType.GetProperty("Commands")!.PropertyType.GetGenericArguments()[0];
+        var auditType = RequiredType(reader, "AgentStudio.Pipeline.TestSelectionAudit");
+        var selection = Activator.CreateInstance(planType, Array.CreateInstance(commandsType, 0),
+            Activator.CreateInstance(auditType));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, RuntimeAssetContracts.ReviewPath)));
+        var rows = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement
+            : doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("checks", out var checks)
+                ? checks : default;
+
+        // The synthetic .NET path makes the legacy production selector open the policy.
+        apply.Invoke(null, [root, declared, selection, new[] { "backend/RuntimeAssetFixture.cs" }]);
+        if (rows.ValueKind != JsonValueKind.Array) return;
+        var expected = rows.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object)
+            .SelectMany(row => row.EnumerateObject())
+            .Where(property => property.Name.Equals("requiredClasses", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(property => property.Value.EnumerateArray())
+            .Select(value => value.GetString()!).ToHashSet(StringComparer.Ordinal);
+        if (expected.Count == 0) return;
+
+        // An unfiltered plan must freeze every mandatory class into a proof obligation.
+        var result = apply.Invoke(null, [root, declared, selection, null])!;
+        var observed = ((IEnumerable)Property(result, "Commands")!).Cast<object>()
+            .Select(command => Property(command, "RequiredTests")).OfType<object>()
+            .SelectMany(proof => (IEnumerable<string>)Property(proof, "Classes")!).ToHashSet(StringComparer.Ordinal);
+        if (!expected.SetEquals(observed))
+            throw new InvalidDataException("The reader did not preserve requiredClasses as test receipt obligations.");
+    }
+
+    private static object? Property(object value, string name) => value.GetType().GetProperty(name)?.GetValue(value);
+
+    private static Type RequiredType(Assembly assembly, string name) => assembly.GetType(name, throwOnError: true)!;
+
+    private static object? Invoke(Type owner, string method, params object?[] args)
+        => (owner.GetMethods(BindingFlags.Static | BindingFlags.Public)
+            .SingleOrDefault(candidate => candidate.Name == method && candidate.GetParameters().Length == args.Length)
+            ?? throw new MissingMethodException(owner.FullName, method)).Invoke(null, args);
+
+    private sealed class ReleaseLoadContext(string entry) : AssemblyLoadContext(isCollectible: true)
+    {
+        private readonly AssemblyDependencyResolver _resolver = new(entry);
+
+        protected override Assembly? Load(AssemblyName name)
+        {
+            if (_resolver.ResolveAssemblyToPath(name) is { } path) return LoadFromAssemblyPath(path);
+            var besideEntry = Path.Combine(Path.GetDirectoryName(entry)!, name.Name + ".dll");
+            if (File.Exists(besideEntry)) return LoadFromAssemblyPath(besideEntry);
+            // Never fill a missing released application dependency from the verifier.
+            if (name.Name == typeof(ProjectDefinitionReader).Assembly.GetName().Name
+                || name.Name?.StartsWith("AgentStudio.", StringComparison.Ordinal) == true
+                || name.Name is "Orchestration.Decisions" or "Operations.Contracts")
+                throw new FileNotFoundException($"The release artifact is missing {name.Name}.");
+            return null;
+        }
+    }
+}

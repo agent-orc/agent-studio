@@ -70,6 +70,7 @@
   </Target>
 
   <ItemGroup>
+    <ProjectReference Include="../cli-hosting/AgentStudio.CliHosting.csproj" />
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
 </Project>
