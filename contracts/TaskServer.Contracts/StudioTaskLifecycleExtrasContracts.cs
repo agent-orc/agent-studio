@@ -141,15 +141,23 @@ public sealed record MagazineReportingWindow(DateOnly Start, DateOnly End);
 
 public sealed record MagazineDeliverableRequest(
     string Scope, string? Slug = null, string? PersonaId = null, string? RoleId = null,
-    MagazineReportingWindow? ReportingWindow = null);
+    MagazineReportingWindow? ReportingWindow = null, int? ExpectedRevision = null, int? MatchRevision = null);
 
 public sealed record MagazineDeliverableDeclaration(
     string Scope, string Slug, string? PersonaId, string? RoleId, MagazineReportingWindow? ReportingWindow,
     string AuthorizedBy, DateTimeOffset AuthorizedAt, string? AcceptedResultVersion = null)
 {
-    public string PublicationStatus => "awaiting-publication";
+    public int? ExpectedRevision { get; init; }
+    public int? MatchRevision { get; init; }
+    public MagazinePublication? Publication { get; init; }
+    public string PublicationStatus => Publication?.Status ?? "awaiting-publication";
     public IReadOnlyList<string> ResultFiles => MagazineDeliverableContract.ResultFiles;
 }
+
+public sealed record MagazinePublication(
+    string DeliveryId, string TaskKey, string AcceptedResultVersion, string Scope, string Slug,
+    MagazineReportingWindow? ReportingWindow, string Status, int? Revision = null,
+    string? Error = null, int Attempts = 0);
 
 public sealed record AttachMagazineDeliverableRequest(
     MagazineDeliverableRequest MagazineDeliverable, string? AcceptedResultVersion = null,
@@ -196,6 +204,9 @@ public static partial class MagazineDeliverableContract
         if (request.PersonaId is { } persona && !isCatalogueId(persona)
             || request.RoleId is { } role && !isCatalogueId(role))
             return "Select persona and role IDs from the built-in catalogue.";
+        if (request.ExpectedRevision is <= 0 || request.MatchRevision is <= 0
+            || request.ExpectedRevision.HasValue && request.MatchRevision.HasValue)
+            return "Supply either a positive expected revision or a positive manual match revision.";
         return null;
     }
 
@@ -206,7 +217,10 @@ public static partial class MagazineDeliverableContract
         var slug = request.Slug ?? taskKey.ToLowerInvariant();
         if (!SlugPattern().IsMatch(slug))
             throw new ArgumentException("Supply an explicit article slug for this task key.");
-        return new(scope, slug, request.PersonaId, request.RoleId, request.ReportingWindow, actor, at, acceptedResultVersion);
+        return new(scope, slug, request.PersonaId, request.RoleId, request.ReportingWindow, actor, at, acceptedResultVersion)
+        {
+            ExpectedRevision = request.ExpectedRevision, MatchRevision = request.MatchRevision,
+        };
     }
 
     public static MagazineDeliverablePreview Preview(string taskKey, MagazineDeliverableDeclaration declaration)
@@ -215,6 +229,7 @@ public static partial class MagazineDeliverableContract
         {
             taskKey, declaration.Scope, declaration.Slug, declaration.PersonaId, declaration.RoleId,
             declaration.ReportingWindow, declaration.AuthorizedBy, declaration.AcceptedResultVersion,
+            declaration.ExpectedRevision, declaration.MatchRevision,
         });
         var confirmation = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
         return new(taskKey, declaration.Scope, declaration.Slug, declaration.AcceptedResultVersion, confirmation);

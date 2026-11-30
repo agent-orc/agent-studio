@@ -35,8 +35,9 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test", ["PublicDemo:Enabled"] = "false" };
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         Directory.CreateDirectory(_root);
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "pace-fixture"), "pace-account");
         new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
-            new QuotaSnapshot { CliType = "codex", SubscriptionKey = "account", FetchedAt = now,
+            new QuotaSnapshot { CliType = "codex", SubscriptionKey = account.SubscriptionKey, FetchedAt = now,
                 Windows = [new() { Label = "Weekly", UsedPct = 65, ResetAt = now.AddDays(3) }] },
         ]);
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -59,7 +60,8 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
             { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
         var claim = new ModelRouteAdmissionRequest(new SelectionRequest { Consumer = SelectionConsumers.Coding,
-            Pins = new("codex", "gpt-6.2-sol", "high"), IsExplicitPin = true }, [new("codex", "gpt-6.2-sol", "high")], []);
+            Pins = new("codex", "gpt-6.2-sol", "high"), IsExplicitPin = true,
+            AccountBindings = [account] }, [new("codex", "gpt-6.2-sol", "high")], []);
         async Task<SelectionResult> Plan()
         {
             using var response = await authority.PostAsJsonAsync(ModelRouteAuthorityPaths.Plan, claim);
@@ -83,7 +85,9 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         Assert.Equal(now.AddHours(12), row.Pace.UseBy?.UtcDateTime);
         var selected = await Plan();
         Assert.Equal(SelectionOutcome.Primary, selected.Outcome);
+        Assert.Equal(account, selected.AccountQuota?.Binding);
         var receipt = factory.Services.GetRequiredService<ModelSelectionLedger>().Query(eventId: selected.LedgerId).Events.First();
+        Assert.Equal(selected.AccountQuota, receipt.AccountQuota);
         Assert.Equal("useBy", receipt.Quota?.WindowPaces?["Weekly"].Mode);
         var audit = Assert.Single(factory.Services.GetRequiredService<ControlPlaneAuditLog>()
             .ReadNewest(e => e.Stream == ControlPlaneAuditStreams.Operator && e.Operation == "quota-pace-set", 10));

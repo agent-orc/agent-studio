@@ -166,7 +166,7 @@ public sealed class PublishedGateEvidenceBackfill(
                 counts?.AlreadyRecorded();
                 continue;
             }
-            if (!OnFirstParentLine(repoRoot, receipt.Sha, tip!))
+            if (!git.IsOnFirstParentLine(repoRoot, receipt.Sha, tip!))
             {
                 counts?.Skipped();
                 continue;
@@ -187,15 +187,6 @@ public sealed class PublishedGateEvidenceBackfill(
                 project, jobId, branch, receipt.Sha, receipt.TestLevel, gateLog);
         }
         return added;
-    }
-
-    private bool OnFirstParentLine(string repoRoot, string sha, string tip)
-    {
-        if (string.Equals(sha, tip, StringComparison.OrdinalIgnoreCase)) return true;
-        var parent = git.GetFirstParent(repoRoot, sha);
-        if (!ReviewSubjectStore.IsValidResultSha(parent)) return false;
-        return git.GetFirstParentRange(repoRoot, parent!, tip)?
-            .Any(commit => string.Equals(commit.Sha, sha, StringComparison.OrdinalIgnoreCase)) == true;
     }
 
     internal sealed record PassedReceipt(string Path, string Sha, string Reason, string TestLevel);

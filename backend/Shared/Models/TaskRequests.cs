@@ -184,7 +184,8 @@ public enum MoveJobStatus
     SourceStateMismatch,
     IntegrationFailed,
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
-    ActiveBatchMember
+    ActiveBatchMember,
+    MagazinePublicationRefused
 }
 
 public record OperatorReissueInstructions

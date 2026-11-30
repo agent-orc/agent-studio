@@ -414,9 +414,11 @@ project policy. The gate daemon uses the same capability registry as the other
 roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
 `gate:source-bundle`.
 
-On Linux the supervisor compares the device and inode of state directories to
-detect bind mount aliases. For a path that does not exist yet, it compares the
-nearest existing directory and the remaining path.
+On Linux and macOS the supervisor compares filesystem identities and follows
+parent traversal in symlink targets in filesystem order. This also detects
+Linux bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path. On a case-insensitive macOS
+volume this also rejects aliases whose remaining paths differ only by case.
 
 The host inventory projects both durable gate claims, including the post-merge
 lane. A role drain closes new admission after any request already in flight,
@@ -794,6 +796,24 @@ canonical registry evidence, a human Owner session, and a fresh single-use
 second-factor step-up. If the revision changed, read the current observation
 before confirming. Binding responses contain digests and metadata only.
 Native credentials stay in their respective role homes.
+
+### Quota admission for bound accounts (AGT-4402)
+
+When the standalone Task Server uses installation model routing, its coding
+claims, work permits and review claims use the claiming role's canonical
+provider binding. The binding must belong to the current registration instance
+and have been observed within three minutes. A fresh auth advertisement that
+reports a different credential generation or source invalidates that binding
+for admission. Periodic observations renew freshness. A change of identity,
+generation or registration instance changes the binding revision.
+
+The router reads only the bound account's current quota window. Roles on
+different machines that bind to the same account use the same window. Each
+separate account uses its own reading. Missing bindings or stale readings
+produce `account-quota-wait` when no permitted route can launch. The selected
+account digest, binding revision, reading time and expiry travel in the
+`modelSelection.accountQuota` receipt. Native sign-ins and authorizations
+remain with the Owner.
 
 ## Entry Points
 
@@ -1330,8 +1350,20 @@ unreported claim expires with its lease and is queued again.
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
   `commands.test` entries and coverage runs stay with the gates. Managed coding
-  runs use `scripts/agent-check.sh` for supported worktree checks. The command
-  returns a bounded summary with the full log path for targeted diagnostics.
+  runs use `scripts/agent-check.sh verify --base <integration-ref-or-SHA>` for
+  local author verification. Repeat `--test <project> <class>` for each required
+  .NET class, using a test alias or a solution test project path. With changes
+  confined to identifiable C# projects, the wrapper builds the affected projects,
+  their downstream consumers, and all projects required by the tests and guards
+  in one MSBuild solution-filter invocation. Configuration and ambiguous changes
+  select the full solution. `--full` also selects the full solution. Focused
+  tests and guards use `--no-build` and must match tests for each filter. The
+  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  selected projects, per-step timing and test counts, alongside the log. Changes
+  to tracked or non-ignored source inputs during the run invalidate the receipt.
+  Interrupted checks and checks that observe input changes leave a recovery
+  marker so the next run rebuilds the solution. Local wrapper .NET commands
+  coordinate access to build outputs within the checkout.
   Project commands cover unsupported checks and hosts or worktrees without
   a usable wrapper. Concept, planning and research framing omit it. Failure
   continuation briefs (`TaskFailureContinuationService`) carry the reason of the current

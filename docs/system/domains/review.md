@@ -66,9 +66,26 @@ Missing, aborted, empty or mismatched evidence leaves the measurement
 incomplete. A red run uses the same selection on the merge base and in a clean
 candidate repeat. Candidate-only assertions use the existing bounded controls.
 For a theory, the exact method filter selects its rows and the receipts must
-show the same row failing on the candidate and passing on the base. Inherited
-failures retain the integration-branch decision. The integration and deployment
-verification settings continue to govern their existing checks.
+show the same row failing on the candidate and passing on the base. A completed
+VSTest report can include xUnit failure notices for cases recorded as failed.
+Inherited failures are named in the verdict and allow delivery to continue.
+The branch-health reporter alerts once per red transition for the frozen
+required command, even if its position in the plan changes. The integration
+and deployment verification settings continue to govern their existing checks.
+
+The running server reads additive fields in the Studio review inventory,
+project execution definition and test quarantine with a warning naming the
+file and reader version. The review plan retains the known checks and lists
+the warnings with its suite selection. An unreadable fixed-check inventory
+also appears in the review report as a skipped check set. Direct and batch
+integration log compatibility warnings against the candidate commit using
+the integrating server's readers. Project definition authoring stays strict.
+
+A plan failure during hand-out relinquishes that lease and records the error
+on the attempt. The same poll can serve another card. The server persists
+the retry time for failed hand-outs, successor plans and missing-attempt
+recovery. After retries at one and three minutes, the scheduler parks the
+card with the last failure reason.
 
 ## Deterministic measurement dispositions (AGT-4099)
 

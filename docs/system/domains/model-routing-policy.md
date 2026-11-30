@@ -950,8 +950,8 @@ provider cannot accept work. Provider-native session ids never cross providers.
 A hard pin waits and names the pin in its receipt.
 
 Set `TaskServer:ModelRouteAdmissionEnabled` to `true` on the standalone Task
-Server to require an installation routing decision for coding and agent review
-claims. The setting defaults to `false`. A quota-only installation can keep
+Server to require an installation routing decision for coding claims, work
+permits and agent review claims. The setting defaults to `false`. A quota-only installation can keep
 `TaskServer:QuotaAdmissionBaseUrl` and `TaskServer:QuotaAdmissionBearerToken`
 and continue to claim through standalone routing. The Task Server can derive a
 routing credential from the installation's quota service or Studio proxy
@@ -970,11 +970,19 @@ verifies the service identity through `GET /api/model-selection/plan`. A Studio 
 restarting or has yet to be upgraded produces a startup warning. Enabled
 claims wait for a fresh, authorized planning decision.
 
-The Task Server sends fresh accepted models and host health to
+The Task Server sends fresh accepted models, host health and account bindings to
 `POST /api/model-selection/plan`. A bounded background cache refreshes decisions
 outside claim transactions with one concurrent request, at most 32 pending
 reads and 256 cached entries. Decisions are fresh for 60 seconds and keyed by
-task version, step, route and host facts. The authority supplies published
+task version, step, route and host facts, including account binding revisions.
+Admission for a native provider route requires a fresh quota observation for
+the canonical account. The launch receipt expires at the original reading's
+deadline. An unscoped request with multiple fresh accounts waits when no
+permitted equivalent has usable quota evidence. The same planner applies class
+reserves, hard pins and equivalence floors. An account-scoped same-session
+continuation waits for its session route.
+
+The authority supplies published
 equivalent models to the existing model-acceptance probe inventory, so a cold
 review host can prove the alternate model without an operator configuring a
 fallback profile. A pending read or three-second authority timeout returns a
