@@ -11,6 +11,7 @@ public sealed record ProcessResult(
 {
     public bool Success => ExitCode == 0;
     internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
+    internal string? ReviewTestReportPath { get; init; }
 }
 
 /// <summary>
@@ -19,6 +20,9 @@ public sealed record ProcessResult(
 /// </summary>
 public static class ProcessRunner
 {
+    internal static Task<ProcessResult> InitializeGitRepositoryAsync(string directory, CancellationToken ct)
+        => RunAsync("git", ["init", "-q"], workingDirectory: directory, ct: ct);
+
     // A single agent run can stream unbounded output (full-file dumps, large
     // diffs). The daemon lives for days across many such runs, so the retained
     // copy must be capped: keep only the tail of each stream under a hard byte

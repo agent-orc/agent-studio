@@ -147,6 +147,7 @@ public class TaskStateMachine
         long? expectedSourceTaskJsonWriteTicks = null,
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
         IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
     {
         if (!TaskStates.All.Contains(targetState))
@@ -257,6 +258,10 @@ public class TaskStateMachine
                 || !CompletionContractPolicy.IsUsableReason(reason?.Trim())))
                 return new MoveJobOutcome(MoveJobStatus.Failure, ArchiveOverrideActorPolicy.Refusal);
         }
+
+        using var moveGuard = acquireMoveGuard?.Invoke(recheck);
+        if (acquireMoveGuard is not null && moveGuard is null)
+            return new MoveJobOutcome(MoveJobStatus.SourceStateMismatch, "The attempt changed before the lane move.");
 
         // The admission guard has accepted the move. Keep the result write
         // inside the lane lock so a failed write leaves the source lane intact.

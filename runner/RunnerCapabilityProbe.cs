@@ -764,32 +764,63 @@ internal static class RunnerCapabilityProbe
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
+        var result = ReadCliVersionOutput(path, 5_000);
+        if (result is null) return null;
+        var output = $"{result.StdOut} {result.StdErr}";
+        var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
+        return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+    }
+
+    // Host-owned metadata probe. The execution layer still owns all agent turns.
+    internal static ProcessResult? ReadCliVersionOutput(
+        string executable, int timeoutMilliseconds, string? workingDirectory = null,
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
+    {
         try
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = path,
+                    FileName = executable,
+                    WorkingDirectory = workingDirectory ?? string.Empty,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                 }
             };
+            if (environment is not null)
+            {
+                process.StartInfo.Environment.Clear();
+                foreach (var entry in environment)
+                    process.StartInfo.Environment[entry.Key] = entry.Value;
+            }
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(5_000))
+            Task<string> stdout;
+            Task<string>? stderr = null;
+            if (firstStdoutLineOnly)
+            {
+                // Drain both streams while the command runs. A descendant may keep either pipe open.
+                var firstLine = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                process.OutputDataReceived += (_, data) => firstLine.TrySetResult(data.Data ?? string.Empty);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                stdout = firstLine.Task;
+            }
+            else
+            {
+                stdout = process.StandardOutput.ReadToEndAsync();
+                stderr = process.StandardError.ReadToEndAsync();
+            }
+            if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
-            if (!Task.WaitAll([stdout, stderr], 1_000)) return null;
-            var output = $"{stdout.Result} {stderr.Result}";
-            var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
-            return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
         catch
         {

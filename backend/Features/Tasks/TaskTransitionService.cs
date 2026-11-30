@@ -210,7 +210,8 @@ public sealed class TaskTransitionService
         long? expectedSourceTaskJsonWriteTicks = null,
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false,
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
@@ -441,7 +442,8 @@ public sealed class TaskTransitionService
                 beforeMove: EnsureResultAfterAdmission,
                 expectedSourceEnteredLaneAt: expectedSourceEnteredLaneAt,
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
-                recutArchive: recutArchive, operationId: operationId, acceptedResearchFields: magazineFields);
+                recutArchive: recutArchive, operationId: operationId,
+                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 

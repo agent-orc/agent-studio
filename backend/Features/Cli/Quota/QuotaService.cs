@@ -172,6 +172,21 @@ public sealed class QuotaService
         }
     }
 
+    /// <summary>Reads only the canonical subscription selected for the claiming role.</summary>
+    public QuotaRoutingEvidence GetRoutingEvidence(string cliType, string? subscriptionKey)
+    {
+        if (!HostQuotaCoordinator.SupportsProvider(cliType))
+            return new(QuotaRoutingEvidenceKind.Unscoped, null, []);
+        if (!HostQuotaCoordinator.Valid(cliType, subscriptionKey)
+            || subscriptionKey == ProviderAccountDigest.Create(cliType, null))
+            return new(QuotaRoutingEvidenceKind.UnresolvedBinding, null, []);
+        if (_networked && !_pinnedDemo && _cache.TryGetValue(cliType + ":" + subscriptionKey, out var snapshot)
+            && HostQuotaCoordinator.IsFreshForAdmission(snapshot.FetchedAt, snapshot.Error, _clock.GetUtcNow().UtcDateTime, _ttl)
+            && snapshot.Windows.Any(window => window.UsedPct is { } used && double.IsFinite(used)))
+            return new(QuotaRoutingEvidenceKind.CurrentAccount, snapshot, [snapshot]);
+        return new(QuotaRoutingEvidenceKind.Missing, null, []);
+    }
+
     /// <summary>Accept a parsed host reading through the same cache, gate and history path.</summary>
     public void IngestHostReading(AgentStudio.TaskServer.Contracts.HostQuotaReadingDto reading)
     {
@@ -518,6 +533,7 @@ public enum QuotaRoutingEvidenceKind
     Missing,
     CurrentAccount,
     MultipleAccounts,
+    UnresolvedBinding,
 }
 
 /// <summary>Account-scoped admission facts, separate from the historical quota report.</summary>
