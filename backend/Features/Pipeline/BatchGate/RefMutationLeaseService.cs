@@ -9,6 +9,7 @@ namespace AgentStudio.Pipeline;
 /// <summary>Cross-process project ref mutation boundary with a durable fence.</summary>
 public sealed class RefMutationLeaseService
 {
+    private const string StorageDirectory = "ref-mutation-leases";
     private readonly string _root;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _local = new();
 
@@ -19,7 +20,25 @@ public sealed class RefMutationLeaseService
     internal RefMutationLeaseService(string? root, Action<string>? writeBoundary)
     {
         _writeBoundary = writeBoundary;
-        _root = root ?? LocalStateRoot.Combine("agentstudio", "ref-mutation-leases");
+        _root = root ?? StorageRoot(LocalStateRoot.Resolve());
+    }
+
+    private static string StorageRoot(string localStateRoot) =>
+        Path.Combine(localStateRoot, "agentstudio", StorageDirectory);
+
+    internal static void VerifyServingCompatibility(string localStateRoot)
+    {
+        var root = StorageRoot(localStateRoot);
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(root))
+                _ = ReadHighWater(Path.Combine(directory, "fence"), Path.Combine(directory, "fence.history"),
+                    "serving candidate", directory);
+        }
+        catch (DirectoryNotFoundException) when (!Directory.Exists(root))
+        {
+            // Fresh installations have no repository fences to read.
+        }
     }
 
     public async Task<Lease> AcquireAsync(

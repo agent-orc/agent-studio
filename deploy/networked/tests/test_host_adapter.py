@@ -27,6 +27,50 @@ deploy = module("deploy")
 
 
 class HostAdapterTests(unittest.TestCase):
+    def test_serving_candidate_runs_with_read_only_mounts_and_reports_next_generation(self):
+        revision = "a" * 40
+        responses = [
+            json.dumps({"formatVersion": 1, "currentGeneration": 4, "nextGeneration": 5,
+                        "releaseSha": revision}),
+            revision,
+        ]
+        with patch.object(remote, "run", side_effect=responses) as docker:
+            self.assertEqual(5, remote.verify_serving_candidate("pinned-image", Path("/w"), Path("/h")))
+        argv = docker.call_args_list[0].args[0]
+        self.assertIn("--read-only", argv)
+        self.assertEqual("none", argv[argv.index("--network") + 1])
+        self.assertIn("type=bind,src=/w,dst=/data/workspace,readonly", argv)
+        self.assertIn("type=bind,src=/h,dst=/data/home,readonly", argv)
+
+    def test_managed_switch_keeps_owner_running_when_candidate_is_incompatible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            # A durable marker still forces verification after the env key is lost.
+            (Path(folder) / "workspace" / ".serving-authority").mkdir(parents=True)
+            env.write_text(f"STUDIO_DATA_DIR={folder}\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            with patch.object(remote, "verify_serving_candidate", side_effect=RuntimeError("incompatible")), \
+                    patch.object(remote, "run") as docker:
+                with self.assertRaisesRegex(RuntimeError, "incompatible"):
+                    remote.switch_server(host, "old-image", {"STUDIO_API_DIGEST": "replacement"})
+                docker.assert_not_called()
+            self.assertEqual(f"STUDIO_DATA_DIR={folder}\n", env.read_text())
+
+    def test_managed_rollback_stops_the_owner_and_installs_the_verified_generation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
+            with patch.object(remote, "verify_serving_candidate", return_value=5) as verify, \
+                    patch.object(remote, "run", side_effect=[json.dumps(rendered), "", ""]) as docker:
+                remote.switch_server(host, "previous-release", {"STUDIO_API_DIGEST": "previous-digest"})
+            verify.assert_called_once_with("previous-release", Path(folder) / "workspace", Path(folder) / "home")
+            self.assertEqual(["stop", "api"], docker.call_args_list[1].args[0][-2:])
+            self.assertEqual(["--wait", "--wait-timeout", "180", "api", "frontend"],
+                             docker.call_args_list[2].args[0][-5:])
+            self.assertEqual("5", remote.env_read(env)["STUDIO_SERVING_GENERATION"])
+
     def test_example_requires_running_compose_project_labels(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         hosts = {host["role"]: host for host in example["hosts"]}
