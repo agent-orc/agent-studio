@@ -382,7 +382,10 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   all recommendations`; use one entry per slice. An entry's `dependsOn` slice
   ids become plain `dependsOn` edges to the predecessor slice cards (not
   `requiresCompletion` edges on the concept), and promoting a slice also
-  promotes its predecessors first.
+  promotes its predecessors first. An entry can also declare existing producer
+  cards by stable key in `externalDependsOn`. These use the ordinary
+  dependency pickup gate. See the
+  [Dossier promotion contract](pipeline.md#post-step-lifecycle-and-ownership).
 - Promotion and acceptance are separate actions (AGT-3701).
   `POST /api/tasks/{id}/promote-concept` (from Human review or Accepted) only
   creates the selected slices (`itemIndexes`, empty for all), records the
@@ -1943,6 +1946,36 @@ It shows each completion headline and full reason, plus the count ready to
 accept among those cards, and refreshes on the attention poll. An unavailable
 preview is labelled unavailable rather than ready. The background operator
 fact sweep does not run completion checks or Git.
+
+#### Acceptance candidates (AGT-4290)
+
+Send `includeCandidates: true` to the same readiness POST for a scoped
+candidate report. A project sweep includes Human Review and Ready cards with
+a queued round. Named items can also inspect a card whose window has closed.
+Each item includes the current attempt, brief and result, the containing
+published tip, verification evidence, the completion disposition, the
+receiving owner, and any pending claim. The cutoff is unknown while a claim
+can still happen. A lease receipt or observed entry into Progress supplies
+the cutoff when pickup wins.
+
+The acceptance observer publishes `acceptance-rail.candidate-changed` through
+the project-scoped operator decision feed on task, review, verification and
+publication changes. It reconciles at startup and once a minute to recover
+missed inputs. Available candidates go to the acceptance rail where its
+existing policy permits automatic acceptance. Queued Ready rounds go to the
+human operator. A verification gap identifies the tree to attest or awaits
+covering post-merge green. A content gap requests a verdict for the current
+brief.
+
+Consumers recheck a feed observation by sending its `opportunityId` as the
+named item's `expectedOpportunityId` on the readiness POST. The returned ID
+identifies the current published occurrence when it matches the fresh preview.
+The preview can show available evidence while publication is pending, with no
+handoff ID. A claim or changed evidence invalidates the handoff, and the feed
+records the closure. When the same evidence becomes eligible again, the
+observer publishes a new ID.
+Acceptance continues through the existing move path and its own admission
+checks. Both the candidate read and the observer submit zero moves.
 
 ## Task-tab refinement projection
 

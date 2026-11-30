@@ -26,6 +26,8 @@ public sealed class PostMergeRunStore
 
     internal string Root => _root;
 
+    internal event Action<string>? GreenRecorded;
+
     public PostMergeProjectState SetDevelopDisposition(string projectId, string developState, string? lineStop,
         string? inconclusiveRunId = null)
     {
@@ -169,11 +171,12 @@ public sealed class PostMergeRunStore
     public PostMergeProjectState? Record(string projectId, PostMergeRunRecord run,
         string? owner = null, long fence = 0, DateTimeOffset? observedAt = null)
     {
+        PostMergeProjectState state;
         lock (_gate)
         {
             if (run.Commands is null || run.Verdicts is null)
                 return null;
-            var state = ReadLocked(projectId);
+            state = ReadLocked(projectId);
             if (state.Runs.FirstOrDefault(item => item.Id == run.Id) is { } recorded)
                 return JsonSerializer.Serialize(recorded, Json) == JsonSerializer.Serialize(run, Json) ? state : null;
             // Historical receipts may predate command evidence validation.
@@ -245,8 +248,9 @@ public sealed class PostMergeRunStore
             }
             else return null;
             WriteLocked(projectId, state, custody, replaceCustody: true);
-            return state;
         }
+        if (run.Status == "green") GreenRecorded?.Invoke(projectId);
+        return state;
     }
 
     internal static bool HasBlankCommandEvidence(PostMergeRunRecord run) =>
@@ -331,9 +335,10 @@ public sealed class PostMergeRunStore
     {
         directory = "";
         index = -1;
-        // Both UNC spellings include a host and share before any directories.
-        // A single leading slash is POSIX, where a backslash is literal.
-        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        // Exactly two leading forward slashes denote UNC. Other absolute POSIX
+        // prefixes keep backslashes literal, even in the first directory name.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal)
+            && !path.StartsWith("///", StringComparison.Ordinal);
         if (forwardUnc && path.Contains('\\'))
             return false;
         var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);

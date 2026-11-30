@@ -62,6 +62,20 @@ public class RunnerOptionsTests
         Assert.Equal(3, options.IdleWatchdogMinutes);
     }
 
+    [Theory]
+    [InlineData(null, 120)]
+    [InlineData("0", 120)]
+    [InlineData("90", 90)]
+    [InlineData("900", 600)]
+    public void Model_acceptance_probe_deadline_is_configurable_and_bounded(string? setting, int expected)
+    {
+        _environment["RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS"] = setting;
+
+        var (options, _, _, _) = Parse(["--poll"]);
+
+        Assert.Equal(expected, options.ModelAcceptanceProbeTimeoutSeconds);
+    }
+
     /// <summary>
     /// AGT-2866: both roles must derive the same cores-per-slot budget, so both
     /// slot counts are host configuration, not per-role configuration. The

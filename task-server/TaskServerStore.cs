@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
@@ -66,7 +67,8 @@ public sealed partial class TaskServerStore
     // 44 adds bounded, capability-gated one-shot model jobs.
     // 45 binds those jobs to the runner instance that claimed them.
     // 46 persists the last accepted TOTP step for each Studio user.
-    public const int CurrentSchemaVersion = 46;
+    // 47 persists the sibling-to-physical allocation and immutable CPU reservations.
+    public const int CurrentSchemaVersion = 47;
 
     /// <summary>
     /// Reserved <c>projectId</c> route value meaning "resolve this task by id
@@ -748,28 +750,27 @@ public sealed partial class TaskServerStore
         }
         if (string.IsNullOrWhiteSpace(taskId)) throw new KeyNotFoundException("Task was not found.");
 
-        var runs = new List<RunDto>();
-        await using (var runCommand = Command(connection, """
-            SELECT id, task_id, status, runner_id, fence, created_at, started_at, finished_at, brief_version
-              FROM runs WHERE task_id = $task ORDER BY created_at, id;
-            """, ("$task", taskId)))
-        await using (var reader = await runCommand.ExecuteReaderAsync(ct))
+        var result = new List<ExecutionAttemptTimelineDto>();
+        await using var runCommand = Command(connection, """
+            SELECT r.id, r.task_id, r.status, r.runner_id, r.fence,
+                   r.created_at, r.started_at, r.finished_at, r.brief_version,
+                   (SELECT payload_json FROM events WHERE run_id = r.id AND kind = 'execution.outcome.classified'
+                    ORDER BY cursor DESC LIMIT 1),
+                   (SELECT json_extract(payload_json, '$.text') FROM events
+                    WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
+                    ORDER BY cursor DESC LIMIT 1)
+              FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
+            """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
+        await using var reader = await runCommand.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
         {
-            while (await reader.ReadAsync(ct)) runs.Add(ReadRun(reader));
-        }
-
-        var result = new List<ExecutionAttemptTimelineDto>(runs.Count);
-        foreach (var run in runs)
-        {
-            await using var outcomeCommand = Command(connection, """
-                SELECT payload_json FROM events
-                 WHERE run_id = $run AND kind = 'execution.outcome.classified'
-                 ORDER BY cursor DESC LIMIT 1;
-                """, ("$run", run.RunId));
-            var payload = Convert.ToString(await outcomeCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
-            var decision = string.IsNullOrWhiteSpace(payload)
-                ? null
-                : JsonSerializer.Deserialize<ExecutionOutcomeDecision>(payload, OutcomeJson);
+            var run = ReadRun(reader);
+            var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
+            var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
+                : JsonSerializer.Deserialize<ExecutionOutcomeDecision>(outcomePayload, OutcomeJson);
+            var summary = reader.IsDBNull(10) ? null : StatusCommandRunSummary.FromLogLine(reader.GetString(10));
+            if (summary?.AttemptId == run.RunId)
+                run = run with { StatusCommands = summary.Commands };
             result.Add(new ExecutionAttemptTimelineDto(run, decision));
         }
         return result;
@@ -919,6 +920,12 @@ public sealed partial class TaskServerStore
             if (removedAt is not null and not DBNull)
                 throw new TaskServerConflictException(
                     "host-removed", "A removed host cannot register a new runner instance.");
+            var previousHost = await ScalarAsync(connection, "SELECT host_id FROM runners WHERE id = $id;",
+                ct, transaction, ("$id", id)) as string;
+            if (previousHost is not null && previousHost != request.HostId.Trim()
+                && (await ReadPhysicalCapacityAsync(connection, transaction, previousHost, ct))?.PhysicalReservation is not null)
+                throw new TaskServerConflictException("physical-host-runner-bound",
+                    "A runner in a physical allocation cannot register under a different host id.");
             var existingCapabilitiesJson = Convert.ToString(
                 await ScalarAsync(
                     connection,
@@ -1029,12 +1036,11 @@ public sealed partial class TaskServerStore
                     ("$host", request.HostId.Trim()),
                     ("$max", bootstrapMaxParallelism),
                     ("$now", now));
-                runtimeCapacity = await ReadRuntimeCapacitySettingsAsync(
-                    connection,
-                    transaction,
-                    request.HostId.Trim(),
-                    ct);
             }
+            runtimeCapacity = CapacityForRoleHost(
+                await ReadPhysicalCapacityAsync(connection, transaction, request.HostId.Trim(), ct), request.HostId.Trim());
+            if (!managesCodingCapacity && runtimeCapacity?.PhysicalReservation is null)
+                runtimeCapacity = null;
             attemptAdoptions = await ReAdoptRunnerAttemptsAsync(
                 connection,
                 transaction,
@@ -1516,13 +1522,14 @@ public sealed partial class TaskServerStore
                 connection, transaction, request.RunnerId, request.InstanceId, ct);
             var capabilityRunner = await ReadCapabilityRunnerAsync(
                 connection, transaction, request.RunnerId, request.InstanceId, ct);
-            var runtimeCapacity = await ReadRuntimeCapacitySettingsAsync(
+            var runtimeCapacity = await ReadPhysicalCapacityAsync(
                 connection,
                 transaction,
                 capabilityRunner.HostId,
                 ct)
                 ?? throw new InvalidOperationException(
                     $"Runtime capacity is missing for host '{capabilityRunner.HostId}'.");
+            var advertisedCapacity = CapacityForRoleHost(runtimeCapacity, capabilityRunner.HostId);
             var hostProjectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 transaction,
@@ -1592,7 +1599,7 @@ public sealed partial class TaskServerStore
                     "empty",
                     Message: capabilityAdmission.Message,
                     ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                    RuntimeCapacity: advertisedCapacity,
                     PlacementReason: capabilityAdmission.Reason ?? "host-capability-unavailable",
                     ReprobeCapabilities: capabilityAdmission.Required
                         .Where(key => key.StartsWith("provider-auth:", StringComparison.Ordinal))
@@ -1605,7 +1612,7 @@ public sealed partial class TaskServerStore
                     "empty",
                     Message: "Runner has no available execution slot.",
                     ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                    RuntimeCapacity: advertisedCapacity,
                     PlacementReason: "host-slots-unavailable");
                 return;
             }
@@ -1615,41 +1622,29 @@ public sealed partial class TaskServerStore
                     "empty",
                     Message: HostProjectPolicyMissingMessage(capabilityRunner.HostId),
                     ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                    RuntimeCapacity: advertisedCapacity,
                     PlacementReason: HostProjectPolicyMissingReason);
                 return;
             }
-            var envelopeAdmission = await EvaluateHostEnvelopeAsync(
-                connection,
-                transaction,
-                capabilityRunner.HostId,
-                HostRoles.Coding,
-                request.RunnerId,
-                ct);
-            if (!envelopeAdmission.Admitted)
+            var physical = runtimeCapacity.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, runtimeCapacity.HostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, capabilityRunner.HostId,
+                request.RunnerId, ReservationRole.Coding,
+                adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null, runtimeCapacity, occupied, ct);
+            if (!reservation.Admission.Admitted)
             {
-                response = new ClaimResponse(
-                    "empty",
-                    Message: envelopeAdmission.Message,
-                    ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
-                    PlacementReason: envelopeAdmission.Reason);
+                response = new ClaimResponse("empty",
+                    Message: reservation.Admission.Message,
+                    ReconciliationActions: reconciliationActions, RuntimeCapacity: advertisedCapacity,
+                    PlacementReason: reservation.Admission.Reason);
                 return;
             }
-            // Gate grants (DP-S4 grant switch) share this host allocation.
-            var occupiedHostSlots = await CountOccupiedHostGrantsAsync(
-                connection,
-                transaction,
-                capabilityRunner.HostId,
-                ct);
-            if (occupiedHostSlots >= runtimeCapacity.MaxParallelism)
+
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, capabilityRunner.HostId, ct, reserved: 1))
             {
-                response = new ClaimResponse(
-                    "empty",
-                    Message:
-                        $"Host runtime capacity is full ({occupiedHostSlots}/{runtimeCapacity.MaxParallelism}).",
-                    ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                response = new ClaimResponse("empty",
+                    Message: "The host has no free coding slot.",
+                    ReconciliationActions: reconciliationActions, RuntimeCapacity: advertisedCapacity,
                     PlacementReason: "host-capacity-full");
                 return;
             }
@@ -1762,7 +1757,7 @@ public sealed partial class TaskServerStore
                     "empty",
                     Message: modelRefusal ?? "No admissible task is ready.",
                     ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                    RuntimeCapacity: advertisedCapacity,
                     PlacementReason: placementReason);
                 return;
             }
@@ -1777,7 +1772,7 @@ public sealed partial class TaskServerStore
                 connection, transaction, capabilityRunner.HostId, request.RunnerId, request.InstanceId,
                 task.ProjectId, placementRequirements, task.CreatedAt,
                 adoption.ConfirmsDesired,
-                occupiedHostSlots < runtimeCapacity.MaxParallelism, ct);
+                grantAvailable: true, ct);
             if (string.Equals(_options.DynamicPlacementMode, "canary", StringComparison.Ordinal)
                 && _options.DynamicPlacementCanaryHostIds.Contains(
                     capabilityRunner.HostId, StringComparer.Ordinal)
@@ -1789,7 +1784,7 @@ public sealed partial class TaskServerStore
                 response = new ClaimResponse("empty",
                     Message: "Host placement is not admitted.",
                     ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: runtimeCapacity,
+                    RuntimeCapacity: advertisedCapacity,
                     PlacementReason: shadowPlacement.WarmPreferenceActive
                         ? "warm-repository-preference"
                         : string.Join(",", shadowPlacement.Rejected));
@@ -1841,10 +1836,10 @@ public sealed partial class TaskServerStore
                 INSERT INTO runs(
                     id, task_id, status, runner_id, fence, created_at, started_at,
                     required_capabilities_json, canary_capabilities_json, brief_version,
-                    coding_host_id, claim_principal_id)
+                    coding_host_id, claim_principal_id, reservation_half_cores, reservation_version)
                 VALUES (
                     $run, $task, 'running', $runner, $fence, $now, $now,
-                    $requiredCapabilities, $canaryCapabilities, $briefVersion, $codingHost, $claimPrincipal);
+                    $requiredCapabilities, $canaryCapabilities, $briefVersion, $codingHost, $claimPrincipal, $reservationCharge, $reservationVersion);
                 INSERT INTO leases(task_id, lease_id, run_id, runner_id, instance_id, fence, acquired_at, expires_at, status)
                 VALUES ($task, $lease, $run, $runner, $instance, $fence, $now, $expires, 'active');
                 UPDATE pending_follow_ups
@@ -1856,6 +1851,8 @@ public sealed partial class TaskServerStore
                 ("$run", runId), ("$task", task.TaskId), ("$runner", request.RunnerId), ("$instance", request.InstanceId),
                 ("$fence", fence), ("$lease", leaseId), ("$now", Iso(now)), ("$expires", Iso(expires)),
                 ("$codingHost", capabilityRunner.HostId),
+                ("$reservationCharge", reservation.Grant?.HalfCores),
+                ("$reservationVersion", reservation.Grant?.AllocationVersion),
                 ("$claimPrincipal", claimPrincipalId),
                 ("$requiredCapabilities", JsonSerializer.Serialize(capabilityAdmission.Required)),
                 ("$canaryCapabilities", JsonSerializer.Serialize(capabilityAdmission.Canaries)),
@@ -1938,7 +1935,8 @@ public sealed partial class TaskServerStore
                 }), ct);
             await RecordPlacementShadowAsync(connection, transaction, task.TaskId,
                 request.RunnerId, capabilityRunner.HostId, "claimed", shadowPlacement,
-                runtimeCapacity.AllocationVersion, 2, leaseId, fence, now, ct);
+                runtimeCapacity.AllocationVersion, reservation.Grant?.HalfCores
+                    ?? PhysicalHostReservationPolicy.LegacyCodingHalfCores, leaseId, fence, now, ct);
             string? quotaWarning = null;
             if (quotaProjectNames.TryGetValue(task.ProjectId, out var claimedProjectName))
             {
@@ -1965,7 +1963,7 @@ public sealed partial class TaskServerStore
                 ReconciliationActions: reconciliationActions,
                 RequiredCapabilities: capabilityAdmission.Required,
                 CanaryCapabilities: capabilityAdmission.Canaries,
-                RuntimeCapacity: runtimeCapacity,
+                RuntimeCapacity: advertisedCapacity,
                 ModelFallback: providerContinuation?.Fallback,
                 ContinuationBaseRef: startingRef ?? mechanicalBase.Ref ?? providerContinuation?.BaseRef,
                 ContinuationBaseSha: startingSha ?? mechanicalBase.Sha ?? providerContinuation?.BaseSha,
@@ -1975,7 +1973,9 @@ public sealed partial class TaskServerStore
                 MechanicalFreshRoute: mechanicalFreshRoute,
                 FollowUp: followUp,
                 PlacementReason: placementReason,
-                ContinuationIntent: continuationIntent, ModelSelection: modelSelection);
+                ContinuationIntent: continuationIntent, ModelSelection: modelSelection,
+                PhysicalGrant: reservation.Grant,
+                StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
         if (_selectionPoster is not null)
             foreach (var receipt in selectionReceipts)
@@ -2941,6 +2941,8 @@ public sealed partial class TaskServerStore
                 result = replay;
                 return;
             }
+            if (IsReservedAuthorCheckLog(request))
+                throw new ArgumentException("The author-check log path and identity are reserved for fenced author-check receipts.");
             var lease = await ReadLeaseAsync(connection, transaction, runId, ct)
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             if (lease.Fence != request.Fence)
@@ -2984,14 +2986,18 @@ public sealed partial class TaskServerStore
         return result!;
     }
 
-    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(string runId, CancellationToken ct)
+    public async Task<IReadOnlyList<ArtifactDto>> ListArtifactsAsync(
+        string runId, CancellationToken ct, bool includeAuthorCheckLogs = true)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence,
                    source_path, pointer_only
-              FROM artifacts WHERE run_id = $run ORDER BY created_at, id;
-            """, ("$run", runId));
+              FROM artifacts WHERE run_id = $run
+               AND ($includeChecks = 1 OR NOT EXISTS (
+                   SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id))
+             ORDER BY created_at, id;
+            """, ("$run", runId), ("$includeChecks", includeAuthorCheckLogs ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<ArtifactDto>();
         while (await reader.ReadAsync(ct)) result.Add(ReadArtifact(reader));
@@ -4858,6 +4864,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runs", "required_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
         await EnsureColumnAsync(connection, "runs", "canary_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
         await EnsureColumnAsync(connection, "runs", "brief_version", "TEXT", ct);
+        await EnsureColumnAsync(connection, "runs", "status_command_interval_seconds", "INTEGER", ct);
         await EnsureColumnAsync(connection, "runners", "host_orchestrator_minimum", "TEXT", ct);
         await EnsureColumnAsync(connection, "runners", "host_orchestrator_maximum", "TEXT", ct);
         await EnsureColumnAsync(connection, "runners", "role_max_parallelism", "INTEGER", ct);
@@ -4948,6 +4955,7 @@ public sealed partial class TaskServerStore
         await ApplyStudioRunnerOrchestratorMigrationAsync(connection, ct);
         await ApplyStudioTaskMetadataMigrationAsync(connection, ct);
         await EnsureAllocationVersionColumnAsync(connection, ct);
+        await ApplyPhysicalReservationMigrationAsync(connection, ct);
         await ApplyStudioTaskLifecycleExtrasMigrationAsync(connection, ct);
         await ApplyStudioTaskArtifactsMigrationAsync(connection, ct);
         await ApplyTaskContentMigrationAsync(connection, ct);
@@ -5793,7 +5801,8 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT id, run_id, name, media_type, sha256, size_bytes, idempotency_key, fence, created_at, sequence
-              FROM artifacts WHERE idempotency_key = $key;
+              FROM artifacts WHERE idempotency_key = $key
+               AND NOT EXISTS (SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id);
             """, transaction, ("$key", key));
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadArtifact(reader) : null;

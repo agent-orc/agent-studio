@@ -28,15 +28,19 @@ async function enroll(page: Page, workspace: string, role: 'coding' | 'review'):
   await expect(access.getByTestId('access-runners')).toBeVisible();
   await access.getByTestId('access-enrollment-open').click();
   await access.getByTestId('access-enrollment-name').fill(`networked-${role}`);
+  await access.getByTestId('access-enrollment-kind').selectOption(role);
   await access.getByTestId('access-enrollment-projects').getByLabel('All projects').check();
   const created = page.waitForResponse(response => response.url().endsWith('/api/auth/runner-enrollments')
     && response.request().method() === 'POST');
   await access.getByTestId('access-enrollment-create').click();
-  const payload = await (await created).json() as { enrollmentCode: string };
+  const payload = await (await created).json() as { enrollmentCode: string; repositoryAccess: string };
+  expect(payload.repositoryAccess).toBe(role === 'coding' ? 'write' : 'read');
   const code = payload.enrollmentCode;
   expect(code).toMatch(/^enr\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const issued = access.getByTestId('access-enrollment-code');
   await expect(issued).toContainText(code);
+  await issued.getByTestId('access-enrollment-code-done').click();
+  await access.getByTestId('access-detail-panel').getByTestId('sidesheet-close').click();
 
   const repoRoot = resolve(__dirname, '../../..');
   const dll = join(repoRoot, 'runner/bin/e2e-publish/agent-host.dll');
@@ -88,6 +92,7 @@ async function enroll(page: Page, workspace: string, role: 'coding' | 'review'):
 
 test('URL project creates a server checkout and its first coding card integrates', async ({ page }) => {
   test.setTimeout(16 * 60_000);
+  page.setDefaultTimeout(30_000);
   const workspace = process.env.PW_E2E_WORKSPACE;
   expect(workspace).toBeTruthy();
   expect(existsSync(join(workspace!, 'first-run-origin.git'))).toBe(true);

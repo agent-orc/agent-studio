@@ -12,6 +12,7 @@ import {
   signal,
   Type,
   untracked,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { NgComponentOutlet } from '@angular/common';
@@ -66,7 +67,7 @@ import { ExplorerSectionsService } from './services/explorer-sections.service';
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
-import { StudioTab, studioTabKey } from './studio-shell.types';
+import { MagazineTab, StudioTab, studioTabKey } from './studio-shell.types';
 import { tabAccessibleName, taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
 import { requestErrorMessage } from './studio-shell.request-error';
 import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from './services/task-tab-scope';
@@ -74,7 +75,7 @@ import { GlobalSearchComponent } from './components/global-search/global-search.
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
-import { OperatorAttentionService } from '../operator-attention';
+import { DecisionDeskComponent, OperatorAttentionService } from '../operator-attention';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent } from '../shell/components/account-control/account-control';
@@ -104,7 +105,7 @@ import { cliColorFor, normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, StatusIndicatorComponent, StudioTabOverflowComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, StatusIndicatorComponent, StudioTabOverflowComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -151,12 +152,23 @@ export class StudioShellComponent {
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
+  readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);
   openTeam(): void { this.tabState.open({ kind: 'team', personaId: null }); }
   openInstallationMagazine(): void { this.tabState.open({ kind: 'magazine', scope: 'installation', label: 'Installation' }); }
   openWorkspaceMagazine(id: string, label: string): void { this.tabState.open({ kind: 'magazine', scope: `workspace:${id}`, label }); }
+  magazineLabel(tab: MagazineTab): string {
+    if (tab.scope === 'installation') return 'Installation';
+    if (tab.scope.startsWith('workspace:')) {
+      return this.registryWorkspaces().find(workspace => `workspace:${workspace.id}` === tab.scope)?.displayName
+        ?? tab.label ?? 'Workspace';
+    }
+    return this.registryProjects().find(project => `project:${project.id}` === tab.scope)?.displayName
+      ?? tab.label ?? 'Project';
+  }
   magazineProjects(): MagazineChild[] { return this.registryProjects().map(project => ({ scope: `project:${project.id}`, label: project.displayName })); }
   magazineChildren(scope: string): MagazineChild[] {
     if (scope === 'installation') return this.registryWorkspaces().map(ws => ({ scope: `workspace:${ws.id}`, label: ws.displayName }));
@@ -1120,10 +1132,12 @@ export class StudioShellComponent {
     switch (tab.kind) {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
+      case 'decision-desk':
+        return 'Decision Desk';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':
-        return `${tab.label} · Magazine`;
+        return `${this.magazineLabel(tab)} · Magazine`;
       case 'workbenches':
         return 'Dossiers';
       case 'task': {
@@ -1216,6 +1230,7 @@ export class StudioShellComponent {
       if (area) return area === 'Deploy' ? 'send' : 'activity';
       return this.railItemForSection(tab.section).railIcon ?? null;
     }
+    if (tab.kind === 'decision-desk') return 'bell';
     if (tab.kind === 'url-preview') return 'link';
     if (tab.kind === 'workbenches') return 'eye';
     if (tab.kind === 'workbench') return 'eye';

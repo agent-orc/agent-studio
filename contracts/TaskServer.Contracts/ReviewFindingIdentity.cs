@@ -121,7 +121,9 @@ public static class ReviewFindingIdentity
             }
 
             var unique = claims.Where(item => current.TryAdd(item.Id!, item)).ToArray();
-            return clean with { FindingClaims = unique.Length == 0 ? null : unique };
+            var suppliedBlockClaims = blocking && (verdict.FindingClaims is not null
+                || verdict.FindingRechecks?.Any(item => item?.Disposition == "still-present") == true);
+            return suppliedBlockClaims ? clean with { FindingClaims = unique } : clean;
         }).ToArray();
 
         if (!delivered || (previous is null && current.Count == 0))
