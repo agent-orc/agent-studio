@@ -1707,7 +1707,16 @@ public sealed class TaskIntegrationStatusService
                         step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable);
             }
             if (mergeFailure is not null)
+            {
+                if (mergeFailure.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
+                    && job.State == TaskStates.Escalated
+                    && GateFailureRouter.ReadReceipt(job.FolderPath) is { } receipt
+                    && receipt.Route?.Reason == GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview
+                    && string.Equals(receipt.DeliverySha, GateFailureRouter.DeliverySha(job),
+                        StringComparison.OrdinalIgnoreCase))
+                    mergeFailure = mergeFailure with { ReplayAvailable = false };
                 return mergeFailure with { ConflictReport = step.ConflictReport };
+            }
         }
 
         // AGT-2688: the merge into the integration branch can succeed locally

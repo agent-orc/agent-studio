@@ -572,7 +572,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var integrationBranch = status?.IntegrationBranch
                                 ?? TaskIntegrationBranch.Resolve(job, projectSettings.IntegrationBranch);
         var mergeStep = _integrationStatus.ReadLatestMergeStep(job);
-        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, job.FolderPath, deliverySha);
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, job.FolderPath, deliverySha, mergeStep?.CompletedAt);
         // TaskKey is a path-qualified scanner identity. Attempt authority uses
         // the card's stable public key, as GET /api/attempts/tasks/{key} does.
         var now = _time.GetUtcNow();
@@ -741,12 +741,15 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             || !string.Equals(subject.ResultSha, deliverySha, StringComparison.OrdinalIgnoreCase)
             || IsReplayHeld(ParkedBlockerMarker.TryRead(current.FolderPath), evaluation.Facts.GateEvidenceFailure))
             return new(GateEnvironmentRetryStatus.NotApplicable, "The delivery or its hold changed before replay.");
-        if (source == GateEnvironmentRetrySources.GateEvidence
-            && (current.State == TaskStates.Escalated
+        if (source == GateEnvironmentRetrySources.GateEvidence)
+        {
+            var completedAt = _integrationStatus.ReadLatestMergeStep(current)?.CompletedAt;
+            if (current.State == TaskStates.Escalated
                 || IntegrationGateJournal.Read(current.FolderPath) is not null
-                || GateEnvironmentRetryReceipts.Read(_timeline, current.FolderPath, deliverySha).EvidenceReplaySpent
-                || _integrationStatus.ReadLatestMergeStep(current)?.CompletedAt != evaluation.MergeStep?.CompletedAt))
-            return new(GateEnvironmentRetryStatus.NotApplicable, "The automatic gate evidence replay is no longer due.");
+                || completedAt != evaluation.MergeStep?.CompletedAt
+                || GateEnvironmentRetryReceipts.Read(_timeline, current.FolderPath, deliverySha, completedAt).EvidenceReplaySpent)
+                return new(GateEnvironmentRetryStatus.NotApplicable, "The automatic gate evidence replay is no longer due.");
+        }
         var relocationSection = evaluation.Host is { Quarantined: true }
             && (!evaluation.Facts.HostRepairSucceeded || evaluation.Facts.HostRecoverySpent)
             ? evaluation.RelocationSection : null;
@@ -760,10 +763,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             if (!GateEnvironmentHostRepairs.TryWrite(job.WatchPath, host, next))
                 return new(GateEnvironmentRetryStatus.AlreadyRunning, "The host fault budget changed before replay.");
         }
-        // The receipt is written before the merge starts. A crash between the
-        // receipt and the outcome then costs one rung instead of leaving a
-        // budget that can never be exhausted. An operator replay is not a rung:
-        // it restarts the ladder, so it carries rung 0.
+        // Environment rungs are charged on receipt. An evidence replay spends
+        // its single rung when a later merge completion confirms the attempt.
+        // Operator retries carry rung 0.
         var isOperator = source == GateEnvironmentRetrySources.Operator;
         var evidenceReplay = evaluation.Facts.GateEvidenceFailure;
         if (evidenceReplay && isOperator) source = GateEnvironmentRetrySources.GateEvidenceOperator;

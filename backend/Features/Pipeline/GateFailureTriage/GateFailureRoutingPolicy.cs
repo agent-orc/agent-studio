@@ -58,12 +58,14 @@ public sealed record GateFailureRoute(GateFailureRouteAction Action, string? Cat
 /// <param name="FixRoundsForDelivery">Gate fix rounds already started for this delivery SHA.</param>
 /// <param name="AutomaticRoundsEnabled">The project allows automatic failure continuations.</param>
 /// <param name="FixRoundsForFingerprint">Gate fix rounds already started for this card and fingerprint, across delivery SHAs.</param>
+/// <param name="EvidenceRetryHasPassedReview">The exact delivery has the passed review required for an evidence retry.</param>
 public sealed record GateFailureRoutingFacts(
     bool ReplayBudgetLeft,
     int? OtherCardsWithFingerprint,
     int FixRoundsForDelivery,
     bool AutomaticRoundsEnabled,
-    int FixRoundsForFingerprint = 0);
+    int FixRoundsForFingerprint = 0,
+    bool EvidenceRetryHasPassedReview = false);
 
 /// <summary>
 /// Pure routing of a classified gate failure (AGT-3009). The human park is the
@@ -73,6 +75,9 @@ public sealed record GateFailureRoutingFacts(
 /// </summary>
 public static class GateFailureRoutingPolicy
 {
+    internal const string EvidenceRetryWithoutPassedReview = "gate-evidence-no-passed-review";
+    private const string EvidenceRetry = "gate-evidence-retry";
+
     /// <summary>One fix round per delivery SHA. A round that changes nothing leaves the same SHA red.</summary>
     public const int MaxFixRoundsPerDelivery = 1;
 
@@ -124,11 +129,15 @@ public static class GateFailureRoutingPolicy
                     : new(GateFailureRouteAction.ParkExhausted,
                         GateFailureParkCategories.Product, "fix-round-budget-spent");
 
+            case GateFailureClasses.Undecidable when triage.CanReplayEvidence && !facts.EvidenceRetryHasPassedReview:
+                return new(GateFailureRouteAction.ParkUndecidable,
+                    GateFailureParkCategories.Undecidable, EvidenceRetryWithoutPassedReview);
+
             case GateFailureClasses.Undecidable when triage.CanReplayEvidence:
                 return facts.ReplayBudgetLeft
                     ? new(GateFailureRouteAction.ReplayGate, null, "gate-evidence-replay")
                     : new(GateFailureRouteAction.ParkUndecidable,
-                        GateFailureParkCategories.Undecidable, "gate-evidence-retry");
+                        GateFailureParkCategories.Undecidable, EvidenceRetry);
 
             default:
                 return new(GateFailureRouteAction.ParkUndecidable,
@@ -148,8 +157,10 @@ public static class GateFailureRoutingPolicy
             GateFailureRouteAction.AttachToCause => causeKey is null
                 ? "Waiting on the shared cause of this fingerprint."
                 : $"Waiting on {causeKey}, the shared cause of this fingerprint.",
-            GateFailureRouteAction.ParkUndecidable when triage.CanReplayEvidence =>
+            GateFailureRouteAction.ParkUndecidable when route.Reason == EvidenceRetry =>
                 "Use Retry integration to run the gate again for the same reviewed delivery.",
+            GateFailureRouteAction.ParkUndecidable when route.Reason == EvidenceRetryWithoutPassedReview =>
+                "A passed review of this delivery is required before the gate can be retried.",
             GateFailureRouteAction.ParkUndecidable =>
                 $"Missing evidence: {triage.MissingEvidence ?? "unknown"}. Decide whether the delivery or the environment caused the red gate.",
             _ when route.Reason == "environment-replay-budget-spent"

@@ -1827,7 +1827,7 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
-| `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per reviewed delivery SHA. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration. The reason names the failed merge record and the gate log |
+| `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
 | `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
 
 A merge whose gate ran no check because the repository defines no verify
@@ -1884,7 +1884,9 @@ parks with a typed category rather than `operator-decision`:
 `gate-environment-exhausted` (ladder spent, or automatic continuations
 disabled) and `gate-product` (fix round spent, disabled, or unable to start).
 An inconclusive evidence replay retains the passed review and uses its own
-budget. Other `gate-undecidable` failures ask a person to judge the evidence.
+budget. A merge completion newer than the retry receipt spends that budget.
+A restart that finds only the triggering failure can still replay it. Other
+`gate-undecidable` failures ask a person to judge the evidence.
 A delivery still needs a verified gate result to integrate. The last routing per gate
 log is kept in `post-steps/gate-triage.json`, so a reconciler tick repeats a
 side effect at most once per log. Cause-card creation must succeed before an

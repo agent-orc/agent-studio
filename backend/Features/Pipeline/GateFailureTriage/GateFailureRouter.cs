@@ -138,7 +138,7 @@ public sealed class GateFailureRouter
             && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate)
             return new GateFailureRouting(receipt.Triage!, receipt.Route, receipt.ParkReason, receipt.CauseKey);
 
-        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha);
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha, step?.CompletedAt);
         if (triage.Class == GateFailureClasses.Undecidable && ledger.EvidenceReplaySpent)
             triage = triage with { AfterEvidenceReplay = true };
 
@@ -165,7 +165,9 @@ public sealed class GateFailureRouter
             otherCards?.Length,
             FixRoundsSpent(card, deliverySha),
             _settings.Get(card.ProjectName).AutomaticFailureContinuationsEnabled,
-            FixRoundsSpentForFingerprint(card, triage.Fingerprint));
+            FixRoundsSpentForFingerprint(card, triage.Fingerprint),
+            EvidenceRetryHasPassedReview: triage.CanReplayEvidence && deliverySha is not null
+                && _retries?.HasPassedReview(card.Key ?? card.TaskKey, deliverySha).Passed == true);
         var route = GateFailureRoutingPolicy.Decide(triage, facts);
         RetypeMergeStep(card, step, triage);
 
@@ -278,8 +280,7 @@ public sealed class GateFailureRouter
         // A gate the service's own stop interrupted resumes without spending a rung.
         if (GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(status)) return true;
         if (triage.CanReplayEvidence)
-            return !ledger.EvidenceReplaySpent
-                && _retries?.HasPassedReview(card.Key ?? card.TaskKey, deliverySha).Passed == true;
+            return !ledger.EvidenceReplaySpent;
         return !ledger.Parked && ledger.AttemptsSpent < options.MaxAttempts;
     }
 
@@ -403,7 +404,7 @@ public sealed class GateFailureRouter
         }
     }
 
-    private static string? DeliverySha(TaskInfo card)
+    internal static string? DeliverySha(TaskInfo card)
     {
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         return ReviewSubjectStore.IsValidResultSha(subject?.ResultSha) ? subject!.ResultSha : null;

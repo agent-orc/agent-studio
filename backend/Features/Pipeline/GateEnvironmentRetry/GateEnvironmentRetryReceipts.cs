@@ -51,8 +51,8 @@ public sealed record GateEnvironmentRetryLedger(
 /// <para>
 /// <c>pipeline-execution.json</c> cannot carry the count: it keeps exactly one
 /// row per step id, so every replay overwrites the previous merge attempt. The
-/// timeline is append-only, which is what a bounded budget needs, and it is
-/// already the ledger the acceptance rail counts its own replays from.
+/// timeline counts rungs, and the merge step confirms whether an automatic
+/// evidence replay progressed beyond its triggering failure.
 /// </para>
 /// <para>
 /// Receipts are scoped to the delivery SHA. A new delivery is a new review and
@@ -73,7 +73,8 @@ public static class GateEnvironmentRetryReceipts
     public static GateEnvironmentRetryLedger Read(
         TimelineLog timeline,
         string folderPath,
-        string? deliverySha)
+        string? deliverySha,
+        DateTime? mergeCompletedAt = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (string.IsNullOrWhiteSpace(deliverySha)) return GateEnvironmentRetryLedger.Empty;
@@ -109,7 +110,9 @@ public static class GateEnvironmentRetryReceipts
             spent,
             ladderRetries.Length == 0 ? null : ladderRetries.Max(entry => Utc(entry.Ts)),
             parked,
-            retries.Any(entry => entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence));
+            mergeCompletedAt is { } completed && retries.Any(entry =>
+                entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence
+                && Utc(completed) > Utc(entry.Ts)));
     }
 
     public static bool RecordRetry(

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
@@ -172,11 +173,12 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
     public async Task Inconclusive_gate_evidence_replays_once_then_offers_retry_integration(
-        bool greenLog, bool replayLogMissing)
+        bool greenLog, bool replayLogMissing, bool interruptedBeforeMerge)
     {
         var gate = new InconclusiveGate();
         var stack = Build(withCheckout: true, gate: gate);
@@ -204,6 +206,18 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         if (greenLog)
             Assert.Contains("post-steps/pre-develop-build-gate-newest.log) records verdict Ok", classified?.Reason);
         File.Delete(log);
+
+        if (interruptedBeforeMerge)
+        {
+            // Persist only the receipt, as a stopped process would before starting the merge.
+            using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+            Assert.True(GateEnvironmentRetryReceipts.RecordRetry(timeline, job.FolderPath, delivery,
+                GateEnvironmentRetrySources.GateEvidence, 1, "Replaying integration after inconclusive gate evidence."));
+            stack = Build(withCheckout: true, gate: gate);
+            await stack.Reconciler.RunOnceAsync();
+            Assert.Equal(TaskStates.AutoReview, stack.Scanner.FindJob(Id, _watchPath)!.State);
+            Assert.Equal(1, gate.Calls);
+        }
 
         var replay = await stack.Retries.RunOnceAsync();
         Assert.Equal(1, replay.Retried);
@@ -241,6 +255,44 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         var attempts = stack.Authority.GetTaskProjection(Id);
         Assert.Single(attempts.RunAttempts);
         Assert.Single(attempts.ReviewAttempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Inconclusive_gate_park_without_passed_review_does_not_offer_retry_integration(bool hasReviewSubject)
+    {
+        var gate = new InconclusiveGate();
+        var stack = Build(withCheckout: true, gate: gate);
+        var delivery = SeedDelivery(stack, TaskStates.AutoReview, seedPassedReview: false);
+        var job = stack.Scanner.FindJob(Id, _watchPath)!;
+        var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
+            "develop", CancellationToken.None, reviewedResultSha: delivery);
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
+        if (!hasReviewSubject)
+            File.Delete(ReviewSubjectStore.PathFor(job.FolderPath));
+
+        await stack.Reconciler.RunOnceAsync();
+        var parked = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, parked.State);
+        Assert.Contains("A passed review of this delivery is required", parked.ParkedBlocker?.Reason);
+        Assert.DoesNotContain("Use Retry integration", parked.ParkedBlocker?.Reason ?? string.Empty);
+        var failure = stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure;
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateEvidenceUndecidable, failure?.Code);
+        Assert.False(failure!.ReplayAvailable);
+
+        using var factory = EndpointFactory(stack, withCheckout: true);
+        using var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessSecurityStore>()
+            .Bootstrap(new BootstrapRequest("retry.owner", "correct horse battery staple!", null)).SessionToken;
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
+        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        using var response = await client.PostAsync(RetryUrl(), null);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(GateEnvironmentRetryReasons.NoPassedReview, body.GetProperty("code").GetString());
+        Assert.Equal(1, gate.Calls);
     }
 
     private string RetryUrl() => $"/api/tasks/{Id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}";
@@ -293,7 +345,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.True(ready.Failure!.ReplayAvailable);
     }
 
-    private string SeedDelivery(Stack stack, string state = TaskStates.Escalated)
+    private string SeedDelivery(Stack stack, string state = TaskStates.Escalated, bool seedPassedReview = true)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + Id, "develop");
         File.WriteAllText(Path.Combine(_repo, "mean.txt"), "mean\n");
@@ -338,7 +390,8 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             CompletedAtUtc = DeliveredAt,
         });
         stack.Pipeline.Begin(folder, PipelineCatalogue.Standard, Project, Id);
-        SeedPassedReview(stack, deliverySha);
+        if (seedPassedReview)
+            SeedPassedReview(stack, deliverySha);
         return deliverySha;
     }
 
