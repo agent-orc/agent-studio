@@ -46,8 +46,12 @@ public sealed class EncryptedAttemptRootSecretStore(string directory, string wra
         var path = Path.Combine(directory, SafeName(name) + ".enc");
         byte[] envelope;
         try { envelope = await File.ReadAllBytesAsync(path, ct); }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
+        catch (IOException exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (new FileInfo(path).LinkTarget is not null)
+                throw new IOException($"Restore the missing target of the {name} root-secret link.", exception);
+            return null;
+        }
         if (envelope.Length < 1 + 12 + 16 || envelope[0] != 1)
             throw new InvalidDataException("Invalid root-secret envelope.");
         var plaintext = new byte[envelope.Length - 29];

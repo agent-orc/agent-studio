@@ -63,15 +63,17 @@ test "$(stat -c %a "$target")" = 600
 # The root store and its key live on separate volumes. A store restored
 # without its key needs the original key, even if bootstrap runs again.
 key="$secret_dir/attempt_wrap_key"
-set -- /var/lib/agent-orchestrator/store/attempt-root-secrets/*.enc
 if [ -L "$key" ] || { [ -e "$key" ] && [ ! -f "$key" ]; }; then
     echo "Expected a regular Task Server wrapping key file at $key." >&2
     exit 1
-elif [ ! -e "$key" ] && [ -e "$1" ]; then
-    echo "Existing encrypted root store: restore its original wrapping key or keep its configured external key file." >&2
-    # Service credentials are ready, so the owner can see the store refusal in Studio.
-    exit 0
 elif [ ! -e "$key" ]; then
+    for record in /var/lib/agent-orchestrator/store/attempt-root-secrets/*.enc; do
+        if [ -e "$record" ] || [ -L "$record" ]; then
+            echo "Existing encrypted root store: restore its original wrapping key or keep its configured external key file." >&2
+            # Service credentials are ready, so the owner can see the store refusal in Studio.
+            exit 0
+        fi
+    done
     temporary="$(mktemp "$secret_dir/.attempt_wrap_key.XXXXXXXX")"
     trap 'rm -f "$temporary"' EXIT
     head -c 32 /dev/urandom | base64 > "$temporary"

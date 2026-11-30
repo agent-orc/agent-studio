@@ -953,6 +953,20 @@ public sealed class IdentityBootstrapTests
 
             await File.WriteAllTextAsync(keyFile, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            if (!OperatingSystem.IsWindows())
+            {
+                var records = Directory.CreateDirectory(Path.Combine(temp.Path, "store", "attempt-root-secrets"));
+                foreach (var (name, code, guidance) in new[]
+                {
+                    ("github-app-connection", "root-store-unavailable", "Check Task Server access"),
+                    ("github-app-secrets", "secret-store-unavailable", "Restore the missing target"),
+                })
+                {
+                    var link = File.CreateSymbolicLink(Path.Combine(records.FullName, name + ".enc"), "missing-target");
+                    await AssertStoreRefusalAsync(owner, code, guidance);
+                    link.Delete();
+                }
+            }
             using var registration = await owner.PostAsJsonAsync(route + "/registration", request);
             registration.EnsureSuccessStatusCode();
             var form = (await registration.Content.ReadFromJsonAsync<GitHubAppRegistrationForm>())!;
@@ -976,13 +990,13 @@ public sealed class IdentityBootstrapTests
         await File.WriteAllTextAsync(keyFile, "invalid base64");
         await AssertStoreRefusalAsync(returningOwner, "root-store-unavailable");
 
-        async Task AssertStoreRefusalAsync(HttpClient owner, string code)
+        async Task AssertStoreRefusalAsync(HttpClient owner, string code, string guidance = "TaskServer:AttemptCredentialWrappingKeyFile")
         {
             using var response = await owner.PostAsJsonAsync(route + "/registration", request);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             var error = await response.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(code, error.GetProperty("error").GetString());
-            Assert.Contains("TaskServer:AttemptCredentialWrappingKeyFile", error.GetProperty("message").GetString());
+            Assert.Contains(guidance, error.GetProperty("message").GetString());
             Assert.False(error.TryGetProperty("actionUrl", out _));
             Assert.Null(response.Headers.Location);
         }

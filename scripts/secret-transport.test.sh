@@ -57,6 +57,16 @@ docker run --rm --volume "$secret_volume:/run/agent-studio-secrets" \
     --volume "$repo_root/scripts/compose-secret-bootstrap.sh:/opt/bootstrap.sh:ro" \
     alpine:3.22 sh /opt/bootstrap.sh >/dev/null
 test "$(check_wrap_key)" = "$first_key"
+docker run --rm --volume "$repo_root/scripts/compose-secret-bootstrap.sh:/opt/bootstrap.sh:ro" alpine:3.22 sh -ec '
+    records=/var/lib/agent-orchestrator/store/attempt-root-secrets
+    mkdir -p "$records"
+    ln -s unavailable "$records/a.enc"
+    printf "existing record\n" > "$records/z.enc"
+    sh /opt/bootstrap.sh
+    test ! -e /run/agent-studio-secrets/attempt_wrap_key
+    test -L "$records/a.enc"
+    test "$(cat "$records/z.enc")" = "existing record"
+'
 docker run --rm --user 10001:10001 \
     --mount "type=volume,source=$secret_volume,target=/run/agent-studio-secrets,volume-subpath=studio,readonly" \
     alpine:3.22 sh -c 'test "$(cat /run/agent-studio-secrets/studio_token)" = legacy-fixture'
