@@ -60,6 +60,8 @@ public sealed class StudioSecondFactorTests
         var login = await store.LoginStudioAsync(new StudioLoginRequest("owner", password, Passkey: loginProof),
             default, "client", passkey: loginProof, origin: origin, rpId: rpId);
         Assert.False(login.Status.SecondFactorEnrollmentRequired);
+        Assert.True(login.Status.User!.HasPasskey);
+        Assert.True((await store.GetStudioAuthStatusAsync(login.SessionToken, default)).User!.HasPasskey);
         var stepChallenge = await store.BeginStudioPasskeyStepUpAsync(login.SessionToken, default);
         await store.VerifyStudioPasskeyStepUpAsync(login.SessionToken,
             Assertion(key, credentialId, stepChallenge, origin, rpId, 2), origin, rpId, default);
@@ -138,7 +140,7 @@ public sealed class StudioSecondFactorTests
         await store.InitializeAsync();
         Assert.Equal("invalid-second-factor", (await Assert.ThrowsAsync<StudioAuthenticationException>(() =>
             store.LoginStudioAsync(new StudioLoginRequest("owner", password, code), default, "client"))).Code);
-        Assert.Equal("invalid-second-factor", (await Assert.ThrowsAsync<StudioAuthenticationException>(() =>
+        Assert.Equal("totp-already-used", (await Assert.ThrowsAsync<StudioAuthenticationException>(() =>
             store.VerifyStudioStepUpAsync(login.SessionToken, code, default))).Code);
 
         clock.Now = clock.Now.AddSeconds(30);

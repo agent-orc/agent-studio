@@ -60,11 +60,14 @@ public sealed class HostOrchestratorStoreTests
         Assert.Equal(capacity.AllocationVersion, reader.GetInt64(3));
     }
 
-    [Fact]
-    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow(bool accountAdmission)
     {
         using var temp = new TempDirectory();
-        var first = Store(temp.Path);
+        var routing = accountAdmission ? new PermitRoutingAuthority() : null;
+        var first = Store(temp.Path, routing);
         await first.InitializeAsync();
         Assert.Contains("host-orchestrator", first.Status().Protocol.Capabilities ?? []);
         var workspace = await first.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
@@ -84,6 +87,13 @@ public sealed class HostOrchestratorStoreTests
             new UpdateTaskRequest(null, null, "2-ready", task.Version, delta), "test", default);
         await first.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(first, task.CreatedAt);
+        if (routing is not null)
+        {
+            routing.ObservedAt = task.CreatedAt;
+            var digest = ProviderAccountDigest.Create("codex", "permit-fixture");
+            await first.ObserveProviderAccountAsync("runner-a",
+                new("instance-a", "codex", digest, new(digest, "native-cli-store:100")), default);
+        }
 
         var report1 = Report(
             sequence: 1,
@@ -122,6 +132,12 @@ public sealed class HostOrchestratorStoreTests
         Assert.Equal(0, replay.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, replay.MechanicalDelta?.DeliverySha);
         Assert.Equal(acceptance.MechanicalFreshRoute, replay.MechanicalFreshRoute);
+        if (accountAdmission)
+        {
+            Assert.True(acceptance.ModelSelection?.RequiresCleanContext);
+            Assert.Equal("codex", acceptance.ModelSelection?.AccountQuota?.Binding.Provider);
+            Assert.Equal(acceptance.ModelSelection?.AccountQuota, replay.ModelSelection?.AccountQuota);
+        }
         Assert.Equal(2, acceptance.PostProcessingPlan.Count);
         var postStep = Assert.Single(
             acceptance.PostProcessingPlan,
@@ -580,7 +596,26 @@ public sealed class HostOrchestratorStoreTests
         Assert.Equal("project-concurrency-full", fullClaim.PlacementReason);
     }
 
-    private static TaskServerStore Store(string dataDirectory)
+    private sealed class PermitRoutingAuthority : IModelRouteAdmission
+    {
+        public DateTime ObservedAt { get; set; }
+
+        public Task<SelectionResult> SelectAsync(ModelRouteAdmissionRequest request, CancellationToken ct)
+        {
+            Assert.Equal(SelectionPinMode.Hard, request.Request.Pins.Mode);
+            var binding = Assert.Single(request.Request.AccountBindings!);
+            var route = new SelectionRoute(request.Request.Pins.CliType!, request.Request.Pins.Model,
+                request.Request.Pins.ThinkingLevel);
+            return Task.FromResult(new SelectionResult
+            {
+                Outcome = SelectionOutcome.Primary, Route = route, Primary = route,
+                Rule = SelectionRules.Pin, Reason = "Fixture route.",
+                AccountQuota = new(binding, ObservedAt, ObservedAt.AddMinutes(10)),
+            });
+        }
+    }
+
+    private static TaskServerStore Store(string dataDirectory, IModelRouteAdmission? modelRouteAdmission = null)
         => new(
             Options.Create(new TaskServerOptions
             {
@@ -588,7 +623,8 @@ public sealed class HostOrchestratorStoreTests
                 MinimumLeaseSeconds = 30,
                 MaximumLeaseSeconds = 600,
             }),
-            TimeProvider.System);
+            TimeProvider.System, new ApplicationResultFinalizationSummaryGenerator(), null, null,
+            modelRouteAdmission: modelRouteAdmission);
 
     private static RegisterRunnerRequest Runner(string instanceId, string hostId = "host-a")
         => new(

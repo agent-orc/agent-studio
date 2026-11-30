@@ -265,6 +265,7 @@
         "src/app/features/quota/components/quota-forecast-panel/quota-forecast-panel.scss",
         "src/app/components/card-waiting-line/card-waiting-line.scss",
         "src/app/features/structure/work-placement/work-placement.component.scss",
+        "src/app/components/owner-step-up/owner-step-up.scss",
         "src/app/features/board/components/task-column/task-column.scss",
         "src/app/features/project-detail/components/project-setup-header/project-setup-header.scss",
         "src/app/features/studio-shell/_studio-tab.scss",

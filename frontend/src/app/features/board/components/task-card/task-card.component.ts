@@ -7,6 +7,7 @@ import { commitEmptyTone, decisionTone, dependencyTone, executionTone, gradeTone
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
 import { TaskState, isTerminalTaskState, type AutoLoopSnapshot, type TaskExecutionLocation, type TaskInfo, type PendingIntent } from '../../../../models/task.model';
+import { readyWaitReason } from '../../../../models/ready-wait-reason';
 import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
 import { GitSummaryService } from '../../../../services/git-summary.service';
 import { TaskService } from '../../../../services/task.service';
@@ -276,6 +277,14 @@ export class TaskCardComponent implements OnInit, OnDestroy {
   }
 
   private readonly hostAliases = inject(HostAliasService);
+  protected readonly showManualPickupStatus = computed(() => {
+    const task = this.job();
+    if (task.state !== TaskState.Ready || !task.executionLocation?.configuredRunnerId
+        || task.executionLocation.lastRejection?.code === 'host-disk-pressure') return false;
+    const wait = readyWaitReason(task);
+    return wait.kind === 'runner' && wait.code === 'manual-mode';
+  });
+
   /** Deduplicate only when the live-status presentation actually includes a host. */
   readonly statusNamesHost = computed(() => deriveActiveTaskRun(this.job())?.kind === 'remote'
     && !!taskLiveStatusHost(this.job(), this.hostAliases));

@@ -1,8 +1,11 @@
+using AgentStudio.Magazine;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
+using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using StatusCommandSummary = AgentStudio.TaskServer.Contracts.StatusCommandSummary;
 
 namespace AgentStudio.Tasks;
@@ -468,7 +471,8 @@ public class TaskMutationService
         string runnerId,
         string resultSha,
         IReadOnlyList<TaskCommitInfo> attributed,
-        bool replaceUnscopedLegacyAttribution = false)
+        bool replaceUnscopedLegacyAttribution = false,
+        ReviewSubjectRecord? restoreEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath, attributed);
         lock (TaskJsonFile.SyncRoot(folderPath))
@@ -483,6 +487,10 @@ public class TaskMutationService
 
             var persisted = ReadPersistedCommitChain(folderPath);
             if (persisted is null) return false;
+            if (restoreEmptyChainFor is not null
+                && (persisted.Count != 0 || attributed.Count == 0
+                    || ReviewSubjectStore.Read(folderPath) != restoreEmptyChainFor))
+                return false;
             var generationNumber = persisted.FirstOrDefault(commit =>
                 string.Equals(commit.DeliveryAttemptId, runAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
                 ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
@@ -501,6 +509,7 @@ public class TaskMutationService
                         DeliveryGeneration = generationNumber,
                         DeliveryAttemptId = runAttemptId,
                         DeliveryRef = commit.Branch,
+                        RecoveredAttribution = restoreEmptyChainFor is not null || replay && previous!.RecoveredAttribution,
                         Attribution = commit.Attribution ?? previous?.Attribution,
                         Confidence = commit.Confidence ?? previous?.Confidence,
                         IntegrationRule = replay ? previous?.IntegrationRule : null,
@@ -1127,7 +1136,9 @@ public class TaskMutationService
                 }
             }
 
-            if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal))
+            var fencedEvidence = record.IsSupersedingRepair
+                || record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal);
+            if (fencedEvidence)
             {
                 var subject = ReviewSubjectStore.Read(folderPath);
                 if (!string.Equals(subject?.ResultSha, record.SourceSha, StringComparison.OrdinalIgnoreCase)
@@ -1139,8 +1150,7 @@ public class TaskMutationService
                 item.Id, record.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
-                if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
-                    && !OperatorCandidateEvidenceMatches(existing, record))
+                if (fencedEvidence && !IntegrationEvidenceMatches(existing, record))
                     return new IntegrationRecordWriteResult(false, false, true);
                 return new IntegrationRecordWriteResult(true, false, PersistedRecord: existing);
             }
@@ -1157,7 +1167,7 @@ public class TaskMutationService
         }
     }
 
-    private static bool OperatorCandidateEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
+    private static bool IntegrationEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
         => existing.Classification == proposed.Classification
            && existing.Version == proposed.Version
            && existing.IntegrationBranch == proposed.IntegrationBranch
@@ -1170,6 +1180,8 @@ public class TaskMutationService
            && existing.VerificationStartedAtUtc == proposed.VerificationStartedAtUtc
            && existing.VerificationEndedAtUtc == proposed.VerificationEndedAtUtc
            && existing.Evidence == proposed.Evidence
+           && (!proposed.IsSupersedingRepair || existing.CommitShas.SequenceEqual(proposed.CommitShas)
+               && existing.FenceRefs.SequenceEqual(proposed.FenceRefs))
            && existing.VerificationSuites.SequenceEqual(proposed.VerificationSuites);
 
     /// <summary>Removes evidence staged for an operator move that was refused.</summary>
@@ -1844,7 +1856,7 @@ public class TaskMutationService
         }
     }
 
-    private static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
+    internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
     {
         try
         {
@@ -2266,6 +2278,96 @@ public class TaskMutationService
 
     public string? CreateJob(CreateTaskRequest req) => CreateJob(req, initialReferences: null);
 
+    private static readonly JsonSerializerOptions MagazineJson = new(JsonSerializerDefaults.Web);
+
+    internal IResult AttachMagazineDeliverable(TaskInfo expected, AttachMagazineDeliverableRequest request,
+        string scope, string actor, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher, bool previewOnly)
+    {
+        var acceptedVersion = request.AcceptedResultVersion?.Trim().ToLowerInvariant();
+        using var laneLock = _laneMutex.TryAcquireStrict(expected.WatchPath);
+        if (laneLock is null)
+            return Results.Conflict(new { error = "The card is moving. Retry the Magazine attachment." });
+
+        MagazineDeliverableDeclaration declaration;
+        lock (TaskJsonFile.SyncRoot(expected.FolderPath))
+        {
+            var task = ReadCurrentRoutingCard(expected);
+            if (task is null || task.State != expected.State)
+                return Results.Conflict(new { error = "The card changed while checking the declaration." });
+            if (!MagazineDeliverableContract.IsResearch(task.Mode, task.Kind))
+                return Results.BadRequest(new { error = "Only research cards can declare a Magazine destination." });
+            var completed = task.State is TaskStates.Completed or TaskStates.Archive;
+            if (completed != (acceptedVersion is not null))
+                return Results.Conflict(new { error = "An accepted card requires an exact accepted result version." });
+
+            var key = task.Key ?? task.Id;
+            try
+            {
+                declaration = MagazineDeliverableContract.Declare(request.MagazineDeliverable, scope, key,
+                    actor, DateTimeOffset.UtcNow, acceptedVersion);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+
+            var preview = MagazineDeliverableContract.Preview(key, declaration);
+            if (completed && !previewOnly && request.Confirmation != preview.Confirmation)
+                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
+            var existing = task.MagazineDeliverable;
+            var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
+            if (existing is not null && !sameDeclaration
+                && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
+                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.ReportingWindow != declaration.ReportingWindow
+                    || completed && existing.Publication is { Status: "pending" or "published" }))
+                return Results.Conflict(new { error = "This card already has a Magazine declaration." });
+
+            MagazinePublication? publication = existing?.Publication;
+            if (completed && !(sameDeclaration && publication is { Status: "pending" or "published" }))
+            {
+                var files = history.ReadMagazineResult(task, acceptedVersion);
+                if (files is null)
+                    return Results.Conflict(new { error = $"{key}: The requested version is not a known accepted Magazine bundle for this card." });
+                if (!previewOnly)
+                {
+                    try { publication = publisher.StageAttachment(task, declaration, files); }
+                    catch (MagazineException ex) { return Results.Conflict(new { error = $"{key}: {ex.Message}" }); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        _logger.LogWarning(ex, "Could not stage Magazine attachment for {TaskKey}", key);
+                        return Results.Conflict(new { error = $"{key}: Magazine publication could not be staged." });
+                    }
+                }
+            }
+            if (previewOnly) return Results.Ok(preview);
+            if (sameDeclaration && (!completed || publication == existing?.Publication))
+                declaration = existing!;
+            else
+            {
+                var fields = new Dictionary<string, object>
+                {
+                    [ResearchMagazineDeliverable.Field] =
+                        JsonSerializer.SerializeToElement(declaration, MagazineJson),
+                };
+                if (completed && publication is not null)
+                    fields[AcceptedResearchArticlePublisher.PublicationField] =
+                        JsonSerializer.SerializeToElement(publication, MagazineJson);
+                if (!TaskJsonFile.UpdateFields(task.FolderPath, fields, _logger, _keyFileWriter))
+                    return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+                declaration = declaration with { Publication = publication };
+            }
+        }
+
+        Updated(expected);
+        if (declaration.Publication is { Status: "pending" } staged)
+            declaration = declaration with { Publication = publisher.Complete(staged) ?? staged };
+        return Results.Ok(declaration);
+    }
+
+    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration)
+        => CreateJob(request, initialReferences: null, declaration: declaration);
+
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
 
@@ -2277,7 +2379,8 @@ public class TaskMutationService
         }, initialReferences: null,
             authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences, bool authenticatedPersona = false)
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2448,6 +2551,12 @@ public class TaskMutationService
                     TaskStorageLayout.TryParseKeyNumber(storageId, out storageNumber);
                     jobDir = TaskStorageLayout.JobDir(entry.Path, storageNumber, storageId);
                 }
+                if (declaration is { Slug.Length: 0 })
+                {
+                    var slug = storageId.ToLowerInvariant();
+                    if (!MagazineDeliverableContract.SlugPattern().IsMatch(slug)) return null;
+                    declaration = declaration with { Slug = slug };
+                }
                 Directory.CreateDirectory(jobDir);
                 var orderKey = entry.Path + "::" + targetState;
                 var residentMax = jobs
@@ -2562,24 +2671,28 @@ public class TaskMutationService
         }
 
         jobJson["key"] = storageId;
+        if (declaration is not null)
+            jobJson[ResearchMagazineDeliverable.Field] = JsonSerializer.SerializeToElement(declaration, MagazineJson);
 
         using (TaskSwitchTrace.Span("mutation.write"))
         {
             var metadataPath = Path.Combine(jobDir, "task.json");
             var metadata = JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true });
             var promptPath = Path.Combine(jobDir, "prompt.md");
-            if (authenticatedPersona)
+            var prompt = declaration is null ? req.PromptMarkdown
+                : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
+            if (authenticatedPersona || declaration is not null)
             {
                 // The scanner only recognizes a card once its metadata is
-                // visible. Make that the commit point for a complete draft.
-                File.WriteAllText(promptPath, req.PromptMarkdown!);
+                // visible. Publish it after the required prompt is written.
+                File.WriteAllText(promptPath, prompt!);
                 (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
             }
             else
             {
                 File.WriteAllText(metadataPath, metadata);
-                if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
-                    File.WriteAllText(promptPath, req.PromptMarkdown);
+                if (!string.IsNullOrWhiteSpace(prompt))
+                    File.WriteAllText(promptPath, prompt);
             }
         }
 
