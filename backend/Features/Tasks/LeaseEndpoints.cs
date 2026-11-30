@@ -2098,6 +2098,10 @@ public static class LeaseEndpoints
                 req.RunnerId,
                 req.OutcomeDecision?.RawFacts.EffectiveModel,
                 req.SessionContinuation);
+            if (tokenReceipt is { Persisted: false, StatusCommands: not null })
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    title: "Status command receipt persistence failed",
+                    detail: $"Run {attemptId} settled, but its card counters could not be saved. Retry completion.");
             if (req.SessionContinuation is { } completedSession)
             {
                 AgentStudio.Runner.SessionContinuationLedgerStore.Append(
@@ -2105,7 +2109,7 @@ public static class LeaseEndpoints
                     AgentStudio.Runner.SessionContinuationLedgerStore.WithReceiptFallback(
                         completedSession, tokenReceipt.TotalTokens));
             }
-            if (!tokenReceipt.Persisted && !string.IsNullOrWhiteSpace(tokenReceipt.Warning))
+            if (!string.IsNullOrWhiteSpace(tokenReceipt.Warning))
             {
                 loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerCompletion").LogWarning(
                     "remote-token-receipt task={TaskKey} attempt={AttemptId} warning={Warning}",

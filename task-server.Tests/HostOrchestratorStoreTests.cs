@@ -1,5 +1,6 @@
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -7,6 +8,58 @@ namespace TaskServer.Tests;
 
 public sealed class HostOrchestratorStoreTests
 {
+    [Fact]
+    public async Task Work_permit_requires_the_physical_allocation_and_retains_the_original_charge_and_principal()
+    {
+        using var temp = new TempDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId, new("Task", "Work", "2-ready"), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, task.CreatedAt);
+        var profile = new PhysicalReservationProfile(8, 0, ["host-a"]);
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent", new(2, 80, "balanced", 0, profile),
+            "operator", default);
+        var available = await store.AcceptHostReportAsync("runner-a", Report(1, new HostCapacityDto(2, 2, 0, 0, 2)),
+            "runner-a", default);
+        var permit = Assert.Single(available.AvailableWork);
+        var request = new WorkPermitAcceptRequest(HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
+            available.AcceptedSequence, available.PolicyVersion, "accept-once");
+        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default));
+        Assert.Equal("allocation-version-mismatch", stale.Code);
+        request = request with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion };
+        var accepted = await store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default,
+            claimPrincipalId: "coding-principal");
+        Assert.Equal(new PhysicalHostGrant("parent", capacity.AllocationVersion, 4), accepted.PhysicalGrant);
+
+        await store.UpdateRuntimeCapacitySettingsAsync("parent",
+            new(2, 80, "balanced", capacity.Version, profile with { CpuHalfCores = 1, CodingHalfCores = 1 }),
+            "operator", default);
+        var replay = await store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default);
+        Assert.Equal("replayed", replay.Status);
+        Assert.Equal(accepted.Lease, replay.Lease);
+        Assert.Equal(accepted.PhysicalGrant, replay.PhysicalGrant);
+
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = store.DatabasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT coding_host_id, claim_principal_id, reservation_half_cores, reservation_version
+              FROM runs WHERE id = $run;
+            """;
+        command.Parameters.AddWithValue("$run", replay.Run.RunId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal("host-a", reader.GetString(0));
+        Assert.Equal("coding-principal", reader.GetString(1));
+        Assert.Equal(4, reader.GetInt32(2));
+        Assert.Equal(capacity.AllocationVersion, reader.GetInt64(3));
+    }
+
     [Fact]
     public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow()
     {

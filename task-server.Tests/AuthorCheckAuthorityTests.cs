@@ -166,6 +166,42 @@ public sealed class AuthorCheckAuthorityTests
     }
 
     [Fact]
+    public async Task Author_check_reserves_its_fixed_charge_against_the_parent_allocation()
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        settings.HalfCores = 4;
+        await store.SubmitAuthorCheckAsync(Submit(parent, settings.Base), "coding-principal",
+            new MemoryStream(Bundle), default);
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+
+        var profile = new PhysicalReservationProfile(5, 2, ["kori"], PostHalfCores: 2);
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("physical",
+            new(4, 80, "balanced", 0, profile), "operator", default);
+        Assert.Equal("empty", (await ClaimAsync(store, request with
+        {
+            RuntimeCapacityAppliedVersion = capacity.AllocationVersion,
+        })).Status);
+
+        var raised = await store.UpdateRuntimeCapacitySettingsAsync("physical",
+            new(4, 80, "balanced", capacity.Version, profile with { CpuHalfCores = 6 }), "operator", default);
+        Assert.Equal("empty", (await ClaimAsync(store, request with
+        {
+            RuntimeCapacityAppliedVersion = capacity.AllocationVersion,
+        })).Status);
+        var claim = await ClaimAsync(store, request with { RuntimeCapacityAppliedVersion = raised.AllocationVersion });
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal(4, claim.Lease!.GrantHalfCores);
+        Assert.Equal(raised.AllocationVersion, claim.Lease.AllocationVersion);
+        Assert.True(await store.ReleaseContainedAuthorCheckAsync(claim.Lease.AttemptId, Authority(claim), default));
+
+        var next = await SendAsync(store, Submit(parent, settings.Base));
+        var nextClaim = await ClaimAsync(store, request with { RuntimeCapacityAppliedVersion = raised.AllocationVersion });
+        Assert.Equal("claimed", nextClaim.Status);
+        Assert.Equal(next.CheckId, nextClaim.Lease!.SubjectId);
+    }
+
+    [Fact]
     public async Task Disabling_the_pilot_fences_a_live_child_and_reclaims_source()
     {
         using var directory = new TempDirectory();
