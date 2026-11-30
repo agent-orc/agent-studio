@@ -103,7 +103,12 @@ integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
 scope. Grading uses the original candidate failure set when it is available.
 A failure first seen in the clean repeat cannot supply an original assertion.
-A clean repeat that passed keeps its existing disposition.
+When a named candidate failure has a green baseline and its clean repeat passes,
+one more isolated repeat resolves the split. A matching failure in two of the
+three candidate runs carries the test name and counts into the blocking verdict.
+Two observed passes retain the initial failure as a nonblocking concern. The
+confirmation uses the existing diff, quarantine and exact-test attribution rules.
+A stopped plan retains verdicts for the commands and aspects that finished.
 
 When a deterministic command is red on a stale merge base and the fetched target
 has advanced, the review host measures the command on a clean target checkout.
@@ -408,7 +413,11 @@ raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
 quota. Ordinary quota fallback defers to the frozen route. An explicit operator
 fallback switch follows the existing admission policy.
-Quota-deferred attempts have a short claim cooldown so other queued reviews can run.
+When admission refuses a selected lease, the attempt returns to pending. Other
+executors can claim it after five seconds. Each refusing executor waits one
+minute from its own refusal, including after restart. Other reviews can still run.
+The card timeline records the first refusal it can append for the attempt.
+If that append fails, the server logs the reason and the lease stays released.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
 `review.delivered-rounds` facts. A matching `prepare` rule selects review;
