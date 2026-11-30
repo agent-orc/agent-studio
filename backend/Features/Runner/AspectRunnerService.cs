@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Persistence;
 using AgentStudio.Prompts;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Runner;
 
@@ -31,6 +33,7 @@ namespace AgentStudio.Runner;
 /// </summary>
 public sealed class AspectRunnerService
 {
+    private static readonly AtomicJsonFileWriter CheckpointWriter = new();
     private readonly RuntimePromptService _prompts;
     private readonly ILogger<AspectRunnerService> _logger;
     private readonly IConfiguration? _configuration;
@@ -272,7 +275,7 @@ public sealed class AspectRunnerService
         var pending = new List<(int Index, string AspectId, AspectDefinition Def)>();
         foreach (var entry in resolved)
         {
-            var verdict = TryReadRestartCheckpoint(inputs.JobFolderPath, entry.Def);
+            var verdict = TryReadRestartCheckpoint(inputs.JobFolderPath, entry.Def, ct);
             if (verdict is null) pending.Add(entry);
             else checkpointed.Add((entry.Index, verdict));
         }
@@ -326,51 +329,94 @@ public sealed class AspectRunnerService
 
     private AspectVerdict? TryReadRestartCheckpoint(
         string jobFolderPath,
-        AspectDefinition definition)
+        AspectDefinition definition,
+        CancellationToken ct)
     {
         var step = _pipelineLog?.ReadRestartCheckpoint(
             jobFolderPath,
             $"aspect-{definition.Id}");
         if (step is null) return null;
 
+        var path = Path.Combine(jobFolderPath, $"aspect-{definition.Id}.json");
+        AspectDocument? document;
         try
         {
-            var path = Path.Combine(jobFolderPath, $"aspect-{definition.Id}.json");
-            if (!File.Exists(path)) return null;
-            var document = AspectVerdictParsing.TryParseJson(File.ReadAllText(path));
-            if (document is null
-                || !string.Equals(document.Aspect, definition.Id, StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            var status = document.Status.Trim().ToLowerInvariant() switch
-            {
-                "pass" => AspectStatus.Pass,
-                "concern" or "concerns" => AspectStatus.Concerns,
-                "block" or "blocked" => AspectStatus.Block,
-                _ => (AspectStatus?)null,
-            };
-            if (status is null) return null;
-
-            return new AspectVerdict(
-                definition.Id,
-                status.Value,
-                document.Summary,
-                document.Details,
-                document.Tag)
-            {
-                IsInfraFailure = string.Equals(step.Verdict, "environmental", StringComparison.OrdinalIgnoreCase),
-                EvidenceChecked = document.EvidenceChecked,
-            };
+            document = AspectVerdictParsing.TryParseJson(File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(
-                ex,
-                "Aspect restart checkpoint could not be read for {AspectId} in {JobFolder}",
-                definition.Id,
-                jobFolderPath);
-            return null;
+            // A terminal step exists. Defer the review until its verdict can be read.
+            throw new AspectCheckpointReadException(definition.Id, ex);
         }
+        if (document is null
+            || !string.Equals(document.Aspect, definition.Id, StringComparison.OrdinalIgnoreCase)
+            || AspectVerdictParsing.ParseStatusToken(document.Status) is not { } status)
+            return null;
+
+        var missing = document.Missing;
+        if (missing is null)
+        {
+            // Legacy checkpoints may retain the gap only in the original structured marker.
+            AspectVerdictParsing.ParseVerdict(document.Details, out var marker);
+            missing = marker?.Missing;
+        }
+
+        var finding = ReviewVerdictCitationPolicy.Normalize(new ReviewVerdictDto(
+            definition.Id, AspectVerdictParsing.StatusToken(status),
+            document.ReviewClassification ?? "local-aspect",
+            document.Summary, document.EvidenceChecked, missing), semanticAspect: true);
+        var downgraded = status == AspectStatus.Block && ReviewGradingPolicy.IsConcernToken(finding.Status);
+        var verdict = new AspectVerdict(
+            definition.Id,
+            downgraded ? AspectStatus.Concerns : status,
+            finding.Summary,
+            document.Details,
+            document.Tag ?? (downgraded ? $"{definition.ConcernNamespace}:concerns" : null))
+        {
+            IsInfraFailure = string.Equals(step.Verdict, "environmental", StringComparison.OrdinalIgnoreCase),
+            EvidenceChecked = finding.EvidenceChecked,
+            Missing = finding.Missing,
+            ReviewClassification = downgraded ? finding.Classification : document.ReviewClassification,
+        };
+
+        if (downgraded || verdict.Missing != document.Missing)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Publish the Markdown first. If either write fails, the verdict
+            // never reaches routing and the original JSON can drive the repair again.
+            if (downgraded)
+                CheckpointWriter.ReplaceExisting(Path.ChangeExtension(path, ".md"),
+                    AspectVerdictParsing.RenderReport(verdict, document.CreatedAt));
+            CheckpointWriter.ReplaceExisting(path, AspectVerdictParsing.RenderJson(document with
+            {
+                Status = AspectVerdictParsing.StatusToken(verdict.Status),
+                Summary = verdict.Summary,
+                Tag = verdict.ConcernTagId,
+                Missing = verdict.Missing,
+                ReviewClassification = verdict.ReviewClassification,
+            }));
+        }
+
+        // The JSON can already be repaired if the previous host stopped before
+        // updating the pipeline row. Use the original step identity and cost.
+        if (verdict.ReviewClassification == ReviewVerdictCitationPolicy.BlockWithoutCitation
+            && verdict.Status == AspectStatus.Concerns && ReviewGradingPolicy.IsBlockingToken(step.Verdict))
+        {
+            _pipelineLog!.RecordStep(jobFolderPath, step with
+            {
+                Verdict = "concerns",
+                VerdictSummary = verdict.Summary,
+                ReviewFindings = new AgentStudio.Review.ReviewFindingCounts(Major: 1),
+            });
+            if (_pipelineLog.ReadRestartCheckpoint(jobFolderPath, step.StepId) is not { Verdict: "concerns" })
+                throw new IOException($"Could not record repaired aspect checkpoint for {definition.Id}.");
+        }
+
+        return verdict;
     }
 
     private async Task<(int Index, AspectVerdict Verdict)> RunOneAspectAsync(
@@ -412,11 +458,11 @@ public sealed class AspectRunnerService
             if (def.Id == "visual-review")
             {
                 prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath);
-                if (inputs.VisualChangedPaths is not null)
+                if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
-                              + (inputs.VisualChangedPaths.Count == 0
+                              + (inputs.ChangedPaths.Count == 0
                                   ? "No changed files."
-                                  : string.Join("\n", inputs.VisualChangedPaths));
+                                  : string.Join("\n", inputs.ChangedPaths));
             }
             string response;
             OrchestratorTokenUsage? callUsage = null;
@@ -461,10 +507,10 @@ public sealed class AspectRunnerService
                     });
                 }
 
-                var parsed = AspectVerdictParsing.ParseVerdict(response);
-                if (parsed != null)
+                var parsedVerdict = TryBuildVerdict(def, response, prompt, inputs.ChangedPaths);
+                if (parsedVerdict is not null)
                 {
-                    verdict = BuildVerdict(def, response);
+                    verdict = parsedVerdict;
                     break;
                 }
 
@@ -475,7 +521,7 @@ public sealed class AspectRunnerService
                     // environmental InfraCrash, never the card's unfinished work.
                     if (ok && !string.IsNullOrWhiteSpace(response))
                     {
-                        verdict = BuildVerdict(def, response);
+                        verdict = BuildUnparseableVerdict(def, response);
                         _logger.LogWarning(
                             "Aspect runner '{AspectId}' returned an unparseable verdict twice for {Project}/{JobId}; surfacing review:unparseable.",
                             def.Id, inputs.Project, inputs.JobId);
@@ -509,7 +555,7 @@ public sealed class AspectRunnerService
             if (def.Id == "visual-review" && !LocalVisualScreenshotEvidence.HasAfterScreenshot(inputs.JobFolderPath)
                 && verdict.Status != AspectStatus.Block)
             {
-                var changedVisual = (inputs.VisualChangedPaths
+                var changedVisual = (inputs.ChangedPaths
                         ?? Regex.Matches(inputs.DiffSummary,
                                 @"frontend/[A-Za-z0-9_./-]+\.(?:html|scss|css)", RegexOptions.IgnoreCase)
                             .Select(match => match.Value)
@@ -525,6 +571,7 @@ public sealed class AspectRunnerService
                         Body = $"Checked: {string.Join(", ", changedVisual)}. Missing: delivered after screenshots under results/.",
                         ConcernTagId = "visual:concerns",
                         EvidenceChecked = string.Join(", ", changedVisual),
+                        Missing = "Delivered after screenshots under results/.",
                     };
             }
 
@@ -643,13 +690,14 @@ public sealed class AspectRunnerService
     {
         if (!string.IsNullOrWhiteSpace(promptOverride))
         {
-            return _prompts.UseProjectOverride(
+            var overridden = _prompts.UseProjectOverride(
                 def.PromptTemplate,
                 promptOverride,
                 new PromptCallContext(
                     inputs.Project,
                     pipelineStepId ?? $"aspect-{def.Id}",
                     model));
+            return inputs.IsReportReview ? overridden + "\n\n" + BuildReportReviewEvidence(inputs) : overridden;
         }
         var values = new Dictionary<string, string?>
         {
@@ -681,11 +729,17 @@ public sealed class AspectRunnerService
             var context = new PromptCallContext(inputs.Project, $"aspect-{def.Id}", model);
             if (string.Equals(def.Id, "code-quality", StringComparison.OrdinalIgnoreCase))
                 values["code_quality_checklist"] = _prompts.RenderCodeQualityChecklist(context);
+            if (string.Equals(def.Id, "documentation-impact", StringComparison.OrdinalIgnoreCase))
+                values["documentation_impact_severity"] = _prompts.RenderDocumentationImpactSeverity(context);
 
-            return _prompts.Render(
+            var rendered = _prompts.Render(
                 def.PromptTemplate,
                 values,
                 context);
+            return inputs.IsReportReview && (!rendered.Contains(inputs.ResultsInventory, StringComparison.Ordinal)
+                || !rendered.Contains(inputs.StatusSummary, StringComparison.Ordinal))
+                ? rendered + "\n\n" + BuildReportReviewEvidence(inputs)
+                : rendered;
         }
         catch (Exception ex)
         {
@@ -695,6 +749,23 @@ public sealed class AspectRunnerService
             return BuildInlineFallbackPrompt(def, inputs);
         }
     }
+
+    private static string BuildReportReviewEvidence(AspectRunInputs inputs) =>
+        $"""
+        {inputs.CardMode}
+
+        ## Delivery acceptance scope
+        {inputs.AcceptanceScope}
+
+        ## Task brief
+        {inputs.TaskBody}
+
+        ## Delivery summary and runner record
+        {inputs.StatusSummary}
+
+        ## Results inventory and excerpts
+        {inputs.ResultsInventory}
+        """;
 
     private static string BuildInlineFallbackPrompt(AspectDefinition def, AspectRunInputs inputs)
     {
@@ -717,6 +788,12 @@ public sealed class AspectRunnerService
         sb.AppendLf(inputs.TaskBody);
         sb.AppendLf("```");
         sb.AppendLf();
+        if (inputs.IsReportReview)
+        {
+            sb.AppendLf("## Delivery summary and runner record");
+            sb.AppendLf(inputs.StatusSummary);
+            sb.AppendLf();
+        }
         sb.AppendLf("## Recent log");
         sb.AppendLf("```");
         sb.AppendLf(inputs.RecentLog);
@@ -856,37 +933,50 @@ public sealed class AspectRunnerService
         };
     }
 
-    private static AspectVerdict BuildVerdict(AspectDefinition def, string response)
+    private static AspectVerdict? TryBuildVerdict(
+        AspectDefinition def, string response, string prompt, IReadOnlyList<string>? changedPaths)
     {
-        var parsed = AspectVerdictParsing.ParseVerdict(response);
-        if (parsed == null)
-        {
-            // No silent durchwinken: an unparseable reply still gets a
-            // deterministic Concerns verdict so the user sees a chip and
-            // can drill in. But tag it as `review:unparseable` (NOT
-            // `{namespace}:concerns`) so the operator can distinguish
-            // "model has a real concern" from "model didn't follow the
-            // verdict format"; these are very different signals when
-            // sorting / scanning the human-review lane. See F1 in the
-            // 2026-05-21 probe findings.
-            return new AspectVerdict(
-                Aspect: def.Id,
-                Status: AspectStatus.Concerns,
-                Summary: "Aspect runner produced no parseable verdict.",
-                Body: BuildBody(response, "No `[[ASPECT_VERDICT]]` sentinel was found in the model reply."),
-                ConcernTagId: "review:unparseable");
-        }
+        var parsed = AspectVerdictParsing.ParseVerdict(response, out var marker);
+        if (parsed is null) return null;
+
         var (status, summary) = parsed.Value;
+        const string defaultClassification = "local-aspect";
+        var quality = CodeQualityReviewPolicy.IsCodeQuality(def.Id);
+        var finding = new ReviewVerdictDto(
+            def.Id, AspectVerdictParsing.StatusToken(status),
+            (quality ? marker?.Classification : null) ?? defaultClassification,
+            summary, marker?.EvidenceChecked, marker?.Missing)
+        {
+            PreviousEvidenceChecked = marker?.PreviousEvidenceChecked,
+            PreviousRecheck = marker?.PreviousRecheck,
+        };
+        finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
+        finding = ReviewVerdictCitationPolicy.Normalize(finding, semanticAspect: true);
+        if (quality && (changedPaths is not null || CodeQualityReviewPolicy.UsesProtocol(prompt)))
+            finding = ReviewDiffEvidencePolicy.Normalize(finding, changedPaths ?? []);
+
+        if (ReviewGradingPolicy.IsConcernToken(finding.Status)) status = AspectStatus.Concerns;
         return new AspectVerdict(
             Aspect: def.Id,
             Status: status,
-            Summary: summary,
-            Body: BuildBody(response, summary),
+            Summary: finding.Summary,
+            Body: BuildBody(response, finding.Summary),
             ConcernTagId: status == AspectStatus.Pass ? null : $"{def.ConcernNamespace}:concerns")
         {
-            EvidenceChecked = AspectVerdictParsing.ParseVerdictField(response, "evidence_checked"),
+            EvidenceChecked = finding.EvidenceChecked,
+            Missing = finding.Missing,
+            ReviewClassification = quality || finding.Classification != defaultClassification
+                ? finding.Classification : null,
         };
     }
+
+    private static AspectVerdict BuildUnparseableVerdict(AspectDefinition def, string response)
+        => new(
+            Aspect: def.Id,
+            Status: AspectStatus.Concerns,
+            Summary: "Aspect runner produced no parseable verdict.",
+            Body: BuildBody(response, "No `[[ASPECT_VERDICT]]` sentinel was found in the model reply."),
+            ConcernTagId: "review:unparseable");
 
     private static string BuildBody(string response, string fallback)
     {
@@ -983,7 +1073,7 @@ public sealed record AspectRunInputs(
     string StatusSummary)
 {
     /// <summary>Exact changed paths when the local reviewer could resolve its Git subject.</summary>
-    public IReadOnlyList<string>? VisualChangedPaths { get; init; }
+    public IReadOnlyList<string>? ChangedPaths { get; init; }
     public string? ReviewAttemptId { get; init; }
     /// <summary>
     /// Inventory of the job's <c>results/</c> folder (file list + short
@@ -993,6 +1083,7 @@ public sealed record AspectRunInputs(
     /// tests that build inputs positionally keep compiling.
     /// </summary>
     public string ResultsInventory { get; init; } = string.Empty;
+    internal bool IsReportReview { get; init; }
 
     /// <summary>
     /// One-line framing of the card's execution mode (coding vs read-only
@@ -1028,6 +1119,9 @@ public sealed record AspectRunInputs(
     /// <summary>Run attempt whose delivered report this content verdict reviewed.</summary>
     public string? ContentRunAttemptId { get; init; }
 }
+
+internal sealed class AspectCheckpointReadException(string aspectId, Exception innerException)
+    : IOException($"Could not read the completed aspect checkpoint for {aspectId}.", innerException);
 
 /// <summary>
 /// Aggregated verdict for one job's full multi-aspect pass: the

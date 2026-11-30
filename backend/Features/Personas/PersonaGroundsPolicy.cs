@@ -3,6 +3,21 @@ namespace AgentStudio.Personas;
 /// <summary>Maps a bounded source summary to one area the role is allowed to inspect.</summary>
 public static class PersonaGroundsPolicy
 {
+    internal static bool AllowsProject(PersonaActivationV1 activation, string id, string name)
+        => Covers(activation.Descriptor.Scope.Projects, id, name) && Covers(activation.Scope.Projects, id, name);
+
+    internal static bool AllowsHost(PersonaActivationV1 activation, string host)
+        => Covers(activation.Descriptor.Scope.Hosts, host) && Covers(activation.Scope.Hosts, host);
+
+    internal static bool AllowsArea(PersonaActivationV1 activation, string area)
+        => activation.Scope.Areas.Contains(area, StringComparer.Ordinal)
+           && activation.Descriptor.Scope.Areas.Contains(area, StringComparer.Ordinal);
+
+    private static bool Covers(IReadOnlyList<string>? scope, string id, string? name = null)
+        => scope is not null && (scope.Contains("*", StringComparer.Ordinal)
+            || scope.Contains(id, StringComparer.OrdinalIgnoreCase)
+            || name is not null && scope.Contains(name, StringComparer.OrdinalIgnoreCase));
+
     // A repository-root clone cannot honor narrower areas or excluded paths.
     public static bool CanCloneRepository(PersonaActivationV1 activation)
         => activation.Descriptor.Scope.Areas.Contains("repository.root", StringComparer.Ordinal)

@@ -174,7 +174,7 @@ public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string
     IReadOnlyList<RunbookStepResult>? RunbookResults = null);
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
-public sealed record DeployClaimRequest(string HostId);
+public sealed record DeployClaimRequest(string HostId, string? JobId = null);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -1207,7 +1207,9 @@ public sealed partial class ProjectEnvironmentService
     /// The projects the claiming run host is bound to (SM-9, F4); a job of any
     /// other project stays queued. Null admits every project.
     /// </param>
-    public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null)
+    /// <param name="jobId">When supplied, only this job can receive a lease.</param>
+    public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
+        string? jobId = null)
     {
         lock (_gate)
         {
@@ -1234,6 +1236,7 @@ public sealed partial class ProjectEnvironmentService
                 if (projectAllowed is not null && !projectAllowed(project)) continue;
                 var retryableEnvironments = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var job in state.Jobs.Where(item => item.HostId == hostId &&
+                    (jobId is null || item.Id == jobId) &&
                     item.Destination != RunTargetVocabulary.EdgeDestination &&
                     (!productionHost || item.Kind is not ("preview" or "preview-remove")) &&
                     (item.Status == "queued" || item.Status == "claimed" && item.ClaimedAt <= now - LeaseFor(item))).ToArray())

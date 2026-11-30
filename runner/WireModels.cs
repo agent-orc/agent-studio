@@ -279,7 +279,8 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
-    bool AllowWebAccess = false);
+    bool AllowWebAccess = false,
+    int? StatusCommandIntervalSeconds = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,
@@ -464,7 +465,8 @@ public sealed record LogIngestRequest(
     string? AttemptId = null,
     long? Fence = null,
     long? AuthorityEpoch = null,
-    string? IdempotencyKey = null);
+    string? IdempotencyKey = null,
+    AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null);
 
 public sealed record LogIngestResponse(string TaskKey, int Appended, string? Message = null);
 

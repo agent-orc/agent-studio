@@ -1,3 +1,4 @@
+import { provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,7 +31,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     await TestBed.configureTestingModule({
       imports: [AccessOperatorApprovalsComponent],
       providers: [
-        provideZonelessChangeDetection(),
+        provideZonelessChangeDetection(), provideHttpClient(),
         { provide: OperatorApprovalsService, useValue: approvals },
         { provide: AccessService, useValue: fakeAccessService() },
       ],
@@ -71,12 +72,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(byTestId('access-approval-apr_wait')?.getAttribute('data-focused')).toBeNull();
   });
 
-  it('approves with the entered code and a note, then clears the code', async () => {
-    const code = String(100_000 + Math.floor(Math.random() * 899_999));
-    const input = byTestId<HTMLInputElement>('access-approval-code')!;
-    input.value = code;
-    input.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
+  it('approves the selected request with the entered note', async () => {
     const note = byTestId<HTMLInputElement>('access-approval-note-apr_wait')!;
     note.value = 'Duplicate confirmed';
     note.dispatchEvent(new Event('input'));
@@ -84,14 +80,14 @@ describe('AccessOperatorApprovalsComponent', () => {
     byTestId<HTMLButtonElement>('access-approval-approve-apr_wait')!.click();
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(approvals.decide).toHaveBeenCalledWith('apr_wait', 'approve', 'Duplicate confirmed', { code });
+    expect(approvals.decide).toHaveBeenCalledWith('apr_wait', 'approve', 'Duplicate confirmed');
     expect(byTestId<HTMLInputElement>('access-approval-code')?.value).toBe('');
   });
 
-  it('rejects with a passkey when no code is entered', async () => {
+  it('submits rejection without opening a passkey prompt', async () => {
     byTestId<HTMLButtonElement>('access-approval-reject-apr_web')!.click();
     await fixture.whenStable();
-    expect(approvals.decide).toHaveBeenCalledWith('apr_web', 'reject', '', { passkey: true });
+    expect(approvals.decide).toHaveBeenCalledWith('apr_web', 'reject', '');
   });
 
   it('keeps decided requests in a quiet history with their result', () => {

@@ -1,0 +1,553 @@
+"""Focused tests for the agent check wrapper. Run with python3 -B."""
+
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import uuid
+
+
+SCRIPT = Path(__file__).with_name("agent-check.sh")
+SPEC = importlib.util.spec_from_file_location("agent_check", SCRIPT.with_suffix(".py"))
+agent_check = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(agent_check)
+
+
+class AgentCheckTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.results = Path(directory.name)
+        self.fixture_script = self.copy_wrapper(self.results / "wrapper")
+        dotnet = self.results / "dotnet"
+        dotnet.write_text(
+            "#!/bin/sh\n"
+            'cat "$AGENT_CHECK_FIXTURE"\n'
+            'exit "$AGENT_CHECK_FIXTURE_CODE"\n'
+        )
+        dotnet.chmod(0o700)
+
+    def run_fixture(self, output, code, *args):
+        fixture = self.results / "fixture"
+        fixture.write_text(output)
+        return subprocess.run(
+            [self.fixture_script, *args],
+            cwd=self.results,
+            env={
+                **os.environ, "JOB_RESULTS_DIR": str(self.results),
+                "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+                "AGENT_CHECK_FIXTURE": str(fixture), "AGENT_CHECK_FIXTURE_CODE": str(code),
+            },
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+
+    def test_green_is_one_line_with_log(self):
+        result = self.run_fixture("Build succeeded.\n    0 Error(s)\n", 0, "build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertRegex(result.stdout, r"agent-check build \| PASS \| \d+\.\d+s \| log: ")
+        log = Path(result.stdout.split(" | log: ")[1].strip())
+        self.assertEqual(log.parent, self.results / "agent-check")
+        self.assertIn("    0 Error(s)", log.read_text())
+
+    def test_build_reports_unique_compile_errors_and_caps_summary(self):
+        lines = [f"File.cs({i},8): error CS1002: ; expected [Example.csproj]" for i in range(7, 31)]
+        result = self.run_fixture("\n".join(lines + lines) + "\n", 1, "build")
+        self.assertEqual(result.returncode, 1)
+        summary = result.stdout.splitlines()
+        self.assertEqual(summary[1:19], lines[:18])
+        self.assertEqual(summary[19], "6 more diagnostic lines in the full log")
+        self.assertEqual(len(summary), 20)
+
+    def test_two_failures_report_each_first_assertion(self):
+        result = self.run_fixture(
+            "[xUnit.net 00:00:01.21]     SampleTests.First [FAIL]\n"
+            "  Failed SampleTests.First [17 ms]\n"
+            "  Error Message:\n"
+            "   Assert.Equal() Failure: Values differ\n"
+            "Expected: 2\nActual: 1\n"
+            "  Stack Trace:\n"
+            "     at SampleTests.First() in SampleTests.cs:line 13\n"
+            "  Failed SampleTests.Second(text: \"value\") [< 1 ms]\n"
+            "  Error Message:\n"
+            "   Assert.True() Failure\n"
+            "Expected: True\n",
+            1, "test", "SampleTests", "--project", "backend",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            "Failed SampleTests.First | Assert.Equal() Failure: Values differ",
+            'Failed SampleTests.Second(text: "value") | Assert.True() Failure',
+        ])
+
+    @staticmethod
+    def copy_wrapper(checkout):
+        scripts = checkout / "scripts"
+        scripts.mkdir(parents=True)
+        for filename in ("agent-check.sh", "agent-check.py", "agent_check_scope.py"):
+            shutil.copy2(SCRIPT.with_name(filename), scripts)
+        return scripts / "agent-check.sh"
+
+    def make_author_checkout(self):
+        checkout = self.results / "checkout"
+        script = self.copy_wrapper(checkout)
+        script.with_name("npm-frontend.sh").write_text(
+            '#!/bin/sh\nif [ -n "$EDIT_INPUT" ]; then printf "\\n" >> "$EDIT_INPUT"; fi\n'
+        )
+        projects = [
+            *agent_check.PROJECTS.values(),
+            "sample/Sample.csproj",
+            "consumer/Consumer.csproj",
+            "unrelated/Unrelated.csproj",
+        ]
+        config = "Debug|Any CPU"
+        entries, mappings = [], []
+        for index, path in enumerate(projects):
+            identifier = f"{{project-{index}}}"
+            entries.append(f'Project("{{type}}") = "Project{index}", "{path}", "{identifier}"\nEndProject')
+            mappings.extend(f"{identifier}.{config}.{key} = {config}" for key in ("ActiveCfg", "Build.0"))
+            project = checkout / path
+            project.parent.mkdir()
+            refs = '<ProjectReference Include="../sample/Sample.csproj" />' if path.startswith("consumer/") else ""
+            project.write_text(f"<Project><ItemGroup>{refs}</ItemGroup></Project>")
+        (checkout / "agent-taskboard.sln").write_text("\n".join([*entries, *mappings]) + "\n")
+        (checkout / "sample/Source.cs").write_text("// Base source.\n")
+        (checkout / ".gitignore").write_text("__pycache__/\n")
+        git = ["git", "-C", checkout]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "-c", "user.name=Agent check fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                        "commit", "-qm", "Pin author-check fixture"], check=True)
+        (checkout / "sample/Source.cs").write_text("// Changed source.\n")
+        dotnet = self.results / "dotnet"
+        dotnet.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys, tempfile\n"
+            "args = sys.argv[1:]\n"
+            "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
+            "if args[0] == 'build':\n"
+            "    if args[1].endswith('.slnf'):\n"
+            "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
+            "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
+            "if 'NoMatch' not in args[args.index('--filter') + 1]:\n"
+            "    directory = pathlib.Path(args[args.index('--results-directory') + 1])\n"
+            "    directory.mkdir()\n"
+            "    (directory / 'fixture.trx').write_text('<TestRun><ResultSummary><Counters total=\"2\"/>"
+            "</ResultSummary></TestRun>')\n"
+        )
+        return checkout
+
+    def run_author_fixture(self, checkout, *args, **overrides):
+        results = overrides.pop("JOB_RESULTS_DIR", None) or tempfile.mkdtemp(dir=self.results)
+        output = Path(results) / "agent-check"
+        previous = set(output.glob("*.json"))
+        completed = subprocess.run(
+            [checkout / "scripts/agent-check.sh", "verify", "--base", "HEAD", *args],
+            cwd=checkout, env={
+                **os.environ, "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+                "JOB_RESULTS_DIR": results, **overrides,
+            }, capture_output=True, text=True, timeout=35,
+        )
+        receipts = set(output.glob("*.json")) - previous
+        self.assertEqual(len(receipts), 1, completed.stdout + completed.stderr)
+        receipt_path, = receipts
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(completed.returncode, receipt["exitCode"])
+        self.assertIn(f"Receipt: {receipt_path}", completed.stdout)
+        return receipt
+
+    def test_author_builds_reverse_dependencies_and_runs_every_required_check(self):
+        checkout = self.make_author_checkout()
+        receipt = self.run_author_fixture(checkout, "--test", "backend", "FixtureTests")
+        self.assertEqual(receipt["exitCode"], 0)
+        self.assertEqual(receipt["buildScope"], "project-graph")
+        self.assertIn("consumer/Consumer.csproj", receipt["projects"])
+        self.assertNotIn("unrelated/Unrelated.csproj", receipt["projects"])
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", *(["test"] * 5), "lint"])
+        self.assertEqual([step["matchedTests"] for step in receipt["steps"][1:-1]], [2] * 5)
+        self.assertTrue(all("--no-build" in step["command"] for step in receipt["steps"][1:-1]))
+        solution = checkout / "agent-taskboard.sln"
+        solution.write_text(solution.read_text() + "\n")
+        fallback = self.run_author_fixture(checkout)
+        self.assertEqual(fallback["exitCode"], 0)
+        self.assertEqual(fallback["buildScope"], "solution")
+        self.assertIn("unrelated/Unrelated.csproj", fallback["projects"])
+
+    def test_author_failed_build_skips_tests_but_runs_lint(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), BUILD_CODE="7")
+        self.assertEqual(receipt["exitCode"], 7)
+        self.assertEqual([step["name"] for step in receipt["steps"]], ["build", "lint"])
+
+    def test_author_accepts_unignored_output_inside_the_checkout(self):
+        checkout = self.make_author_checkout()
+        results = checkout / "local-results"
+        for _ in range(2):
+            receipt = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results))
+            self.assertEqual(receipt["exitCode"], 0)
+            self.assertEqual(receipt["buildScope"], "project-graph")
+        (results / "agent-check" / "unrelated.cs").touch()
+        receipt = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results))
+        self.assertEqual(receipt["exitCode"], 0)
+        self.assertEqual(receipt["buildScope"], "solution")
+
+    def test_author_accepts_unignored_tmpdir_inside_the_checkout(self):
+        checkout = self.make_author_checkout()
+        scratch = checkout / "local-tmp"
+        scratch.mkdir()
+        receipt = self.run_author_fixture(checkout, TMPDIR=str(scratch))
+        self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+        self.assertEqual(receipt["buildScope"], "project-graph")
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_author_detects_drift_in_untracked_fixtures_named_like_artifacts(self):
+        checkout = self.make_author_checkout()
+        results = checkout / "local-results"
+        output = results / "agent-check"
+        output.mkdir(parents=True)
+        for name in ("verify-fixture.json", "verify-fixture.log", ".verify-fixture.tmp"):
+            with self.subTest(name=name):
+                fixture = output / name
+                fixture.write_text("Untracked source fixture.\n")
+                stale = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(results), EDIT_INPUT=str(fixture))
+                self.assertEqual(stale["exitCode"], 1, stale["diagnostics"])
+                self.assertEqual(stale["buildScope"], "solution")
+                self.assertIn("Worktree inputs changed during verification. Run verification again.",
+                              stale["diagnostics"])
+
+    def test_author_rejects_drift_after_the_worker_finishes(self):
+        checkout = self.make_author_checkout()
+        git = self.results / "git"
+        real_git = shutil.which("git")
+        git.write_text(
+            f"#!{sys.executable}\n"
+            "import os, pathlib, sys\n"
+            "if sys.argv[1:3] == ['ls-files', '--others']:\n"
+            "    counter = pathlib.Path(__file__).with_suffix('.count')\n"
+            "    count = int(counter.read_text()) + 1 if counter.exists() else 1\n"
+            "    counter.write_text(str(count))\n"
+            "    if count == 4:\n"
+            "        pathlib.Path('sample/Source.cs').write_text('// Late edit.\\n')\n"
+            f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+        )
+        git.chmod(0o700)
+        stale = self.run_author_fixture(checkout)
+        self.assertEqual(stale["exitCode"], 1)
+        self.assertIn("Worktree inputs changed before the result was returned.", stale["diagnostics"])
+        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 6)
+        retry = self.run_author_fixture(checkout)
+        self.assertEqual(retry["exitCode"], 0)
+        self.assertIn("--no-incremental", retry["steps"][0]["command"])
+
+    def test_author_requires_a_match_for_each_focused_filter(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")
+        self.assertEqual(receipt["exitCode"], 1)
+        self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
+        self.assertEqual([step["matchedTests"] for step in receipt["steps"][2:-1]], [2] * 4)
+
+    def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
+        checkout = self.make_author_checkout()
+        stale = self.run_author_fixture(checkout, EDIT_INPUT="sample/Source.cs")
+        self.assertEqual(stale["exitCode"], 1)
+        self.assertTrue(any("changed during verification" in detail for detail in stale["diagnostics"]))
+        retry = self.run_author_fixture(checkout)
+        self.assertEqual(retry["exitCode"], 0)
+        self.assertEqual(retry["buildScope"], "solution")
+        self.assertIn("--no-incremental", retry["steps"][0]["command"])
+        clean = self.run_author_fixture(checkout)
+        self.assertEqual(clean["buildScope"], "project-graph")
+
+    def test_author_requires_filters_for_changed_tests(self):
+        checkout = self.make_author_checkout()
+        test_dir = checkout / "runner.Tests"
+        (test_dir / "AddedTests.cs").write_text("// New test source.\n")
+        missing = self.run_author_fixture(checkout)
+        self.assertEqual(missing["exitCode"], 1)
+        self.assertEqual(missing["steps"], [])
+        selected = self.run_author_fixture(checkout, "--test", "runner", "AddedTests")
+        self.assertEqual(selected["exitCode"], 0)
+
+    def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
+        self.assertEqual(agent_check.failure_details([
+            "1) [chromium] › e2e/example.spec.ts:13:3 › opens the panel",
+            "e2e/example.spec.ts:17",
+            "Error: expect(locator).toBeVisible() failed",
+            "  at PanelSpec",
+            "2) [firefox] › e2e/example.spec.ts:13:3 › opens the panel",
+            "e2e/example.spec.ts:17",
+            "Error: expect(locator).toBeVisible() failed",
+            "  at PanelSpec",
+        ]), [
+            "Failed [chromium] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
+            "Failed [firefox] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
+        ])
+
+    def test_slow_vstest_failures_keep_their_names_and_assertions(self):
+        result = self.run_fixture(
+            "  Failed SampleTests.Slow [1 m 2 s]\n"
+            "  Error Message:\n"
+            "   Assert.Equal() Failure: Values differ\n"
+            "  Failed SampleTests.Slower [1 h 3 m 2 s]\n"
+            "  Error Message:\n"
+            "   Assert.True() Failure\n",
+            1, "test", "SampleTests", "--project", "backend",
+        )
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            "Failed SampleTests.Slow | Assert.Equal() Failure: Values differ",
+            "Failed SampleTests.Slower | Assert.True() Failure",
+        ])
+
+    def test_empty_filter_match_fails(self):
+        result = self.run_fixture("No test matches the given testcase filter\n", 0, "test", "Missing", "--project", "backend")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No test results matched the filter", result.stdout)
+
+    def test_remote_named_checks_preserve_typed_arguments_and_compact_receipts(self):
+        cases = [
+            ("prepare", [], "passed", 0),
+            ("build", [], "failed", 1),
+            ("test", [], "passed", 0),
+            ("test", ["--test-class", "Sample.Tests.Exact", "--timeout-seconds", "30"], "timed-out", 124),
+            ("lint", [], "passed", 0),
+        ]
+        address = self.results / "command.sock"
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as thread:
+            server.bind(str(address))
+            server.listen(1)
+            server.settimeout(10)
+            for name, options, status, exit_code in cases:
+                with self.subTest(name=name, status=status):
+                    path = "results/agent-check/ac_fixture/full.log"
+                    receipt = {
+                        "checkId": "ac_fixture", "status": status, "tree": "e" * 40,
+                        "name": name, "inputBytes": 42, "planDigest": "a" * 64, "profileDigest": "b" * 64,
+                        "timeoutSeconds": 30 if options else 600, "hostId": "fixture", "exitCode": exit_code,
+                        "elapsedMs": 30_000, "queueMs": 200, "logPath": path, "logBytes": 1000,
+                        "omittedLogBytes": 40, "logRedacted": True,
+                        "diagnostics": ["Error: first actionable diagnostic", *["x" * 500] * 30],
+                        "steps": [{"id": "prepare", "exitCode": 0},
+                                  {"id": name + "-1", "exitCode": None if status == "timed-out" else exit_code}],
+                    }
+                    if options:
+                        receipt["testClass"] = {"fullyQualifiedName": "Sample.Tests.Exact"}
+
+                    def respond():
+                        with server.accept()[0] as conn, conn.makefile("rb") as body:
+                            conn.settimeout(10)
+                            size, = struct.unpack(">I", body.read(4))
+                            request = json.loads(body.read(size))
+                            conn.sendall(json.dumps({"receipt": receipt}).encode())
+                            return request
+
+                    response = thread.submit(respond)
+                    result = subprocess.run([SCRIPT, name, "--remote", *options], capture_output=True, text=True,
+                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
+                    request = response.result()
+                    self.assertEqual(request["name"], name)
+                    self.assertEqual(request["testClass"], receipt.get("testClass"))
+                    self.assertEqual(request["timeoutSeconds"], 30 if options else None)
+                    self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect", "testClass", "timeoutSeconds"})
+                    self.assertEqual(result.returncode, exit_code, result.stderr)
+                    self.assertIn(path, result.stdout)
+                    self.assertIn("advisory", result.stdout)
+                    self.assertIn("incomplete, 40 bytes omitted", result.stdout)
+                    self.assertIn("Error: first actionable diagnostic", result.stdout)
+                    if status == "timed-out":
+                        self.assertIn("Execution budget 30s", result.stdout)
+                        self.assertIn("test-1=interrupted", result.stdout)
+                    self.assertEqual(len(result.stdout.splitlines()), 20)
+                    self.assertLessEqual(max(map(len, result.stdout.splitlines())), 300)
+
+    def test_remote_rejects_commands_expressions_and_environment_options(self):
+        for args in [
+            ["dotnet build"], ["test", "--test-class", "A.B|C.D"], ["test", "--test-class", "--no-build"],
+            ["test", "--test-class", "A.B", "--test-class", "C.D"], ["test", "--env", "ENV=value"],
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run([SCRIPT, *args, "--remote"], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("error:", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_timeout_reports_budget_and_stops_command(self):
+        would_finish = self.results / "finished"
+        child = [
+            sys.executable, "-c",
+            "import pathlib, sys, time; time.sleep(10); pathlib.Path(sys.argv[1]).touch()",
+            str(would_finish),
+        ]
+        with (
+            tempfile.TemporaryFile() as flight,
+            patch.object(agent_check, "host_timeout", return_value=0.2),
+        ):
+            code, summary = agent_check.run_check([child], 1, self.results, "agent-check build", "build", flight)
+        self.assertEqual(code, 124)
+        self.assertIn("TIMEOUT after 0.2s", summary)
+        self.assertFalse(would_finish.exists())
+
+    def test_timeout_stretches_with_simulated_host_load_and_is_bounded(self):
+        with patch.object(agent_check.os, "cpu_count", return_value=8):
+            for load, expected in [(3, 300), (12, 450), (64, 1200)]:
+                with (
+                    self.subTest(load=load),
+                    tempfile.TemporaryFile() as flight,
+                    patch.object(agent_check.os, "getloadavg", return_value=(load, 0, 0)),
+                    patch.object(agent_check.time, "monotonic", return_value=1000),
+                    patch.object(agent_check, "run_command", return_value=(124, True)) as run,
+                ):
+                    _, summary = agent_check.run_check(
+                        [["dotnet", "build"]], 300, self.results, "agent-check build", "build", flight,
+                    )
+                    self.assertEqual(run.call_args.args[2], 1000 + expected)
+                    self.assertIn(f"TIMEOUT after {expected}s", summary)
+
+    def test_identical_checks_wait_for_one_result_and_a_later_call_runs_again(self):
+        owner_started = threading.Event()
+        follower_waiting = threading.Event()
+        release_owner = threading.Event()
+        key = uuid.uuid4().hex
+        original_flock = agent_check.fcntl.flock
+
+        def observe_wait(file, operation):
+            if operation == agent_check.fcntl.LOCK_SH:
+                follower_waiting.set()
+            return original_flock(file, operation)
+
+        def run_worker(flight, *_args):
+            with flight:
+                owner_started.set()
+                if not release_owner.wait(10):
+                    raise TimeoutError("The test did not release the first check")
+                flight.write(b'[1, "shared failed result"]')
+
+        def invocation():
+            return tuple(agent_check.shared_result(key, [], 1, self.results, "agent-check build", "build"))
+
+        with (
+            patch.object(agent_check.fcntl, "flock", side_effect=observe_wait),
+            patch.object(agent_check, "run_worker", side_effect=run_worker) as run,
+            ThreadPoolExecutor(max_workers=2) as executor,
+        ):
+            leader = executor.submit(invocation)
+            try:
+                self.assertTrue(owner_started.wait(5))
+                follower = executor.submit(invocation)
+                self.assertTrue(follower_waiting.wait(5))
+                self.assertFalse(follower.done())
+                self.assertEqual(run.call_count, 1)
+            finally:
+                release_owner.set()
+            self.assertEqual(leader.result(5), (1, "shared failed result"))
+            self.assertEqual(follower.result(5), leader.result())
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(invocation(), leader.result())
+            self.assertEqual(run.call_count, 2)
+
+    def test_killed_invocation_keeps_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=True, kill_worker=False)
+
+    def test_killed_worker_keeps_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=False, kill_worker=True)
+
+    def test_killed_invocation_and_worker_keep_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=True, kill_worker=True)
+
+    @staticmethod
+    def open_fifo(path, flags):
+        return os.open(path, flags | os.O_NONBLOCK)
+
+    def assert_active_after_kill(self, *, kill_owner, kill_worker):
+        ready = self.results / "ready"
+        release = self.results / "release"
+        for fifo in (ready, release):
+            os.mkfifo(fifo)
+        dotnet = self.results / "dotnet"
+        dotnet.write_text("#!/bin/sh\nprintf R > \"$CHECK_READY\"\nread -r line < \"$CHECK_RELEASE\"\n")
+        env = {
+            **os.environ, "JOB_RESULTS_DIR": str(self.results), "TMPDIR": str(self.results),
+            "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+            "CHECK_READY": str(ready), "CHECK_RELEASE": str(release),
+        }
+        with (
+            open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
+            open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
+        ):
+            with subprocess.Popen([self.fixture_script, "build"], env=env, stdout=subprocess.PIPE) as owner:
+                try:
+                    self.assertTrue(select.select([started], [], [], 10)[0], "check did not start")
+                    self.assertEqual(started.read(1), b"R")
+                    if kill_worker:
+                        worker = int(subprocess.check_output(
+                            ["ps", "--no-headers", "-o", "pid", "--ppid", str(owner.pid)],
+                            text=True, timeout=5,
+                        ))
+                    if kill_owner:
+                        owner.kill()
+                        owner.wait(timeout=5)
+                    if kill_worker:
+                        os.kill(worker, signal.SIGKILL)
+                        if kill_owner:
+                            owner.communicate(timeout=10)
+                        else:
+                            self.assertFalse(select.select([owner.stdout], [], [], 0.2)[0])
+                    state = self.results / f"agent-check-{os.getuid()}"
+                    active, = (path for path in state.iterdir() if path.name != "gate")
+                    with (state / "gate").open("a+b") as gate:
+                        agent_check.fcntl.flock(gate, agent_check.fcntl.LOCK_EX)
+                        flight = agent_check.join_flight(active)
+                    self.assertIsNotNone(flight, "a surviving command lost its flight")
+                    with flight:
+                        finish.write(b"done\n")
+                        stdout, _ = owner.communicate(timeout=10)
+                        agent_check.fcntl.flock(flight, agent_check.fcntl.LOCK_SH)
+                        if kill_worker:
+                            self.assertEqual(flight.read(), b"")
+                            if not kill_owner:
+                                self.assertIn(b" | FAIL | interrupted", stdout)
+                        else:
+                            code, summary = json.load(flight)
+                            self.assertEqual(code, 0)
+                            self.assertIn(" | PASS | ", summary)
+                finally:
+                    finish.write(b"done\n")
+                    if owner.poll() is None:
+                        owner.kill()
+                    owner.communicate(timeout=10)
+
+    def test_guards_cover_each_review_plan_dotnet_project(self):
+        project_config = (SCRIPT.parent.parent / ".agent-studio/project.yml").read_text()
+        test_section = project_config.split("  test:\n", 1)[1].split("  lint:\n", 1)[0]
+        projects = re.findall(r"(?m)^    - dotnet test (\S+) --no-build", test_section)
+        _, commands = agent_check.check_commands(agent_check.parse_check(["guards"]))
+        self.assertEqual([command[2] for command in commands], projects)
+        guard_filter = "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"
+        self.assertEqual([command[-1] for command in commands], [guard_filter] * len(projects))
+
+    def test_frontend_specs_forward_paths_to_the_existing_scripts(self):
+        cases = [
+            (["frontend-specs", "src/first.spec.ts", "src/second spec.ts"],
+             ["test:ci", "--", "--include", "src/first.spec.ts", "--include", "src/second spec.ts"]),
+            (["frontend-e2e", "e2e/example.spec.ts"], ["e2e", "--", "e2e/example.spec.ts"]),
+            (["frontend-e2e"], ["e2e"]),
+        ]
+        for args, npm_args in cases:
+            with self.subTest(args=args):
+                _, commands = agent_check.check_commands(agent_check.parse_check(args))
+                self.assertEqual(commands, [["bash", "scripts/npm-frontend.sh", "run", *npm_args]])
+
+
+if __name__ == "__main__":
+    unittest.main()

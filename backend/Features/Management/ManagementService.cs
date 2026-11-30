@@ -519,10 +519,12 @@ public sealed class ManagementService
 
     private ManagementCommandResult ApplyRetention(bool dry, string actor, string key, int? requested)
     {
-        var keep = Math.Clamp(requested ?? Backups.Options.RetentionCount, 1, 500);
-        var (matched, affected) = Backups.ApplyRetention(keep, dry, BackupAudit.ManualPrefix + actor);
-        return Result("backup-retention", dry, matched, affected,
-            dry ? $"{matched} backups would be removed; newest {keep} retained." : $"Removed {affected} backups; newest {keep} retained.", actor, key);
+        var retention = Backups.ApplyRetention(requested, dry, BackupAudit.ManualPrefix + actor);
+        var count = dry ? retention.Matched : retention.Removed;
+        var archives = count == 1 ? "archive" : "archives";
+        var removal = dry ? $"{count} local {archives} would be removed." : $"Removed {count} local {archives}.";
+        return Result("backup-retention", dry, retention.Matched, retention.Removed,
+            $"{removal} {retention.RetentionSummary}", actor, key);
     }
 
     private ManagementCommandResult UploadBackups(bool dry, string actor, string key)

@@ -46,7 +46,7 @@ internal static class TaskLayoutTransition
     /// <see cref="TaskStates.All"/>.</param>
     /// <param name="logger">Structured-log sink.</param>
     public static TransitionResult ChangeState(
-        string projectRoot, string taskKey, string newState, ILogger logger)
+        string projectRoot, string taskKey, string newState, ILogger logger, string? readyOperationId = null)
     {
         if (string.IsNullOrWhiteSpace(taskKey))
             return TransitionResult.NotFound(taskKey, newState);
@@ -71,7 +71,14 @@ internal static class TaskLayoutTransition
         // stop before the derived index or any caller's lane-change effects.
         try
         {
-            TaskJsonFile.UpdateFieldOrThrow(jobDir, "state", newState);
+            if (readyOperationId is null)
+                TaskJsonFile.UpdateFieldOrThrow(jobDir, "state", newState);
+            else if (!TaskJsonFile.UpdateFields(jobDir, new Dictionary<string, object>
+                {
+                    ["state"] = newState,
+                    [TaskStateMachine.ReadyOperationField] = readyOperationId,
+                }, logger))
+                throw new IOException("Could not save the correlated Ready move.");
         }
         catch (Exception ex)
         {

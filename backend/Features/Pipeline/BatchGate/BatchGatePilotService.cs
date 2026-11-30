@@ -764,21 +764,35 @@ public sealed partial class BatchGatePilotService
                 // AGT-3746: no batch forms while the gate host outage holds runs.
                 if (_hostOutage.RunsHeld) continue;
                 var scope = Scope(first.Subject);
-                var baseSha = FetchBaseOnce(fetchedBases, first.RepositoryPath,
-                    scope.IntegrationBranch, ct);
+                var lane = (first.RepositoryPath, scope.IntegrationBranch);
+                if (!fetchedBases.TryGetValue(lane, out var baseSha))
+                {
+                    var observation = _git.ObservePublishedIntegrationTip(lane.RepositoryPath, lane.IntegrationBranch, ct, _time);
+                    baseSha = observation.Tip;
+                    if (observation.Fetched) fetchedBases[lane] = baseSha;
+                }
                 // AGT-3103: a member the branch already carries (for example
                 // one an operator pushed before its review settled) needs no
                 // candidate and no per-task gate. It leaves as integrated.
                 var contained = baseSha is null
                     ? []
                     : group.Where(item => BatchGatePolicy.LeavesAsIntegrated(item.Subject,
-                            resultSha => _git.IsDeliveryPublished(item.RepositoryPath,
+                            resultSha => _git.IsObservedDeliveryPublished(item.RepositoryPath,
                                 resultSha, baseSha)))
                         .ToArray();
-                foreach (var item in contained)
-                    ScheduleFallback(item, ct, new PerTaskFallbackCause(PerTaskFallbackRules.AlreadyIntegrated,
-                        $"the integration branch at {Short(baseSha!)} already contains the result"),
-                        containedInSha: baseSha);
+                if (contained.Length > 0)
+                {
+                    var confirmed = FetchBaseOnce(fetchedBases, first.RepositoryPath, scope.IntegrationBranch, ct);
+                    if (!string.Equals(confirmed, baseSha, StringComparison.Ordinal))
+                    {
+                        if (confirmed is not null) baseMovedDuringPlanning = true;
+                        continue;
+                    }
+                    foreach (var item in contained)
+                        ScheduleFallback(item, ct, new PerTaskFallbackCause(PerTaskFallbackRules.AlreadyIntegrated,
+                            $"the integration branch at {Short(baseSha!)} already contains the result"),
+                            containedInSha: baseSha);
+                }
                 var current = group.Except(contained)
                     .Where(item => ProvenRed(item) is null)
                     .Where(item => !activeMembers.Contains((item.Subject.TaskKey,
@@ -2747,6 +2761,7 @@ public sealed partial class BatchGatePilotService
         var gateHostLoadAtStart = GateRunLedger.HostLoad();
         var level = BatchTestLevel(manifest, repo, run.CandidateSha);
         var selectionPaths = BatchSelectionPaths(manifest, repo, run.CandidateSha);
+        RepositoryFileCompatibility.InspectCandidate(_git, repo, run.CandidateSha, selectionPaths, _logger);
         foreach (var member in gated ?? [])
             Lane(member, "gate-requested", level: level,
                 reuseToken: run.BatchRunId, reason: $"batch:{run.BatchId}");
@@ -4175,13 +4190,15 @@ public sealed class BatchGatePilotHostedService : BackgroundService
         // so yield before the first potentially synchronous reconciliation.
         await Task.Yield();
         await _scanner.WaitForFirstPublicationAsync(stoppingToken).ConfigureAwait(false);
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         while (!stoppingToken.IsCancellationRequested)
         {
+            // Keep the existing cadence and a minimum gap after an overrun.
+            // A PeriodicTimer can hand back an already queued tick immediately.
+            var interval = Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
             try { await _pilot.TickAsync(stoppingToken).ConfigureAwait(false); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _logger.LogError(ex, "Batch gate pilot tick failed."); }
-            if (!await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false)) break;
+            await Task.WhenAll(interval, Task.Delay(TimeSpan.FromSeconds(1), stoppingToken)).ConfigureAwait(false);
         }
     }
 

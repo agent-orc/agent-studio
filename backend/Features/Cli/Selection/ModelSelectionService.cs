@@ -39,6 +39,7 @@ public sealed record ModelSelectionCall(
                 StepId = request.StepId,
                 TaskKey = request.TaskKey,
                 WorkClass = request.WorkClass,
+                AccountBindings = request.AccountBindings,
                 Pins = new SelectionPins(request.CliType, request.Model, request.ThinkingLevel, request.PinMode),
                 Required = new SelectionRequirements(SameClassOnly: request.SameClassOnly),
                 Host = request.ClaimingHost is null ? null : new SelectionHost(request.ClaimingHost),
@@ -137,6 +138,13 @@ public sealed class ModelSelectionService : IModelSelectionService
         return added;
     }
 
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelRouteExecutionReport report)
+    {
+        var status = ledger.RecordTaskServerExecution(report, out var provider);
+        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        return status;
+    }
+
     public bool IsOperatorSwitchActive(string? cliType)
         => _preference?.Get(cliType ?? CliTypes.Claude).Active == true;
 
@@ -205,19 +213,34 @@ public sealed class ModelSelectionService : IModelSelectionService
                     && pair.ToThinkingLevel == candidate.ThinkingLevel) == true).ToArray();
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var active = _ledger?.GetActive(request);
+        var bindings = request.AccountBindings;
+        SelectionAccountBinding? BindingFor(string cli) => bindings?.FirstOrDefault(binding => binding.Provider == cli);
+        if (bindings is not null && active is not null
+            && (active.AccountQuota?.Binding is not { } priorBinding || priorBinding != BindingFor(active.To.CliType)
+                || active.QuotaSubscriptionKey != BindingFor(active.From.CliType)?.SubscriptionKey))
+            active = null;
+        var snapshotOverride = bindings is null ? call.SnapshotOverride : null;
         // Freeze account evidence once per provider for this decision. Display
         // rows can contain old probe errors and are never routing facts.
         var quotaEvidence = new Dictionary<string, QuotaRoutingEvidence>(StringComparer.OrdinalIgnoreCase);
         QuotaRoutingEvidence EvidenceFor(string cli)
         {
             if (!quotaEvidence.TryGetValue(cli, out var evidence))
-                quotaEvidence[cli] = evidence = _quota.GetRoutingEvidence(cli);
+                quotaEvidence[cli] = evidence = bindings is null ? _quota.GetRoutingEvidence(cli)
+                    : _quota.GetRoutingEvidence(cli, BindingFor(cli)?.SubscriptionKey);
             return evidence;
         }
+        string? AccountWait(string cli) => snapshotOverride is not null ? null : EvidenceFor(cli).Kind switch
+        {
+            QuotaRoutingEvidenceKind.MultipleAccounts => $"Waiting for an account binding: multiple {cli} accounts report quota.",
+            QuotaRoutingEvidenceKind.UnresolvedBinding => $"Waiting for a current canonical {cli} account binding on this role.",
+            QuotaRoutingEvidenceKind.Missing when bindings is not null => $"Waiting for a fresh {cli} quota reading for the bound account.",
+            _ => null,
+        };
         string RecoveryAction(string cli)
             => $"No current {cli} account quota evidence. On an execution host, sign in to the current account and refresh quota";
         string? Unavailable(string cli) => _health?.UnavailableReason(cli)
-            ?? (call.SnapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
+            ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
                 ? RecoveryAction(cli) : null);
         var facts = new SelectionFacts
         {
@@ -226,7 +249,8 @@ public sealed class ModelSelectionService : IModelSelectionService
             PaceFor = (cli, window) => workspacePolicy?.PaceFor(cli, window) ?? QuotaPace.Steady,
             ShortStepReservePoints = workspacePolicy?.ShortStepReservePoints ?? 10,
             ProviderUnavailable = Unavailable,
-            SnapshotFor = call.SnapshotOverride ?? (cli => string.IsNullOrWhiteSpace(cli) ? null : EvidenceFor(cli).Snapshot),
+            AccountQuotaUnavailable = AccountWait,
+            SnapshotFor = snapshotOverride ?? (cli => string.IsNullOrWhiteSpace(cli) ? null : EvidenceFor(cli).Snapshot),
             Routing = routing,
             ConfiguredFallbacks = configuredFallback,
             OccupiedSlots = call.OccupiedSlots,
@@ -251,7 +275,7 @@ public sealed class ModelSelectionService : IModelSelectionService
         // Missing account evidence has an explicit recovery action. It must not
         // renew a provider-unavailable wait on every pickup tick. The planner
         // still chooses any usable equivalent before this recovery is surfaced.
-        if (call.SnapshotOverride is null && result.Outcome == SelectionOutcome.Wait
+        if (bindings is null && snapshotOverride is null && result.Outcome == SelectionOutcome.Wait
             && result.Rule is SelectionRules.Capacity or SelectionRules.Pin
             && EvidenceFor(result.Primary.CliType).Kind == QuotaRoutingEvidenceKind.Missing
             && _health?.UnavailableReason(result.Primary.CliType) is null)
@@ -266,7 +290,14 @@ public sealed class ModelSelectionService : IModelSelectionService
             && pair.FromThinkingLevel == result.Primary.ThinkingLevel
             && (!request.Required.SameClassOnly || routing.Equivalence.SameCapabilityClass(pair.FromModel, pair.ToModel)))
             .Select(pair => new SelectionRoute(pair.ToCliType, pair.ToModel, pair.ToThinkingLevel)).Distinct().ToArray() ?? [] };
-        var subscriptionKey = facts.SnapshotFor(result.Primary.CliType)?.SubscriptionKey;
+        var subscriptionKey = BindingFor(result.Primary.CliType)?.SubscriptionKey
+            ?? facts.SnapshotFor(result.Primary.CliType)?.SubscriptionKey;
+        var evidenceProvider = result.ShouldLaunch ? result.Route.CliType : result.Primary.CliType;
+        if (BindingFor(evidenceProvider) is { } binding)
+        {
+            var observation = EvidenceFor(evidenceProvider).Snapshot?.FetchedAt;
+            result = result with { AccountQuota = new(binding, observation, observation + _quota.Ttl) };
+        }
         var entry = result.Outcome == SelectionOutcome.Primary && active is not null
             && (request.Continuation is null || active.From == result.Route)
             ? new SelectionLedgerEntry(
@@ -301,6 +332,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 ToPricePerMTok = facts.PricePerMTok(entry.To.Model),
                 AdmissionOutcome = result.Outcome,
                 QuotaSubscriptionKey = subscriptionKey,
+                AccountQuota = result.AccountQuota,
+                ExecutorId = request.ExecutorId,
             };
             try
             {
@@ -313,8 +346,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 {
                     // Preflight and dispatch can select the same remote claim twice.
                     var key = string.Join("|", call.ExecutionPath, call.DecisionKey,
-                        request.Project, request.TaskKey, request.Host?.HostId,
-                        result.Outcome, result.Rule, result.Primary, result.Route, subscriptionKey,
+                        request.Project, request.TaskKey, request.Host?.HostId, request.ExecutorId,
+                        result.Outcome, result.Rule, result.Primary, result.Route, subscriptionKey, result.AccountQuota,
                         System.Text.Json.JsonSerializer.Serialize(result.Quota?.WindowPaces));
                     lock (_receiptSync)
                     {

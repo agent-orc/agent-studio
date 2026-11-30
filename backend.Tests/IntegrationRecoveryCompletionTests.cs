@@ -20,13 +20,16 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "recovery-completion-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
-    [InlineData("Monolith", true, "MechanicalFallback", false)]
-    [InlineData("Engine", true, "MechanicalFallback", false)]
-    [InlineData("Engine", false, "MechanicalFallback", false)]
-    [InlineData("Monolith", true, "NeedsInput", false)]
-    [InlineData("Engine", true, "NeedsInput", false)]
-    [InlineData("Engine", false, "MechanicalFallback", true)]
-    public async Task RecoveryCustodyIsSavedBeforeEitherAuthorityCanReleaseTheAttempt(string mode, bool pinned, string outcome, bool failSave)
+    [InlineData("Monolith", true, "MechanicalFallback", false, false)]
+    [InlineData("Engine", true, "MechanicalFallback", false, false)]
+    [InlineData("Engine", false, "MechanicalFallback", false, false)]
+    [InlineData("Monolith", true, "NeedsInput", false, false)]
+    [InlineData("Engine", true, "NeedsInput", false, false)]
+    [InlineData("Engine", false, "MechanicalFallback", true, false)]
+    [InlineData("Monolith", true, "MechanicalFallback", false, true)]
+    [InlineData("Engine", true, "MechanicalFallback", false, true)]
+    public async Task RecoveryCustodyIsSavedBeforeEitherAuthorityCanReleaseTheAttempt(
+        string mode, bool pinned, string outcome, bool failSave, bool changedResult)
     {
         const string project = "recovery";
         const string card = "AGT-4353-fixture";
@@ -39,6 +42,18 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
         { id = card, title = "Conflict recovery", state = TaskStates.Ready, agent = "codex", kind = TaskKinds.Task }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Resolve the prepared conflict.");
         var deliverySha = new string('a', 40);
+        using var gitFixture = changedResult ? new IntegrationPreparationFixtureTests() : null;
+        Runner::AgentRunner.GitWorkspace? workspace = null;
+        string? resolvedSha = null;
+        if (gitFixture is not null)
+        {
+            (workspace, deliverySha, _) = await gitFixture.Fixture(conflict: true);
+            await workspace.PrepareAsync(default);
+            File.WriteAllText(Path.Combine(workspace.RepoPath, "shared.txt"), "delivery and target\n");
+            var teardown = await workspace.TeardownAsync("MechanicalFallback", "fixture-run", default);
+            resolvedSha = teardown.ResultSha;
+            Assert.NotNull(resolvedSha);
+        }
         var pin = new ContinuationBaseRecord("refs/heads/results/delivery", deliverySha, "continue-round-result",
             "reviewed-run", DateTime.UnixEpoch, RetainUntilIntegrated: true);
         if (pinned) Assert.True(ContinuationBaseStore.Save(folder, pin));
@@ -49,7 +64,7 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _root, ["WatchPaths:0:Name"] = project, ["WatchPaths:0:Path"] = watch,
-                ["WatchPaths:0:RootPath"] = watch, ["WatchPaths:0:RepositoryPath"] = watch,
+                ["WatchPaths:0:RootPath"] = watch, ["WatchPaths:0:RepositoryPath"] = workspace?.SharedRepoPath ?? watch,
                 ["ReviewDecisionOrchestrator:Enabled"] = "false", ["Runner:RunLiveness:Enabled"] = "false",
                 ["DeliveryChain:Guarded"] = "false", ["Orchestration:Transitions:CodingCompletion"] = mode,
             }));
@@ -69,7 +84,7 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
             Assert.Equal(MoveJobStatus.Success, move.Status);
         }
         Assert.Equal(TaskStates.Progress, scanner.FindJob(card, watch)!.State);
-        var resultSha = outcome == "NeedsInput" ? deliverySha : new string('b', 40);
+        var resultSha = resolvedSha ?? (pinned ? deliverySha : new string('b', 40));
         var resultRef = FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, resultSha);
         folder = factory.Services.GetRequiredService<TaskScannerService>().FindJob(card, watch)!.FolderPath;
         if (failSave)
@@ -85,15 +100,23 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
             AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch, IdempotencyKey: "recovery-completion",
             BaseSha: deliverySha, ImmutableResultRef: resultRef, ArtifactManifestDigest: new string('c', 64),
             Reason: "resume-duration-ceiling", NeedsInputMessage: outcome == "NeedsInput" ? "Missing preparation." : null);
-        if (failSave)
+        if (failSave || changedResult)
         {
             var error = await Assert.ThrowsAsync<Runner::AgentRunner.TaskServerException>(
                 () => client.CompleteRunAsync(request, default));
             Assert.Equal(503, error.StatusCode);
             Assert.Equal(TaskStates.Progress, factory.Services.GetRequiredService<TaskScannerService>().FindJob(card, watch)!.State);
             Assert.Empty(factory.Services.GetRequiredService<MonolithOrchestrationStore>().List(project, null));
-            Directory.Delete(Path.Combine(folder, ContinuationBaseStore.FileName));
-            // The identical fenced completion can finish custody after repair.
+            if (changedResult)
+            {
+                Assert.Equal(pin, ContinuationBaseStore.Read(folder));
+                // The completion carries no runner-side resolution marker. Make
+                // exactly its fenced ref visible before replaying the same receipt.
+                await IntegrationPreparationFixtureTests.Git(workspace!.SharedRepoPath, true,
+                    "push", "origin", $"{resultSha}:{resultRef}");
+            }
+            else
+                Directory.Delete(Path.Combine(folder, ContinuationBaseStore.FileName));
         }
         var completion = await client.CompleteRunAsync(request, default);
         Assert.NotNull(completion);
@@ -105,7 +128,15 @@ public sealed class IntegrationRecoveryCompletionTests : IDisposable
         }
         var saved = ContinuationBaseStore.Read(current.FolderPath);
         Assert.NotNull(saved);
-        if (pinned) Assert.Equal(pin, saved);
+        if (changedResult)
+        {
+            Assert.Equal(resultRef, saved.Ref);
+            Assert.Equal(resultSha, saved.CommitSha);
+            Assert.True(saved.RetainUntilIntegrated);
+            Assert.Equal(pin.Reason, saved.Reason);
+            Assert.Equal(saved, ContinuationBaseStore.ConsumeForClaim(current.FolderPath));
+        }
+        else if (pinned) Assert.Equal(pin, saved);
         else Assert.Equal(resultRef, saved.Ref);
         if (outcome == "MechanicalFallback")
             Assert.Equal("resumed-round-failed", SessionContinuationLedgerStore.PeekFreshReason(current.FolderPath));

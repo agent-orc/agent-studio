@@ -49,7 +49,9 @@ public sealed record PipelineHealthAlert(
     string Detail,
     DateTime DetectedAtUtc,
     string? JobId = null,
-    string? Repository = null);
+    string? Repository = null,
+    AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null,
+    string? DeliveryId = null);
 
 public sealed record PipelineActiveGateHealth(
     string GateRunId,
@@ -258,7 +260,7 @@ public interface IPipelineHealthSensor
 /// work, emits deduplicated feed alarms, and exposes a compact read model. It
 /// never cancels gates or moves tasks.
 /// </summary>
-public sealed class PipelineHealthService
+public sealed partial class PipelineHealthService
     : BackgroundService, IPipelineHealthSensor, IEvidenceFlushAlarm, IArtifactUploadAfterSettlementAlarm,
         IIntegrationLaneStallAlarm
 {
@@ -283,6 +285,10 @@ public sealed class PipelineHealthService
     private readonly RemoteQueueStarvationWatchdog? _queueStarvation;
     private readonly GateHostOutageMonitor? _gateHost;
     private readonly BatchGateStore? _batchGates;
+    private readonly ResultPushJournal? _resultPushes;
+    private readonly IHttpClientFactory? _httpClients;
+    private readonly IConfiguration? _configuration;
+    private readonly AgentStudio.Deploy.DeployStore? _deployments;
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTime>> _laneBlockedCards =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -301,7 +307,11 @@ public sealed class PipelineHealthService
         AutoReviewQueueStagnationWatchdog? reviewQueue = null,
         RemoteQueueStarvationWatchdog? queueStarvation = null,
         GateHostOutageMonitor? gateHost = null,
-        BatchGateStore? batchGates = null)
+        BatchGateStore? batchGates = null,
+        ResultPushJournal? resultPushes = null,
+        IHttpClientFactory? httpClients = null,
+        IConfiguration? configuration = null,
+        AgentStudio.Deploy.DeployStore? deployments = null)
     {
         _detector = detector;
         _scanner = scanner;
@@ -312,6 +322,10 @@ public sealed class PipelineHealthService
         _queueStarvation = queueStarvation;
         _gateHost = gateHost;
         _batchGates = batchGates;
+        _resultPushes = resultPushes;
+        _httpClients = httpClients;
+        _configuration = configuration;
+        _deployments = deployments;
     }
 
     public void GateAcquired(PipelineGateContext gate) => _detector.GateAcquired(gate);
@@ -348,6 +362,7 @@ public sealed class PipelineHealthService
             .Select(pair => pair.Value)
             .Where(alert => alert.Kind != PipelineHealthConventions.GateHostUnreachableKind)
             .Concat(gateHost is null ? [] : [gateHost])
+            .Concat(ResultPushAlerts(project, entry.Path))
             .OrderByDescending(alert => alert.DetectedAtUtc)
             .ToArray();
         var unhealthy = activeGate?.IsHanging == true
@@ -357,7 +372,8 @@ public sealed class PipelineHealthService
                 or PipelineHealthConventions.ArtifactUploadAfterSettlementKind
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
-                or PipelineHealthConventions.GateHostUnreachableKind)
+                or PipelineHealthConventions.GateHostUnreachableKind
+                or ResultPushJournal.DeliveryKind or ResultPushJournal.IncidentKind)
             || _currentAlerts.ContainsKey(project + "\0" + ReviewClaimStallIdentity);
         return new PipelineHealthSnapshot(
             project,
@@ -614,7 +630,7 @@ public sealed class PipelineHealthService
         }
     }
 
-    internal Task EvaluateAsync(DateTime nowUtc, CancellationToken ct = default)
+    internal async Task EvaluateAsync(DateTime nowUtc, CancellationToken ct = default)
     {
         foreach (var (gate, alert) in _detector.DetectHangingGates(nowUtc))
         {
@@ -626,6 +642,7 @@ public sealed class PipelineHealthService
         {
             ct.ThrowIfCancellationRequested();
             EvaluateGateHost(entry.Name, entry.Path, nowUtc);
+            await ImportResultPushesAsync(entry.Name, entry.Path, ct);
             foreach (var lane in BuildLaneDrainHealth(entry.Name, entry.Path, nowUtc).Where(item => item.IsStalled))
             {
                 var oldest = lane.OldestQueuedAtUtc is null
@@ -651,7 +668,6 @@ public sealed class PipelineHealthService
         }
 
         EvaluateReviewClaims(nowUtc);
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -675,8 +691,7 @@ public sealed class PipelineHealthService
 
         var owner = queue.OldestPendingTaskKey is null
             ? null
-            : _scanner.ScanAllAutomationJobsWithArchive().FirstOrDefault(task =>
-                string.Equals(task.Id, queue.OldestPendingTaskKey, StringComparison.OrdinalIgnoreCase));
+            : V1ReviewPlaneEndpoints.FindTask(_scanner, queue.OldestPendingTaskKey);
         var project = owner?.ProjectName ?? "review-plane";
 
         var lastClaim = queue.LastReviewClaimAt is { } claimedAt ? claimedAt.ToString("O") : "never";
@@ -684,17 +699,20 @@ public sealed class PipelineHealthService
         var waitingMinutes = waitingSince is null
             ? queue.StagnantThresholdMinutes
             : Math.Max(0, (int)(nowUtc - waitingSince.Value).TotalMinutes);
-        var cause = queue.UnclaimableReason is null
-            ? "No executor has reported it unclaimable; check that a review executor is registered and polling."
-            : $"Unclaimable: {queue.UnclaimableReason}, missing "
-              + $"{string.Join(", ", queue.UnclaimableMissingCapabilities ?? [])}.";
+        var cause = queue.UnclaimableReason is { } reason ? $" Unclaimable: {reason}." : "";
+        if (queue.UnclaimableMissingCapabilities is { Count: > 0 } missing)
+            cause += $" Missing: {string.Join(", ", missing)}.";
+        if (queue.LastEmptyReviewClaims.Count > 0)
+            cause += $" Last empty claim answers: {queue.DescribeEmptyReviewClaims()}.";
+        if (cause.Length == 0)
+            cause = " No recent empty claim answer was recorded. Check that a review executor is registered and polling.";
         var alert = new PipelineHealthAlert(
             "lane-drain-stalled",
             "high",
             $"{TaskStates.AutoReview} has {queue.PendingReviewAttempts} pending review attempt(s) "
             + $"and no claim for {waitingMinutes} min",
             $"Oldest pending attempt {queue.OldestPendingAttemptId} ({queue.OldestPendingTaskKey}) was created "
-            + $"{queue.OldestPendingAttemptCreatedAt:O}. Last review claim: {lastClaim}. {cause}",
+            + $"{queue.OldestPendingAttemptCreatedAt:O}. Last review claim: {lastClaim}.{cause}",
             nowUtc,
             queue.OldestPendingTaskKey);
         EmitAlert(project, owner?.WatchPath, alert, ReviewClaimStallIdentity);

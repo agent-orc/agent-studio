@@ -69,6 +69,8 @@ public sealed record AspectVerdict(
     /// concern fix changes evidence that a prior aspect inspected.
     /// </summary>
     public string? EvidenceChecked { get; init; }
+    public string? Missing { get; init; }
+    public string? ReviewClassification { get; init; }
 
     /// <summary>
     /// True when this verdict is a POST-STEP INFRA failure - the aspect's
@@ -124,7 +126,9 @@ public sealed record AspectDocument(
     string? Model,
     string? Tag,
     IReadOnlyDictionary<string, string>? Metrics,
-    string? EvidenceChecked = null);
+    string? EvidenceChecked = null,
+    string? ReviewClassification = null,
+    string? Missing = null);
 
 /// <summary>
 /// Pure helpers for the aspect-runner pipeline: parsing the fast-model
@@ -157,7 +161,12 @@ public static class AspectVerdictParsing
     /// waved through.
     /// </summary>
     public static (AspectStatus Status, string Summary)? ParseVerdict(string output)
+        => ParseVerdict(output, out _);
+
+    internal static (AspectStatus Status, string Summary)? ParseVerdict(
+        string output, out AspectVerdictMarker? structuredVerdict)
     {
+        structuredVerdict = null;
         if (string.IsNullOrWhiteSpace(output)) return null;
         var cleaned = StripWrappers(output);
 
@@ -165,10 +174,13 @@ public static class AspectVerdictParsing
         var marker = AspectVerdictMarkerParser.ParseLast(cleaned);
         if (marker != null)
         {
-            var statusRaw = marker.Status.Trim().ToLowerInvariant();
             var summary = marker.Summary.Trim();
-            var status = TokenToStatus(statusRaw);
-            if (status != null) return (status.Value, summary);
+            var status = ParseStatusToken(marker.Status);
+            if (status != null)
+            {
+                structuredVerdict = marker;
+                return (status.Value, summary);
+            }
         }
 
         // Tolerant fallback: scan for a "Status: <pass|concerns|block>"
@@ -179,7 +191,7 @@ public static class AspectVerdictParsing
         if (fallback.Count > 0)
         {
             var token = fallback[^1].Groups["status"].Value;
-            var status = TokenToStatus(token.ToLowerInvariant());
+            var status = ParseStatusToken(token);
             if (status != null)
             {
                 var summary = ExtractFallbackSummary(cleaned);
@@ -190,24 +202,7 @@ public static class AspectVerdictParsing
         return null;
     }
 
-    /// <summary>Reads one optional field from the last structured aspect sentinel.</summary>
-    public static string? ParseVerdictField(string output, string field)
-    {
-        if (string.IsNullOrWhiteSpace(output) || string.IsNullOrWhiteSpace(field)) return null;
-        var marker = AspectVerdictMarkerParser.ParseLast(StripWrappers(output));
-        var value = field.Trim().ToLowerInvariant() switch
-        {
-            "status" => marker?.Status,
-            "summary" => marker?.Summary,
-            "evidence_checked" => marker?.EvidenceChecked,
-            "missing" => marker?.Missing,
-            "classification" => marker?.Classification,
-            _ => null,
-        };
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
-
-    private static AspectStatus? TokenToStatus(string? token) => token switch
+    internal static AspectStatus? ParseStatusToken(string? token) => token?.Trim().ToLowerInvariant() switch
     {
         "pass" => AspectStatus.Pass,
         "concerns" or "concern" => AspectStatus.Concerns,
@@ -322,9 +317,14 @@ public static class AspectVerdictParsing
             Model: string.IsNullOrWhiteSpace(model) ? null : model,
             Tag: verdict.ConcernTagId,
             Metrics: metrics is { Count: > 0 } ? metrics : null,
-            EvidenceChecked: verdict.EvidenceChecked);
-        return JsonSerializer.Serialize(doc, AspectJsonOpts) + "\n";
+            EvidenceChecked: verdict.EvidenceChecked,
+            ReviewClassification: verdict.ReviewClassification,
+            Missing: verdict.Missing);
+        return RenderJson(doc);
     }
+
+    internal static string RenderJson(AspectDocument document)
+        => JsonSerializer.Serialize(document, AspectJsonOpts) + "\n";
 
     /// <summary>
     /// Parse a previously written <c>aspect-{id}.json</c> back into an

@@ -80,6 +80,10 @@ public static class RunnerScopes
     public static readonly string[] Minimum = [Claim, Lease, Logs, Events, Artifacts, Completion];
     public static readonly HashSet<string> All = new([.. Minimum, DemoReplay, Orchestration, Deploy, Release, Gate, RepositoryRead, RepositoryWrite], StringComparer.Ordinal);
 
+    public static string? RepositoryAccess(IEnumerable<string> scopes)
+        => scopes.Contains(RepositoryWrite, StringComparer.Ordinal) ? TaskServer.Contracts.GitHubApp.RepositoryAccess.Write
+            : scopes.Contains(RepositoryRead, StringComparer.Ordinal) ? TaskServer.Contracts.GitHubApp.RepositoryAccess.Read : null;
+
     /// <summary>Replay, engine, deploy, release, and pull gate credentials each have one role; none is also an execution credential.</summary>
     public static bool IsExclusive(string scope) => scope is DemoReplay or Orchestration or Deploy or Release or Gate;
 }
@@ -333,7 +337,7 @@ public sealed record RunnerPrincipal(string RunnerId, string RunnerName, string 
 
 public sealed record AuthStatusResponse(string Profile, bool BootstrapRequired, bool Authenticated, AuthUserResponse? User = null, string? CsrfToken = null, bool BootstrapCodeRequired = false, bool SecondFactorEnrollmentRequired = false, int? RecoveryCodesRemaining = null, bool RecoveryEnrollmentAllowed = false, RestoreNotice? RestoreNotice = null);
 public sealed record RestoreNoticeAcknowledgeRequest(string ArchiveId);
-public sealed record AuthUserResponse(string Id, string Username, string DisplayName, string Role, IReadOnlyList<string> Projects, bool Disabled, bool MustChangePassword, IReadOnlyList<string>? ProductionApprovalProjects = null, bool HasFactor = false, DateTime? FactorChangedAt = null, IReadOnlyList<string>? ReviewerProjects = null);
+public sealed record AuthUserResponse(string Id, string Username, string DisplayName, string Role, IReadOnlyList<string> Projects, bool Disabled, bool MustChangePassword, IReadOnlyList<string>? ProductionApprovalProjects = null, bool HasFactor = false, DateTime? FactorChangedAt = null, IReadOnlyList<string>? ReviewerProjects = null, bool HasPasskey = false);
 public sealed record BootstrapRequest(string Username, string Password, string? DisplayName, string? BootstrapCode = null);
 public sealed record LoginRequest(string Username, string Password, string? SecondFactorCode = null,
     PasskeyAssertionProof? Passkey = null);
@@ -359,7 +363,10 @@ public sealed record RunnerEnrollRequest(string Code);
 public sealed record RunnerRotateRequest(IReadOnlyList<string>? Scopes, DateTime? ExpiresAt);
 public sealed record OneTimeSecretResponse(string RunnerId, string RunnerName, string CredentialId, string Secret, IReadOnlyList<string> Scopes, DateTime? ExpiresAt);
 public sealed record OneTimeEnrollmentResponse(string EnrollmentCode, string Name, IReadOnlyList<string> Scopes, DateTime ExpiresAt,
-    IReadOnlyList<string>? Projects = null);
+    IReadOnlyList<string>? Projects = null)
+{
+    public string RepositoryAccess => RunnerScopes.RepositoryAccess(Scopes) ?? "none";
+}
 public sealed record PasswordResetResponse(string UserId, string TemporaryPassword, bool MustChangePassword);
 
 internal sealed record LoginAttempt(int Failures, DateTime WindowStartedAt, DateTime? LockedUntil);

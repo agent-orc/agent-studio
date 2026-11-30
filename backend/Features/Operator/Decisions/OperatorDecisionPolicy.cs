@@ -42,13 +42,16 @@ public static class OperatorDecisionPolicy
     /// <summary>The same scope rule for a current fact (the attention list).</summary>
     public static bool Shows(string type, string? project, OperatorDecisionReader reader)
     {
+        if (type == OperatorDecisionTypes.WardenHandoff)
+            return reader.Unrestricted && reader.InstallationHandoffs;
         if (reader.Unrestricted || type == OperatorDecisionTypes.WatcherHeartbeat) return true;
         return project is { } name && reader.AllowsProject(name);
     }
 }
 
 /// <summary>The project scope of the principal reading the stream.</summary>
-public sealed record OperatorDecisionReader(bool Unrestricted, Func<string, bool> AllowsProject)
+public sealed record OperatorDecisionReader(bool Unrestricted, Func<string, bool> AllowsProject,
+    bool InstallationHandoffs = false)
 {
-    public static readonly OperatorDecisionReader Everything = new(true, _ => true);
+    public static readonly OperatorDecisionReader Everything = new(true, _ => true, InstallationHandoffs: true);
 }

@@ -61,14 +61,16 @@ After **every** frontend change under `frontend/src/` that touches layout, spaci
 
 Workflow:
 
-1. Run from the task worktree on the Linux runner. `npm run e2e` prepares prebuilt assets and starts an isolated stack on dynamic ports. Focused runs reuse the built assets.
+1. Run Playwright from the task worktree root with `scripts/agent-check.sh
+   frontend-e2e`. The underlying `npm run e2e` prepares prebuilt assets and
+   starts an isolated stack on dynamic ports. Focused runs reuse the built assets.
 2. Run the relevant spec, or the full suite for cross-cutting changes (sh — never PowerShell):
    ```sh
-   npm --prefix frontend run e2e                          # full suite, headless
-   npm --prefix frontend run e2e -- e2e/cli-usage.spec.ts # single spec
+   scripts/agent-check.sh frontend-e2e                    # full suite, headless
+   scripts/agent-check.sh frontend-e2e e2e/cli-usage.spec.ts # single spec
    npm --prefix frontend run e2e:ui                       # interactive UI mode
    npm --prefix frontend run e2e:headed                   # watch the browser
-   SKIP_BILLABLE=1 npm --prefix frontend run e2e          # skip CLI-quota-burning specs
+   SKIP_BILLABLE=1 scripts/agent-check.sh frontend-e2e     # skip CLI-quota-burning specs
    ```
    `npm --prefix frontend run e2e:external` targets an already running stack for operator inspection.
 3. If your change isn't covered by an existing spec, **add or extend one** as part of the same change. Regression coverage is the deliverable, not optional.
@@ -454,6 +456,12 @@ instance, or restores the original descriptor after each test
 (`preserveOwnProperty` in `src/testing/preserve-own-property.ts`).
 `src/test-dom-prototype-guard.ts` restores every monitored slot a spec left
 changed and fails that spec by name.
+
+`src/test-browser-storage-guard.ts` checks the local storage CLI, model, thinking
+level and last create path preferences at test and file boundaries. Use
+`withStorageValues` in an `aroundEach` hook to seed or remove the keys a test
+owns. The helper restores prior values even when setup, assertions or teardown
+fail.
 
 **Smoke tests** (Cycle 11c). Every standalone component has a generated `<name>.spec.ts` that mounts the component with the standard provider stack (`provideZonelessChangeDetection`, `provideHttpClient` + `provideHttpClientTesting`, `provideRouter([])`) and checks the constructor + `inject()` wiring + decorator metadata don't throw. They DO NOT exercise the full render path — `detectChanges()` is wrapped in try/catch so a missing required input or per-component service stub surfaces as a console note instead of a red test. Re-generate after adding components: `node scripts/generate-smoke-specs.mjs` (skips files that already have a `.spec.ts`).
 

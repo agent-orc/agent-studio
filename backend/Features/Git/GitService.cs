@@ -3120,7 +3120,8 @@ public partial class GitService
         if (diff.Length > 60_000) diff = diff[..60_000] + "\n[truncated]";
 
         var intent = ReadTaskIntent(jobId, watchPath);
-        var model = ModelFamilyResolver.Resolve(ModelFamilies.GptMini);
+        const string model = PipelineStepModelDefaults.SupportModel;
+        const string thinking = PipelineStepModelDefaults.SupportThinkingLevel;
         var prompt = _prompts.Render(RuntimePromptService.CommitMessage,
             new Dictionary<string, string?>
             {
@@ -3147,6 +3148,7 @@ public partial class GitService
             {
                 Timeout = TimeSpan.FromSeconds(60),
                 Source = AdHocUsageSources.CommitMessage,
+                ThinkingLevel = thinking,
                 StepId = "commit-message",
                 JobId = jobId,
             }, ct);
@@ -3174,7 +3176,7 @@ public partial class GitService
             StandardOutputEncoding = System.Text.Encoding.UTF8,
             StandardErrorEncoding = System.Text.Encoding.UTF8
         };
-        foreach (var arg in new[] { "exec", "--experimental-json", "--sandbox", "read-only", "-m", model, "-" })
+        foreach (var arg in new[] { "exec", "--experimental-json", "--sandbox", "read-only", "-m", model, "-c", $"model_reasoning_effort=\"{thinking}\"", "-" })
             psi.ArgumentList.Add(arg);
 
         var sw = Stopwatch.StartNew();
@@ -3193,12 +3195,12 @@ public partial class GitService
             sw.Stop();
             if (p.ExitCode != 0)
             {
-                AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.CommitMessage, model, null, sw.ElapsedMilliseconds, ok: false, cliType: CliTypes.Codex, jobId: jobId);
+                AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.CommitMessage, model, null, sw.ElapsedMilliseconds, ok: false, cliType: CliTypes.Codex, jobId: jobId, thinkingLevel: thinking);
                 return new GenerateMessageResult(null, $"codex exited {p.ExitCode}: {stderr.Trim()}");
             }
 
             var text = ParseCodexAgentMessage(stdout);
-            AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.CommitMessage, model, null, sw.ElapsedMilliseconds, ok: true, cliType: CliTypes.Codex, jobId: jobId);
+            AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.CommitMessage, model, null, sw.ElapsedMilliseconds, ok: true, cliType: CliTypes.Codex, jobId: jobId, thinkingLevel: thinking);
 
             var (msg, suspicious) = ParseCommitReview(text);
             if (!string.IsNullOrWhiteSpace(suspicious))
@@ -5867,20 +5869,23 @@ public partial class GitService
 
     /// <summary>Checks ancestry or full-tree containment at a known published tip.</summary>
     public bool IsDeliveryPublished(string repoRoot, string deliverySha, string publishedTip)
+        => TryIsDeliveryPublished(repoRoot, deliverySha, publishedTip) == true;
+
+    private bool? TryIsDeliveryPublished(string repoRoot, string deliverySha, string publishedTip)
     {
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)
-            || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return false;
-        if (IsAncestor(repoRoot, deliverySha, publishedTip)) return true;
+            || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return null;
+        if (TryIsAncestor(repoRoot, deliverySha, publishedTip) == true) return true;
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
         // It is published only when that merge adds nothing to the published tree.
         var (mergedTree, _, mergeCode) = RunGitArgs(
             repoRoot, "merge-tree", "--write-tree", publishedTip, deliverySha);
-        if (mergeCode != 0) return false;
+        if (mergeCode != 0) return mergeCode == 1 ? false : null;
         var (publishedTree, _, treeCode) = RunGitArgs(
             repoRoot, "rev-parse", $"{publishedTip}^{{tree}}");
-        return treeCode == 0 &&
-               string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal);
+        return treeCode == 0
+            ? string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal) : null;
     }
 
     internal IntegrationBranchSyncResult FetchIntegrationBranch(
@@ -5923,10 +5928,7 @@ public partial class GitService
         bool exactCommit = false)
     {
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)) return PublishedDeliveryContainment.Unavailable;
-        var fetched = FetchIntegrationBranch(repoRoot, branch, cancellationToken);
-        if (!fetched.Success || fetched.Outcome == IntegrationBranchSyncOutcome.NoRemote)
-            return PublishedDeliveryContainment.Unavailable;
-        var published = GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}");
+        var published = FetchPublishedIntegrationTip(repoRoot, branch, cancellationToken);
         if (published is null) return PublishedDeliveryContainment.Unavailable;
         return (exactCommit
             ? IsAncestor(repoRoot, deliverySha, published)
