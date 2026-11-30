@@ -257,11 +257,7 @@ class VerifyFullTests(unittest.TestCase):
                 else:
                     mock = patch.object(Path, "replace", autospec=True, side_effect=interrupt_during_replace)
                 with mock:
-                    if surface == "receipt-with-failed-retry":
-                        with self.assertRaisesRegex(OSError, "Fixture interrupted receipt replace failed"):
-                            attempt.run(self.commit)
-                    else:
-                        self.assertEqual(attempt.run(self.commit), 143)
+                    self.assertEqual(attempt.run(self.commit), 143)
 
                 receipt = json.loads((attempt.directory / "receipt.json").read_text())
                 self.assertEqual(receipt["status"], "incomplete")

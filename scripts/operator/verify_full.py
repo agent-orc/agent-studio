@@ -337,7 +337,7 @@ class Attempt:
                     published = False
                 self.log.seek(log_end)
                 self.log.truncate()
-        except OSError:
+        except OSError as error:
             if published:
                 backup.replace(receipt_path)
             else:
@@ -345,7 +345,12 @@ class Attempt:
                     backup.unlink(missing_ok=True)
             self.log.seek(log_end)
             self.log.truncate()
-            raise
+            if self.interruption is None:
+                raise
+            # The incomplete checkpoint stays published; the caught signal still decides the exit code.
+            with suppress(OSError):
+                os.write(sys.stderr.fileno(), f"verify-full: terminal publication failed: {error}\n".encode("utf-8"))
+            return 128 + self.interruption
         finally:
             with suppress(OSError):
                 receipt_path.with_suffix(".tmp").unlink(missing_ok=True)
