@@ -60,3 +60,5 @@ internal sealed class RepositoryPushFailedException(string message, bool retryab
     public bool Retryable { get; } = retryable;
     public bool RemoteOutcomeKnown { get; } = remoteOutcomeKnown;
 }
+
+internal sealed class RepositoryRefLookupException(string message) : InvalidOperationException(message);

@@ -2642,7 +2642,8 @@ unreported claim expires with its lease and is queued again.
   If Git reports a failure but the expected ref is present, publication succeeds.
   Failed ref lookups have a separate retry budget. If the remote outcome
   remains unknown, the outbox stays in `transfer-recovery` so recovery can
-  check the ref again.
+  check the ref again. The compatibility runner keeps the original slot in
+  `finalizing` and rechecks publication through the daemon's finalization retry.
   Every failed push emits one `worktree-push-refused` runner log entry for the
   AGT-4593 alarm, with the attempt number and credential-redacted Git output.
   The final failure reaches the existing worktree-blocked path with the failed

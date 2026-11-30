@@ -1287,7 +1287,9 @@ public sealed partial class GitWorkspace
                     candidateRef,
                     head);
             }
-            catch (RepositoryPushFailedException ex) when (ex.Retryable)
+            catch (Exception ex) when (
+                ex is RepositoryPushFailedException { Retryable: true }
+                || (!immutableRefRequired && ex is RepositoryRefLookupException))
             {
                 throw new WorktreeSalvageException(RepoPath, ToBranchName(candidateRef), ex, head);
             }
@@ -1732,7 +1734,7 @@ public sealed partial class GitWorkspace
             ["ls-remote", "--heads", RegisteredRepositoryUrl(), remoteRef],
             SharedRepoPath, ct);
         if (!result.Success)
-            throw new InvalidOperationException(
+            throw new RepositoryRefLookupException(
                 $"git ls-remote against the registered project repository for {remoteRef} " +
                 $"failed ({result.ExitCode}): {RedactGitOutput(GitOutput(result))}");
         foreach (var line in result.StdOut.Split('\n'))
@@ -1983,4 +1985,7 @@ public sealed class WorktreeSalvageException : Exception
     public PushProtectionCause? PushProtection { get; }
     internal bool PushRetryExhausted => InnerException is RepositoryPushFailedException
         { Retryable: true, RemoteOutcomeKnown: true };
+    internal bool PublicationUnverified => InnerException is
+        RepositoryPushFailedException { Retryable: true, RemoteOutcomeKnown: false }
+        or RepositoryRefLookupException;
 }

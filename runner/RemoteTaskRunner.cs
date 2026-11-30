@@ -33,6 +33,8 @@ public sealed class RemoteTaskRunner
     private readonly RunnerStateStore _state;
     private readonly RunnerProcessInventoryTracker _inventory;
 
+    internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
+
     public RemoteTaskRunner(
         RunnerOptions options,
         TaskServerClient client,
@@ -149,7 +151,10 @@ public sealed class RemoteTaskRunner
             continuationBaseReason: continuationBaseReason,
             taskTitle: runSpec?.TaskTitle,
             requiresContinuationBase: mechanicalDelta is not null
-                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason));
+                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason))
+        {
+            PushRecovery = PushRecovery,
+        };
         var slot = _state.Create(
             taskKey, lease, workspace.RepoPath, runId, leaseInstanceId,
             projectId, repositoryUrl, defaultBranch, taskKind, runSpec);
@@ -338,7 +343,10 @@ public sealed class RemoteTaskRunner
             restoredBaseSha: slot.BaseSha,
             sourceRunAttemptId: slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
             fencingToken: slot.Lease.FencingToken,
-            taskTitle: slot.RunSpec?.TaskTitle);
+            taskTitle: slot.RunSpec?.TaskTitle)
+        {
+            PushRecovery = PushRecovery,
+        };
 
     /// <summary>
     /// Preserve and describe what a lost detached worker left behind: the crash
@@ -913,6 +921,8 @@ public sealed class RemoteTaskRunner
                 _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
                 return 4;
             }
+            if (TryDeferUnverifiedPublication(ex))
+                return 5;
             handedBack = await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
             return 1;
         }
@@ -945,22 +955,7 @@ public sealed class RemoteTaskRunner
             // the slot stays in "finalizing" and the daemon's own poll loop
             // re-drives the very same idempotent steps once the server answers
             // again. Releasing or tearing down here would strand the delivery.
-            finalizationDeferred = true;
-            var reason = DescribeTransportFault(ex);
-            var pending = FinalizationRetryPolicy.Schedule(
-                latest.Finalization ?? slot.Finalization,
-                reason,
-                securedTeardown,
-                DateTime.UtcNow);
-            _state.Save(latest with
-            {
-                Phase = FinalizationRetryPolicy.Phase,
-                Finalization = pending,
-            });
-            _log(
-                $"coding-finalization-deferred task={taskKey} attempt={slot.AttemptId} "
-                + $"retry={pending.Attempts} pendingSince={pending.PendingSinceUtc:o} "
-                + $"nextAttempt={pending.NextAttemptAtUtc:o} reason={reason}");
+            DeferFinalization(latest, DescribeTransportFault(ex));
             return 5;
         }
         catch (OperationCanceledException) when (
@@ -1147,7 +1142,7 @@ public sealed class RemoteTaskRunner
                     // Even a lost lease cannot hide an unsecured host-local
                     // checkout. The gate is safety evidence, not an ownership
                     // claim over the run's successful outcome.
-                    if (!handedBack)
+                    if (!handedBack && !TryDeferUnverifiedPublication(ex))
                     {
                         await ReportUnsecuredWorktreeAsync(taskKey, lease, ex);
                         handedBack = true;
@@ -1179,6 +1174,38 @@ public sealed class RemoteTaskRunner
                     _state.Delete(slot);
                 }
             }
+        }
+
+        bool TryDeferUnverifiedPublication(WorktreeSalvageException error)
+        {
+            if (outbox is not null || !error.PublicationUnverified || error.PushProtection is not null
+                || heartbeat.LeaseLost || heartbeat.StopRequest is not null)
+                return false;
+
+            var latest = _state.LoadAll().FirstOrDefault(item =>
+                string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal)) ?? slot;
+            if (!FinalizationRetryPolicy.CanDefer(latest.FinalizationStage,
+                    DurableAgentProcess.InspectForReattach(latest).Result is not null))
+                return false;
+
+            DeferFinalization(latest, OneLine(error.InnerException!.Message));
+            return true;
+        }
+
+        void DeferFinalization(PersistedRunnerSlot latest, string reason)
+        {
+            finalizationDeferred = true;
+            var pending = FinalizationRetryPolicy.Schedule(
+                latest.Finalization ?? slot.Finalization, reason, securedTeardown, DateTime.UtcNow);
+            _state.Save(latest with
+            {
+                Phase = FinalizationRetryPolicy.Phase,
+                Finalization = pending,
+            });
+            _log(
+                $"coding-finalization-deferred task={taskKey} attempt={slot.AttemptId} "
+                + $"retry={pending.Attempts} pendingSince={pending.PendingSinceUtc:o} "
+                + $"nextAttempt={pending.NextAttemptAtUtc:o} reason={reason}");
         }
     }
 

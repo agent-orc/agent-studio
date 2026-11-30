@@ -3960,6 +3960,13 @@
           <td>Push retries and ref lookups shared one counter.</td>
           <td>Ref lookups have their own bounded backoff. If the remote outcome remains unknown, the durable outbox stays in <code>transfer-recovery</code> so recovery can check the exact ref again. A confirmed exhausted push budget can still park the card.</td>
         </tr>
+        <tr id="case-legacy-push-proof-unavailable">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">legacy-push-proof-unavailable</span></td>
+          <td>No CLI crashed. Review found that the compatibility runner could reach the blocked terminal after a refused push whose ref could not be verified.</td>
+          <td>The compatibility completion treated an unknown remote outcome as an unsecured worktree and released the lease.</td>
+          <td>The runner keeps the checkout and persists the original attempt in <code>finalizing</code>. Finalization retries check the remote refs again before publishing or completing.</td>
+        </tr>
       </tbody>
     </table>
 
