@@ -1365,6 +1365,12 @@ public sealed partial class AttemptAuthorityService
     public IReadOnlyList<AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto> ListUnclaimableReviews(
         IReadOnlySet<string> capabilities,
         IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts = null)
+        => ListReviewClaimRefusals(capabilities, repositoryFacts).Select(item => item.Refusal).ToArray();
+
+    internal IReadOnlyList<(AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto Refusal,
+        AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan)> ListReviewClaimRefusals(
+        IReadOnlySet<string> capabilities,
+        IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts)
     {
         lock (_gate)
         {
@@ -1383,11 +1389,11 @@ public sealed partial class AttemptAuthorityService
                 .OrderByDescending(item => item.Review.Priority == "urgent")
                 .ThenBy(item => item.Review.CreatedAt)
                 .ThenBy(item => item.Review.AttemptId)
-                .Select(item => new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
+                .Select(item => (new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
                     item.Review.AttemptId,
                     item.Review.TaskKey,
                     item.Review.CreatedAt,
-                    item.Missing))
+                    item.Missing), item.Review.Subject.Plan))
                 .ToArray();
         }
     }

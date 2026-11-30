@@ -641,7 +641,13 @@ public sealed class StallInterventionEffect(
                     var outcome = await restarts.RestartAsync(record.Host, record.Service ?? "unknown", record.WriteKey, record.Done, ct);
                     if (outcome.TerminalConfirmed && fence is IRestartClaimFence confirmedFence)
                         confirmedFence.ConfirmTerminal();
-                    record = record with { EffectObserved = outcome.Succeeded, EffectEvidence = outcome.Evidence };
+                    record = record with
+                    {
+                        EffectObserved = outcome.Succeeded,
+                        EffectEvidence = outcome.Evidence,
+                        RestartObservedAtUtc = record.Action == StallInterventionActions.RestartService && outcome.Succeeded
+                            ? time.GetUtcNow().UtcDateTime : null,
+                    };
                 }
                 break;
             case StallInterventionActions.RerouteProvider:

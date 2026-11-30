@@ -1015,6 +1015,8 @@ builder.Services.AddHostedService<AttemptArchiveIndexWarmupService>();
 builder.Services.AddSingleton<ReviewAttemptTaskLifecycleService>();
 builder.Services.AddSingleton<V1ReviewExecutorRegistry>();
 builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
+builder.Services.AddSingleton<ReviewQueueEvidence>();
+builder.Services.AddSingleton<AgentStudio.Watcher.QueueEvidenceProjection>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
