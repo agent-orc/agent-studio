@@ -98,6 +98,37 @@ public sealed class ServingGenerationTests : IDisposable
     }
 
     [Fact]
+    public void Transfer_accepts_recoverable_snapshot_and_leaves_repair_to_the_new_owner()
+    {
+        var first = new ServingGeneration(_workspace, FirstRelease);
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        var now = new DateTime(2026, 11, 29, 13, 0, 0, DateTimeKind.Utc);
+        long previousFence;
+        using (first.Acquire(1, () => StateRoot))
+        {
+            var attempts = OpenAttempts(now);
+            var run = attempts.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 120, "acquire").RunAttempt!;
+            previousFence = run.LastFence;
+            attempts.CheckpointForMigration();
+        }
+        File.AppendAllText(AttemptPath, "corrupt-tail");
+
+        var files = AttemptFiles();
+        Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
+        Assert.Equal(files, AttemptFiles());
+        using (candidate.Acquire(2, () => StateRoot))
+        {
+            Assert.Equal(files, AttemptFiles());
+            var recovered = OpenAttempts(now);
+            Assert.Equal(AttemptPath + ".bak", recovered.RecoverySource);
+            Assert.True(recovered.CurrentFence("AGT-1") > previousFence);
+        }
+
+        string[] AttemptFiles() => SnapshotFiles()
+            .Where(file => file.StartsWith(AttemptPath, StringComparison.Ordinal)).ToArray();
+    }
+
+    [Fact]
     public void Uncertain_publication_needs_a_durable_retry_and_never_reissues_the_old_grant()
     {
         if (OperatingSystem.IsWindows()) return;

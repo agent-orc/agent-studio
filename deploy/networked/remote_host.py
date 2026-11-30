@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Remote half of host_adapter.py. Sent over SSH, never installed on a host."""
 
+from contextlib import contextmanager
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -77,6 +79,12 @@ def env_read(path):
 
 
 def env_set(path, changes):
+    with staged_env(path, changes) as staged:
+        os.replace(staged, path)
+
+
+@contextmanager
+def staged_env(path, changes):
     source = Path(path)
     lines = source.read_text().splitlines()
     for value in changes.values():
@@ -98,7 +106,7 @@ def env_set(path, changes):
         with os.fdopen(descriptor, "w") as stream:
             stream.write("\n".join(output) + "\n")
         os.chmod(temporary, source.stat().st_mode & 0o777)
-        os.replace(temporary, source)
+        yield temporary
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -142,7 +150,17 @@ def verify_serving_candidate(image, workspace, home):
 
 
 def switch_server(host, api_image, changes):
-    env_file = host["envFile"]
+    env_file = Path(host["envFile"]).resolve()
+    # Keep one lock inode across environment replacements and release changes.
+    with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("another server switch is in progress")
+        switch_server_locked(host, api_image, changes, str(env_file))
+
+
+def switch_server_locked(host, api_image, changes, env_file):
     directory = host["composeDir"]
     env = env_read(env_file)
     data = Path(env.get("STUDIO_DATA_DIR", ""))
@@ -156,17 +174,19 @@ def switch_server(host, api_image, changes):
     if managed:
         generation = verify_serving_candidate(api_image, workspace, data / "home")
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
-        # Validate the installed Compose file before stopping its current owner.
+        # Render the same environment that will be installed before stopping the owner.
+        with staged_env(env_file, changes) as staged:
+            rendered = run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
+                           cwd=directory)
+            api_env = json.loads(rendered)["services"]["api"]["environment"]
+            if api_env.get("ServingGeneration__Requested") != str(generation):
+                fail("installed Compose file does not configure the verified serving generation")
+            os.replace(staged, env_file)
         args = ["docker", "compose", "--env-file", env_file]
-        keys = run([*args, "config", "--format", "json"], cwd=directory)
-        api_env = json.loads(keys)["services"]["api"]["environment"]
-        if "ServingGeneration__Requested" not in api_env:
-            fail("installed Compose file does not configure the serving generation")
-    env_set(env_file, changes)
-    if managed:
         run([*args, "stop", "api"], cwd=directory)
         compose(directory, env_file, "--wait", "--wait-timeout", "180", "api", "frontend")
     else:
+        env_set(env_file, changes)
         compose(directory, env_file, "api", "frontend")
 
 

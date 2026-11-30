@@ -3083,16 +3083,14 @@ public sealed partial class AttemptAuthorityService
             return backup;
         }
         string? primaryText = null;
+        AuthorityState state;
         try
         {
             primaryText = File.ReadAllText(_path);
-            var state = ReadSnapshot(primaryText);
-            if (compatibilityProbe && File.Exists(_path + ".bak"))
-                _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+            state = ReadSnapshot(primaryText);
             recovery = ReplayJournal(state, pending);
-            return state;
         }
-        catch (Exception ex) when (!compatibilityProbe && ex is not UnsupportedAuthoritySchemaException)
+        catch (Exception ex) when (ex is not UnsupportedAuthoritySchemaException)
         {
             var backupPath = _path + ".bak";
             try
@@ -3108,6 +3106,8 @@ public sealed partial class AttemptAuthorityService
                 // A recovered epoch uses a new numeric fence range as well, so
                 // a lease whose last write was lost cannot reuse its old fence.
                 FenceRecoveredAttempts(backup);
+                if (compatibilityProbe) return backup;
+
                 var quarantinedPath = _path + $".corrupt-{_utcNow():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json";
                 // Journal recovery may still need the epoch and fences readable from this
                 // file if interrupted before it publishes the replacement snapshot.
@@ -3126,6 +3126,9 @@ public sealed partial class AttemptAuthorityService
                     new AggregateException(ex, backupFailure));
             }
         }
+        if (compatibilityProbe && File.Exists(_path + ".bak"))
+            _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+        return state;
     }
 
     private static Dictionary<string, long> ReadRecoverableFences(string text)

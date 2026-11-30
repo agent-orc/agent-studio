@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using AgentStudio.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
@@ -35,9 +36,9 @@ public sealed class RefMutationLeaseService
                 _ = ReadHighWater(Path.Combine(directory, "fence"), Path.Combine(directory, "fence.history"),
                     "serving candidate", directory);
         }
-        catch (DirectoryNotFoundException) when (!Directory.Exists(root))
+        catch (DirectoryNotFoundException ex) when (!Directory.Exists(root))
         {
-            // Fresh installations have no repository fences to read.
+            SilentCatch.Note(ex, "Fresh installations have no repository fences to read.");
         }
     }
 
