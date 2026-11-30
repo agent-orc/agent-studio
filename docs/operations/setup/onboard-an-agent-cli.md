@@ -6,11 +6,11 @@ For deep operational references (frame model, session capture, watchdog tuning, 
 
 ## Common contract
 
-Every CLI must satisfy the cross-CLI invariants in [../supported-clis.md](../../system/cli/supported-clis.md): headless invocation, session resume, model selection, quota probing, plain stdout/stderr. The runner picks one of them per job via `cliType` and dispatches through [`CliRouter`](../../../backend/Services/Cli/CliRouter.cs).
+Every CLI must satisfy the cross-CLI invariants in [../supported-clis.md](../../system/cli/supported-clis.md): headless invocation, session resume, model selection, quota probing, plain stdout/stderr. The runner picks one of them per job via `cliType` and dispatches through [`CliRouter`](../../../backend/Features/Cli/Execution/CliRouter.cs).
 
 ### Sentinel awareness applies to every CLI
 
-The orchestrator decides outcomes by parsing terminal sentinels: `[[TASK_DONE]]`, `[[TASK_BLOCKED:<reason>]]`, `[[TASK_NEEDS_INPUT:<reason>]]`, `[[TASK_NOOP]]`. The grammar lives in [../agent-task-contract.md](../../system/contracts/agent-task.md) and is enforced by `AgentOutcomeAnalyzer` (see [../../backend/Services/Runner/AgentOutcomeAnalyzer.cs](../../../backend/Services/Runner/AgentOutcomeAnalyzer.cs)).
+The orchestrator decides outcomes by parsing terminal sentinels: `[[TASK_DONE]]`, `[[TASK_BLOCKED:<reason>]]`, `[[TASK_NEEDS_INPUT:<reason>]]`, `[[TASK_NOOP]]`. The grammar lives in [../agent-task-contract.md](../../system/contracts/agent-task.md) and is enforced by [`AgentOutcomeAnalyzer`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs).
 
 The default runtime prompt that wraps every task already tells the agent to emit one. **Codex needs an extra nudge** because it has no `--append-system-prompt` flag (see "Codex" below).
 
@@ -28,7 +28,7 @@ The default runtime prompt that wraps every task already tells the agent to emit
 
 **Known quirks**:
 
-- **argv-length on Windows.** A multi-KB prompt passed as `-p <prompt>` on the Windows command line silently fails (empty CLI response). Production code paths use `ICliOneShot` ([../../backend/Services/Cli/OneShot/ICliOneShot.cs](../../../backend/Services/Cli/OneShot/ICliOneShot.cs)) or stdin-piped `Process.Start` to bypass this. The drift analyser in [`CodePatternDriftAnalysisService.cs`](../../../backend/Services/Drift/CodePatternDriftAnalysisService.cs) flags new `-p <multi-KB-string>` call sites as regressions.
+- **argv-length on Windows.** A multi-KB prompt passed as `-p <prompt>` on the Windows command line silently fails (empty CLI response). Production code paths use [`ICliOneShot`](../../../backend/Features/Cli/Routing/OneShot/ICliOneShot.cs) or stdin-piped `Process.Start` to bypass this. The drift analyser in [`CodePatternDriftAnalysisService.cs`](../../../backend/Features/Drift/CodePatternDriftAnalysisService.cs) flags new `-p <multi-KB-string>` call sites as regressions.
 - **Claude CLI repair on Windows after an interrupted update.** Dot-prefix shims and missing postinstall under `%APPDATA%\npm\` (that is, `C:\Users\<you>\AppData\Roaming\npm\`). The fix is to reinstall the npm package (`npm install -g @anthropic-ai/claude-code`), which restores the shim and runs the postinstall step.
 
 ## Codex
@@ -61,14 +61,14 @@ When `sandbox = "elevated"`, the Windows sandbox runner (`windows-sandbox-rs`) r
 
 The runner has two layers of defense:
 
-1. **Reactive in-stream match.** `AgentEnvironmentDetector` ([../../backend/Services/Runner/AgentEnvironmentDetector.cs](../../../backend/Services/Runner/AgentEnvironmentDetector.cs)) classifies the line as `codex-windows-sandbox` and routes the run to human review with `[[TASK_BLOCKED:windows-sandbox]]`.
-2. **Preventive prompt prefix.** `CodexCliService.BuildSystemPromptPrefix` ([../../backend/Services/Cli/CodexCliService.cs](../../../backend/Services/Cli/CodexCliService.cs)) prepends a hint to every Codex invocation on Windows telling the agent not to retry on this error and to surface `[[TASK_BLOCKED:windows-sandbox]]` instead.
+1. **Reactive in-stream match.** [`AgentEnvironmentDetector`](../../../backend/Features/Cli/OutputParsing/AgentEnvironmentDetector.cs) classifies the line as `codex-windows-sandbox` and routes the run to human review with `[[TASK_BLOCKED:windows-sandbox]]`.
+2. **Preventive prompt prefix.** [`BuiltInCliBehaviors.BuildSystemPromptPrefix`](../../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) adds a Windows-specific instruction to report `[[TASK_BLOCKED:windows-sandbox]]` after a shell failure and avoid retrying it.
 
 Neither of these *fixes* a misconfigured sandbox. They turn a wedged loop into a clean blocker. Fix the config.
 
 ### Codex sentinel awareness
 
-Codex has no `--append-system-prompt` flag, so the runner can't inject the sentinel grammar through CLI flags. Instead, `CodexCliService.BuildSystemPromptPrefix` prepends a short system-prompt prefix to the positional prompt argument on **every** invocation (fresh runs and resumes). The prefix carries the sentinel grammar so the agent reliably emits `[[TASK_DONE]]` (or one of the others) at end of turn.
+For fresh Codex runs and resumes with a prompt, the backend prepends the sentinel grammar to the prompt sent over stdin. The prefix tells the agent to emit `[[TASK_DONE]]` or another terminal sentinel at the end of the turn. See [`GenericCliExecutionService.StartCarAsync`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs).
 
 When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from the shell), the agent will often not emit a sentinel, the runner will mark the run as `missing-terminal-sentinel`, and the job will land in auto-review for inspection. This is expected; don't strip the prefix from the runner to fix it.
 
@@ -110,7 +110,7 @@ When you bypass that codepath (one-off `codex exec --json "<your prompt>"` from 
 
 **Known quirks**:
 
-- **Stream-json frame shape differs from Claude's.** Same `--output-format stream-json` flag name, different frame catalog. The parser lives in [`GeminiCliService`](../../../backend/Services/Cli/GeminiCliService.cs).
+- **Stream-json frame shape differs from Claude's.** Same `--output-format stream-json` flag name, different frame catalog. The Activity Log renderer lives in [`BuiltInCliBehaviors.GeminiRenderLine`](../../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs).
 - **Stdout-buffering bug.** Gemini buffers stdout under certain conditions; the Activity Log can appear frozen even when the model is producing. See [`cli-gemini.md`](../../system/cli/skills/cli-gemini.md) for the latest workaround.
 - **Slug map.** Sessions are stored under `~/.gemini/tmp/<project-slug>/chats/...` with the slug map in `~/.gemini/projects.json`. If the slug map gets corrupted, sessions become unresumable; delete the entry and let Gemini regenerate it.
 

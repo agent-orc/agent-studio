@@ -81,13 +81,13 @@ and Playwright add **sniffers**, never required dependencies.
 
 ### 3.1 Backend stdout / stderr
 
-Adapter: [`RuntimeEventStdoutAdapter`](../../../backend/Services/Runtime/RuntimeEventStdoutAdapter.cs).
+Adapter: [`RuntimeEventStdoutAdapter`](../../../backend/Features/Runtime/RuntimeEventStdoutAdapter.cs).
 
 A line that starts with `{` is parsed as a `ProductRuntimeEvent`. A valid
 event is appended to the per-job or per-project day file via
-[`RuntimeEventWriter`](../../../backend/Services/Runtime/RuntimeEventWriter.cs);
+[`RuntimeEventWriter`](../../../backend/Features/Runtime/RuntimeEventWriter.cs);
 a JSON-shaped line that fails to parse or validate becomes a
-[`RuntimeEventParseWarning`](../../../backend/Models/ProductRuntimeEvent.cs) and
+[`RuntimeEventParseWarning`](../../../backend/Shared/Models/ProductRuntimeEvent.cs) and
 is appended to the sidecar `.warnings.jsonl`. Plain log text (no leading
 `{`) flows through to `cli-output.log` untouched and never enters the
 runtime stream.
@@ -113,8 +113,8 @@ become `frontend.request.failed`.
 
 Output path resolution:
 
-- `JOB_RESULTS_DIR` is set by the agent task orchestrator before spawning a
-  CLI (see [`CliExecutionServiceBase`](../../../backend/Services/Cli/CliExecutionServiceBase.cs)).
+- The backend sets `JOB_RESULTS_DIR` before spawning a CLI for a job folder.
+  See [`GenericCliExecutionService.StartCarAsync`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs).
   When set, the helper writes to `<JOB_RESULTS_DIR>/runtime/<spec>.jsonl`
   so the events end up under the job folder alongside Playwright
   screenshots.
@@ -146,7 +146,7 @@ mechanism is uniform across all capture paths:
 
 The warnings sidecar is **not** itself a runtime event stream; consumers
 that aggregate runtime events skip it. The
-[`RuntimeEventReader`](../../../backend/Services/Runtime/RuntimeEventReader.cs)
+[`RuntimeEventReader`](../../../backend/Features/Runtime/RuntimeEventReader.cs)
 returns warnings inline with successfully-parsed events for the same
 purpose: a parser that swallows malformed input silently is worse than no
 parser at all.
@@ -204,7 +204,7 @@ inlining bytes into the JSONL line.
 ```
 
 Captured live by the Playwright spec
-[`frontend/e2e/runtime-console-capture.spec.ts`](../../../frontend/e2e/runtime-console-capture.spec.ts).
+[`frontend/e2e/task-detail/runtime-console-capture.spec.ts`](../../../frontend/e2e/task-detail/runtime-console-capture.spec.ts).
 The companion warning record produced by the same spec for a malformed
 JSON-like line:
 
@@ -230,5 +230,5 @@ JSON-like line:
 | Backend | `RuntimeEventCaptureTests::StdoutAdapter_ReportsParseWarning_ForJsonLikeButInvalid` | JSON-like-but-invalid stdout becomes a warning, not an event |
 | Backend | `RuntimeEventCaptureTests::WorkspaceLayout_RoutesByProjectAndUtcDay` | path layout for project-scoped and workspace-scoped streams |
 | Backend | `RuntimeEventCaptureTests::Reader_ReturnsEmpty_WhenFileMissing` | missing file is not an error |
-| Frontend | `frontend/e2e/runtime-console-capture.spec.ts::captures structured events, wraps plain logs, and records parse warnings` | console + pageerror + warnings sidecar end-to-end |
-| Frontend | `frontend/e2e/runtime-console-capture.spec.ts::routes output under JOB_RESULTS_DIR/runtime when env var is set` | `JOB_RESULTS_DIR` routing matches the documented path |
+| Frontend | [`captures structured events, wraps plain logs, and records parse warnings`](../../../frontend/e2e/task-detail/runtime-console-capture.spec.ts#L22) | console + pageerror + warnings sidecar end-to-end |
+| Frontend | [`routes output under JOB_RESULTS_DIR/runtime when env var is set`](../../../frontend/e2e/task-detail/runtime-console-capture.spec.ts#L114) | `JOB_RESULTS_DIR` routing matches the documented path |
