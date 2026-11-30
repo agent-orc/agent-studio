@@ -190,8 +190,40 @@ Use the URL-encoded project name and the attempt ID from the list. In standalone
 mode, clearing a pipeline step override restores its effective default for
 replan, including when the delivery exists only in Task Server. A `409`
 with `code: "review-blocker-changed"` means the attempt or its delivery changed,
-or a host can now claim it. Refresh the list before retrying. Standalone Task
-Server returns `409` with `code: "review-routes-unavailable"` if it has neither
-a project review plan nor current routes for the attempt. A failed authority
+or a host can now claim it. Refresh the list before retrying. A failed authority
 read returns `503` with `code: "review-authority-unavailable"` and a message.
 Operations and task detail show the read failure and retry automatically.
+
+### Standalone Task Server blocker API
+
+Send these requests to the Task Server origin with `X-Task-Protocol-Version`
+set to a supported version from `GET /api/v1/protocol`. In bearer mode, send
+an authenticated principal with the scope shown below. Studio users who replan
+need the operator or owner role. Machine principals are checked by scope.
+Both routes work without Task Server management scope. Use a URL-encoded
+project ID or display name and take the replan `attemptId` from that project's
+blocker list.
+
+| Request | Required scope | Success response |
+| --- | --- | --- |
+| `GET /api/v1/projects/{project}/review-capability-blockers` | `tasks:read` | `200` with an array of `ReviewCapabilityBlockerDto` objects. Each has `attemptId`, `taskKey`, `blockedSince` (UTC), `missingCapabilities` (array of keys), `reason`, and nullable `taskType`. `[]` means no aged blocker is recorded for the project. |
+| `POST /api/v1/projects/{project}/review-capability-blockers/{attemptId}/replan` | `tasks:write` | `200` with the replacement `ReviewAttemptDto`. Its `attemptId` and `subjectId` identify the new attempt and subject, and its `status` is `queued`. |
+
+Send `Content-Type: application/json` and body `{}` to use the stored project
+review plan. Studio can also send a `plan` field containing a `ReviewPlanDto`
+with current routes. Task Server applies stored routes first and then any
+supplied routes, matching agent commands by step ID. It supersedes the old
+attempt and queues the replacement in one transaction, retaining the source
+run, result SHA, and result ref. The old attempt records the missing
+capabilities as its supersession reason.
+
+Operation errors from Task Server include `code` and `message`. The normal
+Task Server protocol and authentication checks also apply.
+
+| Status and code | Meaning |
+| --- | --- |
+| `404 not-found` | The project, attempt, or review subject could not be resolved. |
+| `409 review-blocker-changed` | The attempt is no longer the current aged blocker for this project or delivery, or the fleet check no longer finds a capability blocker. Refresh the list before retrying. |
+| `409 review-routes-unavailable` | There is no stored project review plan and the request supplied no plan. |
+| `409 server-not-writable` | Task Server is in read-only or maintenance mode. |
+| `503 not-ready` | Task Server authority is unavailable. |
