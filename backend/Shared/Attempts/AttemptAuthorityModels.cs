@@ -75,7 +75,21 @@ public sealed record ReviewAttemptDto(
     string? FailureClassification,
     string? TestedResultSha,
     string? TerminalReason,
-    IReadOnlyList<ReviewReportDeliveryDto> Reports);
+    IReadOnlyList<ReviewReportDeliveryDto> Reports,
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null);
+
+public sealed record ReviewLeaseExpiryRecovery(
+    string ExecutorId,
+    string HostId,
+    DateTime? LastHeartbeatAt,
+    System.Collections.Immutable.ImmutableArray<string> AttemptChain,
+    DateTime? NextEligibleAt,
+    string Owner,
+    int RetrySlotsSpent)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Held => NextEligibleAt is null;
+}
 
 /// <summary>One leased attempt an executor still runs; Kind is <c>coding</c> or <c>review</c>.</summary>
 public sealed record ExecutorActiveAttempt(string Kind, string AttemptId, string TaskKey, DateTime AcquiredAt);

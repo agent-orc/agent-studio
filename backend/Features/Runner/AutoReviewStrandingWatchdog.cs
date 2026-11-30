@@ -593,6 +593,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     internal static string ParkReason(AutoReviewStrandingFacts facts, RunAttemptDto? run,
         ReviewAttemptDto? review, string detail)
     {
+        if (review?.LeaseExpiryRecovery is { Held: true } held)
+            return ReviewAttemptChainSummary.DescribeLeaseRecovery(held);
+
         var runFact = run is { State: AttemptLifecycleState.Completed, TerminalAt: { } completed }
             ? $"Last run completed at {completed.ToUniversalTime():yyyy-MM-dd HH:mm} UTC."
             : "No completed run was recorded.";
@@ -786,6 +789,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             return (false, "card-changed-since-park");
         var run = projection.CurrentRunAttempt;
         var review = projection.CurrentReviewAttempt;
+        if (review?.LeaseExpiryRecovery is { Held: true } && ReviewMatchesCurrentRun(review, run))
+            return (false, "review-lease-recovery-requires-new-delivery");
         if (run is not { State: AttemptLifecycleState.Completed, ResultEnvelope: not null, ResultSha: not null }
             || review?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased
             || watchdogPark is null && !ReviewMatchesCurrentRun(review, run))

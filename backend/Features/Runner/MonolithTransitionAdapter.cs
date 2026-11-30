@@ -10,6 +10,10 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
+        bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
+        => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 

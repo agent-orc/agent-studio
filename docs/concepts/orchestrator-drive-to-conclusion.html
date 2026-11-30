@@ -3787,6 +3787,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4512-review-lease-expiry">
+          <td>2026-11-29</td>
+          <td><code>AGT-4512</code><br><span class="small">review-lease-expiry</span></td>
+          <td>The 72-hour inventory recorded 48 review leases that expired without a report. Eight cards had five expiries each. The evidence does not establish whether each worker crashed.</td>
+          <td>The claim queue created a successor at every expiry without checking the review infrastructure retry budget.</td>
+          <td>The authority now records an immediate first replacement, gives a second expiry the existing retry backoff when budget remains, and otherwise records an operator hold for the delivery. The stranding watchdog can park the held card in Escalated. Late reports cannot change that decision.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

@@ -33,7 +33,8 @@ internal readonly record struct BoardReviewActivity(
     string? FailureClassification = null,
     string? HostId = null,
     DateTime? TerminalAt = null,
-    int? PendingInfrastructureRetryNumber = null);
+    int? PendingInfrastructureRetryNumber = null,
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null);
 
 internal readonly record struct BoardRunActivity(
     string TaskKey,
@@ -103,6 +104,7 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     private static readonly TimeSpan CompactionInterval = TimeSpan.FromHours(1);
     public const int ReviewInfrastructureRetryBudget = 2;
+    private const string ReviewLeaseExpired = "LeaseExpired";
     /// <summary>Restarts kept per review runner identity (AGT-3690).</summary>
     internal const int ReviewDaemonRestartHistoryLimit = 20;
     public const string UnmaterializableReviewSubjectReason = "review-subject-unmaterialisierbar";
@@ -246,6 +248,7 @@ public sealed partial class AttemptAuthorityService
         var queued = snapshot
             .Where(item => item.Value.CreatedAt is not null && !Terminal(item.Value.State))
             .Where(item => item.Value.LeaseExpiresAt is null || item.Value.LeaseExpiresAt <= now)
+            .Where(item => item.Value.LeaseExpiryRecovery?.NextEligibleAt is not { } eligibleAt || eligibleAt <= now)
             .Where(item => !item.Value.MissingResultEnvelope || now - item.Value.CreatedAt >= LegacyEnvelopeTerminalizeGrace)
             .OrderByDescending(item => item.Value.Priority == "urgent")
             .ThenBy(item => item.Value.CreatedAt)
@@ -902,6 +905,18 @@ public sealed partial class AttemptAuthorityService
                     RunAttempt: ToDto(run));
             }
 
+            var current = CurrentReview(request.TaskKey);
+            var recovery = current is not null && Same(run.AttemptId, current.SourceRunAttemptId)
+                ? current.LeaseExpiryRecovery
+                : null;
+            if (current is not null && recovery is not null
+                && (recovery.Held || !Terminal(current.State)
+                    || !Blank(request.SourceReviewAttemptId) && !Same(request.SourceReviewAttemptId, current.AttemptId)))
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, current.AttemptId,
+                    recovery.Held ? "The review lease recovery hold requires a new delivery."
+                        : "The current review owns lease recovery for this delivery.",
+                    ReviewAttempt: ToDto(current));
+
             ReviewAttemptRecord? sourceReview = null;
             if (!Blank(request.SourceReviewAttemptId))
             {
@@ -960,7 +975,6 @@ public sealed partial class AttemptAuthorityService
                 subject = sourceReview.Subject;
             }
 
-            var current = CurrentReview(request.TaskKey);
             if (current is not null && !Terminal(current.State))
             {
                 current.State = AttemptLifecycleState.Superseded;
@@ -971,9 +985,10 @@ public sealed partial class AttemptAuthorityService
                     : "a newer immutable result became current";
             }
 
+            var attemptId = NewId("review");
             var attempt = new ReviewAttemptRecord
             {
-                AttemptId = NewId("review"),
+                AttemptId = attemptId,
                 TaskKey = Normalize(request.TaskKey),
                 RepositoryId = Normalize(request.RepositoryId),
                 SourceRunAttemptId = run.AttemptId,
@@ -986,6 +1001,12 @@ public sealed partial class AttemptAuthorityService
                 AuthorityEpoch = _state.AuthorityEpoch,
                 CreatedAt = now,
                 IdempotencyKeys = [deliveryKey],
+                LeaseExpiryRecovery = recovery is null ? null : recovery with
+                {
+                    AttemptChain = recovery.AttemptChain.Add(attemptId),
+                    RetrySlotsSpent = recovery.RetrySlotsSpent
+                        + (sourceReview is not null && ChargesReviewInfrastructureRetry(sourceReview) ? 1 : 0),
+                },
             };
             _state.ReviewAttempts.Add(attempt);
             _state.CurrentReviewByTask[attempt.TaskKey] = attempt.AttemptId;
@@ -1015,6 +1036,7 @@ public sealed partial class AttemptAuthorityService
             if (requestedExpiry > review.Lease.ExpiresAt)
                 review.Lease.ExpiresAt = requestedExpiry;
             review.Lease.LastHeartbeat = now;
+            review.Lease.LastSuccessfulReviewHeartbeatAt = now;
             review.IdempotencyKeys.Add(deliveryKey);
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
@@ -1085,6 +1107,9 @@ public sealed partial class AttemptAuthorityService
         if (!IsCurrentReview(review) || Terminal(review.State))
             return new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId, ReviewAttempt: ToDto(review));
         var now = _utcNow();
+        if (!ReviewRecoveryEligible(review, now))
+            return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
+                "Review lease recovery is waiting for its backoff.", ReviewAttempt: ToDto(review));
         if (review.Lease is { } live && live.ExpiresAt > now)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId, $"ReviewAttempt is leased by '{live.ExecutorId}'.", ReviewAttempt: ToDto(review));
 
@@ -1266,7 +1291,7 @@ public sealed partial class AttemptAuthorityService
         {
             var now = _utcNow();
             // Bounded by the review-attempt count at entry: every iteration
-            // either claims (returns) or requeues exactly one stale-leased
+            // either claims (returns) or settles exactly one stale-leased
             // attempt into a terminal state, so the "leased and expired" set
             // strictly shrinks and the loop cannot spin forever.
             var guard = _state.ReviewAttempts.Count + 1;
@@ -1275,6 +1300,7 @@ public sealed partial class AttemptAuthorityService
                 var candidate = _state.ReviewAttempts
                     .Where(review => IsCurrentReview(review) && !Terminal(review.State))
                     .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
+                    .Where(review => ReviewRecoveryEligible(review, now))
                     .Where(review => !_quotaDeferredReviews.TryGetValue(review.AttemptId, out var until)
                         || until <= now)
                     // A subject whose source run carries no Result-Envelope cannot be
@@ -1307,18 +1333,7 @@ public sealed partial class AttemptAuthorityService
 
                 if (candidate.Lease is { } expiredLease && expiredLease.ExpiresAt <= now)
                 {
-                    // AGT-2762: a stale lease at the queue head used to surface
-                    // LeaseExpired to the poller once that same executor
-                    // instance polled again (its own delivery key already
-                    // recorded the dead lease as its own claim, so the replay
-                    // classifier kept answering LeaseExpired and the daemon
-                    // crash-looped into full re-registration). Settlement is
-                    // fenced - an eventual late report from the old executor
-                    // resolves Superseded once this attempt is no longer
-                    // current - so double execution costs wasted work, not
-                    // correctness, and the poller can move straight to the
-                    // next claimable attempt instead.
-                    RequeueExpiredReviewLeaseLocked(candidate, expiredLease, now);
+                    RecoverExpiredReviewLeaseLocked(candidate, expiredLease, now);
                     continue;
                 }
 
@@ -1351,6 +1366,7 @@ public sealed partial class AttemptAuthorityService
             return _state.ReviewAttempts
                 .Where(review => IsCurrentReview(review) && !Terminal(review.State))
                 .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
+                .Where(review => ReviewRecoveryEligible(review, now))
                 .Where(review => !IsUnmaterializableWithinGrace(review, now))
                 .Select(review => (Review: review, Missing: (IReadOnlyList<string>)(review.Subject.Plan is null
                         ? []
@@ -1407,9 +1423,11 @@ public sealed partial class AttemptAuthorityService
     {
         lock (_gate)
         {
+            var now = _utcNow();
             var pending = _state.ReviewAttempts
                 .Where(IsCurrentReview)
-                .Where(review => review.State == AttemptLifecycleState.Pending)
+                .Where(review => review.State == AttemptLifecycleState.Pending
+                    && ReviewRecoveryEligible(review, now))
                 .OrderByDescending(review => review.Priority == "urgent")
                 .ThenBy(review => review.CreatedAt)
                 .ThenBy(review => review.AttemptId)
@@ -1459,50 +1477,76 @@ public sealed partial class AttemptAuthorityService
     private static DateTime? Later(DateTime? left, DateTime? right) =>
         left is null ? right : right is null || left >= right ? left : right;
 
+    private static bool ReviewRecoveryEligible(ReviewAttemptRecord review, DateTime now)
+        => review.LeaseExpiryRecovery?.NextEligibleAt is not { } eligibleAt || eligibleAt <= now;
+
     /// <summary>
-    /// Terminalizes a ReviewAttempt whose lease expired before a report was
-    /// delivered, and mints an immediate successor attempt for the same
-    /// immutable subject so the claim queue does not stall behind it. The
-    /// successor carries no Plan; the existing null-Plan fallback in
-    /// <c>ToSubject</c> rebuilds one lazily at claim time (picking up any
-    /// integration-ref correction the way an infrastructure retry already
-    /// does). Caller must hold <see cref="_gate"/>.
+    /// Settles an expired lease and records its recovery decision with the
+    /// successor, if any, in one authority write. Caller must hold <see cref="_gate"/>.
     /// </summary>
-    private void RequeueExpiredReviewLeaseLocked(
+    private void RecoverExpiredReviewLeaseLocked(
         ReviewAttemptRecord expired,
         AttemptLeaseRecord expiredLease,
         DateTime now)
     {
+        var previous = expired.LeaseExpiryRecovery;
+        var chain = previous is null ? ReviewInfrastructureChain(expired.AttemptId) : [];
+        var retriesSpent = ReviewInfrastructureRetryCountLocked(expired);
+        var delay = MonolithTransitionAdapter.ReviewLeaseRecoveryDelay(
+            retriesSpent, ReviewInfrastructureRetryBudget,
+            previous is not null || chain.Any(attempt => attempt.Classification == ReviewLeaseExpired),
+            ReviewInfrastructureRetryBackoff);
+
+        var successorId = delay is null ? null : NewId("review");
+        var attemptIds = previous?.AttemptChain ?? chain.Select(attempt => attempt.AttemptId).ToImmutableArray();
+        var recovery = new ReviewLeaseExpiryRecovery(
+            expiredLease.ExecutorId, expiredLease.HostId,
+            expiredLease.LastSuccessfulReviewHeartbeatAt
+                ?? (expiredLease.LastHeartbeat > expiredLease.AcquiredAt ? expiredLease.LastHeartbeat : null),
+            successorId is null ? attemptIds : attemptIds.Add(successorId),
+            delay is { } wait ? now.Add(wait) : null,
+            successorId is null ? "operator" : "review authority",
+            retriesSpent + (successorId is null ? 0 : 1));
+
         _dirtyRecordIds.Add("v:" + expired.AttemptId);
         expired.State = AttemptLifecycleState.Failed;
         expired.Outcome = ReviewTerminalOutcome.InfrastructureFailure;
-        expired.FailureClassification = "LeaseExpired";
+        expired.FailureClassification = ReviewLeaseExpired;
         expired.TerminalReason =
             $"Lease held by '{expiredLease.ExecutorId}' on '{expiredLease.HostId}' expired at "
-            + $"{expiredLease.ExpiresAt:O} before a report was delivered; requeued as a successor attempt.";
+            + $"{expiredLease.ExpiresAt:O} before a report was delivered. "
+            + (successorId is null ? "The review infrastructure retry budget is exhausted."
+                : $"Successor {successorId} is eligible at {recovery.NextEligibleAt:O}.");
         expired.TerminalAt = now;
+        expired.LeaseExpiryRecovery = recovery;
 
-        var successor = new ReviewAttemptRecord
+        if (successorId is not null)
         {
-            AttemptId = NewId("review"),
-            TaskKey = expired.TaskKey,
-            RepositoryId = expired.RepositoryId,
-            SourceRunAttemptId = expired.SourceRunAttemptId,
-            SourceReviewAttemptId = expired.AttemptId,
-            Priority = expired.Priority,
-            Subject = CopySubjectWithPlan(expired.Subject, plan: null),
-            State = AttemptLifecycleState.Pending,
-            AuthorityEpoch = _state.AuthorityEpoch,
-            CreatedAt = now,
-        };
-        _state.ReviewAttempts.Add(successor);
-        _state.CurrentReviewByTask[successor.TaskKey] = successor.AttemptId;
-        _state.CurrentSubjectByTask[successor.TaskKey] = successor.Subject;
+            var successor = new ReviewAttemptRecord
+            {
+                AttemptId = successorId,
+                TaskKey = expired.TaskKey,
+                RepositoryId = expired.RepositoryId,
+                SourceRunAttemptId = expired.SourceRunAttemptId,
+                SourceReviewAttemptId = expired.AttemptId,
+                Priority = expired.Priority,
+                Subject = CopySubjectWithPlan(expired.Subject, plan: null),
+                State = AttemptLifecycleState.Pending,
+                AuthorityEpoch = _state.AuthorityEpoch,
+                CreatedAt = now,
+                LeaseExpiryRecovery = recovery,
+            };
+            _state.ReviewAttempts.Add(successor);
+            _state.CurrentReviewByTask[successor.TaskKey] = successor.AttemptId;
+            _state.CurrentSubjectByTask[successor.TaskKey] = successor.Subject;
+        }
+
         PersistLocked();
         _logger.LogInformation(
-            "review-attempt-lease-expired-requeued attempt={AttemptId} successor={SuccessorId} "
-            + "task={TaskKey} executor={ExecutorId}",
-            expired.AttemptId, successor.AttemptId, expired.TaskKey, expiredLease.ExecutorId);
+            "review-attempt-lease-expired-recovery attempt={AttemptId} successor={SuccessorId} "
+            + "task={TaskKey} executor={ExecutorId} eligibleAt={NextEligibleAt} owner={Owner}",
+            expired.AttemptId, successorId, expired.TaskKey, expiredLease.ExecutorId,
+            recovery.NextEligibleAt, recovery.Owner);
     }
 
     /// <summary>
@@ -1607,7 +1651,8 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
         {
             var review = FindReview(attemptId);
-            return review is not null && (string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
+            return review is not null && review.LeaseExpiryRecovery is not { Held: true }
+                && (string.Equals(review.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase)
                 || ReviewInfrastructureRetryCountLocked(review) < ReviewInfrastructureRetryBudget);
         }
     }
@@ -1726,6 +1771,9 @@ public sealed partial class AttemptAuthorityService
     /// </summary>
     private int ReviewInfrastructureRetryCountLocked(ReviewAttemptRecord review)
     {
+        if (review.LeaseExpiryRecovery is { } recovery)
+            return recovery.RetrySlotsSpent;
+
         var retryCount = 0;
         var cursor = review;
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1742,12 +1790,15 @@ public sealed partial class AttemptAuthorityService
                 break;
             }
             // Disk recovery waits for host admission, not the card's retry budget.
-            if (!string.Equals(source.FailureClassification, "DiskFull", StringComparison.OrdinalIgnoreCase))
+            if (ChargesReviewInfrastructureRetry(source))
                 retryCount++;
             cursor = source;
         }
         return retryCount;
     }
+
+    private static bool ChargesReviewInfrastructureRetry(ReviewAttemptRecord failed)
+        => !Same(failed.FailureClassification, "DiskFull");
 
     /// <summary>
     /// Schedules the next linked infrastructure retry for the terminal,
@@ -1768,7 +1819,8 @@ public sealed partial class AttemptAuthorityService
                 return new ReviewInfrastructureRetryScheduleResult(AttemptWriteStatus.NotFound, attemptId);
             if (!IsCurrentReview(review)
                 || review.State != AttemptLifecycleState.Failed
-                || review.Outcome != ReviewTerminalOutcome.InfrastructureFailure)
+                || review.Outcome != ReviewTerminalOutcome.InfrastructureFailure
+                || review.LeaseExpiryRecovery is { Held: true })
                 return new ReviewInfrastructureRetryScheduleResult(
                     AttemptWriteStatus.InvalidState, attemptId, ReviewAttempt: ToDto(review));
 
@@ -2652,7 +2704,9 @@ public sealed partial class AttemptAuthorityService
                 review.Lease?.ExecutorId, review.Lease?.AcquiredAt, review.Outcome,
                 review.PendingInfrastructureRetryAt, review.FailureClassification,
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
-                review.PendingInfrastructureRetryNumber);
+                review.PendingInfrastructureRetryNumber,
+                _state.CurrentRunByTask.TryGetValue(review.TaskKey, out var runId)
+                    && Same(runId, review.SourceRunAttemptId) ? review.LeaseExpiryRecovery : null);
         return builder.ToImmutable();
     }
 
@@ -4360,7 +4414,8 @@ public sealed partial class AttemptAuthorityService
         FailureClassification: review.FailureClassification,
         TestedResultSha: review.TestedResultSha,
         TerminalReason: review.TerminalReason,
-        Reports: review.Reports.Select(ToDto).ToList());
+        Reports: review.Reports.Select(ToDto).ToList(),
+        LeaseExpiryRecovery: review.LeaseExpiryRecovery);
     private static ReviewReportDeliveryDto ToDto(ReviewReportDeliveryRecord report) => new(
         IdempotencyKey: report.IdempotencyKey,
         Fence: report.Fence,
@@ -4493,6 +4548,7 @@ public sealed partial class AttemptAuthorityService
         public DateTime AcquiredAt { get; set; }
         public DateTime ExpiresAt { get; set; }
         public DateTime LastHeartbeat { get; set; }
+        public DateTime? LastSuccessfulReviewHeartbeatAt { get; set; }
         public string? ExecutorDisplayName { get; set; }
         public string? BackendName { get; set; }
         public int ProcessId { get; set; }
@@ -4572,6 +4628,7 @@ public sealed partial class AttemptAuthorityService
         public DateTime? PendingInfrastructureRetryAt { get; set; }
         public int? PendingInfrastructureRetryNumber { get; set; }
         public string? PendingInfrastructureRetryReason { get; set; }
+        public ReviewLeaseExpiryRecovery? LeaseExpiryRecovery { get; set; }
     }
 
     private sealed class ReviewReClaimDeliveryRecord

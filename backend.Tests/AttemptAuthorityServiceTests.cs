@@ -1,3 +1,4 @@
+using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -2517,6 +2518,159 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
         Assert.NotEqual(staleReview.AttemptId, successor.AttemptId);
         Assert.Equal(AttemptLifecycleState.Pending, successor.State);
         Assert.Null(successor.Subject.Plan);
+    }
+
+    [Fact]
+    public async Task ClaimNextReview_bounds_renewed_worker_losses_across_restart_and_concurrent_polls()
+    {
+        var now = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var (run, initial) = CreateReviewForLeaseRecovery(service);
+
+        AttemptWriteResult Poll(string instance) =>
+            service.ClaimNextReview("reviewer", "review-host", instance, 60);
+        AttemptWriteReference Write(ReviewAttemptDto attempt, string key) =>
+            new(attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch, key);
+        ReviewAttemptDto LoseWorker(ReviewAttemptDto attempt)
+        {
+            now = now.AddSeconds(30);
+            var renewed = service.RenewReview(Write(attempt, "heartbeat"), "reviewer", 60);
+            Assert.Equal(AttemptWriteStatus.Accepted, renewed.Status);
+            now = now.AddSeconds(61);
+            return renewed.ReviewAttempt!;
+        }
+
+        var initialLease = LoseWorker(Poll("first").ReviewAttempt!);
+        Assert.Equal(initial.AttemptId, initialLease.AttemptId);
+        var firstClaims = await Task.WhenAll(Task.Run(() => Poll("second")), Task.Run(() => Poll("other")));
+        var firstSuccessor = Assert.Single(firstClaims.Where(claim => claim.Accepted)).ReviewAttempt!;
+        Assert.Equal(initial.AttemptId, firstSuccessor.SourceReviewAttemptId);
+        Assert.Equal(initial.Subject.SubjectId, firstSuccessor.Subject.SubjectId);
+        Assert.Null(firstSuccessor.Subject.Plan);
+
+        var firstSuccessorLease = LoseWorker(firstSuccessor);
+        Assert.Equal(AttemptWriteStatus.NotFound, Poll("early").Status);
+        var delayed = service.GetTaskProjection(initial.TaskKey).CurrentReviewAttempt!;
+        Assert.Equal(firstSuccessor.AttemptId, delayed.SourceReviewAttemptId);
+        Assert.Equal(AttemptLifecycleState.Pending, delayed.State);
+
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.NotFound, Poll("early-after-restart").Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ClaimReview(delayed.AttemptId, "reviewer", "review-host", 60, "direct-claim").Status);
+        var due = now + AttemptAuthorityService.ReviewInfrastructureRetryBackoff[1];
+        var backoff = service.ReadBoardReviewActivity()[initial.TaskKey].LeaseExpiryRecovery!;
+        Assert.Equal(due, backoff.NextEligibleAt);
+        Assert.Equal(firstSuccessorLease.Lease!.LastHeartbeat, backoff.LastHeartbeatAt);
+        Assert.Equal("review authority", backoff.Owner);
+        Assert.Null(service.ReadReviewQueue()[initial.TaskKey].Position);
+        now = due;
+        var laterClaims = await Task.WhenAll(Task.Run(() => Poll("last")), Task.Run(() => Poll("other")));
+        var last = Assert.Single(laterClaims.Where(claim => claim.Accepted)).ReviewAttempt!;
+        Assert.Equal(delayed.AttemptId, last.AttemptId);
+
+        var lost = LoseWorker(last);
+        Assert.Equal(AttemptWriteStatus.NotFound, Poll("over-budget").Status);
+        service = NewService(() => now);
+        Assert.Equal(AttemptWriteStatus.NotFound, Poll("over-budget-after-restart").Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState, service.SettleReview(new SettleReviewAttemptRequest(
+            Write(lost, "late"), initial.Subject.ExpectedResultSha, ReviewTerminalOutcome.Pass)).Status);
+        Assert.Equal(AttemptWriteStatus.Superseded, service.SettleReview(new SettleReviewAttemptRequest(
+            Write(initialLease, "late"), initial.Subject.ExpectedResultSha, ReviewTerminalOutcome.Pass)).Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState,
+            service.ScheduleReviewInfrastructureRetry(last.AttemptId, "retry").Status);
+        Assert.Equal(AttemptWriteStatus.InvalidState, service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            initial.TaskKey, initial.RepositoryId, initial.Subject.ExpectedResultSha, run.AttemptId,
+            "updated-requirements", "policy", [], "recreate")).Status);
+        var projection = service.GetTaskProjection(initial.TaskKey, includeArchived: true);
+        Assert.Equal(last.AttemptId, projection.CurrentReviewAttempt!.AttemptId);
+        Assert.Equal(3, projection.ReviewAttempts.Count);
+        var held = projection.CurrentReviewAttempt.LeaseExpiryRecovery!;
+        Assert.Equal("reviewer", held.ExecutorId);
+        Assert.Equal("review-host", held.HostId);
+        Assert.Equal(lost.Lease!.LastHeartbeat, held.LastHeartbeatAt);
+        Assert.Equal(new[] { initial.AttemptId, firstSuccessor.AttemptId, last.AttemptId }, held.AttemptChain.ToArray());
+        Assert.Equal("operator", held.Owner);
+        Assert.Null(held.NextEligibleAt);
+        var boardReview = service.ReadBoardReviewActivity()[initial.TaskKey];
+        var cardQueue = TaskLiveStatusProjection.ReviewQueueFor(true, boardReview, null, null, null, now)!;
+        Assert.Equal(TaskLiveQueueStates.Stalled, cardQueue.State);
+        Assert.Contains("Last successful heartbeat at", cardQueue.Reason);
+        Assert.Contains("Owner is operator", cardQueue.Reason);
+        Assert.Contains(firstSuccessor.AttemptId, cardQueue.Reason);
+
+        var replacementRun = service.AcquireRun(run.TaskKey, run.RepositoryId,
+            run.AttemptId, "runner", "coding-host", 60, "replacement-run").RunAttempt!;
+        SettleRunWithEnvelope(service, replacementRun, initial.Subject.ExpectedResultSha, "replacement-settle");
+        var replacement = service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            run.TaskKey, run.RepositoryId, initial.Subject.ExpectedResultSha, replacementRun.AttemptId,
+            "requirements", "policy", [], "replacement-review")).ReviewAttempt!;
+        Assert.Null(replacement.LeaseExpiryRecovery);
+        Assert.Equal(replacement.AttemptId, Poll("replacement").AttemptId);
+    }
+
+    [Fact]
+    public void ClaimNextReview_failed_recovery_write_keeps_old_lease_until_retry_commits()
+    {
+        var now = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc);
+        var writer = new BoardSnapshotWriter();
+        var service = NewService(() => now, writer: writer);
+        var (_, initial) = CreateReviewForLeaseRecovery(service);
+        Assert.Equal(initial.AttemptId,
+            service.ClaimNextReview("reviewer", "review-host", "first", 60).AttemptId);
+        now = now.AddSeconds(61);
+        writer.Fail = true;
+
+        Assert.Throws<IOException>(() =>
+            service.ClaimNextReview("reviewer", "review-host", "recovery", 60));
+        Assert.Equal(AttemptLifecycleState.Leased, service.GetReview(initial.AttemptId)!.State);
+        Assert.Null(service.ReadBoardReviewActivity()[initial.TaskKey].LeaseExpiryRecovery);
+
+        writer.Fail = false;
+        service = NewService(() => now, writer: writer);
+        var successor = service.ClaimNextReview("reviewer", "review-host", "recovery", 60).ReviewAttempt!;
+        Assert.Equal(initial.AttemptId, successor.SourceReviewAttemptId);
+        Assert.Equal(2, service.GetTaskProjection(initial.TaskKey).ReviewAttempts.Count);
+    }
+
+    [Fact]
+    public void ClaimNextReview_deferred_reservation_does_not_spend_recovery_budget()
+    {
+        var now = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var (_, initial) = CreateReviewForLeaseRecovery(service);
+        for (var index = 0; index < 4; index++)
+        {
+            var reserved = service.ClaimNextReview("reviewer", "review-host", "instance", 60);
+            Assert.Equal(initial.AttemptId, reserved.ReviewAttempt!.AttemptId);
+            Assert.True(service.DeferReviewClaim(initial.AttemptId, "reviewer", "instance"));
+            now = now.AddMinutes(2);
+        }
+
+        service = NewService(() => now);
+        Assert.Equal(initial.AttemptId,
+            service.ClaimNextReview("reviewer", "review-host", "instance", 60).AttemptId);
+        now = now.AddMinutes(2);
+        var successor = service.ClaimNextReview("reviewer", "review-host", "replacement", 60).ReviewAttempt!;
+        Assert.Equal(initial.AttemptId, successor.SourceReviewAttemptId);
+        Assert.Null(successor.LeaseExpiryRecovery!.LastHeartbeatAt);
+        Assert.Equal(1, successor.LeaseExpiryRecovery.RetrySlotsSpent);
+        Assert.Equal(AttemptWriteStatus.Accepted, service.SettleReview(new SettleReviewAttemptRequest(
+            new AttemptWriteReference(successor.AttemptId, successor.LastFence, successor.AuthorityEpoch, "pass"),
+            initial.Subject.ExpectedResultSha, ReviewTerminalOutcome.Pass)).Status);
+        Assert.Equal(2, service.GetTaskProjection(initial.TaskKey).ReviewAttempts.Count);
+    }
+
+    private static (RunAttemptDto Run, ReviewAttemptDto Review) CreateReviewForLeaseRecovery(
+        AttemptAuthorityService service)
+    {
+        var run = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "coding-host", 60, "run").RunAttempt!;
+        var sha = new string('a', 40);
+        SettleRunWithEnvelope(service, run, sha, "settle");
+        var review = service.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            run.TaskKey, run.RepositoryId, sha, run.AttemptId, "requirements", "policy", [], "review",
+            Plan: new AgentStudio.TaskServer.Contracts.ReviewPlanDto([], []))).ReviewAttempt!;
+        return (run, review);
     }
 
     [Fact]
