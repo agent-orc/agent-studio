@@ -35,9 +35,12 @@ public static class ReviewRepeatFilterPolicy
             .SequenceEqual(failed.Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
-    /// <summary>An exact control cannot identify an individual parameterized case by FQN alone.</summary>
-    public static string? ExactTestFilter(string test)
-        => ValidTestName(test) ? $"FullyQualifiedName={test}" : null;
+    /// <summary>The method filter for a theory also requires evidence for the individual row.</summary>
+    public static string? ExactTestFilter(string test, bool allowTheoryRows = false)
+    {
+        var method = allowTheoryRows ? WithoutParameters(test) : test;
+        return ValidTestName(method) ? $"FullyQualifiedName={method}" : null;
+    }
 
     public const int MaximumAssertionControls = 3;
 
@@ -82,7 +85,7 @@ public static class ReviewRepeatFilterPolicy
     {
         if (proof.IncompleteReason is not null || string.IsNullOrWhiteSpace(proof.Fingerprint)
             || proof.Fingerprint != proof.RepeatFingerprint
-            || proof.Filter is null || proof.Filter != ExactTestFilter(proof.Test)
+            || proof.Filter is null || proof.Filter != ExactTestFilter(proof.Test, candidate.TestRun is not null)
             || candidate.InitialFailures?.Contains(proof.Test, StringComparer.Ordinal) != true
             || candidate.NewFailures?.Contains(proof.Test, StringComparer.Ordinal) != true
             || candidate.PreExistingFailures?.Contains(proof.Test, StringComparer.Ordinal) == true
@@ -108,7 +111,9 @@ public static class ReviewRepeatFilterPolicy
             && repeat.ExecutorId == candidate.ExecutorId && control.ExecutorId == candidate.ExecutorId
             && !repeat.BaselineCacheHit && !control.BaselineCacheHit
             && !repeat.DependencyCacheHit && !control.DependencyCacheHit
-            && repeat.InitialFailures is { Count: 1 } && repeat.InitialFailures[0] == proof.Test
+            && (candidate.TestRun is not null
+                ? HasExactTestReceipts(proof, candidate, repeat, control)
+                : repeat.InitialFailures is { Count: 1 } && repeat.InitialFailures[0] == proof.Test)
             && control.RepeatObservedTests?.SequenceEqual([proof.Test], StringComparer.Ordinal) == true
             && repeat.RepeatFilter == proof.Filter && control.RepeatFilter == proof.Filter
             && repeat.AssertionEvidence.Count == 0 && control.AssertionEvidence.Count == 0
@@ -126,6 +131,15 @@ public static class ReviewRepeatFilterPolicy
             && repeat.Envelope.ProcessorCount == control.Envelope.ProcessorCount
             && repeat.Envelope.CgroupKind == control.Envelope.CgroupKind
             && repeat.Envelope.CpuMax == control.Envelope.CpuMax;
+    }
+
+    private static bool HasExactTestReceipts(ReviewAssertionEvidenceDto proof, ReviewCommandEvidenceDto candidate,
+        ReviewCommandEvidenceDto repeat, ReviewCommandEvidenceDto control)
+    {
+        var expected = $"({candidate.TestRun!.Filter})&({proof.Filter})";
+        return repeat.TestRun?.Filter == expected && control.TestRun?.Filter == expected
+            && ReviewRequiredTestPolicy.ObservedExactCase(repeat, proof.Test, "Failed")
+            && ReviewRequiredTestPolicy.ObservedExactCase(control, proof.Test, "Passed");
     }
 
     private static string WithoutParameters(string name) => name.Split('(', 2)[0];

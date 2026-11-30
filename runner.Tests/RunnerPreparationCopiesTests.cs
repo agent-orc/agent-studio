@@ -314,6 +314,46 @@ public sealed class RunnerPreparationCopiesTests : IDisposable
         Assert.False(Directory.Exists(copy));
     }
 
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public void Sweep_continues_past_an_unreadable_linked_store_or_copy_and_retries_it(bool blockStore)
+    {
+        PlatformGate.LinuxOnly("uses Unix directory permissions on a symlink target");
+        Skip.If(Environment.IsPrivilegedProcess, "root bypasses directory read permissions");
+        var slot = Claim();
+        var deferred = LinkRunsDirectory(slot);
+        Directory.CreateDirectory(deferred);
+        File.WriteAllBytes(Path.Combine(deferred, "package"), new byte[21]);
+        File.WriteAllText(Path.Combine(deferred, ".release-pending"), "");
+        _state.Delete(slot);
+
+        var orphan = Claim("orphan", "healthy");
+        var orphanPath = Prepare(orphan, 30);
+        _state.Delete(orphan);
+        var live = Prepare(Claim("live", "healthy"), 40);
+        var blocked = blockStore ? Path.GetDirectoryName(deferred)! : deferred;
+        var mode = File.GetUnixFileMode(blocked);
+        try
+        {
+            File.SetUnixFileMode(blocked, UnixFileMode.UserExecute);
+            var messages = new List<string>();
+            Assert.Equal(40, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, true, messages.Add));
+            Assert.False(Directory.Exists(orphanPath));
+            Assert.True(File.Exists(Path.Combine(live, "package")));
+            Assert.True(File.Exists(Path.Combine(deferred, "package")));
+            Assert.Contains(messages, message => message.Contains(blocked, StringComparison.Ordinal));
+        }
+        finally
+        {
+            File.SetUnixFileMode(blocked, mode);
+        }
+
+        Assert.Equal(40, RunnerPreparationCopies.Sweep(_work, _state.LoadAll, 100, false, _ => { }));
+        Assert.False(Directory.Exists(deferred));
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public void A_file_mapping_keeps_the_copy_after_its_file_descriptor_closes()

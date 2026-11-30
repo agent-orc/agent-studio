@@ -9,6 +9,55 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Per-project orchestrator decision history
+
+In an artifact checkout, read `<project>/.orchestrator-journal/index-v1` to
+find the final published segment. The usual index is a positive decimal integer
+without a trailing newline. If the decimal value exceeds
+`WorkspaceArtifacts:MaximumFileBytes`, the index contains one ASCII letter,
+`a` or `b`. Read the single byte from each of `index-v1-<letter>-0` through
+`index-v1-<letter>-3` in the same directory. Together they encode the final
+segment number as a big-endian 32-bit integer. The writer flushes the four
+files before switching the selector. Only the selected bank is needed.
+
+Concatenate `0000000001.jsonl` through the indexed segment number, in numeric
+order, then decode the combined UTF-8 stream and read one JSON object per line.
+A segment boundary can split a character or a record. When the index is absent,
+read `<project>/.orchestrator/orchestrator.jsonl`.
+
+The evidence commit and tracked sweep publish a migration together with the
+removal of its tracked predecessor. If Git refuses a required file, the commit
+result reports incomplete evidence durability and the refused path. The
+artifact checkout retains its previous indexed history or legacy JSONL while
+other evidence can commit. A subsequent flush retries publication after the
+blocker clears.
+
+## Repeated status commands
+
+Detached Linux coding workers use the project setting `statusCommandIntervalSeconds`
+(default 180 seconds, 0 disables the guard). Update it with
+`PUT /api/projects/{project}/status-command-interval` on Studio or
+`PUT /api/v1/studio/projects/{project}/status-command-interval` on Task Server.
+The request is `{"seconds": 0}` to disable or `{"seconds": null}` to restore the
+default. New claims and permit acceptances take the current setting. Replaying a
+newly accepted permit returns the same interval. Same-attempt worker restarts share
+the original attempt's counters and last status command times.
+
+The guard recognizes fixed read-only utilities in simple pipelines and command
+lists. It keys on exact command text and working directory and stores only the
+digest and counters. Codex and Claude Code run the guard through a `PreToolUse`
+Bash hook before the tool starts the command. Codex trusts the exact worker
+hook definition for the session and leaves Bash startup to the CLI. The guard
+waits at most 180 seconds within the provider's 200-second hook budget.
+Each delayed command gets one notice through the provider's hook context,
+including whether the wait was capped. Interactive chat leaves the guard off.
+
+Runner logs and run completion projections report observed command calls,
+delayed calls and the share of all observed calls that repeated an eligible
+status command inside the interval. The card token summary aggregates the
+counts across measured attempts and includes the original per-attempt counts.
+Historical and disabled runs have no guard measurement.
+
 ## Writable preparation copies
 
 Each coding attempt reserves its own preparation copy ID in its durable slot before
@@ -30,7 +79,10 @@ measures file bytes under the runner's project and legacy preparation roots and
 evicts the oldest unreferenced copies until the total fits the smaller of 20 GB
 and 15 percent of the work disk. `RUNNER_PREPARATION_COPIES_MAX_GB` changes the
 absolute ceiling. The sweep resolves a symlinked work directory and visits each
-shared `.runs` target once. For a relocated store, the runner records ownership
+shared `.runs` target once. If the runner cannot list a store or inspect a copy,
+it logs the affected path, continues with readable copies, and retries on the
+next sweep. The reported byte total covers the copies it could measure.
+For a relocated store, the runner records ownership
 before populating a copy and scopes the marker to its resolved work directory.
 The sweep also recognizes copies named by a current slot and deferred-release
 markers from older runners. A GUID directory name alone gives no ownership
@@ -170,6 +222,38 @@ API authority for persona claim and completion, with the same service identity
 used by the existing post-merge state read. Hosts without that route wait.
 An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
+
+### Fleet operator diagnosis leases
+
+The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
+The Studio offers fleet leases only to runners that advertise this capability.
+Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
+`repositoryPaths`. The runner makes one bounded Claude turn in a fresh directory
+with tools and MCP disabled and runner and deploy credentials removed. Both the
+ordinary lease and the investigation use this same isolation. The prompt is
+checked against `maxInputTokens` before launch, and `maxOutputTokens` sets the
+Claude output limit. Case excerpts are evidence data. The Studio accepts only
+diagnosis lines that cite the leased cases with the matching project and area.
+
+The Studio holds the token reservation before issuing the lease. Ordinary
+leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
+Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
+The input envelope covers uncached input, cache reads and cache writes.
+Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
+occurrence key and claim token. The runner sets `usageMetered: true` only when the
+Claude result supplies all four nonnegative counts. It maps `input_tokens`,
+`output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` to
+`inputTokens`, `outputTokens`, `cacheReadTokens` and `cacheWriteTokens`.
+Missing or invalid metering keeps the reservation, including after lease expiry.
+A late metered completion of an expired lease settles the charge and leaves the
+diagnosis failed. A metered result over either token limit is charged and refused.
+
+The Studio stages validated output and its charge in the occurrence ledger.
+It confirms completion after persisting the diagnosis items and report. The
+Watcher retries pending publications and rebuilds missing refusal stubs from
+durable receipts. A matching completion retry can also finish a staged report
+without another model call. The [fleet operator API contract](../contracts/operator-api.md#fleet-operator-shadow-records)
+covers activation, case scope and the UTC budget.
 
 The installation [Cost controller model watch](../../global-personas/index.html#implementation)
 uses the same occurrence ledger for six-hour, fact-only observations. The
@@ -341,7 +425,7 @@ exits with a matching zero-attempt acknowledgement. Use the
 [gate enrollment and canary runbook](../../operations/remote-hosts.md#enrol-a-gate-adapter-and-run-a-merge-canary)
 to try one project's merge gate under `RemoteGate:Transport=canary` and return
 to the bridge. The bridge remains the default. Existing claimed workers with
-a coding or review credential must follow the
+an unset, coding or review credential role must follow the
 [credential upgrade steps](../../operations/remote-hosts.md#upgrade-an-existing-claimed-gate-worker).
 
 ## Dynamic placement work container executor, DP-S3
@@ -786,7 +870,7 @@ instance-scoped artifact store.
 
 `RUNNER_ROLE=gate` starts `RemoteGateDaemon` as a polling Agent Host service.
 Use a stable `RUNNER_ID`, a unique runner instance, the normal Task Server URL
-and runner credential with `tasks:read`, `runs:write`, `reviews:claim`, and
+and an owner-enrolled gate credential with `tasks:read`, `runs:write`, `reviews:claim`, and
 `reviews:write` scopes, and a gate work directory separate from coding and
 review work. The host registers the `gate-executor` role and advertises fresh
 `gate-executor`, `gate:git` or `gate:source-bundle`, repository, and toolchain

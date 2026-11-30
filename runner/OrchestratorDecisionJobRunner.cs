@@ -3,9 +3,8 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 /// <summary>
-/// AGT-3063: polls shadow orchestrator decision jobs independently of coding
-/// admission. A decision call is one bounded read-only turn, so the host runs
-/// one at a time; the provider credential never leaves this host (AGT-W63).
+/// Polls the installation authority for admitted decision jobs. The host
+/// runs one bounded read-only turn at a time using its own provider login.
 /// </summary>
 internal sealed class OrchestratorDecisionJobAdmission
 {
@@ -16,8 +15,20 @@ internal sealed class OrchestratorDecisionJobAdmission
 
     public OrchestratorDecisionJobAdmission(RunnerOptions options, TaskServerClient client, Action<string> log)
         : this(
-            ct => client.ClaimOrchestratorDecisionJobAsync(
-                new OrchestratorDecisionJobClaimRequest(options.RunnerId, options.RunnerName), ct),
+            async ct =>
+            {
+                if (client.UsesDurableTaskServer) return new(DecisionJobClaimStatuses.Empty);
+                var response = await client.ClaimOrchestratorDecisionJobAsync(new(
+                    options.RunnerId, options.RunnerName, client.RunnerInstanceId,
+                    HostQuotaIdentity.Observe("codex"), HostQuotaIdentity.Observe("claude")), ct);
+                if (response.ModelDemands is { Count: > 0 } demands)
+                {
+                    var probe = RunnerModelAcceptanceProbe.Shared;
+                    probe.UseConfiguredModels(probe.ConfiguredModels
+                        .Select(route => new ConfiguredModelRouteDto(route.Provider, route.Model)).Concat(demands));
+                }
+                return response;
+            },
             (work, ct) => new OrchestratorDecisionJobRunner(options, client, log).RunAsync(work, ct),
             log) { }
 
@@ -68,18 +79,22 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
     public async Task<int> RunAsync(OrchestratorDecisionJobWork work, CancellationToken shutdown)
     {
         var startedAt = DateTime.UtcNow;
-        // The model reads only the frozen grounds in its prompt, never a checkout.
-        var workingDirectory = Path.Combine(Path.GetTempPath(), "agent-decision", work.JobId);
-        Directory.CreateDirectory(workingDirectory);
-        var cli = string.IsNullOrWhiteSpace(work.Cli) ? "codex" : work.Cli.Trim().ToLowerInvariant();
-        if (PromptOverrunReason(work) is { } overrun)
+        var cli = work.Cli;
+        var refusal = cli is not ("claude" or "codex") || string.IsNullOrWhiteSpace(work.Model)
+            || string.IsNullOrWhiteSpace(work.CredentialGeneration)
+            || HostQuotaIdentity.Observe(cli).Generation != work.CredentialGeneration
+            ? "decision admission is missing or the provider credential changed"
+            : PromptOverrunReason(work);
+        if (refusal is not null)
         {
-            // Spawning would bill a call the decision cap already forbids.
-            log($"orchestrator-decision-refused job={work.JobId} reason={overrun}");
-            DeleteWorkingDirectory(workingDirectory);
-            return await CompleteAsync(work, Failure(work, options.RunnerId, startedAt, overrun, transport: false),
+            log($"orchestrator-decision-refused job={work.JobId} reason={refusal}");
+            return await CompleteAsync(work, Failure(work, options.RunnerId, startedAt, refusal, transport: false),
                 shutdown);
         }
+        // The model reads the frozen grounds in its prompt from an empty directory.
+        var workingDirectory = Path.Combine(Path.GetTempPath(), "agent-decision", work.JobId);
+        Directory.CreateDirectory(workingDirectory);
+        OrchestratorDecisionJobCompletion completion;
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
@@ -92,8 +107,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
             var parsed = cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, work.Model)
                 : RemoteProjectChatRunner.ParseCodex(process, work.Model);
-            return await CompleteAsync(work, Completion(work, options.RunnerId, cli, parsed, startedAt,
-                DateTime.UtcNow), shutdown);
+            completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -101,19 +115,19 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         }
         catch (OperationCanceledException)
         {
-            return await CompleteAsync(work, Failure(work, options.RunnerId, startedAt,
-                $"decision call exceeded {work.TimeoutSeconds} s", transport: false), CancellationToken.None);
+            completion = Failure(work, options.RunnerId, startedAt,
+                $"decision call exceeded {work.TimeoutSeconds} s", transport: false);
         }
         catch (Exception ex)
         {
             log($"orchestrator-decision-failed job={work.JobId} error={ex.GetType().Name}: {ex.Message}");
-            return await CompleteAsync(work, Failure(work, options.RunnerId, startedAt,
-                ex.Message, transport: true), CancellationToken.None);
+            completion = Failure(work, options.RunnerId, startedAt, ex.Message, transport: true);
         }
         finally
         {
             DeleteWorkingDirectory(workingDirectory);
         }
+        return await CompleteAsync(work, completion, shutdown);
     }
 
     /// <summary>

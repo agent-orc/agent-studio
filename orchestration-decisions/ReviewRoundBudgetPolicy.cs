@@ -58,8 +58,7 @@ public static class ReviewRoundBudgetPolicy
 
     public static IReadOnlyList<string> CountedBlockingAspects(
         IEnumerable<AgentStudio.TaskServer.Contracts.ReviewVerdictDto> verdicts)
-        => CountedBlockingAspects(verdicts.Select(verdict => new AgentStudio.TaskServer.Contracts.ReviewFollowUpFinding(
-            verdict.Aspect, verdict.Status, verdict.Summary, Classification: verdict.Classification)));
+        => CountedBlockingAspects(verdicts.SelectMany(AgentStudio.TaskServer.Contracts.ReviewFollowUpFinding.FromVerdict));
 
     public static AgentStudio.TaskServer.Contracts.ReviewReportRequest ApplyRemoteReport(
         AgentStudio.TaskServer.Contracts.ReviewReportRequest request,

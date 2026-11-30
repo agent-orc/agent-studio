@@ -1,4 +1,3 @@
-import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY, NEVER, Subject, of } from 'rxjs';
@@ -22,7 +21,7 @@ describe('CreateTaskFormService', () => {
       providers: [
         CreateTaskFormService,
         { provide: TaskService, useValue: { createJob } },
-        { provide: CliCatalogStore, useValue: { modelsFor: () => [] } },
+        { provide: CliCatalogStore, useValue: { cachedModelsFor: () => undefined } },
         { provide: ErrorDialogService, useValue: {} },
         { provide: QuotaApiService, useValue: {} },
       ],
@@ -49,7 +48,7 @@ describe('CreateTaskFormService', () => {
         { provide: TaskService, useValue: { getRegistryProjects: () => of([
           { storageLocation: '/workspace/demo', modelDefault: 'project-model' },
         ]) } },
-        { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+        { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
         { provide: ErrorDialogService, useValue: {} },
         { provide: QuotaApiService, useValue: {
           getModelRoutingRecommendation: () => of({ model: 'routed-model', thinkingLevel: 'medium' }),
@@ -67,29 +66,42 @@ describe('CreateTaskFormService', () => {
   });
 
   it.each([
-    { source: 'catalogue default', explicit: false, settleRefresh: true },
-    { source: 'recommendation', explicit: false, settleRefresh: true },
-    { source: 'catalogue default', explicit: false, settleRefresh: false },
-    { source: 'project pin', explicit: true, settleRefresh: true },
-  ])('submits the resolved route after a refresh for $source (settled: $settleRefresh)',
-    ({ source, explicit, settleRefresh }) => {
+    { source: 'catalogue default', refresh: 'unavailable', settleRefresh: true },
+    { source: 'catalogue default', refresh: 'removed', settleRefresh: true },
+    { source: 'catalogue default', refresh: 'removed', settleRefresh: false },
+    { source: 'catalogue default', refresh: 'empty', settleRefresh: true },
+    { source: 'catalogue default', refresh: 'replacement default', settleRefresh: true },
+    { source: 'recommendation', refresh: 'removed', settleRefresh: true },
+    { source: 'project pin', refresh: 'removed', settleRefresh: true },
+  ])('submits the resolved route for $source after $refresh (settled: $settleRefresh)',
+    ({ source, refresh, settleRefresh }) => {
+      const explicit = source === 'project pin';
       const sol: CliModelInfo = {
         id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', vendor: 'openai', multiplier: null,
-        isDefault: true, available: true, defaultThinkingLevel: 'medium',
+        isDefault: source !== 'recommendation', available: true, defaultThinkingLevel: 'medium',
       };
-      const catalogue = signal<readonly CliModelInfo[]>([sol]);
+      const astra: CliModelInfo = {
+        id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', vendor: 'openai', multiplier: null,
+        isDefault: refresh === 'replacement default', available: true, defaultThinkingLevel: 'high',
+      };
+      const refreshedModels = refresh === 'empty' ? [] : [astra];
+      if (refresh === 'unavailable') refreshedModels.push({ ...sol, available: false });
+      const expectedModel = explicit ? sol : astra.isDefault ? astra : undefined;
       const createJob = vi.fn(() => of({ id: 'created' }));
       TestBed.configureTestingModule({ providers: [
         CreateTaskFormService,
-        { provide: TaskService, useValue: { createJob, getRegistryProjects: () => of([{
-          storageLocation: '/workspace/demo', cliDefault: 'codex', modelDefault: explicit ? sol.id : null,
-        }]) } },
-        { provide: CliCatalogStore, useValue: {
-          hasFresh: () => true, modelsFor: (cli: string) => cli === 'codex' ? catalogue() : [],
+        { provide: TaskService, useValue: {
+          createJob,
+          getRegistryProjects: () => of([{
+            storageLocation: '/workspace/demo', cliDefault: 'codex', modelDefault: explicit ? sol.id : null,
+          }]),
+          getCliModelCatalog: (cli: string, force: boolean) => of({
+            source: 'test', models: cli === 'codex' ? (force ? refreshedModels : [sol]) : [],
+          }),
         } },
         { provide: ErrorDialogService, useValue: {} },
         { provide: QuotaApiService, useValue: {
-          getModelRoutingRecommendation: () => of(source === 'recommendation'
+          getModelRoutingRecommendation: (_taskType: string, cli: string) => of(source === 'recommendation' && cli === 'codex'
             ? { model: sol.id, thinkingLevel: 'medium' } : null),
         } },
       ] });
@@ -103,21 +115,24 @@ describe('CreateTaskFormService', () => {
       expect(form.newModel()).toBe(sol.id);
       expect(form.newThinkingLevel()).toBe('medium');
 
-      catalogue.set([
-        { ...sol, available: false },
-        { ...sol, id: 'gpt-6.2-astra', isDefault: false },
-      ]);
+      TestBed.inject(CliCatalogStore).refresh('codex').subscribe();
       if (settleRefresh) {
         TestBed.tick();
-        expect(form.newModel()).toBe(explicit ? sol.id : '');
-        expect(form.newThinkingLevel()).toBe(explicit ? 'medium' : null);
+        expect(form.newModel()).toBe(expectedModel?.id ?? '');
+        expect(form.newThinkingLevel()).toBe(expectedModel?.defaultThinkingLevel ?? null);
+      }
+      if (source === 'recommendation') {
+        form.usePolicySelection();
+        expect(form.newModel()).toBe('');
+        expect(form.newThinkingLevel()).toBeNull();
       }
       form.submit();
 
       expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
-        model: explicit ? sol.id : undefined,
-        thinkingLevel: explicit ? 'medium' : undefined,
+        model: expectedModel?.id,
+        thinkingLevel: expectedModel?.defaultThinkingLevel,
         modelExplicit: explicit,
+        thinkingLevelExplicit: explicit,
       }));
     });
 
@@ -127,7 +142,7 @@ describe('CreateTaskFormService', () => {
       { provide: TaskService, useValue: { getRegistryProjects: () => of([
         { storageLocation: '/workspace/demo', modelDefault: 'project-model' },
       ]) } },
-      { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+      { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
       { provide: ErrorDialogService, useValue: {} },
       { provide: QuotaApiService, useValue: { getModelRoutingRecommendation: () => of({ model: 'policy-model' }) } },
     ] });
@@ -146,7 +161,7 @@ describe('CreateTaskFormService', () => {
       { provide: TaskService, useValue: { getRegistryProjects: () => of([
         { storageLocation: '/workspace/demo', modelDefault: 'project-model' },
       ]) } },
-      { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+      { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
       { provide: ErrorDialogService, useValue: {} },
       { provide: QuotaApiService, useValue: { getModelRoutingRecommendation: () => EMPTY } },
     ] });
@@ -165,7 +180,7 @@ describe('CreateTaskFormService', () => {
     TestBed.configureTestingModule({ providers: [
       CreateTaskFormService,
       { provide: TaskService, useValue: { getRegistryProjects: () => response } },
-      { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+      { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
       { provide: ErrorDialogService, useValue: {} },
       { provide: QuotaApiService, useValue: { getModelRoutingRecommendation: () => of({ model: 'policy-model' }) } },
     ] });
@@ -187,7 +202,7 @@ describe('CreateTaskFormService', () => {
       TestBed.configureTestingModule({ providers: [
         CreateTaskFormService,
         { provide: TaskService, useValue: { getRegistryProjects } },
-        { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+        { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
         { provide: ErrorDialogService, useValue: {} },
         { provide: QuotaApiService, useValue: { getModelRoutingRecommendation: () => of({ model: 'policy-model' }) } },
       ] });
@@ -218,7 +233,7 @@ describe('CreateTaskFormService', () => {
     TestBed.configureTestingModule({ providers: [
       CreateTaskFormService,
       { provide: TaskService, useValue: { getRegistryProjects } },
-      { provide: CliCatalogStore, useValue: { hasFresh: () => true, modelsFor: () => [] } },
+      { provide: CliCatalogStore, useValue: { hasFresh: () => true, cachedModelsFor: () => [] } },
       { provide: ErrorDialogService, useValue: {} },
       { provide: QuotaApiService, useValue: { getModelRoutingRecommendation: () => of({ model: 'policy-model' }) } },
     ] });

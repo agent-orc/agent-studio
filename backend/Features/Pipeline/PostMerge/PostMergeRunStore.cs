@@ -335,9 +335,10 @@ public sealed class PostMergeRunStore
     {
         directory = "";
         index = -1;
-        // Both UNC spellings include a host and share before any directories.
-        // A single leading slash is POSIX, where a backslash is literal.
-        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        // Exactly two leading forward slashes denote UNC. Other absolute POSIX
+        // prefixes keep backslashes literal, even in the first directory name.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal)
+            && !path.StartsWith("///", StringComparison.Ordinal);
         if (forwardUnc && path.Contains('\\'))
             return false;
         var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);

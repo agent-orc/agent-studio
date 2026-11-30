@@ -53,7 +53,7 @@ public static class RunnerCredentialBindingPolicy
     /// <summary>
     /// The host enrolment names the role first, then the role recorded at
     /// enrolment. Without either, a credential that can claim only one kind of
-    /// work has that role; one that can claim both keeps its scopes as its role.
+    /// work has that role. Scopes alone never grant the gate role.
     /// </summary>
     public static string? Role(string? enrolledRole, string? recordedRole, IReadOnlySet<string> scopes)
     {
@@ -91,6 +91,9 @@ public static class RunnerCredentialBindingPolicy
         if (binding.RunnerId is null)
             return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-credential-unbound",
                 "This runner credential is not bound to a runner identity. Enrol one credential per host.");
+        if (claimRole == RunnerCredentialRoles.Gate && binding.Role is null)
+            return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-role-mismatch",
+                "An installation owner must enrol this runner for the gate role before it can claim gate work.");
         if (binding.Role is not null && !string.Equals(binding.Role, claimRole, StringComparison.Ordinal))
             return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-role-mismatch",
                 $"This runner credential is bound to the {binding.Role} role and cannot claim {claimRole} work.");

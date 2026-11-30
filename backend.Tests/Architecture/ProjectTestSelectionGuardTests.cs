@@ -30,14 +30,21 @@ public sealed class ProjectTestSelectionGuardTests
         var plan = PerCardVerifyPlanner.WithReviewBase(root, declared,
             new StagedVerifyPlan([selected], new TestSelectionAudit()), ["contracts/Changed.cs"]);
 
+        var required = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
+        Assert.StartsWith("dotnet test backend.Tests/OrchestratorApi.Tests.csproj ", required.Command);
+        var namedExclusions = string.Concat(required.RequiredTests!.Classes.Select(name => $"&FullyQualifiedName!~{name}."));
+        if (project == "backend.Tests/OrchestratorApi.Tests.csproj" && fixedExclusion is not null)
+            fixedExclusion += namedExclusions;
         var retained = Assert.Single(plan.Commands, command => command.TestScope != ReviewBaseChecks.Scope);
         var expected = fixedExclusion is null ? selected.Command
             : $"dotnet test {project} --no-build --filter \"({slice})&(Category!=Guard&FullyQualifiedName!~.Architecture.{fixedExclusion})\"";
         Assert.Equal(expected, retained.Command);
         var replacement = Assert.Single(plan.Commands, command => command.TestScope == ReviewBaseChecks.Scope
+            && command.RequiredTests is null
             && command.Command.StartsWith($"dotnet test {project} ", StringComparison.Ordinal));
         Assert.Contains("(Category!=MachineBound)&(", replacement.Command);
         Assert.Contains(GuardFirstGatePlan.GuardFilter, replacement.Command);
+        if (project == "backend.Tests/OrchestratorApi.Tests.csproj") Assert.Contains(namedExclusions, replacement.Command);
         Assert.Contains(TestSelectionPlanner.Describe(retained), plan.Audit.SelectedCommands);
         Assert.Contains(TestSelectionPlanner.Describe(replacement), plan.Audit.SelectedCommands);
         Assert.Empty(plan.Audit.AttemptedTestCommands);

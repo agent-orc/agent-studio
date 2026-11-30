@@ -180,30 +180,35 @@ public sealed class TaskReadModel
     /// (no double-bookkeeping). We join them at READ time - by target lane plus
     /// nearest timestamp, since a task can cross the same lane more than once -
     /// and enrich the event's <see cref="TimelineEvent.Details"/> with
-    /// <c>branchTip</c> / <c>workBranchHead</c>. Every other event kind passes
-    /// through untouched, so the projection is behaviour-identical for the
-    /// surfaces that existed before the lane-change rows did.
+    /// <c>branchTip</c> / <c>workBranchHead</c>. Target merge conflicts are
+    /// projected from immutable review settlements, including older reports.
     /// </summary>
     public List<TimelineEvent> BuildLedger()
     {
         var transitions = Info.Provenance?.Transitions;
         var hasAnchors = transitions is { Count: > 0 };
 
-        var result = new List<TimelineEvent>(Ledger.Count);
+        var conflicts = ReviewTargetMergeConflictTimeline.Read(Info.FolderPath, Ledger);
+        var result = new List<TimelineEvent>(Ledger.Count + conflicts.Count);
         foreach (var evt in Ledger)
         {
+            var projected = evt;
             if (hasAnchors
                 && string.Equals(evt.Kind, TimelineEventKinds.LaneChanged, StringComparison.Ordinal)
                 && MatchAnchor(evt, transitions!) is { } anchor
                 && (!string.IsNullOrWhiteSpace(anchor.BranchTip) || !string.IsNullOrWhiteSpace(anchor.WorkBranchHead)))
             {
-                result.Add(MeshAnchor(evt, anchor));
+                projected = MeshAnchor(evt, anchor);
             }
-            else
+            if (projected is { Kind: TimelineEventKinds.LaneChanged, RunId: { } id, Details: { } details }
+                && details.GetValueOrDefault("reason") == "Review infrastructure requires a bounded retry or operator intervention."
+                && conflicts.TryGetValue(id, out var conflict))
             {
-                result.Add(evt);
+                projected = projected with { Details = new(details) { ["reason"] = conflict.Summary } };
             }
+            result.Add(projected);
         }
+        result.AddRange(conflicts.Values);
         return result;
     }
 
