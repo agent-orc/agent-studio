@@ -53,6 +53,11 @@ public sealed class TempRootHygieneGuardTests
         + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*" + DirectoryEnumeration,
         RegexOptions.CultureInvariant);
 
+    private static readonly Regex SharedRootFieldInitializer = new(
+        @"\b(?:string|String)\s+(?<path>\w+)\s*=\s*" + SharedTempRoot + @"\s*;"
+        + @"|\bDirectoryInfo\s+(?<info>\w+)\s*=\s*new\s*(?:DirectoryInfo\s*)?\(\s*" + SharedTempRoot + @"\s*\)\s*;",
+        RegexOptions.CultureInvariant);
+
     /// <summary>
     /// Projects whose <see cref="Path.GetTempPath"/> callers rely on the
     /// redirect, so each of them must carry the module initializer that installs
@@ -207,6 +212,40 @@ public sealed class TempRootHygieneGuardTests
         Assert.Equal(violation, FindSharedRootCleanup(source).Any());
     }
 
+    [Theory]
+    [InlineData("private readonly string _root = TestTempRoot.SuiteRoot;",
+        "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", true)]
+    [InlineData("private static readonly string _root = Path.GetTempPath();",
+        "foreach (var child in Directory.EnumerateDirectories(Fixture._root)) Directory.Delete(child, true);", true)]
+    [InlineData("private readonly DirectoryInfo _root = new DirectoryInfo(TestTempRoot.HostTempRoot);",
+        "foreach (var child in this._root.GetDirectories()) child.Delete(true);", true)]
+    [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
+        "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", false)]
+    public void Shared_root_cleanup_guard_checks_field_initializers(string field, string body, bool violation)
+    {
+        var source = CSharpSourceScanner.MaskCommentsAndLiterals(
+            $"class Fixture {{ void Clean() {{ {body} }} {field} }}");
+        Assert.Equal(violation, FindSharedRootCleanup(source).Any());
+    }
+
+    [Fact]
+    public void Shared_root_cleanup_guard_scopes_fields_to_their_declaring_type()
+    {
+        const string source = """
+            class Reader
+            {
+                private readonly string _root = TestTempRoot.SuiteRoot;
+                public bool Exists() => Directory.Exists(_root);
+            }
+            class Fixture
+            {
+                private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, "owned");
+                public string[] Children() => Directory.GetDirectories(_root);
+            }
+            """;
+        Assert.Empty(FindSharedRootCleanup(CSharpSourceScanner.MaskCommentsAndLiterals(source)));
+    }
+
     private static string EnumerateRoot(string path) =>
         @"\bDirectory\s*\.\s*" + DirectoryEnumeration + @"\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
         + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*" + DirectoryEnumeration;
@@ -219,10 +258,45 @@ public sealed class TempRootHygieneGuardTests
         if (!Regex.IsMatch(code, DirectoryEnumeration, RegexOptions.CultureInvariant))
             return directMatches;
 
-        return directMatches.Concat(CSharpSourceScanner.Methods(code)
+        var methods = CSharpSourceScanner.Methods(code).ToArray();
+        var localMatches = methods
             .SelectMany(method => SharedRootAliasEnumeration.Matches(code, method.Start)
                 .TakeWhile(match => match.Index < method.End)
-                .Where(match => match.Index + match.Length <= method.End)));
+                .Where(match => match.Index + match.Length <= method.End));
+        return directMatches.Concat(localMatches).Concat(FindSharedRootFieldEnumerations(code, methods));
+    }
+
+    private static IEnumerable<Match> FindSharedRootFieldEnumerations(
+        string code, IReadOnlyList<CSharpSourceScanner.MethodSpan> methods)
+    {
+        var fields = SharedRootFieldInitializer.Matches(code);
+        if (fields.Count == 0)
+            yield break;
+
+        var types = CSharpSourceScanner.Types(code).ToArray();
+        CSharpSourceScanner.TypeSpan? DeclaringType(int index) =>
+            types.LastOrDefault(type => type.Start <= index && index < type.End);
+
+        foreach (Match field in fields)
+        {
+            if (methods.Any(method => method.Start <= field.Index && field.Index < method.End)
+                || DeclaringType(field.Index) is not { } type)
+                continue;
+
+            var qualifier = @"(?:(?:this|" + Regex.Escape(type.Name) + @")\s*\.\s*)?";
+            var path = field.Groups["path"];
+            var name = qualifier + Regex.Escape(path.Success ? path.Value : field.Groups["info"].Value);
+            var pattern = path.Success
+                ? EnumerateRoot(name)
+                : @"(?<![\w.])" + name + @"\s*\.\s*" + DirectoryEnumeration;
+            var enumerations = new Regex(pattern, RegexOptions.CultureInvariant);
+
+            foreach (var match in enumerations.Matches(code, type.Start).TakeWhile(match => match.Index < type.End))
+            {
+                if (DeclaringType(match.Index) == type)
+                    yield return match;
+            }
+        }
     }
 
     private static IEnumerable<(string File, string Site, string Source)> CleanupSites(
