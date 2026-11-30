@@ -274,7 +274,7 @@ public static class GitProcessTelemetry
         private readonly Stopwatch _wall = Stopwatch.StartNew();
         private readonly object _gate = new();
         private readonly Dictionary<string, (int Count, long Ms)> _byCommand = new(StringComparer.Ordinal);
-        private string? _processFailure;
+        private HashSet<string>? _processFailures;
 
         public int Spawns { get; private set; }
         public long GitMs { get; private set; }
@@ -307,7 +307,13 @@ public static class GitProcessTelemetry
 
         public (int Spawns, string Commands, string? ProcessFailure) RunEvidence()
         {
-            lock (_gate) return (Spawns, CommandBreakdown(), _processFailure);
+            lock (_gate)
+            {
+                var failure = _processFailures is null
+                    ? null
+                    : string.Join(" | ", _processFailures.Order(StringComparer.Ordinal));
+                return (Spawns, CommandBreakdown(), failure);
+            }
         }
 
         private string CommandBreakdown() => string.Join(", ", _byCommand
@@ -329,7 +335,8 @@ public static class GitProcessTelemetry
             {
                 Spawns++;
                 if (timedOut) Timeouts++;
-                if (processFailure is not null) _processFailure ??= $"{command}: {processFailure}";
+                if (processFailure is not null)
+                    (_processFailures ??= new(StringComparer.Ordinal)).Add($"{command}: {processFailure}");
                 GitMs += elapsedMs;
                 var prev = _byCommand.TryGetValue(command, out var c) ? c : (0, 0L);
                 _byCommand[command] = (prev.Item1 + 1, prev.Item2 + elapsedMs);

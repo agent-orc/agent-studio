@@ -2513,7 +2513,7 @@ their authoritative checks; display state never grants permission to mutate.
   pattern as `jobsBulkChanged`.
 - **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
   outcome, elapsed time, and total and per-command Git spawn counts. It includes
-  the attempted input version if captured, the first process runner failure,
+  the attempted input version if captured, distinct process runner failures,
   and the index error if one occurred. A run over
   `GitStateIndex:SlowRunWarnMs` (default 5 s) also
   logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
