@@ -148,29 +148,25 @@
                 <h4>Review suggestions</h4><p>The Owner decides whether to act.</p><ul>@for (suggestion of value.suggestions; track suggestion.kind + suggestion.reason) { <li>{{ suggestion.reason }}</li> } @empty { <li>No change suggested.</li> }</ul>
               </section>
             }
+            <ng-template appPersonaStats #statsBody="appPersonaStats" let-stats>
+              <dl><dt>Findings</dt><dd>{{ stats.raised }} raised · {{ stats.accepted }} accepted · {{ stats.rejected }} rejected · {{ stats.duplicate }} duplicate · {{ stats.open }} open</dd>
+                <dt>Acceptance</dt><dd>@if (stats.acceptance.percent === null) { too few decisions } @else { {{ stats.acceptance.percent }}% } ({{ stats.acceptance.numerator }} / {{ stats.acceptance.denominator }})</dd>
+                <dt>Cards and outcomes</dt><dd>{{ stats.cards.promoted }} promoted · {{ stats.cards.completed }} completed · {{ stats.cards.open }} open · {{ stats.cards.rejectedInReview }} rejected in review · {{ stats.cards.archivedWithoutDelivery }} archived without delivery</dd>
+                <dt>Tokens</dt><dd>{{ stats.tokens | number }}</dd><dt>Cost</dt><dd>${{ stats.pricedCostUsd | number:'1.2-6' }} priced · {{ stats.unknownPriceSessions }} price unknown sessions</dd>
+                <dt>Cost per accepted</dt><dd>@if (stats.costPerAcceptedUsd === null) { {{ stats.tooFewDecisions ? 'too few decisions' : 'Unavailable' }} ({{ stats.accepted }} accepted) } @else { ${{ stats.costPerAcceptedUsd | number:'1.2-6' }} ({{ stats.accepted }} accepted) }</dd>
+                <dt>Response</dt><dd>Median {{ stats.medianResponseHours ?? 'Unavailable' }} h · p90 {{ stats.p90ResponseHours ?? 'Unavailable' }} h</dd>
+                <dt>Punctuality</dt><dd>@if (stats.punctuality.percent === null) { too few decisions } @else { {{ stats.punctuality.percent }}% } ({{ stats.punctuality.numerator }} / {{ stats.punctuality.denominator }} reports due)</dd>
+                <dt>Calibration</dt><dd>{{ stats.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ stats.misses }} recorded</dd></dl>
+            </ng-template>
             <h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
               <article class="team-sheet-window"><h4>{{ window.window }}</h4>
-                <dl><dt>Findings</dt><dd>{{ window.raised }} raised · {{ window.accepted }} accepted · {{ window.rejected }} rejected · {{ window.duplicate }} duplicate · {{ window.open }} open</dd>
-                  <dt>Acceptance</dt><dd>@if (window.acceptance.percent === null) { too few decisions } @else { {{ window.acceptance.percent }}% } ({{ window.acceptance.numerator }} / {{ window.acceptance.denominator }})</dd>
-                  <dt>Cards and outcomes</dt><dd>{{ window.cards.promoted }} promoted · {{ window.cards.completed }} completed · {{ window.cards.open }} open · {{ window.cards.rejectedInReview }} rejected in review · {{ window.cards.archivedWithoutDelivery }} archived without delivery</dd>
-                  <dt>Tokens</dt><dd>{{ window.tokens | number }}</dd><dt>Cost</dt><dd>${{ window.pricedCostUsd | number:'1.2-6' }} priced · {{ window.unknownPriceSessions }} price unknown sessions</dd>
-                  <dt>Cost per accepted</dt><dd>@if (window.costPerAcceptedUsd === null) { {{ window.tooFewDecisions ? 'too few decisions' : 'Unavailable' }} ({{ window.accepted }} accepted) } @else { ${{ window.costPerAcceptedUsd | number:'1.2-6' }} ({{ window.accepted }} accepted) }</dd>
-                  <dt>Response</dt><dd>Median {{ window.medianResponseHours ?? 'Unavailable' }} h · p90 {{ window.p90ResponseHours ?? 'Unavailable' }} h</dd>
-                  <dt>Punctuality</dt><dd>@if (window.punctuality.percent === null) { too few decisions } @else { {{ window.punctuality.percent }}% } ({{ window.punctuality.numerator }} / {{ window.punctuality.denominator }} reports due)</dd>
-                  <dt>Calibration</dt><dd>{{ window.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ window.misses }} recorded</dd></dl>
+                <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: window }" />
               </article>
             }</div>
             @if (record.value?.showRevisionComparison) { <h3>Before and after by activation revision</h3> } @else { <h3>By activation revision</h3> }
             <div class="team-sheet-windows">@for (revision of record.revisions; track revision.activationRevision) {
               <article class="team-sheet-window"><h4>Revision {{ revision.activationRevision || 'legacy' }}</h4>
-                <dl><dt>Findings</dt><dd>{{ revision.raised }} raised · {{ revision.accepted }} accepted · {{ revision.rejected }} rejected · {{ revision.duplicate }} duplicate · {{ revision.open }} open</dd>
-                  <dt>Acceptance</dt><dd>@if (revision.acceptance.percent === null) { too few decisions } @else { {{ revision.acceptance.percent }}% } ({{ revision.acceptance.numerator }} / {{ revision.acceptance.denominator }})</dd>
-                  <dt>Cards and outcomes</dt><dd>{{ revision.cards.promoted }} promoted · {{ revision.cards.completed }} completed · {{ revision.cards.open }} open · {{ revision.cards.rejectedInReview }} rejected in review · {{ revision.cards.archivedWithoutDelivery }} archived without delivery</dd>
-                  <dt>Tokens</dt><dd>{{ revision.tokens | number }}</dd><dt>Cost</dt><dd>${{ revision.pricedCostUsd | number:'1.2-6' }} priced · {{ revision.unknownPriceSessions }} price unknown sessions</dd>
-                  <dt>Cost per accepted</dt><dd>@if (revision.costPerAcceptedUsd === null) { {{ revision.tooFewDecisions ? 'too few decisions' : 'Unavailable' }} ({{ revision.accepted }} accepted) } @else { ${{ revision.costPerAcceptedUsd | number:'1.2-6' }} ({{ revision.accepted }} accepted) }</dd>
-                  <dt>Response</dt><dd>Median {{ revision.medianResponseHours ?? 'Unavailable' }} h · p90 {{ revision.p90ResponseHours ?? 'Unavailable' }} h</dd>
-                  <dt>Punctuality</dt><dd>@if (revision.punctuality.percent === null) { too few decisions } @else { {{ revision.punctuality.percent }}% } ({{ revision.punctuality.numerator }} / {{ revision.punctuality.denominator }} reports due)</dd>
-                  <dt>Calibration</dt><dd>{{ revision.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ revision.misses }} recorded</dd></dl>
+                <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: revision }" />
               </article>
             }</div>
           }
