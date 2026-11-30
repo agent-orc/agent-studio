@@ -4,7 +4,7 @@
   <app-studio-icon name="bell" [size]="14" />
   <span class="attention-control__label">Needs you </span>
   <strong class="attention-control__count" data-testid="studio-attention-count">{{ count() }}</strong>
-  <span class="attention-list__group-count">Notices <sui-count-badge variant="pane-tab" [value]="attention.noticeCount()"
+  <span class="attention-control__notices">Notices <sui-count-badge [value]="attention.noticeCount()"
         data-testid="studio-attention-notice-count" /></span>
   @if (!attention.complete()) {
     <app-status-indicator [tone]="attention.coverageLabel() === 'Partial coverage' ? 'warning' : 'running'"
