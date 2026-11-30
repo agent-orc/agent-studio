@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AgentStudio.Git;
+using AgentStudio.Pipeline;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -86,6 +87,48 @@ public sealed class MechanicalReplayRecoveryTests : IDisposable
 
         Assert.True(result.Success, result.Error);
         Assert.True(Directory.Exists(entry));
+    }
+
+    [Theory]
+    [InlineData(1, MergeIntoIntegrationOutcome.AgentRoundRequired)]
+    [InlineData(3, MergeIntoIntegrationOutcome.Error)]
+    public void Delivery_conflict_fallback_retries_the_merge_base_and_reports_exhausted_timeouts(
+        int timeouts, MergeIntoIntegrationOutcome expectedOutcome)
+    {
+        Git(_repo, "checkout", "-q", "-b", "delivery");
+        var delivery = Commit("base.txt", "delivery\n", "delivery change");
+        Git(_repo, "checkout", "-q", "main");
+        var integrationTip = Commit("base.txt", "lane\n", "lane change");
+        var starts = new List<TimeSpan>();
+        var git = Service();
+        git.IntegrationGitForTesting = (start, stdin, timeout, ct) =>
+        {
+            if (start.ArgumentList is ["merge-base", "delivery", var tip] && tip == integrationTip)
+            {
+                starts.Add(timeout);
+                if (starts.Count <= timeouts)
+                    return new(-1, "", "git operation timed out", GitProcessFailureKind.TimedOut);
+            }
+            return GitProcessBoundary.Run(start, stdin, timeout, ct);
+        };
+
+        var result = git.MergeBranchIntoIntegration(_repo, "delivery", "main");
+
+        Assert.Equal(expectedOutcome, result.Outcome);
+        Assert.Equal(timeouts == 1 ? new[] { 30d, 60d } : [30d, 60d, 120d],
+            starts.Select(start => start.TotalSeconds));
+        if (expectedOutcome == MergeIntoIntegrationOutcome.Error)
+        {
+            Assert.Equal(AcceptedIntegrationFailureCodes.GitCommandTimeout, result.FailureCode);
+            Assert.Contains("git merge-base timed out after", result.Error);
+        }
+        else
+        {
+            Assert.Contains("base.txt", result.ConflictedFiles);
+        }
+        Assert.Equal(integrationTip, Git(_repo, "rev-parse", "HEAD"));
+        Assert.Equal(delivery, Git(_repo, "rev-parse", "delivery"));
+        Assert.Empty(Git(_repo, "status", "--porcelain"));
     }
 
     [Fact]

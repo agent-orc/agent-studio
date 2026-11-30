@@ -18,7 +18,7 @@ public partial class GitService
     private GitProcessResult RunIntegrationGit(
         string root, string[] args, CancellationToken ct, string? stdin = null,
         IReadOnlyDictionary<string, string?>? environment = null,
-        Func<TimeSpan, (bool Completed, string? Error)>? recover = null)
+        Func<(bool Completed, string? Error)>? recover = null)
     {
         var initialSeconds = IntegrationCommandTimeoutSeconds;
         for (var attempt = 1; ; attempt++)
@@ -40,7 +40,7 @@ public partial class GitService
             var reason = DescribeIntegrationGitTimeout(command + flag, elapsed, timeout, attempt, IntegrationGitAttempts);
             if (recover is not null)
             {
-                var recovery = recover(TimeSpan.FromSeconds(initialSeconds * 4));
+                var recovery = recover();
                 if (recovery.Error is not null)
                     throw new IntegrationGitTimeoutException($"{reason} {recovery.Error}");
                 if (recovery.Completed)
@@ -69,7 +69,7 @@ public partial class GitService
     {
         ct.ThrowIfCancellationRequested();
         // Finish the mutation and its recovery under the caller's integration lock.
-        return RunIntegrationGit(root, args, CancellationToken.None, recover: recoveryTimeout =>
+        return RunIntegrationGit(root, args, CancellationToken.None, recover: () =>
         {
             var head = ReadHeadShaAt(root);
             if (head is null)
@@ -81,7 +81,7 @@ public partial class GitService
                 // A hook or pipe drain can time out after Git already advanced HEAD.
                 var completed = IsMergeFastForward(args)
                     ? string.Equals(head, source, StringComparison.OrdinalIgnoreCase)
-                    : HasMergeParents(root, head, before, source, recoveryTimeout);
+                    : HasMergeParents(root, head, before, source);
                 if (!completed)
                     return (false, "The integration worktree HEAD changed unexpectedly during the timed-out merge.");
             }
@@ -106,10 +106,9 @@ public partial class GitService
 
     private static bool IsMergeFastForward(string[] args) => args is ["merge", "--ff-only", _];
 
-    private static bool HasMergeParents(string root, string head, string first, string second, TimeSpan timeout)
+    private bool HasMergeParents(string root, string head, string first, string second)
     {
-        var start = CreateGitStartInfo(root, ["rev-list", "--parents", "-n", "1", head], stdin: null, environment: null);
-        var result = GitProcessBoundary.Run(start, timeout: timeout);
+        var result = RunIntegrationGit(root, ["rev-list", "--parents", "-n", "1", head], CancellationToken.None);
         var commits = result.StandardOutput.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return result.Success && commits.Length == 3
             && string.Equals(commits[1], first, StringComparison.OrdinalIgnoreCase)

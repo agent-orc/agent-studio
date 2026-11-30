@@ -15,11 +15,13 @@ namespace AgentStudio.Tests;
 public sealed partial class AcceptanceIntegrationRoundTripTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Integration_git_timeout_recovers_the_same_merge_without_parking(bool netChange, bool completedBeforeTimeout)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public async Task Integration_git_timeout_recovers_the_same_merge_without_parking(
+        bool netChange, bool completedBeforeTimeout, bool verificationTimesOut)
     {
         var delivery = PublishDelivery("delivery-timeout.txt", "reviewed change\n");
         if (netChange)
@@ -31,12 +33,19 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             PublishLaterCommit("integration-tip-advanced.txt");
         }
         var starts = new List<(TimeSpan Timeout, string Target)>();
+        var verificationStarts = new List<TimeSpan>();
         Deps? deps = null;
         deps = Build(delivery, initialState: TaskStates.AutoReview, guarded: true,
             reviewPlan: OwnBuildTestPlan(), reviewVerdicts: OwnBuildTestVerdicts(),
             authorityClock: () => VerificationFixtureAtUtc,
             integrationGit: (start, stdin, timeout, ct) =>
             {
+                if (verificationTimesOut && start.ArgumentList is ["rev-list", "--parents", "-n", "1", _])
+                {
+                    verificationStarts.Add(timeout);
+                    Assert.Equal(TaskStates.AutoReview, deps!.Scanner.FindJob(Slug, _watchPath)!.State);
+                    if (verificationStarts.Count == 1) return SimulatedGitTimeout();
+                }
                 var flag = netChange ? "--ff-only" : "--no-ff";
                 if (GitProcessBoundary.CommandLabel(start) != "merge" || !start.ArgumentList.Contains(flag))
                     return GitProcessBoundary.Run(start, stdin, timeout, ct);
@@ -63,6 +72,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
 
         Assert.Equal(completedBeforeTimeout ? new[] { 45d } : new[] { 45d, 90d },
             starts.Select(item => item.Timeout.TotalSeconds));
+        Assert.Equal(verificationTimesOut ? new[] { 45d, 90d } : [],
+            verificationStarts.Select(item => item.TotalSeconds));
         Assert.Single(starts.Select(item => item.Target).Distinct());
         var card = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Equal(TaskStates.HumanReview, card.State);
@@ -72,22 +83,40 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.Single(deps.Authority.GetTaskProjection(TaskKey).ReviewAttempts);
     }
 
-    [Fact]
-    public async Task Exhausted_integration_git_timeouts_park_once_and_the_retry_endpoint_replays_the_passed_delivery()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Exhausted_integration_git_timeouts_park_once_and_the_retry_endpoint_replays_the_passed_delivery(
+        bool verificationTimesOut)
     {
         var delivery = PublishDelivery("parked-timeout.txt", "reviewed change\n");
         var starts = new List<TimeSpan>();
+        var mergeStarts = 0;
         var timeoutEnabled = true;
         var deps = Build(delivery, initialState: TaskStates.AutoReview, guarded: true,
             reviewPlan: OwnBuildTestPlan(), reviewVerdicts: OwnBuildTestVerdicts(),
             authorityClock: () => VerificationFixtureAtUtc,
             integrationGit: (start, stdin, timeout, ct) =>
             {
-                if (timeoutEnabled && GitProcessBoundary.CommandLabel(start) == "merge"
-                    && start.ArgumentList.Contains("--no-ff"))
+                if (timeoutEnabled)
                 {
-                    starts.Add(timeout);
-                    return SimulatedGitTimeout();
+                    if (GitProcessBoundary.CommandLabel(start) == "merge" && start.ArgumentList.Contains("--no-ff"))
+                    {
+                        mergeStarts++;
+                        if (verificationTimesOut)
+                        {
+                            var merged = GitProcessBoundary.Run(start, stdin, timeout, ct);
+                            Assert.True(merged.Success, merged.StandardError);
+                            return SimulatedGitTimeout();
+                        }
+                        starts.Add(timeout);
+                        return SimulatedGitTimeout();
+                    }
+                    if (verificationTimesOut && start.ArgumentList is ["rev-list", "--parents", "-n", "1", _])
+                    {
+                        starts.Add(timeout);
+                        return SimulatedGitTimeout();
+                    }
                 }
                 return GitProcessBoundary.Run(start, stdin, timeout, ct);
             });
@@ -98,10 +127,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.Equal(0, await reconciler.RunOnceAsync());
 
         Assert.Equal(new[] { 30d, 60d, 120d }, starts.Select(item => item.TotalSeconds));
+        Assert.Equal(verificationTimesOut ? 1 : 3, mergeStarts);
         var parked = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Equal(TaskStates.Escalated, parked.State);
         Assert.Equal(AcceptedIntegrationFailureCodes.GitCommandTimeout, parked.ParkedBlocker?.BlockerType);
-        Assert.Contains("git merge --no-ff timed out after", parked.ParkedBlocker?.Reason);
+        var command = verificationTimesOut ? "rev-list" : "merge --no-ff";
+        Assert.Contains($"git {command} timed out after", parked.ParkedBlocker?.Reason);
         Assert.Contains("host load average", parked.ParkedBlocker?.Reason);
         Assert.Contains("Retry integration", parked.ParkedBlocker?.Reason);
         var events = deps.Timeline.ReadAll(parked.FolderPath);

@@ -605,7 +605,7 @@
           <td><code>AGT-4416</code>, <code>AGT-4599</code>, <code>AGT-4537</code><br><span class="small">integration-git-command-timeout (fix <code>AGT-4624</code>)</span></td>
           <td>Git timed out during a net-change fast-forward and two direct merges. Host load was 100 to 250 on 12 cores. The reviewed deliveries reached Escalated, and each needed another operator round, coding run and review.</td>
           <td>A single 30-second timeout reached the terminal merge path as a generic integration error.</td>
-          <td>The integration retries the timed-out command with longer bounds and backoff. An exhausted retry budget parks with the command, duration and host load. Retry integration replays the same passed delivery.</td>
+          <td>The integration retries the timed-out command with longer bounds and backoff, including merge parent verification after a completed merge and the merge-base lookup in conflict fallback. An exhausted retry budget parks with the command, duration and host load. Retry integration replays the same passed delivery.</td>
         </tr>
         <tr id="case-agt-4593-result-push-rejections">
           <td>2026-11-29</td>

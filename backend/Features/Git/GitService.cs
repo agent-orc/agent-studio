@@ -7354,11 +7354,8 @@ public partial class GitService
         string integrationTip,
         CancellationToken? integrationCancellation = null)
     {
-        var (mergeBaseRaw, mergeBaseError, mergeBaseCode) = RunGitArgs(
-            repoRoot,
-            "merge-base",
-            sourceRef,
-            integrationTip);
+        var (mergeBaseRaw, mergeBaseError, mergeBaseCode) = RunMechanicalReplayGit(
+            repoRoot, ["merge-base", sourceRef, integrationTip], integrationCancellation);
         if (mergeBaseCode != 0 || string.IsNullOrWhiteSpace(mergeBaseRaw))
         {
             return MechanicalRebaseAttempt.Failed(
@@ -7511,11 +7508,7 @@ public partial class GitService
         string repoRoot, string sourceRef, string integrationTip, string mergeBase, CancellationToken? integrationCancellation)
     {
         (string Out, string Err, int Code) Run(string[] args, string? stdin = null, IReadOnlyDictionary<string, string?>? env = null)
-        {
-            if (integrationCancellation is not { } ct) return RunGitArgs(repoRoot, args, stdin, env);
-            var (code, output, error, _) = RunIntegrationGit(repoRoot, args, ct, stdin, env);
-            return (output, error, code);
-        }
+            => RunMechanicalReplayGit(repoRoot, args, integrationCancellation, stdin, env);
 
         var sourceSha = ReviewSubjectStore.IsValidResultSha(sourceRef) ? sourceRef : GetBranchTip(repoRoot, sourceRef);
         if (!ReviewSubjectStore.IsValidResultSha(sourceSha))
@@ -7564,6 +7557,15 @@ public partial class GitService
         return MechanicalRebaseAttempt.Applied(sha,
             originals.Select(original => new RebasedCommitReplacement(original, sha)).ToArray(),
             originals.Length) with { Outcome = "net-change" };
+    }
+
+    private (string Out, string Err, int Code) RunMechanicalReplayGit(
+        string repoRoot, string[] args, CancellationToken? integrationCancellation,
+        string? stdin = null, IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        if (integrationCancellation is not { } ct) return RunGitArgs(repoRoot, args, stdin, environment);
+        var (code, output, error, _) = RunIntegrationGit(repoRoot, args, ct, stdin, environment);
+        return (output, error, code);
     }
 
     private IntegrationConflictReport BuildIntegrationConflictReport(
