@@ -1,3 +1,4 @@
+import type { WorkbenchDecisionKind, WorkbenchDecisionResponse } from '../../../models/project-docs.model';
 import type { TaskDeliveryClaimAnswer, ReviewAttempt, ReviewProjectionView } from '../../../models/task.model';
 import type { AcceptanceReadinessItem } from '../../acceptance-readiness';
 import type { TaskCommitInfo, TaskIntegrationStatus, TaskIntegrationVerification } from '../../git';
@@ -26,13 +27,17 @@ interface DecisionOption {
   risk?: string | null;
 }
 export interface DossierPoint { id: string; occurrenceId: string; question?: string | null }
-interface RecordedChoice {
+export interface RecordedChoice {
   optionIds: string[];
   reason: DecisionEvidence<string>;
   actor?: string | null;
   at?: string | null;
+  effect?: string | null;
+  effectReason?: string | null;
+  affectedCards?: { key: string; link?: DecisionLink | null }[];
 }
 export interface DecisionDelivery {
+  cardRevision: string;
   brief: {
     original: DecisionBrief;
     current?: DecisionBrief | null;
@@ -86,6 +91,12 @@ export interface DecisionDetail {
   evidence: DecisionLink[];
   recordedChoice: DecisionEvidence<RecordedChoice>;
   decisionId?: string | null;
+  decisionKind?: WorkbenchDecisionKind | null;
+  requiredDecider?: string | null;
+  cardRevision?: string | null;
+  dossierRevision?: string | null;
+  dossierFingerprint?: string | null;
+  dossierResponses?: WorkbenchDecisionResponse[] | null;
   decisionPoints?: DossierPoint[] | null;
   dueState?: string | null;
   dueAt?: string | null;
@@ -118,9 +129,9 @@ export function decisionDetailQuery(item: OperatorAttentionItem, point?: Dossier
 }
 
 export const deliveryActionLabels: Readonly<Record<string, string>> = {
-  accept: 'Accept',
-  'send-back': 'Send back for review',
-  'accept-with-reason': 'Accept with a written reason',
+  accept: 'Accept as delivered',
+  'send-back': 'Send back for another round',
+  'accept-with-reason': 'Accept with an exception',
 };
 
 export function evidenceValue<T>(evidence?: DecisionEvidence<T> | null): T | null {
@@ -145,7 +156,26 @@ export function decisionTaskLink(link?: DecisionLink | null): DecisionTaskLink |
   }
 }
 
-/** Choices are presented as information. The owning surface applies its own guards. */
+export function decisionChoiceEffect(choice: RecordedChoice): string {
+  switch (choice.effect) {
+    case 'linked-cards': return 'Applied · Linked cards updated';
+    case 'created-cards': return 'Applied · Implementation cards created';
+    case 'nothing-to-apply': return 'Recorded · No card changes';
+    case 'apply-failed': return 'Apply failed';
+    case 'created-card': return 'Applied · Feature card created';
+    case 'archived': return 'Applied · Dossier archived';
+    default: return 'Choice recorded';
+  }
+}
+
+export function decisionSubject(detail: DecisionDetail): DecisionDetailQuery {
+  const occurrenceId = detail.subjectKind === 'dossier' && detail.decisionId
+    ? `dossier|${detail.subjectKey}|${detail.decisionId}` : detail.occurrenceId;
+  return {
+    occurrenceId, subjectKind: detail.subjectKind, subjectKey: detail.subjectKey,
+    project: detail.project ?? null, ...(detail.decisionId ? { decisionId: detail.decisionId } : {}),
+  };
+}
 export function decisionOptions(detail: DecisionDetail): DecisionOption[] {
   const supplied = new Set(detail.options.map(option => option.id));
   const mapped = detail.permittedActions
