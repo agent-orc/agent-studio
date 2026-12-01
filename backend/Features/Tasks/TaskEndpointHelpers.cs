@@ -81,6 +81,11 @@ internal static class TaskEndpointHelpers
         MoveJobStatus.Success => Results.Ok(),
         MoveJobStatus.NotFound => Results.NotFound(),
         MoveJobStatus.TargetFolderExists => Results.Conflict(new { error = outcome.Message }),
+        MoveJobStatus.MagazinePublicationRefused => Results.Conflict(new
+        {
+            error = outcome.Message,
+            code = "magazine-publication-refused",
+        }),
         MoveJobStatus.IntegrationFailed when outcome.Message == "batch-gate-evidence-missing" =>
             Results.Conflict(new
             {

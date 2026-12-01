@@ -123,4 +123,29 @@ public sealed class PresenterDeckTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void Report_article_findings_feed_the_deck_with_resolvable_story_and_importance()
+    {
+        var revision = new MagazineRevision
+        {
+            Revision = 2, At = At, Author = new MagazineAuthor("agent-runner", "Sentinel", "prs_s", "security"),
+            Title = "Security review", Summary = "S", Kind = "report", Body = "B",
+            Items = [new MagazineEditorialItem("S1", "Rotate the edge key", 96, "Why", ["e"], "Rotate", true)],
+        };
+        var issue = WeeklyIssueComposer.Compose("ws-demo", new DateOnly(2026, 11, 9), false, Items, [],
+            [new IssuePersona("prs_a", "Aster", "security")], null, TimeZoneInfo.Utc,
+            reportArticles: [new SelectedReportArticle("workspace:ws-demo", "security-review", revision, null)]);
+        var deck = PresenterDeckComposer.Compose([issue], "weekly");
+        var blocks = deck.Slides.SelectMany(s => s.Blocks)
+            .Where(b => b.ItemId == "art:workspace:ws-demo/security-review#S1").ToArray();
+        Assert.NotEmpty(blocks);
+        Assert.All(blocks, b => Assert.Equal("96", b.Value));
+        var block = blocks[0];
+        PresenterDeckValidator.Validate(deck, [issue]);
+        var reloaded = JsonSerializer.Deserialize<WeeklyIssue>(JsonSerializer.Serialize(issue))!;
+        PresenterDeckValidator.Validate(deck, [reloaded]);
+        Assert.Equal("workspace:ws-demo/security-review@2", reloaded.Sections.SelectMany(s => s.Stories)
+            .Single(s => s.Id == block.ItemId).ArticleRef);
+    }
 }

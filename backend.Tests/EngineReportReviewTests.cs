@@ -355,13 +355,14 @@ public sealed class EngineReportReviewTests : IDisposable
         aspects.CliRunner = (aspectId, _, _, _, _, _) =>
         {
             lock (_calls) _calls.Add(aspectId);
-            var missing = _verdict == "block" ? "The report omits how renewal handles a fence change." : "none";
+            var summary = _verdict == "block" ? "The report omits the renewal interval" : "The report answers the brief";
+            var missing = _verdict == "block" ? "The requested lease renewal interval" : "none";
             // An empty reply is a dead reviewer: no verdict, even after the retry.
             return Task.FromResult(_verdict == "quota"
                 ? "{\"quotaDeferred\":true,\"error\":\"Quota reset pending\"}"
                 : _verdict.Length == 0
                 ? string.Empty
-                : $"Checked results/report.html.\n[[ASPECT_VERDICT: status={_verdict}; summary=The report answers the brief; "
+                : $"Checked results/report.html.\n[[ASPECT_VERDICT: status={_verdict}; summary={summary}; "
                     + $"evidence_checked=results/report.html; missing={missing}]]\n[[TASK_DONE]]");
         };
         return new ReportContentReviewService(aspects, configuration,

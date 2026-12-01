@@ -1,3 +1,4 @@
+using AgentStudio.Magazine;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text;
@@ -470,7 +471,8 @@ public class TaskMutationService
         string runnerId,
         string resultSha,
         IReadOnlyList<TaskCommitInfo> attributed,
-        bool replaceUnscopedLegacyAttribution = false)
+        bool replaceUnscopedLegacyAttribution = false,
+        ReviewSubjectRecord? restoreEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath, attributed);
         lock (TaskJsonFile.SyncRoot(folderPath))
@@ -485,6 +487,10 @@ public class TaskMutationService
 
             var persisted = ReadPersistedCommitChain(folderPath);
             if (persisted is null) return false;
+            if (restoreEmptyChainFor is not null
+                && (persisted.Count != 0 || attributed.Count == 0
+                    || ReviewSubjectStore.Read(folderPath) != restoreEmptyChainFor))
+                return false;
             var generationNumber = persisted.FirstOrDefault(commit =>
                 string.Equals(commit.DeliveryAttemptId, runAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
                 ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
@@ -503,6 +509,7 @@ public class TaskMutationService
                         DeliveryGeneration = generationNumber,
                         DeliveryAttemptId = runAttemptId,
                         DeliveryRef = commit.Branch,
+                        RecoveredAttribution = restoreEmptyChainFor is not null || replay && previous!.RecoveredAttribution,
                         Attribution = commit.Attribution ?? previous?.Attribution,
                         Confidence = commit.Confidence ?? previous?.Confidence,
                         IntegrationRule = replay ? previous?.IntegrationRule : null,
@@ -1129,7 +1136,9 @@ public class TaskMutationService
                 }
             }
 
-            if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal))
+            var fencedEvidence = record.IsSupersedingRepair
+                || record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal);
+            if (fencedEvidence)
             {
                 var subject = ReviewSubjectStore.Read(folderPath);
                 if (!string.Equals(subject?.ResultSha, record.SourceSha, StringComparison.OrdinalIgnoreCase)
@@ -1141,8 +1150,7 @@ public class TaskMutationService
                 item.Id, record.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
-                if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
-                    && !OperatorCandidateEvidenceMatches(existing, record))
+                if (fencedEvidence && !IntegrationEvidenceMatches(existing, record))
                     return new IntegrationRecordWriteResult(false, false, true);
                 return new IntegrationRecordWriteResult(true, false, PersistedRecord: existing);
             }
@@ -1159,7 +1167,7 @@ public class TaskMutationService
         }
     }
 
-    private static bool OperatorCandidateEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
+    private static bool IntegrationEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
         => existing.Classification == proposed.Classification
            && existing.Version == proposed.Version
            && existing.IntegrationBranch == proposed.IntegrationBranch
@@ -1172,6 +1180,8 @@ public class TaskMutationService
            && existing.VerificationStartedAtUtc == proposed.VerificationStartedAtUtc
            && existing.VerificationEndedAtUtc == proposed.VerificationEndedAtUtc
            && existing.Evidence == proposed.Evidence
+           && (!proposed.IsSupersedingRepair || existing.CommitShas.SequenceEqual(proposed.CommitShas)
+               && existing.FenceRefs.SequenceEqual(proposed.FenceRefs))
            && existing.VerificationSuites.SequenceEqual(proposed.VerificationSuites);
 
     /// <summary>Removes evidence staged for an operator move that was refused.</summary>
@@ -1846,7 +1856,7 @@ public class TaskMutationService
         }
     }
 
-    private static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
+    internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
     {
         try
         {
@@ -2271,13 +2281,13 @@ public class TaskMutationService
     private static readonly JsonSerializerOptions MagazineJson = new(JsonSerializerDefaults.Web);
 
     internal IResult AttachMagazineDeliverable(TaskInfo expected, AttachMagazineDeliverableRequest request,
-        string scope, string actor, TaskFileHistoryService history, bool previewOnly)
+        string scope, string actor, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher, bool previewOnly)
     {
         var acceptedVersion = request.AcceptedResultVersion?.Trim().ToLowerInvariant();
-        if (acceptedVersion is not null && !history.IsAcceptedMagazineResult(expected, acceptedVersion))
-            return Results.Conflict(new { error = "The requested version is not a known accepted Magazine bundle for this card." });
+        using var laneLock = _laneMutex.TryAcquireStrict(expected.WatchPath);
+        if (laneLock is null)
+            return Results.Conflict(new { error = "The card is moving. Retry the Magazine attachment." });
 
-        using var laneLock = _laneMutex.Acquire(expected.WatchPath);
         MagazineDeliverableDeclaration declaration;
         lock (TaskJsonFile.SyncRoot(expected.FolderPath))
         {
@@ -2300,22 +2310,58 @@ public class TaskMutationService
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
+
             var preview = MagazineDeliverableContract.Preview(key, declaration);
-            if (task.MagazineDeliverable is { } existing)
-            {
-                if (!previewOnly && MagazineDeliverableContract.Preview(key, existing) == preview
-                    && (!completed || request.Confirmation == preview.Confirmation))
-                    return Results.Ok(existing);
+            if (completed && !previewOnly && request.Confirmation != preview.Confirmation)
+                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
+            var existing = task.MagazineDeliverable;
+            var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
+            if (existing is not null && !sameDeclaration
+                && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
+                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.ReportingWindow != declaration.ReportingWindow
+                    || completed && existing.Publication is { Status: "pending" or "published" }))
                 return Results.Conflict(new { error = "This card already has a Magazine declaration." });
+
+            MagazinePublication? publication = existing?.Publication;
+            if (completed && !(sameDeclaration && publication is { Status: "pending" or "published" }))
+            {
+                var files = history.ReadMagazineResult(task, acceptedVersion);
+                if (files is null)
+                    return Results.Conflict(new { error = $"{key}: The requested version is not a known accepted Magazine bundle for this card." });
+                if (!previewOnly)
+                {
+                    try { publication = publisher.StageAttachment(task, declaration, files); }
+                    catch (MagazineException ex) { return Results.Conflict(new { error = $"{key}: {ex.Message}" }); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        _logger.LogWarning(ex, "Could not stage Magazine attachment for {TaskKey}", key);
+                        return Results.Conflict(new { error = $"{key}: Magazine publication could not be staged." });
+                    }
+                }
             }
             if (previewOnly) return Results.Ok(preview);
-            if (completed && request.Confirmation != preview.Confirmation)
-                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
-            if (!TaskJsonFile.UpdateField(task.FolderPath, ResearchMagazineDeliverable.Field,
-                    JsonSerializer.SerializeToElement(declaration, MagazineJson), _logger, _keyFileWriter))
-                return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+            if (sameDeclaration && (!completed || publication == existing?.Publication))
+                declaration = existing!;
+            else
+            {
+                var fields = new Dictionary<string, object>
+                {
+                    [ResearchMagazineDeliverable.Field] =
+                        JsonSerializer.SerializeToElement(declaration, MagazineJson),
+                };
+                if (completed && publication is not null)
+                    fields[AcceptedResearchArticlePublisher.PublicationField] =
+                        JsonSerializer.SerializeToElement(publication, MagazineJson);
+                if (!TaskJsonFile.UpdateFields(task.FolderPath, fields, _logger, _keyFileWriter))
+                    return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+                declaration = declaration with { Publication = publication };
+            }
         }
+
         Updated(expected);
+        if (declaration.Publication is { Status: "pending" } staged)
+            declaration = declaration with { Publication = publisher.Complete(staged) ?? staged };
         return Results.Ok(declaration);
     }
 

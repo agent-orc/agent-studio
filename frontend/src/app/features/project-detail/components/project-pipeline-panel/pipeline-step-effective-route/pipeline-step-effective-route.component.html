@@ -1,3 +1,8 @@
+@if (feedback(); as feedback) {
+  <p class="effective__feedback" [class.effective__feedback--error]="feedback.error"
+     [attr.role]="feedback.error ? 'alert' : 'status'"
+     [attr.data-testid]="'pipeline-route-feedback-' + stepId()">{{ feedback.message }}</p>
+}
 @if (view(); as v) {
   <span class="effective"
         [attr.data-testid]="'pipeline-step-effective-' + stepId()"

@@ -1081,6 +1081,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         SeedTask(TaskStates.Progress, TaskKey, "Remote done", "Make a trivial change.");
         File.Delete(Path.Combine(_watchPath, TaskStates.Progress, TaskKey, "status.md"));
 
+        ReviewRepositoryCompatibilityFixture.Write(_watchPath, "futureCompletionField");
         var summaryOneShot = new StubSummaryOneShot(false, true);
         using var factory = BuildFactory(summaryOneShot: summaryOneShot);
         using var http = factory.CreateClient();
@@ -1205,6 +1206,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal(resultSha, projection!.CurrentRunAttempt!.ResultSha);
         Assert.Equal(resultSha, projection.CurrentReviewSubject!.ExpectedResultSha);
 
+        ReviewRepositoryCompatibilityFixture.AssertRead(projection.CurrentReviewSubject.Plan!, "futureCompletionField");
         var duplicate = await client.CompleteRunAsync(completionRequest, ct);
         Assert.Equal(completion.ReviewAttemptId, duplicate!.ReviewAttemptId);
         Assert.Equal("duplicate delivery", duplicate.Message);
@@ -7297,7 +7299,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Fact]
-    public void Review_scheduler_creates_a_missing_attempt_once_after_timeout()
+    public async Task Review_scheduler_creates_a_missing_attempt_once_after_timeout()
     {
         const string resultSha = "589c462f589c462f589c462f589c462f589c462f";
         const string repositoryUrl = "https://example.invalid/agent-studio.git";
@@ -7309,7 +7311,15 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             "Build and verify.",
             enteredLaneAt: DateTime.UtcNow.AddHours(-2));
 
-        using var factory = BuildFactory();
+        // The test drives the recovery tick after the same index publication the hosted scheduler awaits.
+        using var parent = BuildFactory();
+        using var factory = parent.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Startup:HostedServices", "false");
+            builder.UseSetting("Startup:RepairSweeps", "false");
+        });
+        await factory.Services.GetRequiredService<TaskScannerService>().WaitForFirstPublicationAsync(CancellationToken.None);
+
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var run = authority.AcquireRun(
             TaskKey, repositoryId, null, RunnerId, "coding-host", 120, "missing-review-run").RunAttempt!;

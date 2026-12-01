@@ -4559,13 +4559,17 @@ public abstract partial class BatchGatePilotServiceTests
     private protected sealed class ErrorLog : ILoggerProvider, ILogger
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _entries = new();
+        public System.Collections.Concurrent.ConcurrentQueue<string> IllegalBatchTransitions { get; } = new();
         public ILogger CreateLogger(string categoryName) => this;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (IsEnabled(logLevel)) _entries.Enqueue(formatter(state, exception) + " " + exception?.Message);
+            if (exception?.GetBaseException() is BatchPhaseTransitionRefusedException
+                { Refusal: BatchPhaseTransitionPolicy.IllegalTransition } refusal)
+                IllegalBatchTransitions.Enqueue(refusal.Message);
+            if (logLevel >= LogLevel.Error) _entries.Enqueue(formatter(state, exception) + " " + exception?.Message);
         }
         public void Dispose() { }
         public override string ToString() => string.Join(" | ", _entries);
