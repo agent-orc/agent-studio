@@ -831,7 +831,9 @@ public sealed class TaskIntegrationStatusService
                     return WithInheritance(PassedPublication(verdict.TestedCandidateSha,
                         $"Batch gate {manifest.BatchId} run {verdict.BatchRunId} passed on {verdict.TestedCandidateSha} at {verdict.CompletedAtUtc:O}."));
             }
-            return projected;
+            return postMerge?.ActiveRun is { } active && Covers(active.TipSha)
+                ? projected with { CoveringPostMergeRun = active }
+                : projected;
         }
         catch (OperationCanceledException) when (GitProcessBudget.Token.IsCancellationRequested)
         {

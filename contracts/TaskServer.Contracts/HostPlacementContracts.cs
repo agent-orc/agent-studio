@@ -43,4 +43,12 @@ public sealed record PlacementShadowReceipt(
     string? LeaseId,
     long? Fence,
     long AuthorityEpoch,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    CodingPlacementEvidence? CodingEvaluation = null);
+
+public sealed record CodingPlacementEvidence(
+    DateTime? EnteredReadyAt,
+    string Reason,
+    bool CanaryEnforced,
+    string? WarmPeerHostId,
+    string? WarmPeerReason);

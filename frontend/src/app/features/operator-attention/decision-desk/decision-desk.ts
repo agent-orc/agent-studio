@@ -12,6 +12,7 @@ import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-ic
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionActionComponent } from './decision-action/decision-action';
+import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
@@ -78,7 +79,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

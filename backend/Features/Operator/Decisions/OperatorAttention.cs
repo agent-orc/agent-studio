@@ -20,7 +20,8 @@ public sealed record OperatorAttentionItem(
 {
     public bool IsDecision => Type is OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
-        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable || OwnerOptions is { Count: > 0 };
+        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || OwnerOptions is { Count: > 0 } || RequiresPersonalApproval;
+    internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
 }
 
@@ -64,7 +65,8 @@ public static class OperatorAttention
             .ThenBy(fact => fact.Key, StringComparer.Ordinal)
             .Select(fact => new OperatorAttentionItem(fact.Key, fact.Type, fact.Project, fact.CardKey,
                 fact.Cards ?? (fact.CardKey is { } card ? [card] : []), fact.Reason, fact.ObservedAtUtc,
-                OperatorOperations.For(fact.Type), fact.Evidence, fact.Title, fact.OwnerOptions))
+                OperatorOperations.For(fact.Type), fact.Evidence, fact.Title, fact.OwnerOptions)
+            { RequiresPersonalApproval = fact.RequiresPersonalApproval })
             .ToArray();
         return new OperatorAttentionResponse(items, items.Length);
     }
