@@ -27,7 +27,10 @@ public sealed record PersonaItemDraftV1(string Kind, string Title, string Body, 
     string? DossierKey = null, string? DossierSection = null,
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null);
 public sealed record PersonaItemChangeV1(DateTime AtUtc, int PreviousImportance, int Importance,
-    string Reason, string OccurrenceKey, int? ManagerAdjustment = null);
+    string Reason, string OccurrenceKey, int? ManagerAdjustment = null)
+{
+    public int? Floor { get; init; }
+}
 public sealed record PersonaItemV1(string Id, string PersonaId, string RoleId, string Kind,
     string Title, string Body, string? Project, IReadOnlyList<PersonaEvidenceV1> Evidence,
     int Impact, int Urgency, double Confidence, int Floor, int Importance,
@@ -144,6 +147,8 @@ public sealed class PersonaItemStore
                     // for publication while keeping any later updates in the item store.
                     return ApplyDraftContent(delivered, draft, confidence) with
                     {
+                        // Older history only bounds the original floor by the recorded score.
+                        Floor = change.Floor ?? Math.Min(delivered.Floor, change.Importance),
                         Importance = change.Importance,
                         UpdatedAtUtc = change.AtUtc,
                         History = [.. delivered.History.TakeWhile(c => c != change), change],
@@ -157,12 +162,12 @@ public sealed class PersonaItemStore
             if (priorIndex >= 0)
             {
                 var previous = items[priorIndex];
-                score = Math.Clamp(score + ManagerAdjustment(previous),
-                    Math.Max(floor, previous.Floor), 100);
+                var effectiveFloor = Math.Max(floor, previous.Floor);
+                score = Math.Clamp(score + ManagerAdjustment(previous), effectiveFloor, 100);
                 item = ApplyDraftContent(previous, draft, confidence) with {
-                    Floor = Math.Max(floor, previous.Floor), Importance = score, UpdatedAtUtc = now,
+                    Floor = effectiveFloor, Importance = score, UpdatedAtUtc = now,
                     History = [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
-                        score, "finding-updated", occurrenceKey)] };
+                        score, "finding-updated", occurrenceKey) { Floor = effectiveFloor }] };
                 items[priorIndex] = item;
             }
             else
@@ -171,7 +176,7 @@ public sealed class PersonaItemStore
                     draft.Kind, draft.Title, draft.Body, draft.Project, draft.Evidence, draft.Impact,
                     draft.Urgency, confidence, floor, score, fingerprint,
                     draft.Kind == PersonaItemKinds.Proposal ? "draft" : draft.Kind == PersonaItemKinds.ReportLine ? "published" : "open",
-                    now, now, [new PersonaItemChangeV1(now, 0, score, "created", occurrenceKey)],
+                    now, now, [new PersonaItemChangeV1(now, 0, score, "created", occurrenceKey) { Floor = floor }],
                     draft.DeadlineUtc, draft.DraftCard, draft.Options, draft.RecommendedOption,
                     draft.DossierKey, draft.DossierSection, draft.DraftTitle, draft.DraftPrompt,
                     draft.Area)
