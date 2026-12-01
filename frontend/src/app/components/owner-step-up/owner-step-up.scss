@@ -1,0 +1,13 @@
+@use '../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+.factor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--studio-spacing-2);
+}
+
+label { @include m.form-field; }
+input { @include m.form-control('sm'); }

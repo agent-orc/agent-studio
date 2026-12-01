@@ -89,8 +89,17 @@ Hosts present their service credential, so no key is needed.
   automatically. To fix an already enrolled runner, use **New credential**
   in its details and follow the [host installation steps](networked-task-server.md#enroll-a-runner).
 
-A Task Server needs `TaskServer:AttemptCredentialWrappingKeyFile`, because the
-connection lives in its encrypted root store.
+One-box Compose creates the Task Server's wrapping key on first start. The
+owner can choose **Connect GitHub** without supplying a secret. The key is
+`attempt_wrap_key` on the persistent `secrets` volume, readable by the Task
+Server at `/run/agent-studio-secrets/attempt_wrap_key`. Bootstrap reuses it.
+Keep a protected backup of that key separately from the encrypted `store` volume.
+
+For a separately configured Task Server, set `TaskServer:AttemptCredentialWrappingKeyFile`
+to a file containing a base64-encoded 32-byte key. On Linux, restrict the file
+to the service account (mode 0600). If registration reports that the store is
+unavailable, check that the service can read the key and write the root store.
+When recovering existing encrypted records, restore the matching key and store.
 
 Generated project onboarding checks the adopted App installation before
 registering the repository. Upgrade the Task Server first in a networked
@@ -262,10 +271,11 @@ workspace export receipt requires commits published and the resulting remote
 commit ID. Use an export with pending changes, verify the destination branch
 advanced to the expected commit, then record the effective grant from owner
 records. A status check with zero commits ahead does not establish a write.
-Task Server journals acknowledged workspace updates until the inventory
-transaction commits. If journaling fails, it tries to commit the observation
-directly. If both writes fail, the running service retains the observation
-and retries before another push. A restart can replay a journaled observation.
-If the service stops before either write succeeds, or a push ends without an
-acknowledgement, verify the remote commit and grant through the owner receipt
-workflow.
+Task Server reserves a journal before running Git. If it cannot reserve the
+journal, it leaves the commits queued for a later push. After Git acknowledges
+an update, Task Server flushes the observation to the journal before reporting
+success. A restart replays the observation until the inventory transaction
+commits. If writing to the reserved journal fails, Task Server tries SQLite
+directly and holds the observation for retry if that write fails too. If a
+push ends before Task Server can record its acknowledgement, verify the
+remote commit and grant through the owner receipt workflow.

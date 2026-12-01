@@ -27,6 +27,115 @@ deploy = module("deploy")
 
 
 class HostAdapterTests(unittest.TestCase):
+    def test_serving_candidate_runs_with_read_only_mounts_and_reports_next_generation(self):
+        revision = "a" * 40
+        responses = [
+            json.dumps({"formatVersion": 1, "currentGeneration": 4, "nextGeneration": 5,
+                        "releaseSha": revision}),
+            revision,
+        ]
+        with patch.object(remote, "run", side_effect=responses) as docker:
+            self.assertEqual(5, remote.verify_serving_candidate("pinned-image", Path("/w"), Path("/h")))
+        argv = docker.call_args_list[0].args[0]
+        self.assertIn("--read-only", argv)
+        self.assertEqual("none", argv[argv.index("--network") + 1])
+        self.assertIn("type=bind,src=/w,dst=/data/workspace,readonly", argv)
+        self.assertIn("type=bind,src=/h,dst=/data/home,readonly", argv)
+
+    def test_managed_switch_keeps_owner_running_when_candidate_is_incompatible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            # A durable marker still forces verification after the env key is lost.
+            (Path(folder) / "workspace" / ".serving-authority").mkdir(parents=True)
+            env.write_text(f"STUDIO_DATA_DIR={folder}\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            with patch.object(remote, "verify_serving_candidate", side_effect=RuntimeError("incompatible")), \
+                    patch.object(remote, "run") as docker:
+                with self.assertRaisesRegex(RuntimeError, "incompatible"):
+                    remote.switch_server(host, "old-image", "web-image", {"STUDIO_API_DIGEST": "replacement"})
+                docker.assert_not_called()
+            self.assertEqual(f"STUDIO_DATA_DIR={folder}\n", env.read_text())
+
+    def test_managed_rollback_stops_the_owner_and_installs_the_verified_generation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            original = f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n"
+            env.write_text(original)
+            host = {"envFile": str(env), "composeDir": folder}
+
+            def compose_command(argv, cwd):
+                if argv[4] == "config":
+                    self.assertEqual(original, env.read_text())
+                    candidate = remote.env_read(argv[3])
+                    self.assertEqual("previous-digest", candidate["STUDIO_API_DIGEST"])
+                    return json.dumps({"services": {"api": {"environment": {
+                        "ServingGeneration__Requested": candidate["STUDIO_SERVING_GENERATION"],
+                    }}}})
+                self.assertEqual(str(env), argv[3])
+                self.assertEqual("5", remote.env_read(env)["STUDIO_SERVING_GENERATION"])
+                return ""
+
+            with patch.object(remote, "verify_serving_candidate", return_value=5) as verify, \
+                    patch.object(remote, "stage_switch_web_assets") as stage, \
+                    patch.object(remote, "run", side_effect=compose_command) as docker:
+                remote.switch_server(host, "previous-release", "web-image", {"STUDIO_API_DIGEST": "previous-digest"})
+            verify.assert_called_once_with("previous-release", Path(folder) / "workspace", Path(folder) / "home")
+            stage.assert_called_once_with(folder, str(env), Path(folder), "web-image")
+            self.assertEqual(["stop", "--timeout", "10", "api"], docker.call_args_list[1].args[0][-4:])
+            stage.return_value.assert_called_once_with()
+            # The holding frontend is replaced only after the API is healthy.
+            self.assertEqual(["--wait", "--wait-timeout", "70", "api"], docker.call_args_list[2].args[0][-4:])
+            self.assertEqual(["--wait", "--wait-timeout", "70", "frontend"], docker.call_args_list[3].args[0][-4:])
+
+    def test_wrong_rendered_generation_leaves_owner_and_environment_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            original = f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n"
+            env.write_text(original)
+            host = {"envFile": str(env), "composeDir": folder}
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
+            with patch.object(remote, "verify_serving_candidate", return_value=5), \
+                    patch.object(remote, "stage_switch_web_assets") as stage, \
+                    patch.object(remote, "run", return_value=json.dumps(rendered)) as docker:
+                with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
+                    remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "incoming-digest"})
+                docker.assert_called_once()
+                self.assertEqual("config", docker.call_args.args[0][4])
+                stage.return_value.assert_not_called()
+            self.assertEqual(original, env.read_text())
+            self.assertEqual([], list(Path(folder).glob(".networked-env-*")))
+
+    def test_overlapping_switch_is_refused_through_successor_activation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "5"}}}}
+
+            def try_overlapping_switch():
+                with self.assertRaisesRegex(RuntimeError, "another server switch is in progress"):
+                    remote.switch_server(host, "contender", "web-image", {"STUDIO_API_DIGEST": "contender-digest"})
+
+            def verify_candidate(image, workspace, home):
+                if image == "successor":
+                    try_overlapping_switch()
+                return 5
+
+            def compose_command(argv, cwd):
+                if argv[4] == "config":
+                    return json.dumps(rendered)
+                if argv[4] == "up" and remote.env_read(env)["STUDIO_API_DIGEST"] == "successor-digest":
+                    try_overlapping_switch()
+                return ""
+
+            with patch.object(remote, "verify_serving_candidate", side_effect=verify_candidate) as verify, \
+                    patch.object(remote, "stage_switch_web_assets"), \
+                    patch.object(remote, "run", side_effect=compose_command) as docker:
+                remote.switch_server(host, "successor", "web-image", {"STUDIO_API_DIGEST": "successor-digest"})
+            verify.assert_called_once()
+            self.assertEqual(["config", "stop", "up", "up"], [call.args[0][4] for call in docker.call_args_list])
+            self.assertEqual("successor-digest", remote.env_read(env)["STUDIO_API_DIGEST"])
+
     def test_example_requires_running_compose_project_labels(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         hosts = {host["role"]: host for host in example["hosts"]}
@@ -118,6 +227,97 @@ class HostAdapterTests(unittest.TestCase):
                 command.assert_called_once()
             self.assertEqual((incoming / "agent-host").read_bytes(), b"release contents")
             self.assertFalse((incoming / "partial").exists())
+
+    def coding_host(self, root, services=None):
+        current = root / "releases" / "new"
+        (current / "agent-host").mkdir(parents=True)
+        (current / "COMMIT").write_text("a" * 40 + "\n")
+        (root / "releases" / "old").mkdir()
+        link = root / "current"
+        link.symlink_to(current)
+        host = {"id": "kori", "role": "coding", "runnerCurrent": str(link),
+                "runnerReleaseRoot": str(root / "releases"), "runnerIncoming": str(root / "incoming")}
+        if services is not None:
+            host["services"] = services
+        return host
+
+    def run_coding(self, host, action, fields, installed="a" * 40):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            if argv[:2] == ["systemctl", "is-active"] and argv[-1] not in host.get(
+                    "services", list(remote.CODING_SERVICES)):
+                raise subprocess.CalledProcessError(3, argv)
+            return ""
+        with patch.object(remote, "run", side_effect=fake), \
+                patch.object(remote, "installed_commit", return_value=installed):
+            result = remote.main({"action": action, "host": host, "settings": {}, "fields": fields})
+        return result, calls
+
+    def test_two_coding_hosts_check_exactly_their_declared_services(self):
+        commit = "a" * 40
+        for services, expected, promote in (
+                (None, ["agent-runner.service", "agent-runner-review.service"], ["--restart-review-drain"]),
+                (["agent-runner.service"], ["agent-runner.service"], [])):
+            with self.subTest(services=services), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                host = self.coding_host(root, services)
+                archive = root / "release.tar.gz"
+                checksum = self.release_archive(archive)
+                result, calls = self.run_coding(host, "coding_install", [str(archive), "o", checksum, commit])
+                self.assertTrue(result["installed"])
+                self.assertEqual([["sudo", "/usr/local/sbin/agent-runner-deploy", *promote]], calls)
+                result, calls = self.run_coding(host, "coding_health", [commit])
+                self.assertEqual({"healthy": True, "commit": commit}, result)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected], calls)
+                previous = json.dumps({"agentHostRelease": str(root / "releases" / "old")})
+                result, calls = self.run_coding(host, "rollback_coding", [previous])
+                self.assertTrue(result["restored"])
+                restart_review = ["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"]
+                self.assertEqual(services is None, restart_review in calls)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected],
+                                 [c for c in calls if c[:2] == ["systemctl", "is-active"]])
+
+    def test_coding_install_rejects_bad_services_before_touching_incoming(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            host = self.coding_host(root, ["agent-runner-review.service"])
+            archive = root / "release.tar.gz"
+            checksum = self.release_archive(archive)
+            incoming = Path(host["runnerIncoming"])
+            before = sorted(incoming.rglob("*")) if incoming.exists() else None
+            with patch.object(remote, "run") as command, self.assertRaisesRegex(RuntimeError, "services"):
+                remote.main({"action": "coding_install", "host": host, "settings": {},
+                             "fields": [str(archive), "o", checksum, "a" * 40]})
+            command.assert_not_called()
+            self.assertEqual(before, sorted(incoming.rglob("*")) if incoming.exists() else None)
+
+    def test_coding_health_failure_names_the_declared_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = self.coding_host(Path(folder), ["agent-runner.service"])
+            with patch.object(remote, "installed_commit", return_value="a" * 40), \
+                    patch.object(remote, "run", side_effect=subprocess.CalledProcessError(3, ["x"])) as command:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    remote.main({"action": "coding_health", "host": host, "settings": {}, "fields": ["a" * 40]})
+            command.assert_called_once_with(["systemctl", "is-active", "--quiet", "agent-runner.service"])
+
+    def test_coding_services_must_include_the_runner_and_only_known_units(self):
+        manifest = json.loads((ROOT / "manifest.example.json").read_text())
+        deploy.validate(manifest)
+        second = dict(next(h for h in manifest["hosts"] if h["role"] == "coding"),
+                      id="kori", services=["agent-runner.service"])
+        manifest["hosts"].append(second)
+        deploy.validate(manifest)
+        self.assertEqual(["coding", "kori"], [h["id"] for h in deploy.host_of(manifest, "coding")])
+        for bad in (["agent-runner-review.service"], ["agent-runner.service", "ssh.service"], "agent-runner.service",
+                    ["agent-runner.service", ["agent-runner-review.service"]],
+                    ["agent-runner.service", {"unit": "x"}]):
+            second["services"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(deploy.DeployError, "services"):
+                deploy.validate(manifest)
+            with self.subTest(remote=bad), self.assertRaisesRegex(RuntimeError, "services"):
+                remote.coding_services(second)
 
     def test_example_manifest_uses_repository_adapter_for_every_host_action(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
@@ -224,6 +424,166 @@ class HostAdapterTests(unittest.TestCase):
                                          "/tmp/fake.tar.gz")
             transfer.assert_not_called()
 
+    def test_retained_web_assets_keep_open_tab_bundles_and_prune_old_releases(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "web-assets"
+
+            def release(name, chunk):
+                staged = Path(folder) / f"stage-{name}"
+                (staged / "media").mkdir(parents=True, exist_ok=True)
+                (staged / "index.html").write_text(f"shell {name}")
+                (staged / f"chunk-{chunk}.js").write_text(f"chunk {name}")
+                (staged / "media" / "logo.svg").write_text("logo")
+                return remote.retain_web_assets(root, staged, name * 12)
+
+            self.assertEqual(["chunk-old.js", "media/logo.svg"], release("a", "old"))
+            release("b", "new")
+            files = root / "files"
+            # The serving shell is never retained; both bundles answer open tabs.
+            self.assertFalse((files / "index.html").exists())
+            self.assertEqual("chunk a", (files / "chunk-old.js").read_text())
+            self.assertEqual("chunk b", (files / "chunk-new.js").read_text())
+            self.assertEqual("logo", (files / "media" / "logo.svg").read_text())
+            self.assertEqual(0o644, (files / "chunk-new.js").stat().st_mode & 0o777)
+            release("c", "c")
+            release("d", "d")
+            self.assertFalse((files / "chunk-old.js").exists())
+            self.assertEqual({"chunk-new.js", "chunk-c.js", "chunk-d.js", "media/logo.svg"},
+                             {p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()})
+            self.assertEqual({"b" * 12, "c" * 12, "d" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
+            # Restaging the serving release makes it newest again instead of dropping it.
+            release("b", "new")
+            release("e", "e")
+            self.assertTrue((files / "chunk-new.js").exists())
+            self.assertFalse((files / "chunk-c.js").exists())
+
+    def test_retained_path_keeps_the_bytes_of_the_release_that_wrote_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "web-assets"
+
+            def release(name):
+                staged = Path(folder) / f"stage-{name}"
+                staged.mkdir()
+                (staged / "favicon.svg").write_text(f"icon {name}")
+                return remote.retain_web_assets(root, staged, name * 12)
+
+            self.assertEqual(["favicon.svg"], release("a"))
+            # Even the serving release cannot change the bytes behind a claimed URL.
+            with self.assertRaisesRegex(RuntimeError, "retained asset favicon.svg"):
+                release("b")
+            self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
+            # A candidate that changes a claimed path is refused before it is recorded.
+            staged = Path(folder) / "stage-c"
+            staged.mkdir()
+            (staged / "favicon.svg").write_text("icon c")
+            with self.assertRaisesRegex(RuntimeError, "retained asset favicon.svg"):
+                remote.copy_web_assets(root, staged, "c" * 12, write=False)
+            self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
+            # Bytes left by a rejected candidate are unclaimed and may be replaced.
+            (root / "files" / "stray.js").write_text("rejected")
+            (staged / "stray.js").write_text("next")
+            (staged / "favicon.svg").write_text("icon a")
+            self.assertEqual(["favicon.svg", "stray.js"], remote.copy_web_assets(root, staged, "c" * 12))
+            self.assertEqual("next", (root / "files" / "stray.js").read_text())
+
+    def test_rejected_switch_keeps_retained_bundles_until_cutover(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            root = Path(folder) / "web-assets"
+            for name in "abc":
+                staged = Path(folder) / f"stage-{name}"
+                staged.mkdir()
+                (staged / f"chunk-{name}.js").write_text(name)
+                remote.retain_web_assets(root, staged, name * 12)
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
+
+            def fake_run(argv, cwd=None, timeout=None):
+                if argv[:2] == ["docker", "inspect"]:
+                    return "sha256:" + "c" * 12
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    return "sha256:" + "d" * 12
+                if argv[:2] == ["docker", "create"]:
+                    return "created"
+                if argv[:2] == ["docker", "cp"]:
+                    name = "c" if argv[2].startswith("running") else "d"
+                    (Path(argv[3]) / f"chunk-{name}.js").write_text(name)
+                    return ""
+                return json.dumps(rendered)
+
+            with patch.object(remote, "verify_serving_candidate", return_value=5), \
+                    patch.object(remote, "compose_ps", return_value="running"), \
+                    patch.object(remote, "run", side_effect=fake_run), \
+                    patch.object(remote.subprocess, "run"):
+                with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
+                    remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "x"})
+            self.assertTrue((root / "files" / "chunk-a.js").exists())
+            # The rejected candidate's files were never published through the retained mount.
+            self.assertFalse((root / "files" / "chunk-d.js").exists())
+            self.assertEqual({"a" * 12, "b" * 12, "c" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
+
+    def test_failure_streak_is_measured_through_the_recovering_probe(self):
+        sampler = deploy.AvailabilitySampler(["probe"], 1)
+        results = iter([1, 0])
+        clock = iter([10.0, 10.0, 13.5, 14.0])
+        with patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: subprocess.CompletedProcess(a, next(results))), \
+                patch.object(deploy.time, "monotonic", side_effect=lambda: next(clock)):
+            sampler.sample()
+            sampler.sample()
+        self.assertEqual(4.0, sampler.longest)
+
+    def test_edge_hold_outlasts_api_stop_and_health_wait(self):
+        caddy = (ROOT.parents[0] / "compose" / "monolith-networked" / "Caddyfile.frontend").read_text()
+        holds = {int(v) for v in __import__("re").findall(r"lb_try_duration (\d+)s", caddy)}
+        self.assertEqual({remote.EDGE_HOLD_SECONDS}, holds)
+        self.assertGreater(remote.EDGE_HOLD_SECONDS, remote.API_STOP_SECONDS + remote.API_WAIT_SECONDS)
+        self.assertLess(remote.EDGE_HOLD_SECONDS, 100)
+
+    def test_retained_web_assets_refuse_links_and_unidentified_releases(self):
+        with tempfile.TemporaryDirectory() as folder:
+            staged = Path(folder) / "stage"
+            staged.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "hex image identity"):
+                remote.retain_web_assets(Path(folder) / "out", staged, "../escape")
+            (staged / "link.js").symlink_to("/etc/passwd")
+            with self.assertRaisesRegex(RuntimeError, "symbolic link"):
+                remote.retain_web_assets(Path(folder) / "out", staged, "a" * 12)
+
+    def test_switch_stages_running_and_candidate_bundles_before_stopping_the_api(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            order = []
+
+            def fake_run(argv, cwd=None, timeout=None):
+                if argv[:2] == ["docker", "inspect"]:
+                    return "sha256:" + "1" * 64
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    return "sha256:" + "2" * 64
+                if argv[:2] == ["docker", "create"]:
+                    return "created-container"
+                if argv[:2] == ["docker", "cp"]:
+                    order.append(("cp", argv[2]))
+                    (Path(argv[3]) / f"chunk-{len(order)}.js").write_text("x")
+                    return ""
+                order.append(("compose", argv[-3:]))
+                return ""
+
+            with patch.object(remote, "run", side_effect=fake_run), \
+                    patch.object(remote, "compose_ps", return_value="running-frontend"), \
+                    patch.object(remote.subprocess, "run") as cleanup:
+                remote.switch_server(host, "api-image", "web-image", {"STUDIO_API_DIGEST": "x"})
+            self.assertEqual([("cp", "running-frontend:/srv/studio/."), ("cp", "created-container:/srv/studio/.")],
+                             order[:2])
+            self.assertEqual("compose", order[2][0])
+            # The candidate is copied into the retained mount only after the cutover.
+            self.assertEqual(("cp", "created-container:/srv/studio/."), order[-1])
+            self.assertEqual(2, cleanup.call_count)
+            self.assertEqual({"1" * 64, "2" * 64},
+                             {p.stem for p in (Path(folder) / "web-assets" / "releases").glob("*.json")})
+
     def test_server_switch_and_rollback_restore_snapshot_fields(self):
         digest = "b" * 64
         with tempfile.TemporaryDirectory() as folder:
@@ -274,6 +634,7 @@ class HostAdapterTests(unittest.TestCase):
                     return ids[argv[-1]]
                 return ""
             with patch.object(remote, "run", side_effect=fake_run) as commands, \
+                 patch.object(remote, "stage_switch_web_assets") as stage, \
                  patch.object(remote, "compose_ps", side_effect=lambda _dir, _env, service: service):
                 request.update(action="server_switch", fields=[f"repo/api@sha256:{digest}",
                                                                f"repo/web@sha256:{digest}", "/new/worker"])
@@ -285,6 +646,8 @@ class HostAdapterTests(unittest.TestCase):
                      if call.args[0][:2] == ["docker", "pull"]]
             self.assertIn("repo/api@sha256:" + "a" * 64, pulls)
             self.assertIn("repo/web@sha256:" + "a" * 64, pulls)
+            self.assertEqual([f"repo/web@sha256:{digest}", "repo/web@sha256:" + "a" * 64],
+                             [call.args[3] for call in stage.call_args_list])
             self.assertEqual(remote.env_read(env)["STUDIO_API_DIGEST"], "a" * 64)
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
             self.assertNotIn("STUDIO_GATE_WORKER_PATH", remote.env_read(env))

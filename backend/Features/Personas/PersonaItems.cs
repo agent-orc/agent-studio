@@ -126,18 +126,19 @@ public sealed class PersonaItemStore
 
     public PersonaItemV1 Upsert(string workspaceId, string personaId, string roleId,
         string occurrenceKey, PersonaItemDraftV1 draft, int floor, DateTime now,
-        PersonaGroundsV1? grounds = null, bool replayable = false)
+        PersonaGroundsV1? grounds = null, bool replaySafe = false)
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
-            if (replayable)
+            if (replaySafe)
             {
                 foreach (var delivered in items.Where(i => i.PersonaId == personaId && i.Fingerprint == fingerprint))
                 {
-                    var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey && c.AtUtc == now);
+                    var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey &&
+                        (c.AtUtc == now || roleId == FleetOperatorPolicy.RoleId));
                     if (change is null) continue;
                     // The pending completion still has its validated draft. Rebuild its finding
                     // for publication while keeping any later updates in the item store.

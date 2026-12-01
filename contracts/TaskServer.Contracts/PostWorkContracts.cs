@@ -147,7 +147,8 @@ public sealed record PostWorkLease(
     DateTime AcquiredAt,
     DateTime ExpiresAt,
     long AllocationVersion,
-    int GrantHalfCores);
+    int GrantHalfCores,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 public sealed record PostWorkAuthority(
     string ExecutorId,
@@ -165,7 +166,8 @@ public sealed record PostWorkClaimRequest(
     string? AuthorCheckImage = null,
     long? AuthorCheckDiskFreeBytes = null,
     bool AcceptAuthorCheckPlans = false,
-    bool AcceptAuthorCheckTypedPlans = false);
+    bool AcceptAuthorCheckTypedPlans = false,
+    bool PhysicalLaunchReady = false);
 
 public sealed record PostWorkClaimResponse(
     string Status,
@@ -175,6 +177,8 @@ public sealed record PostWorkClaimResponse(
     IReadOnlyList<string>? RejectedReasons = null,
     AuthorCheckWork? AuthorCheck = null,
     string? SourceGrant = null);
+
+public sealed record PostWorkContainmentRequest(PostWorkAuthority Authority, string CurrentInstanceId);
 
 public sealed record PostWorkRenewRequest(PostWorkAuthority Authority, int RequestedTtlSeconds);
 

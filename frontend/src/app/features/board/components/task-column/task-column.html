@@ -134,6 +134,7 @@
         <button type="button"
                 class="column__collapse"
                 [attr.data-testid]="'lane-collapse-' + state()"
+                [attr.aria-label]="'Collapse ' + title() + ' lane'"
                 [cacTooltip]="'Collapse ' + title() + ' lane'"
                 (click)="collapseToggle.emit()">‹</button>
       </div>

@@ -44,6 +44,8 @@ public sealed class OperatorAgentRoleTests : IClassFixture<OperatorAgentRoleTest
         { "GET", "/api/watcher/stalls", "/api/watcher/stalls" },
         { "GET", "/api/watcher/interventions", "/api/watcher/interventions" },
         { "GET", "/api/runner/orchestrator-feed", "/api/runner/orchestrator-feed" },
+        // Research runs read the hourly integration-lane report (AGT-4658).
+        { "GET", "/api/gate-economics/lane-hours", "/api/gate-economics/lane-hours" },
         // Board and card reads.
         { "GET", "/api/tasks/{}", "/api/tasks/DEMO-1" },
         // Batch gate state, pending pushes, eject, close-now.

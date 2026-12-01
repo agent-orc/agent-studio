@@ -56,6 +56,38 @@ public sealed class StructureRuntimeSampler(IConfiguration config, StudioSelfObs
                 h.Capabilities.Any(c => c.Key == CapabilityProtocol.ProviderAuthentication(provider)))).ToArray(), gateProbe.LatestDisk);
     }
 
+    internal async Task<ExecutionLeaseObservation?> ReadExecutionLeasesAsync(CancellationToken ct)
+    {
+        if (!TaskServerPlaneProxy.IsConfigured(config))
+        {
+            var leases = authority.ReadExecutionLeases();
+            var index = scanner.TryGetPublishedBoard()?.References;
+            return leases with
+            {
+                Attempts = leases.Attempts.Select(lease =>
+                {
+                    var card = index?.Resolve(lease.CardKey);
+                    var project = card is null ? null : projects.FindByIdOrDisplayName(card.ProjectName);
+                    return lease with { ProjectId = project?.Id, CardId = card?.Id };
+                }).ToArray()
+            };
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            return await clients.CreateClient(TaskServerPlaneProxy.ClientName)
+                .GetFromJsonAsync<ExecutionLeaseObservation>(ExecutionLeaseObservation.TaskServerPath, timeout.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            SilentCatch.Note(ex, "Structure: execution leases unavailable");
+            return null;
+        }
+    }
+
     private int? PostMergeQueue(IEnumerable<ProjectRecord> active)
     {
         try { return active.Count(project => postMerge.ReadAcceptanceEvidence(project.Id)?.PendingWindow is not null); }

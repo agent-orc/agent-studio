@@ -24,6 +24,8 @@ public record TaskInfo
     /// </summary>
     public string? Key { get; init; }
     public string Title { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
     /// <summary>
     /// Explicit requirement-fit boundary for this delivery. Null preserves the
     /// legacy rule that the complete task body is the acceptance scope, subject
@@ -85,6 +87,8 @@ public record TaskInfo
     /// </summary>
     public bool ModelExplicit { get; init; } = true;
     public string PinMode { get; init; } = "preference";
+    /// <summary>Intake size estimate (<c>small</c> or <c>large</c>); null before intake (AGT-4659).</summary>
+    public string? EstimatedSize { get; init; }
     public string? PreferenceModel { get; init; }
     public string? PreferenceThinkingLevel { get; init; }
     public DateTime? PreferenceExpiresAt { get; init; }

@@ -214,9 +214,9 @@ test.describe('GPT-6 model picker', () => {
     }
   });
 
-  test('clears a previously available automatic route after the picker refreshes', async ({ page }, testInfo) => {
+  test('clears an automatic route when the picker refresh removes its model', async ({ page }, testInfo) => {
     await page.route('**/api/cli/codex/models?refresh=true', (route) => route.fulfill({ json: {
-      models: codexModels.map((model) => model.isDefault ? { ...model, available: false } : model),
+      models: codexModels.filter((model) => !model.isDefault),
       source: 'execution-hosts',
       fetchedAt: new Date().toISOString(),
     } }));
@@ -227,16 +227,18 @@ test.describe('GPT-6 model picker', () => {
     const agent = page.getByTestId('create-agent');
     await expect(agent).toHaveAttribute('data-model', 'gpt-6.2-sol');
     await agent.click();
-    const sol = page.getByTestId('create-agent-picker-model-gpt-6.2-sol');
-    await expect(sol).toBeDisabled();
-    await expect(sol).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('create-agent-picker-model-gpt-6.2-sol')).toHaveCount(0);
+    await expect(page.getByTestId('create-agent-picker-model-gpt-6.2-astra')).toBeEnabled();
     await expect(page.getByTestId('create-agent-picker-model-default')).toHaveAttribute('aria-checked', 'true');
     await page.getByTestId('create-agent-picker-cancel').click();
     await expect(agent).toContainText('Policy default');
 
-    const path = join(process.env.JOB_RESULTS_DIR ?? '../results', 'gpt62-refresh-policy-default--mocked.png');
-    await agent.screenshot({ path });
-    await testInfo.attach('gpt62-refresh-policy-default', { path, contentType: 'image/png' });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const path = join(process.env.JOB_RESULTS_DIR ?? '../results', `gpt62-removed-policy-default-${theme}--mocked.png`);
+      await agent.screenshot({ path });
+      await testInfo.attach(`gpt62-removed-policy-default-${theme}`, { path, contentType: 'image/png' });
+    }
     const submitted = page.waitForRequest((req) =>
       req.method() === 'POST' && new URL(req.url()).pathname === '/api/tasks');
     await page.getByTestId('create-submit').click();
@@ -284,5 +286,52 @@ test.describe('GPT-6 model picker', () => {
     const path = join(process.env.JOB_RESULTS_DIR ?? '../results', 'gpt6-project-migration-failed--mocked.png');
     await page.screenshot({ path });
     await testInfo.attach('gpt6-project-migration-failed', { path, contentType: 'image/png' });
+  });
+
+  test('shows the Claude migration effort and the Haiku 5.5 CLI floor', async ({ page }, testInfo) => {
+    const id = 'AGT-haiku';
+    const from = 'claude-haiku-4-5';
+    const to = 'claude-haiku-5-5';
+    const card = {
+      id, taskKey: `${watchPath}::${id}`, title: 'Pinned Haiku step',
+      state: '2-ready', order: 1, agent: 'claude', cliType: 'claude', model: from,
+      modelExplicit: true, thinkingLevel: 'medium', pinMode: 'hard', watchPath, projectName,
+      folderPath: `${watchPath}/2-ready/${id}`, tags: [], commits: [],
+    };
+    await page.route('**/api/v1/studio/board*', (route) =>
+      route.fulfill({ json: { ...emptyBoard, ready: [card] } }));
+    await page.route('**/api/cli/claude/models*', (route) => route.fulfill({ json: {
+      source: 'execution-hosts', fetchedAt: new Date().toISOString(),
+      models: [
+        { id: from, label: 'Claude Haiku 4.5', vendor: 'anthropic', available: true, isDefault: true },
+        { id: to, label: 'Claude Haiku 5.5', vendor: 'anthropic', available: false, isDefault: false,
+          availabilityNote: 'Needs Claude Code 2.1.293 or newer on an execution host.' },
+      ],
+    } }));
+    await page.route('**/api/cli/model-migrations*', (route) => route.fulfill({ json: {
+      version: 'fixture', wikiPath: '', migrations: [{
+        from, to, family: 'claude-haiku', safeAuto: false, thinkingLevel: 'low',
+        reason: 'Start with low effort for bounded steps and verify the result.',
+      }],
+    } }));
+
+    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.getByTestId('task-card-model-migration-dot').click({ timeout: 30_000 });
+    await expect(page.getByTestId('task-card-model-migration-target-level')).toHaveText('Sets effort to low.');
+    await expect(page.getByTestId('task-card-model-migration-target-unavailable')).toContainText('2.1.293');
+    await expect(page.getByTestId('task-card-model-migration-apply')).toBeDisabled();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const path = join(process.env.JOB_RESULTS_DIR ?? '../results', `claude-haiku-migration-${theme}--mocked.png`);
+      await page.getByTestId('task-card-model-migration-panel').screenshot({ path });
+      await testInfo.attach(`claude-haiku-migration-${theme}`, { path, contentType: 'image/png' });
+    }
+    await page.keyboard.press('Escape');
+    await page.getByRole('region', { name: 'Ready cards' }).getByTestId('lane-add-task').click();
+    await page.getByTestId('create-agent').click();
+    await page.getByTestId('create-agent-picker-cli-claude').click();
+    const pills = page.getByTestId('create-agent-picker-model-pills');
+    await expect(pills.getByTestId(`create-agent-picker-model-${to}`)).toBeDisabled();
+    await expect(pills.getByTestId(`create-agent-picker-model-${from}`)).toBeEnabled();
   });
 });

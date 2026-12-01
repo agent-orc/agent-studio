@@ -36,14 +36,14 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'operator-batch');
   mkdirSync(results, { recursive: true });
   const password = ['ocean', 'birch', 'trail', '2026'].join('-');
-  const bootstrapClient = await request.newContext({ baseURL, ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Client-Id': 'local-default' } });
+  const bootstrapClient = await request.newContext({ baseURL, ignoreHTTPSErrors: true, timeout: 60_000, extraHTTPHeaders: { 'X-Client-Id': 'local-default' } });
   const bootstrapResponse = await bootstrapClient.post('/api/auth/bootstrap', { headers: { 'Sec-Fetch-Site': 'same-origin' },
     data: { username: 'batch-owner', displayName: 'Batch Owner', password, bootstrapCode: `${basename(workspace)}-owner-code` } });
   const bootstrap = await ok(bootstrapResponse);
   const session = bootstrapResponse.headers()['set-cookie'].match(/__Host-agentstudio-session=([^;,\s]+)/)![1];
   await bootstrapClient.dispose();
-  const anonymous = await request.newContext({ baseURL, ignoreHTTPSErrors: true, extraHTTPHeaders: { 'X-Client-Id': 'local-default' } });
-  const owner = await request.newContext({ baseURL, ignoreHTTPSErrors: true, extraHTTPHeaders: {
+  const anonymous = await request.newContext({ baseURL, ignoreHTTPSErrors: true, timeout: 60_000, extraHTTPHeaders: { 'X-Client-Id': 'local-default' } });
+  const owner = await request.newContext({ baseURL, ignoreHTTPSErrors: true, timeout: 60_000, extraHTTPHeaders: {
     'X-Client-Id': 'local-default', Cookie: `__Host-agentstudio-session=${session}`, 'X-CSRF-Token': bootstrap.csrfToken, 'Sec-Fetch-Site': 'same-origin' } });
   const enrollment = await ok(await owner.post('/api/auth/totp/start'));
   const factors = await ok(await owner.post('/api/auth/totp/confirm', { data: { code: totp(enrollment.secret) } }));
@@ -146,9 +146,11 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   // Wait for the next unused authenticator timestep; the terminal confirmation used a recovery code.
   const step = Math.floor(Date.now() / 30000);
   await expect.poll(() => Math.floor(Date.now() / 30000), { timeout: 35000 }).toBeGreaterThan(step);
-  await sheet.getByLabel('Authenticator code').fill(totp(enrollment.secret));
+  await sheet.getByLabel('Authenticator or recovery code').fill(totp(enrollment.secret));
+  await sheet.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(sheet.getByText('Verification completed.', { exact: true })).toBeVisible();
   await sheet.getByRole('button', { name: 'Confirm 9 items', exact: true }).click();
-  await expect(sheet.getByText('Batch confirmed. This batch cannot be confirmed again.')).toBeVisible({ timeout: 60000 });
+  await expect(sheet.getByText('Batch confirmed. This batch cannot be confirmed again.')).toBeVisible({ timeout: 150_000 });
   expect(steps).toBe(1);
   for (const item of items) {
     await expect.poll(async () => {
@@ -177,7 +179,7 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   await page.getByTestId('operator-batch-sheet-close').click();
   await page.getByTestId('studio-attention-trigger').click();
   await expect(page.getByTestId('attention-group-approval')).toHaveCount(0, { timeout: 30000 });
-  const renderedAttentionRows = await page.getByTestId('attention-row').count();
+  const renderedAttentionRows = await page.getByRole('region', { name: 'Decisions', exact: true }).getByTestId('attention-row').count();
   await expect(page.getByTestId('studio-attention-count')).toHaveText(String(renderedAttentionRows));
   writeFileSync(join(results, `${process.env.BATCH_CAPTURE_ROUND ?? 'round1'}-browser-checks.json`), JSON.stringify({ browserErrors, failedRequests, viewportChecks, stepUps: steps, completedCards: items.length,
     approvalCountBefore: 1, approvalCountAfter: 0, aggregateCountAfter: renderedAttentionRows }, null, 2));

@@ -44,6 +44,17 @@ describe('sessionSecurityInterceptor', () => {
     expect(auth.studioAllowed()).toBe(false);
   });
 
+  it.each([
+    ['/api/auth/step-up', { error: 'invalid-second-factor' }],
+    ['/api/v1/studio/auth/step-up', { code: 'totp-already-used' }],
+  ])('keeps the session when %s rejects the factor', (url, body) => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    http.post(String(url), {}).subscribe({ error: () => undefined });
+    requests.expectOne(String(url)).flush(body, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.status()?.authenticated).toBe(true);
+  });
+
   it('does not reinterpret a local-profile 401 as a server-session expiry', () => {
     const { http, requests, auth } = configure();
     auth.status.set({ profile: 'local', bootstrapRequired: false, authenticated: false });
@@ -102,6 +113,16 @@ describe('sessionSecurityInterceptor', () => {
       profile: 'networked', bootstrapRequired: true,
       bootstrapCodeRequired: true, authenticated: false,
     });
+  });
+
+  it('keeps a signed-in owner in Studio after a rejected second factor', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true });
+    const path = '/api/v1/studio/auth/step-up';
+    http.post(path, { code: '123456' }).subscribe({ error: () => undefined });
+    requests.expectOne(path).flush(
+      { code: 'invalid-second-factor' }, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.status()?.authenticated).toBe(true);
   });
 
   it('keeps the monolith login open after incorrect credentials', () => {

@@ -54,7 +54,8 @@ public sealed record CreateEnrolmentRequest(
     string? RunnerId = null,
     int? TimeToLiveSeconds = null,
     bool RepositoryWrite = false,
-    string? Role = null);
+    string? Role = null,
+    string? HostId = null);
 
 /// <summary>
 /// The enrolment code is short-lived and single-use. Transfer it over the
@@ -68,7 +69,8 @@ public sealed record IssuedEnrolment(
     string? RunnerId,
     string InstallationId,
     string EnrolmentCode,
-    DateTime ExpiresAt);
+    DateTime ExpiresAt,
+    string? HostId = null);
 
 public sealed record EnrolmentDto(
     string EnrolmentId,
@@ -153,11 +155,18 @@ public sealed record ProjectRepositoryProbeDto(
 
 public sealed record ProjectRepositoryStatusDto(
     ProjectRepositoryDto Registration,
-    IReadOnlyList<ProjectRepositoryProbeDto> Probes);
+    IReadOnlyList<ProjectRepositoryProbeDto> Probes,
+    ProjectPlacementDto? CodingPlacement = null,
+    IReadOnlyList<string>? ReviewProviders = null,
+    bool RequireDifferentHostFailureDomain = false,
+    bool RequireHostProjectPolicy = false);
 
 public static class ProjectRepositoryProbeVerdicts
 {
     public const string Admitted = "admitted";
+    public const string AdmittedRead = "admitted-read";
+    public static bool IsAdmitted(string verdict) => verdict is Admitted or AdmittedRead;
+
     public const string FetchFailed = "fetch-failed";
     public const string PushFailed = "push-failed";
     public const string FallbackRemoteOnly = "fallback-remote-only";
