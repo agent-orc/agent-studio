@@ -491,7 +491,7 @@ if [[ -n "$project" && -n "$deploy_token_file" ]]; then
   gate_args+=(--project "$project" --verdict-api "$api" --token-file "$deploy_token_file")
 fi
 set +e
-"$window_helper" --record "$gate_window_record" -- \
+AGENTSTUDIO_GATE_ARTIFACT_DIR="$evidence_dir" "$window_helper" --record "$gate_window_record" -- \
   "$gate_script" "${gate_args[@]}" 2>&1 \
   | tee "$evidence_dir/full-gate.log"
 gate_rc=${PIPESTATUS[0]}

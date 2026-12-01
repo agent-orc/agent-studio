@@ -14,18 +14,6 @@ namespace AgentStudio.Tasks;
 /// </summary>
 public static class TaskCrudEndpoints
 {
-    /// <summary>
-    /// Size estimate at creation from the tags exactly as the create writer
-    /// saves them (<see cref="TaskMutationService.NormalizeTagId"/>), the same
-    /// set the intake later estimates from, so creation and run qualification
-    /// agree (AGT-4659).
-    /// </summary>
-    internal static TaskComplexity CreationEstimatedSize(ModelRoutingPolicyRegistry modelRouting, IEnumerable<string>? requestTags)
-        => modelRouting.EstimateSizeFromSavedTags(requestTags?.Select(TaskMutationService.NormalizeTagId))
-            == ModelRoutingPolicyRegistry.LargeEstimate
-            ? TaskComplexity.Large
-            : TaskComplexity.Small;
-
     public static void MapTaskCrudEndpoints(this RouteGroupBuilder group)
     {
         var pricing = ((IEndpointRouteBuilder)group).ServiceProvider.GetRequiredService<ITokenPricing>();
@@ -1096,6 +1084,7 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.ComponentRoutingService routing,
+            AgentStudio.Areas.AreaRegistryService areas,
             ModelRoutingPolicyRegistry modelRouting,
             IModelRoutingModeProvider routingMode,
             CliRouter cliRouter,
@@ -1211,6 +1200,14 @@ public static class TaskCrudEndpoints
                 };
             }
 
+            var destination = mutations.ResolveCreationProject(req);
+            if (destination is not null && req.Tags is { Count: > 0 })
+            {
+                var validation = areas.ValidateTags(destination.Name, req.Tags);
+                var unknown = validation.Unknown.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
+            }
+
             var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
             var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
             var requestedCli = mutations.ResolveCreationCli(req);
@@ -1234,13 +1231,16 @@ public static class TaskCrudEndpoints
                     // AGT-3709: a cold catalogue starts the CLI in a PTY; create
                     // never waits for that and answers from the registry instead.
                     var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
+                    var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
+                        ? TaskComplexity.Large
+                        : TaskComplexity.Small;
                     var recommendation = modelRouting.Recommend(
                         req.TaskType,
                         catalogue,
                         routingMode.EconomyMode,
                         req.Title,
                         req.PromptMarkdown,
-                        CreationEstimatedSize(modelRouting, req.Tags));
+                        estimatedSize);
                     var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                     var effectiveThinking = thinkingExplicit
                         ? req.ThinkingLevel
@@ -1299,7 +1299,7 @@ public static class TaskCrudEndpoints
                     ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
                 };
             }
-            var jobId = mutations.CreateJobWithMagazineDeclaration(req, declaration);
+            var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
             if (jobId is not null) autoTag.Wake();
             return jobId is null
                 ? Results.Conflict("Job already exists or invalid input")
@@ -1314,6 +1314,7 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.ComponentRoutingService routing,
+            AgentStudio.Areas.AreaRegistryService areas,
             ModelRoutingPolicyRegistry modelRouting,
             IModelRoutingModeProvider routingMode,
             CliRouter cliRouter,
@@ -1328,7 +1329,7 @@ public static class TaskCrudEndpoints
             var created = new List<object>();
             foreach (var card in cards)
             {
-                var result = await CreateTask(card, ctx, mutations, projects, routing, modelRouting,
+                var result = await CreateTask(card, ctx, mutations, projects, routing, areas, modelRouting,
                     routingMode, cliRouter, quotaAdmission, autoTag, configuration, ct);
                 if (result is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
                     return Results.Json(new { error = "Batch creation stopped; completed cards remain in their landing lane.",
@@ -1546,7 +1547,7 @@ public static class TaskCrudEndpoints
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             return DecisionResult(await decisions.DecideAsync(jobId, watchPath, req, DecisionActor(ctx), ct,
-                ProjectAccessAuthorization.DecisionRole(ctx)));
+                ProjectAccessAuthorization.DecisionRole(ctx), ctx.Request.Headers.IfMatch.FirstOrDefault()));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         group.MapPost("/{jobId}/decision/reopen", async (HttpContext ctx, string jobId, string? project, string? watchPath,
@@ -1855,7 +1856,7 @@ public static class TaskCrudEndpoints
         AttemptAuthorityService authority, TimelineLog timeline,
         AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
         Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false, bool requireVerifiedPublication = false)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1943,7 +1944,8 @@ public static class TaskCrudEndpoints
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
                 batchWithdrawalId: activeBatch?.BatchId,
-                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
+                requireVerifiedPublication: requireVerifiedPublication);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success
