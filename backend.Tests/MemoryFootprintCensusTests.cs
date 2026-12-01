@@ -104,6 +104,24 @@ public sealed class MemoryFootprintCensusTests
         Assert.InRange(entry.EstimatedBytes, 100_000, 110_000);
     }
 
+    [Fact]
+    public void Census_samples_large_reference_arrays_instead_of_walking_every_slot()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<CyclicOwner>();
+        using var provider = services.BuildServiceProvider();
+        var owner = provider.GetRequiredService<CyclicOwner>();
+        // Every slot points back at the array: summing all slots at each depth
+        // would be 100,000^depth visits and never finish; sampling keeps it to a few per level.
+        var array = new object?[100_000];
+        Array.Fill(array, array);
+        owner.Items.Add(array);
+
+        var report = new MemoryFootprintCensus(provider).Take(10_000);
+
+        Assert.Contains(report.Largest, e => e.Owner == nameof(CyclicOwner) && e.Field == "Items");
+    }
+
     private sealed class CyclicOwner
     {
         public readonly List<object?> Items = new();

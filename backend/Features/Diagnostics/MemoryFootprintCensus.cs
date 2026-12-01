@@ -171,7 +171,12 @@ public sealed class MemoryFootprintCensus
             case object?[] objects:
                 // Each level consumes depth so self-referencing arrays terminate.
                 if (depth <= 0) return ObjectHeaderBytes + objects.LongLength * ReferenceBytes;
-                return ObjectHeaderBytes + objects.Sum(o => ReferenceBytes + EstimateObjectBytes(o, depth - 1));
+                // Sample a bounded prefix and extrapolate, like EstimateItemBytes.
+                long sampledBytes = 0;
+                var take = (int)Math.Min(objects.LongLength, SampleItems);
+                for (var i = 0; i < take; i++) sampledBytes += EstimateObjectBytes(objects[i], depth - 1);
+                var perItem = take == 0 ? 0 : sampledBytes / take;
+                return ObjectHeaderBytes + objects.LongLength * (ReferenceBytes + perItem);
         }
         var type = value.GetType();
         if (type.IsPrimitive || type.IsEnum) return ReferenceBytes;
