@@ -588,13 +588,20 @@ public static class V1ReviewPlaneEndpoints
                     && activeByRunner.GetValueOrDefault(snapshot.RunnerId)
                         < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1))
                 .Select(snapshot => (snapshot.HostId,
-                    Capabilities: registry.AdmittedReviewCapabilities(snapshot.RunnerId, snapshot.InstanceId)))
+                    Capabilities: registry.AdmittedReviewCapabilities(snapshot.RunnerId, snapshot.InstanceId),
+                    CheckoutReadProvenSince: registry.ReviewCheckoutReadProvenSince(snapshot.RunnerId, snapshot.InstanceId)))
                 .Where(item => item.Capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor))
                 .ToArray();
             string? hostWaitReason = null;
+            var checkoutReadProvenSince = registry.ReviewCheckoutReadProvenSince(runnerId, request.InstanceId);
+            // AGT-4652: a host that failed this chain's checkout read stays
+            // excluded only until it proves a working sandbox after the failure.
+            bool CheckoutRetryExcludes(ReviewAttemptDto candidate, string hostId, DateTime? provenSince)
+                => MonolithTransitionAdapter.ReviewCheckoutRetryExcludesHost(
+                    authority.LastReviewCheckoutFailureOnHost(candidate.AttemptId, hostId), provenSince);
             bool AdmitHost(ReviewAttemptDto candidate)
             {
-                if (authority.ReviewCheckoutRetryFailedOnHost(candidate.AttemptId, executor.HostId))
+                if (CheckoutRetryExcludes(candidate, executor.HostId, checkoutReadProvenSince))
                 {
                     hostWaitReason = Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired;
                     return false;
@@ -607,7 +614,7 @@ public static class V1ReviewPlaneEndpoints
                 var required = task is not null && settings.Get(task.ProjectName).RequireDifferentReviewHost;
                 var otherIdle = alternativeHosts.Any(other =>
                     !string.Equals(other.HostId, codingHost, StringComparison.Ordinal)
-                    && !authority.ReviewCheckoutRetryFailedOnHost(candidate.AttemptId, other.HostId)
+                    && !CheckoutRetryExcludes(candidate, other.HostId, other.CheckoutReadProvenSince)
                     && CanServeReviewPlanOnHost(candidate.Subject.Plan, other.Capabilities)
                     // AGT-3077: a host without this repository's read key
                     // skips a private review, so yielding to it strands it.
@@ -5181,6 +5188,27 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     Contract.ReviewCapabilities.CodexCheckoutRead) != true)
                 admitted.Add(Contract.ReviewCapabilities.CodexCheckoutRead);
             return admitted;
+        }
+    }
+
+    /// <summary>
+    /// When the executor's current Codex checkout-read proof was established,
+    /// or null while it has no admitted proof. The review daemon stamps the
+    /// time its startup sandbox probe read the file in the capability's
+    /// <c>Since</c>; a proof from an older runner has unknown age and counts
+    /// as older than any failure (AGT-4652).
+    /// </summary>
+    public DateTime? ReviewCheckoutReadProvenSince(string runnerId, string instanceId)
+    {
+        lock (_gate)
+        {
+            if (!AdmittedReviewCapabilities(runnerId, instanceId).Contains(Contract.ReviewCapabilities.CodexCheckoutRead))
+                return null;
+            return _capabilityStates.TryGetValue(runnerId, out var state) && state.InstanceId == instanceId
+                && state.Capabilities.FirstOrDefault(item => item.Key == Contract.ReviewCapabilities.CodexCheckoutRead)
+                    ?.Since is { } since
+                ? since.ToUniversalTime()
+                : DateTime.MinValue;
         }
     }
 

@@ -1,6 +1,9 @@
 namespace AgentRunner;
 
-internal sealed record CodexReviewSandboxProbe(bool Ready, string Detail, string? NamespaceFailure = null)
+/// <param name="ProvenAt">When a ready probe read the file. The Task Server compares it with
+/// the time of an earlier checkout-read failure on the host (AGT-4652).</param>
+internal sealed record CodexReviewSandboxProbe(
+    bool Ready, string Detail, string? NamespaceFailure = null, DateTimeOffset? ProvenAt = null)
 {
     private static IReadOnlyList<string>? Arguments()
     {
@@ -28,7 +31,7 @@ internal sealed record CodexReviewSandboxProbe(bool Ready, string Detail, string
             await File.WriteAllTextAsync(Path.Combine(directory.FullName, "probe.txt"), marker, timeout.Token);
             var result = await (run ?? RunProcessAsync)(options.CodexCliBin, arguments, directory.FullName, timeout.Token);
             if (result.Success && result.StdOut.Trim() == marker)
-                return new(true, "The Codex read-only sandbox read the probe file.");
+                return new(true, "The Codex read-only sandbox read the probe file.", ProvenAt: DateTimeOffset.UtcNow);
             var detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut.Trim() : result.StdErr.Trim();
             var namespaceFailure = result.Success ? null : CodexReviewCheckoutFailure.ReadNamespaceError(result.StdErr);
             return new(false, $"Codex read-only sandbox probe exited {result.ExitCode}. {detail[..Math.Min(detail.Length, 400)]}",

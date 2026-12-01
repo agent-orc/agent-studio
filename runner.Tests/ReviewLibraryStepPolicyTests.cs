@@ -34,6 +34,25 @@ public sealed class ReviewLibraryStepPolicyTests
         Assert.Equal(checkoutReads != true, ReviewLibraryStepPolicy.Supports(switched, execution));
     }
 
+    [Theory]
+    [InlineData("visual-review", "codex", true)]
+    [InlineData("concept-fit", "codex", true)]
+    [InlineData("visual-review", "claude", false)]
+    [InlineData("code-quality", "codex", false)]
+    public void Aspects_that_open_checkout_files_on_Codex_require_the_sandbox_proof(
+        string aspect, string provider, bool needsProof)
+    {
+        // AGT-4652: visual review opens the delivered screenshots with the
+        // image tool. Without the proof it routed to Codex and every attempt
+        // on a host without a working sandbox ended as ReviewInfra.
+        var command = new ReviewCommandDto("aspect-" + aspect, aspect, provider, [],
+            ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: provider);
+        Assert.Equal(needsProof, ReviewCheckoutReadPolicy.NeedsSandbox(command, provider));
+        Assert.Equal(!needsProof, ReviewCheckoutReadPolicy.Allows(command, provider, new HashSet<string>()));
+        Assert.True(ReviewCheckoutReadPolicy.Allows(command, provider,
+            new HashSet<string> { ReviewCapabilities.CodexCheckoutRead }));
+    }
+
     [Fact]
     public void Versioned_step_has_the_same_identity_and_evidence_contract_on_two_hosts()
     {

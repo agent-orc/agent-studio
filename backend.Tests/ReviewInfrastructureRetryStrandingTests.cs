@@ -133,6 +133,73 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal("alternate-host", retry.Lease!.HostId);
     }
 
+    [Fact]
+    public async Task Checkout_retry_returns_to_the_failed_host_after_its_sandbox_probe_turns_green_and_not_before()
+    {
+        // AGT-4652: the three KORI review containers share the host ID
+        // kori-docker. After one checkout-read failure every one of them was
+        // excluded from the retry for good, and the successor waited 19 h.
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        const string sibling = "review-sibling";
+        await RegisterReviewerAsync(http, sibling, sibling, "review-host",
+            checkoutProvenAt: _time.GetUtcNow().UtcDateTime);
+        _time.Advance(TimeSpan.FromSeconds(30));
+
+        var failed = await ReportExecutorRestartedAsync(factory, Contract.ReviewCheckoutReadPolicy.FailureClassification);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().RunOnce());
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var successor = authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!;
+        Assert.Equal(failed, successor.SourceReviewAttemptId);
+
+        async Task<Contract.ReviewClaimResponse> Claim(string instance)
+        {
+            var response = await http.PostAsJsonAsync($"/api/v1/runners/{sibling}/review-claims",
+                new Contract.ReviewClaimRequest(sibling, instance));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+        }
+
+        // Not before: the sibling's proof predates the failure, so the failed
+        // sandbox is not shown to work. Re-advertising the same proof changes nothing.
+        var before = await Claim(sibling);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, before.Reason);
+        await RegisterReviewerAsync(http, sibling, sibling, "review-host",
+            checkoutProvenAt: _time.GetUtcNow().UtcDateTime.AddMinutes(-2));
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
+        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(successor.AttemptId)!.State);
+
+        // The fix is deployed: the daemon restarts and its startup probe reads
+        // the file. The next claim on the same host takes the waiting retry.
+        _time.Advance(TimeSpan.FromMinutes(1));
+        const string restarted = sibling + ":fixed";
+        await RegisterReviewerAsync(http, sibling, restarted, "review-host",
+            checkoutProvenAt: _time.GetUtcNow().UtcDateTime);
+        var after = await Claim(restarted);
+        Assert.True(after.Status == "claimed", after.Message ?? after.Reason);
+        Assert.Equal(successor.AttemptId, after.Attempt!.AttemptId);
+        Assert.Equal("review-host", after.Lease!.HostId);
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(null, 5, false)]
+    [InlineData(10, null, false)]
+    [InlineData(10, 5, true)]
+    [InlineData(10, 10, true)]
+    [InlineData(10, 11, false)]
+    public void Checkout_retry_host_exclusion_lifts_without_a_Codex_route_or_after_a_newer_proof(
+        int? failedMinute, int? provenMinute, bool excluded)
+    {
+        var origin = new DateTime(2026, 11, 30, 15, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(excluded, ReviewCheckoutRetryPolicy.ExcludesHost(
+            failedMinute is { } failed ? origin.AddMinutes(failed) : null,
+            provenMinute is { } proven ? origin.AddMinutes(proven) : null));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -474,6 +541,9 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var attempt = SeedReviewAttempt(factory.Services);
         if (settingsWrite)
         {
+            // Saving an aspect model needs an eligible review host since the
+            // settings route checks host model acceptance.
+            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
             var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
                 new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = "codex", Model = ModelIds.Gpt6Sol });
             saved.EnsureSuccessStatusCode();
@@ -699,17 +769,21 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         return claim.Attempt.AttemptId;
     }
 
-    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host)
+    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host,
+        DateTime? checkoutProvenAt = null)
     {
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
             new Contract.RegisterRunnerRequest(runner, host, instance, "1.0.0",
                 Contract.TaskServerProtocol.Current, ReviewExecutorCapabilities))).EnsureSuccessStatusCode();
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion,
-            _time.GetUtcNow().UtcDateTime, 300, 1,
-            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")])))
+            _time.GetUtcNow().UtcDateTime, 300, ++_advertisementGeneration,
+            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready",
+                Since: checkoutProvenAt)])))
             .EnsureSuccessStatusCode();
     }
+
+    private long _advertisementGeneration;
 
     private static Contract.ReviewReportRequest ExecutorRestartedReport(Contract.ReviewClaimResponse claim)
         => new(

@@ -365,7 +365,8 @@ clone. See
 
 An agent aspect declares checkout access with `requiresCheckoutReads: true`.
 Concept-fit always reads the delivery checkout, including in older plans that
-omit the field. Other aspects with the field absent or false can use Codex
+omit the field. Visual review opens the delivered screenshot files and is
+treated the same way (AGT-4652). Other aspects with the field absent or false can use Codex
 without a checkout-read proof. A checkout-reading aspect routed to Codex
 requires a fresh `review:codex-checkout-read` advertisement from the executor's
 current instance. When that proof is missing, routing can select an eligible
@@ -378,7 +379,15 @@ or a failed CLI's stderr triggers a repeat of the read-only startup probe
 against a runner-owned temporary file. Only a namespace denial from that
 probe establishes `ReviewInfra / ReviewerCheckoutReadUnavailable`. The report
 carries the lease's host and the confirmed diagnostic. The retry excludes
-the hosts that failed this way earlier in the same chain. Lease, subject and
+the hosts that failed this way earlier in the same chain while the claiming
+executor would run Codex checkout reads on a proof that is not newer than the
+host's last failure. The review daemon stamps the time its startup probe read
+the file in the capability's `since`. A proof without that stamp, from an
+older runner, counts as older than any failure. A restarted daemon whose probe
+passes after the failure takes the pending retry at its next claim, as does an
+executor without the proof, which routes those steps to another provider.
+Several review containers can share one host ID, so a permanent exclusion
+left such retries with no eligible executor (AGT-4652). Lease, subject and
 library-step checks still apply. Once the failure is attributed, partial review evidence and
 generic toolchain or verdict classification cannot replace the host diagnosis.
 The report carries the command and artifact digests collected before the stop.

@@ -219,7 +219,8 @@ internal static class RunnerCapabilityProbe
             list.Add(Capability(CapabilityProtocol.Vision, "review", null, "remote-review"));
             if (codexReviewSandbox is not null)
                 list.Add(Capability(ReviewCapabilities.CodexCheckoutRead, "review", null,
-                    options.CodexCliBin, codexReviewSandbox.Ready ? "ready" : "unavailable", codexReviewSandbox.Detail));
+                    options.CodexCliBin, codexReviewSandbox.Ready ? "ready" : "unavailable", codexReviewSandbox.Detail)
+                    with { Since = codexReviewSandbox.ProvenAt?.UtcDateTime });
             list.Add(Capability(ReviewCapabilities.SemanticReview, "review", null, "remote-review"));
             list.Add(Capability(ReviewCapabilities.GitMaterialization, "review", ToolVersion("git"), "git"));
             list.Add(Capability(ReviewCapabilities.SourceBundleMaterialization, "review", null, "artifact"));

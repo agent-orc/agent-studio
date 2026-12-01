@@ -387,6 +387,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4652-review-checkout-host-exclusion">
+          <td>2026-11-30</td>
+          <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>
+          <td>No CLI crashed. 17 KORI reviews settled as <code>ReviewInfra / ReviewerCheckoutReadUnavailable</code> in the Codex visual review, the last at 15:10 UTC. Their retry attempts stayed pending in Auto Review for up to 19 h while KORI slots were idle.</td>
+          <td>All three KORI review containers register the host ID <code>kori-docker</code>, so the chain's host exclusion refused every KORI executor and never lifted. Visual review opens screenshot files but did not require the checkout-read proof, so it ran on Codex on hosts whose sandbox cannot start.</td>
+          <td>The exclusion now holds only while the executor would run Codex checkout reads on a sandbox proof no newer than the host's failure. A daemon whose startup probe reads the file after the failure, or an executor that routes those steps to another provider, takes the pending retry at its next claim. Visual review on Codex requires the proof. The KORI container profile from AGT-4429 was not yet effective: the operator still has to apply and probe it.</td>
+        </tr>
         <tr id="case-agt-4429-older-brief-offer">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">older-brief-offer-refusal</span></td>

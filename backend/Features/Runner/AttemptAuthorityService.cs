@@ -1959,19 +1959,30 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    internal bool ReviewCheckoutRetryFailedOnHost(string attemptId, string hostId)
+    /// <summary>
+    /// When an earlier attempt in this retry chain last failed a checkout read
+    /// on <paramref name="hostId"/>, or null when none did. A failed attempt
+    /// without a terminal time counts as failing indefinitely late, so only a
+    /// missing sandbox route can lift its exclusion.
+    /// </summary>
+    internal DateTime? LastReviewCheckoutFailureOnHost(string attemptId, string hostId)
     {
         lock (_gate)
         {
+            DateTime? last = null;
             var cursor = FindReview(attemptId);
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (cursor?.SourceReviewAttemptId is { Length: > 0 } source && visited.Add(source))
             {
                 cursor = FindReview(source);
-                if (MonolithTransitionAdapter.ReviewCheckoutFailedOnHost(cursor?.FailureClassification, cursor?.Lease?.HostId, hostId))
-                    return true;
+                if (cursor is not null
+                    && MonolithTransitionAdapter.ReviewCheckoutFailedOnHost(cursor.FailureClassification, cursor.Lease?.HostId, hostId))
+                {
+                    var failedAt = cursor.TerminalAt ?? DateTime.MaxValue;
+                    if (last is null || failedAt > last) last = failedAt;
+                }
             }
-            return false;
+            return last;
         }
     }
 
