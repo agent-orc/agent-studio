@@ -24,6 +24,8 @@ public static class HostJoinTokenEncoder
             enrolmentCode = enrolment.EnrolmentCode,
             installationId = enrolment.InstallationId,
             runnerId = enrolment.RunnerId,
+            expiresAtUtc = enrolment.ExpiresAt,
+            hostId = enrolment.HostId,
         });
         const string prefix = "aosj2";
         var body = Convert.ToBase64String(json).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -55,8 +57,8 @@ public static class HostJoinTokenEndpoints
                 var enrolment = await store.CreateEnrolmentAsync(
                     new CreateEnrolmentRequest("runner:" + runnerId,
                         TaskServerPrincipalKinds.Runner, runnerId, RepositoryWrite: request.Role == RunnerCredentialRoles.Coding,
-                        Role: request.Role),
-                    TaskServerEndpoints.Actor(context), ct);
+                        Role: request.Role, HostId: request.Role == RunnerCredentialRoles.Coding ? request.RunnerName : null),
+                    TaskServerEndpoints.Actor(context), ct, StudioEndpoints.StudioSessionToken(context));
                 return Results.Json(new IssuedHostJoinToken(
                     HostJoinTokenEncoder.Encode(enrolment, request.ServerUrl,
                         TaskServerBuildIdentity.Current.Release, clock.GetUtcNow().UtcDateTime),

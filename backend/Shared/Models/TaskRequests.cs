@@ -40,6 +40,8 @@ public record ExternalCompletionRequest
 {
     /// <summary>Result summary that replaces the stale <c>status.md</c> text. Required.</summary>
     public string? Summary { get; init; }
+    /// <summary>Externally produced HTML report for an installation assignment.</summary>
+    public string? AssignmentReportHtml { get; init; }
     /// <summary>What was delivered and where (repo paths + commits, or URLs).</summary>
     public List<ExternalDeliverable>? Deliverables { get; init; }
     /// <summary>Who or which channel did the work (operator name, agent id, "chat", ...).</summary>
@@ -844,6 +846,7 @@ public record OrchestratorOverrideRequest
 public record SetJobModelRequest
 {
     public string? Model { get; init; }
+    public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
 }
 

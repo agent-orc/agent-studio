@@ -1,16 +1,19 @@
 extern alias Runner;
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -18,6 +21,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -161,11 +165,11 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
         var claimed = await fakeEngine.Claim();
         Assert.Equal("claimed", claimed.Status);
         Assert.Equal(run.RunId, claimed.Run!.RunId);
-        var completed = await fakeEngine.Complete(claimed);
+        Assert.Equal("applying", (await fakeEngine.Complete(claimed)).Status);
+        var completed = await WaitForCompletionAsync(store, run.RunId);
         var replay = await fakeEngine.Complete(claimed);
-        Assert.Equal("completed", completed.Status);
+        Assert.Equal("completed", replay.Status);
         Assert.Equal(completed.RunId, replay.RunId);
-        Assert.Equal(completed.Status, replay.Status);
         Assert.Equal(Assert.Single(completed.StageResults!), Assert.Single(replay.StageResults!));
         Assert.Equal(1, applier.Count);
 
@@ -174,7 +178,8 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             "coding:one", TaskStates.Progress, "coding_attempt", 8, 9);
         var codingClaim = await fakeEngine.Claim();
         Assert.Equal(coding.RunId, codingClaim.Run!.RunId);
-        Assert.Equal("completed", (await fakeEngine.Complete(codingClaim)).Status);
+        Assert.Equal("applying", (await fakeEngine.Complete(codingClaim)).Status);
+        await WaitForCompletionAsync(store, codingClaim.Run!.RunId);
         Assert.Equal(2, applier.Count);
     }
 
@@ -273,7 +278,8 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             .GetInputs(codingRun.RunId));
         var liveConfiguration = factory.Services.GetRequiredService<IConfiguration>();
         liveConfiguration["Orchestration:DecisionModel:ActiveCodingCompletion"] = "true";
-        Assert.Equal("completed", (await fakeEngine.Complete(codingClaim)).Status);
+        Assert.Equal("applying", (await fakeEngine.Complete(codingClaim)).Status);
+        await WaitForCompletionAsync(store, codingClaim.Run!.RunId);
         Assert.True(Directory.Exists(Path.Combine(projectPath, TaskStates.AutoReview, card)));
 
         var reviewCapabilities = new[]
@@ -381,9 +387,10 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             Assert.Equal(LifecyclePhases.Integrating, factory.Services.GetRequiredService<TaskScannerService>()
                 .FindJob(card, projectPath)!.Phase);
         }
-        Assert.Equal("completed", (await fakeEngine.Complete(reviewStage,
+        Assert.Equal("applying", (await fakeEngine.Complete(reviewStage,
             acceptReview ? OrchestrationAction.Continue : OrchestrationAction.Reissue,
             JsonSerializer.Serialize(new { transition = reviewDecision }))).Status);
+        await WaitForCompletionAsync(store, reviewStage.Run!.RunId);
         var destination = Path.Combine(projectPath,
             acceptReview ? TaskStates.HumanReview : TaskStates.Ready, card);
         Assert.True(Directory.Exists(destination));
@@ -618,16 +625,235 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
         }
 
         public async Task<OrchestrationRunDto> Complete(OrchestrationClaimResponse claim,
-            OrchestrationAction action = OrchestrationAction.Continue, string outputJson = "{}")
+            OrchestrationAction action = OrchestrationAction.Continue, string outputJson = "{}",
+            CancellationToken ct = default)
         {
             var response = await client.PostAsJsonAsync(
                 $"/api/v1/orchestration/runs/{claim.Run!.RunId}/stages/complete",
                 new CompleteOrchestrationStageRequest(engineId, "instance",
                     claim.Lease!.LeaseId, claim.Lease.Fence, OrchestrationStage.ReviewDecision,
-                    action, outputJson, $"complete:{claim.Run.RunId}"));
+                    action, outputJson, $"complete:{claim.Run.RunId}"), ct);
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
             return (await response.Content.ReadFromJsonAsync<OrchestrationRunDto>())!;
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Submitted_decision_finishes_once_after_timeout_or_disconnect(bool disconnect)
+    {
+        const string project = "engine-wait-project";
+        const string card = "engine-wait-card";
+        var projectPath = Path.Combine(_workspace, "projects", project);
+        var cardFolder = Path.Combine(projectPath, TaskStates.AutoReview, card);
+        Directory.CreateDirectory(cardFolder);
+        File.WriteAllText(Path.Combine(cardFolder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = card, title = "Waiting delivery", state = TaskStates.AutoReview,
+            order = 1, agent = "codex", kind = TaskKinds.Task,
+        }));
+        File.WriteAllText(Path.Combine(cardFolder, "prompt.md"), "Review the delivery.");
+        var clock = new FakeTimeProvider();
+        var applier = new WaitingApplier();
+        var responseHold = new HoldCompletionResponse();
+        var log = new ApplicationLogger();
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = _workspace,
+                    ["WatchPaths:0:Name"] = project,
+                    ["WatchPaths:0:Path"] = projectPath,
+                    ["WatchPaths:0:RootPath"] = projectPath,
+                    ["WatchPaths:0:RepositoryPath"] = projectPath,
+                }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IHostedService>();
+                services.RemoveAll<IMonolithOrchestrationApplier>();
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IMonolithOrchestrationApplier>(applier);
+                services.AddSingleton<ILogger<MonolithOrchestrationStore>>(log);
+                if (disconnect) services.AddSingleton<IStartupFilter>(responseHold);
+            });
+        });
+        using var client = factory.CreateClient();
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var engine = security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("engine-one", [RunnerScopes.Orchestration], null, null)).Code);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", engine.Secret);
+        client.DefaultRequestHeaders.Add("X-Client-Id", engine.Runner.Id);
+
+        var store = factory.Services.GetRequiredService<MonolithOrchestrationStore>();
+        var run = store.Create(project, card, OrchestrationStage.ReviewDecision,
+            "{}", "review:one", TaskStates.AutoReview, "review_attempt", 4, 5);
+        var fakeEngine = new FakeEngineClient(client, engine.Runner.Id);
+        var claim = await fakeEngine.Claim();
+        using var submissionClient = factory.CreateClient();
+        submissionClient.DefaultRequestHeaders.Authorization = client.DefaultRequestHeaders.Authorization;
+        submissionClient.DefaultRequestHeaders.Add("X-Client-Id", engine.Runner.Id);
+        submissionClient.Timeout = TimeSpan.FromSeconds(20);
+        var submittingEngine = new FakeEngineClient(submissionClient, engine.Runner.Id);
+        using var connection = new CancellationTokenSource();
+        var submit = submittingEngine.Complete(claim, outputJson: "{\"decision\":\"AcceptAndIntegrate\"}",
+            ct: connection.Token);
+
+        try
+        {
+            await applier.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            if (disconnect)
+            {
+                await responseHold.Writing.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                connection.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => submit);
+                await responseHold.Aborted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            else
+            {
+                Assert.Equal("applying", (await submit).Status);
+                await Task.Delay(submissionClient.Timeout + TimeSpan.FromMilliseconds(50));
+            }
+
+            var occurrence = store.GetOccurrence(run.RunId)!;
+            Assert.Equal("applying", occurrence.Run.Status);
+            Assert.Equal("AcceptAndIntegrate", occurrence.EngineReceipt!.Action);
+            Assert.Equal(0, occurrence.ApplicationAttempts);
+
+            if (!disconnect)
+            {
+                var queue = factory.Services.GetRequiredService<DeliveryIntegrationQueueBoard>();
+                queue.Publish(project,
+                [
+                    new("first-delivery", DeliveryIntegrationQueueBoard.Integrating, clock.GetUtcNow()),
+                    new(card, DeliveryIntegrationQueueBoard.Waiting, clock.GetUtcNow())
+                        { ReviewAttemptId = occurrence.AuthorityAttemptId },
+                ]);
+                var recovery = ActivatorUtilities.CreateInstance<MonolithOrchestrationRecoveryService>(factory.Services);
+                var operatorLog = factory.Services.GetRequiredService<OrchestratorLog>();
+                const string waitsPath = "/api/v1/orchestration/runs?status=applying&includeWaitReasons=true";
+                recovery.AlertFailedApplications();
+                Assert.Empty((await client.GetFromJsonAsync<JsonElement>(waitsPath)).EnumerateArray());
+                clock.Advance(MonolithOrchestrationRecoveryService.ApplicationWaitThreshold);
+                recovery.AlertFailedApplications();
+                recovery.AlertFailedApplications();
+                var wait = Assert.Single((await client.GetFromJsonAsync<JsonElement>(waitsPath)).EnumerateArray());
+                Assert.Equal(run.RunId, wait.GetProperty("runId").GetString());
+                var alert = Assert.Single(operatorLog.Read(projectPath), entry =>
+                    entry.Topic == "engine-decision-application-waiting:" + run.RunId);
+                Assert.Contains("The integration lane is busy", alert.Reasoning);
+                Assert.Equal(alert.Reasoning, wait.GetProperty("reason").GetString());
+
+                var reservations = factory.Services.GetRequiredService<BatchIntegrationReservationService>();
+                using var holder = await reservations.AcquireAsync(project,
+                    IntegrationReservationKinds.PerTaskIntegration, "first-delivery", default);
+                using var cancelReservation = new CancellationTokenSource();
+                var batch = reservations.AcquireBatchAsync(project, null, cancelReservation.Token,
+                    batchId: "batch-one");
+                var heldBack = reservations.AcquireAsync(project,
+                    IntegrationReservationKinds.PerTaskIntegration, card, cancelReservation.Token);
+                try
+                {
+                    recovery.AlertFailedApplications();
+                    var reservedWait = Assert.Single(
+                        (await client.GetFromJsonAsync<JsonElement>(waitsPath)).EnumerateArray());
+                    const string reason = "Held for the project integration reservation for batch-one.";
+                    Assert.Equal(reason, reservedWait.GetProperty("reason").GetString());
+                    Assert.Single(operatorLog.Read(projectPath), entry =>
+                        entry.Topic == alert.Topic && entry.Reasoning == reason);
+                }
+                finally
+                {
+                    await cancelReservation.CancelAsync();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldBack);
+                }
+            }
+
+            // A recovery pass must skip this worker and still recover a later run.
+            var later = store.Create("project", "other-card", OrchestrationStage.ReviewDecision,
+                "{}", "review:two", TaskStates.AutoReview, "other_attempt", 4, 5);
+            applier.WaitingRunId = run.RunId;
+            var laterClaim = await fakeEngine.Claim();
+            store.SubmitCompletion(later.RunId,
+                new(engine.Runner.Id, "instance", laterClaim.Lease!.LeaseId, laterClaim.Lease.Fence,
+                    OrchestrationStage.ReviewDecision, OrchestrationAction.Continue, "{}", "complete:later"),
+                new CancellationToken(canceled: true));
+            await store.RecoverApplyingAsync(default).WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal("completed", store.Get(later.RunId)!.Status);
+            Assert.Equal(1, applier.Calls.Count(id => id == run.RunId));
+        }
+        finally
+        {
+            applier.Release.TrySetResult();
+        }
+        Assert.Single((await WaitForCompletionAsync(store, run.RunId)).StageResults!);
+        Assert.Equal(1, applier.Calls.Count(id => id == run.RunId));
+        Assert.DoesNotContain(log.Levels, level => level >= LogLevel.Warning);
+    }
+
+    private static async Task<OrchestrationRunDto> WaitForCompletionAsync(MonolithOrchestrationStore store,
+        string runId)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (store.Get(runId) is { Status: "applying" })
+            await Task.Delay(10, deadline.Token);
+        var run = store.Get(runId)!;
+        Assert.Equal("completed", run.Status);
+        return run;
+    }
+
+    private sealed class WaitingApplier : IMonolithOrchestrationApplier
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<string> Calls { get; } = new();
+        public string? WaitingRunId { get; set; }
+
+        public async Task ApplyAsync(MonolithOrchestrationOccurrence occurrence,
+            CompleteOrchestrationStageRequest completion, CancellationToken ct)
+        {
+            Calls.Enqueue(occurrence.Run.RunId);
+            if (WaitingRunId is not null && WaitingRunId != occurrence.Run.RunId) return;
+            Started.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+        }
+    }
+
+    private sealed class HoldCompletionResponse : IStartupFilter
+    {
+        public TaskCompletionSource Writing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Aborted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, downstream) =>
+            {
+                if (context.Request.Path.Value?.EndsWith("/stages/complete", StringComparison.Ordinal) == true)
+                {
+                    context.Response.OnStarting(async () =>
+                    {
+                        Writing.TrySetResult();
+                        try { await Task.Delay(Timeout.InfiniteTimeSpan, context.RequestAborted); }
+                        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                        { Aborted.TrySetResult(); }
+                    });
+                }
+                await downstream(context);
+            });
+            next(app);
+        };
+    }
+
+    private sealed class ApplicationLogger : ILogger<MonolithOrchestrationStore>
+    {
+        public ConcurrentQueue<LogLevel> Levels { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Levels.Enqueue(logLevel);
     }
 
     private sealed class CountingApplier : IMonolithOrchestrationApplier

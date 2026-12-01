@@ -321,7 +321,8 @@ public sealed partial class TaskServerStore
             var physical = capacity?.PhysicalReservation is not null;
             var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
             var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
-                ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+                ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             var grantFree = (reservation.Admission.Admitted
                 || reservation.Admission.Reason == "allocation-version-mismatch")
                 && await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct, reserved: 1);
@@ -362,7 +363,7 @@ public sealed partial class TaskServerStore
                 var lease = await AcquirePostWorkAttemptAsync(connection, transaction, subject,
                     PostWorkExecutorKinds.Host, request.ExecutorId, request.InstanceId, hostId,
                     NormalizeTtl(request.RequestedTtlSeconds), capacity!.AllocationVersion,
-                    reservation.Grant?.HalfCores ?? PhysicalHostReservationPolicy.LegacyPostHalfCores, now, ct);
+                    reservation.Grant?.HalfCores ?? PhysicalHostReservationPolicy.LegacyPostHalfCores, now, ct, reservation.Grant);
                 await SetPostWorkStateAsync(connection, transaction, subject.SubjectId, PostWorkStates.Running, ct);
                 await PostWorkEventAsync(connection, transaction, subject.SubjectId, lease.AttemptId, subject.CohortId,
                     "host-claimed", hostId, ct);
@@ -409,7 +410,10 @@ public sealed partial class TaskServerStore
             {
                 await ExecuteAsync(connection, "UPDATE post_work_attempts SET expires_at = $expiry WHERE id = $id;",
                     ct, transaction, ("$expiry", Iso(expiry)), ("$id", attemptId));
-                lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId);
+                lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId) with
+                {
+                    PhysicalGrant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct),
+                };
             }
         }, ct);
         return lease ?? throw AuthorCheckInactive();
@@ -825,7 +829,7 @@ public sealed partial class TaskServerStore
     private async Task<PostWorkLease> AcquirePostWorkAttemptAsync(
         SqliteConnection connection, SqliteTransaction transaction, PostWorkSubject subject, string kind,
         string executorId, string instanceId, string? hostId, int ttlSeconds, long allocationVersion,
-        int grantHalfCores, DateTime now, CancellationToken ct)
+        int grantHalfCores, DateTime now, CancellationToken ct, PhysicalHostGrant? physicalGrant = null)
     {
         await ExpirePostWorkAttemptsAsync(connection, transaction, subject.SubjectId, "lost", ct);
         var fence = subject.LastFence + 1;
@@ -842,8 +846,9 @@ public sealed partial class TaskServerStore
             ("$attempt", attemptId), ("$kind", kind), ("$executor", executorId), ("$instance", instanceId),
             ("$host", hostId), ("$lease", leaseId), ("$epoch", subject.AuthorityEpoch),
             ("$expiry", Iso(expiry)), ("$allocation", allocationVersion), ("$grant", grantHalfCores));
+        await SavePhysicalLaunchGrantAsync(connection, transaction, attemptId, physicalGrant, ct);
         return new PostWorkLease(attemptId, subject.SubjectId, leaseId, kind, executorId, instanceId, hostId,
-            fence, subject.AuthorityEpoch, now, expiry, allocationVersion, grantHalfCores);
+            fence, subject.AuthorityEpoch, now, expiry, allocationVersion, grantHalfCores, physicalGrant);
     }
 
     private async Task ExpirePostWorkAttemptsAsync(
@@ -923,6 +928,40 @@ public sealed partial class TaskServerStore
             if (await ReadPostWorkSubjectAsync(connection, transaction, "id", id, ct) is { } subject)
                 subjects.Add(subject);
         return subjects;
+    }
+
+    public async Task<bool> ConfirmPostWorkContainmentAsync(string attemptId, PostWorkContainmentRequest request,
+        string actorId, CancellationToken ct)
+    {
+        RequireWritable();
+        await InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            var attempt = await ReadPostWorkAttemptAsync(connection, transaction, "id", attemptId, ct)
+                ?? throw new KeyNotFoundException("Post-work attempt was not found.");
+            string? host = null;
+            string? instance = null;
+            await using (var command = Command(connection, """
+                SELECT host_id, instance_id FROM runners WHERE id = $executor AND status = 'active';
+                """, transaction, ("$executor", request.Authority.ExecutorId)))
+            await using (var reader = await command.ExecuteReaderAsync(ct))
+                if (await reader.ReadAsync(ct))
+                {
+                    host = reader.GetString(0);
+                    instance = reader.GetString(1);
+                }
+            var recorded = new PostWorkAuthority(attempt.ExecutorId, attempt.InstanceId, attempt.LeaseId,
+                attempt.Fence, attempt.AuthorityEpoch);
+            if (!PhysicalHostReservationPolicy.MatchesPostContainment(recorded, request, attempt.HostId, host, instance))
+                throw new TaskServerConflictException("post-work-containment-invalid",
+                    "Containment does not match the fenced post-work attempt and its registered host.");
+            var changed = await ExecuteAsync(connection, """
+                UPDATE post_work_attempts SET contained_at = $now WHERE id = $id AND contained_at IS NULL;
+                """, ct, transaction, ("$now", Iso(UtcNow)), ("$id", attemptId));
+            if (changed != 0)
+                await AuditAsync(connection, transaction, actorId, "post-work.contained", "post-work-attempt",
+                    attemptId, JsonSerializer.Serialize(new { attempt.Fence, attempt.HostId }), ct);
+        }, ct);
+        return true;
     }
 
     private async Task<(PostWorkLiveAttempt Attempt, PostWorkSubject Subject)> ReadFencedPostWorkAttemptAsync(

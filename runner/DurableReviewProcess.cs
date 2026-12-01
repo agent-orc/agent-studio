@@ -103,12 +103,15 @@ internal sealed class DurableReviewProcess
         // AGT-2866: a review worker carries the same per-slot envelope as a
         // coding worker. The shell wrapper execs, so the pid recorded below is
         // still the worker's pid and the reattachment proofs are unchanged.
-        var launch = WorkerCgroup.Launch(
+        var attachmentReceipt = claim.PhysicalGrant is null ? null
+            : Path.Combine(slot.WorkerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
+        var launch = WorkerCgroup.LaunchDetached(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableReviewProcess).Assembly.Location, "--detached-review-worker", specPath]
                 : ["--detached-review-worker", specPath],
-            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, log ?? (_ => { })));
+            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, log ?? (_ => { }), claim.PhysicalGrant),
+            attachmentReceipt);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -118,8 +121,9 @@ internal sealed class DurableReviewProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment);
-        var process = Process.Start(start)
+        using var process = Process.Start(start)
                       ?? throw new InvalidOperationException("Failed to start detached review worker.");
+        WorkerCgroup.ConfirmDetachedAttachment(process, claim.PhysicalGrant, attachmentReceipt);
         var started = process.StartTime.ToUniversalTime();
         // The daemon launches its own executable, so its release is the worker's
         // release. Stamping it here means an attempt started by this build stays
@@ -130,7 +134,6 @@ internal sealed class DurableReviewProcess
             started,
             RunnerReleaseIdentity.Current,
             RunnerReleaseIdentity.CurrentBinaryPath);
-        process.Dispose();
         return handle;
     }
 
