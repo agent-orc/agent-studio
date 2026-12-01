@@ -123,6 +123,7 @@ public sealed class TestCommandEnvelope : IDisposable
 {
     private readonly string _root;
     private readonly string? _cgroup;
+    private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
@@ -132,11 +133,12 @@ public sealed class TestCommandEnvelope : IDisposable
     public string CgroupKind => _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
 
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
-        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null)
-        : this(declared, log, home, temp, definition, null, null) { }
+        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
+        string? reservedCgroup = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
-        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup)
+        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup, string? reservedCgroup = null)
     {
         _log = log;
         _peakLoad = _startLoad;
@@ -148,7 +150,8 @@ public sealed class TestCommandEnvelope : IDisposable
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
-        _cgroup = TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup);
+        _cgroup = reservedCgroup ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup);
+        _ownsCgroup = reservedCgroup is null;
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
@@ -198,10 +201,11 @@ public sealed class TestCommandEnvelope : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            var info = new System.Diagnostics.ProcessStartInfo("dotnet")
+            var launch = _ownsCgroup ? ("dotnet", (IReadOnlyList<string>)["--version"]) : Launch("dotnet", ["--version"]);
+            var info = new System.Diagnostics.ProcessStartInfo(launch.Item1)
             { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true,
                 UseShellExecute = false, CreateNoWindow = true };
-            info.ArgumentList.Add("--version");
+            foreach (var argument in launch.Item2) info.ArgumentList.Add(argument);
             info.Environment.Clear();
             foreach (var (name, value) in Environment) info.Environment[name] = value;
             using var process = System.Diagnostics.Process.Start(info)!;
@@ -233,7 +237,7 @@ public sealed class TestCommandEnvelope : IDisposable
     public void Dispose()
     {
         _sampler.Dispose();
-        if (_cgroup is not null)
+        if (_ownsCgroup && _cgroup is not null)
         {
             try
             {

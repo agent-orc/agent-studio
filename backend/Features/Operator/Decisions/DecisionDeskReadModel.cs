@@ -50,6 +50,8 @@ internal sealed partial class DecisionDeskReadModel(
         if (card is null || card.Fixture || card.State == TaskStates.Archive) return null;
         var revision = DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath));
         if (revision is null) return null;
+        if (item.Type == OperatorDecisionTypes.DecisionCardOpened && card.State == TaskStates.Completed)
+            return ReadSettledNative(context, query, project);
         if (item.Type is OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
             or OperatorDecisionTypes.DecisionCardOpened)
         {

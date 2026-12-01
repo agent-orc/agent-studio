@@ -25,13 +25,13 @@ export function providerBadgeWaitReason(badge: ProviderAuthBadge, hostConnected:
   if (badge.state !== 'ok') return null;
   if (!hostConnected) return 'Host has no fresh heartbeat.';
   if (!badge.reachable) return 'Provider probe cannot reach this host.';
-  return !badge.lastSeenAt || nowMs - Date.parse(badge.lastSeenAt) >= 5 * 60_000
-    ? 'Provider probe is stale.' : null;
+  return providerBadgeReady(badge, nowMs) ? null : 'Provider probe is stale.';
 }
 
 export function providerBadgeReady(badge: ProviderAuthBadge, nowMs: number): boolean {
   return badge.reachable && badge.state === 'ok' && !!badge.lastSeenAt
-    && nowMs - Date.parse(badge.lastSeenAt) < 5 * 60_000;
+    && nowMs - Date.parse(badge.lastSeenAt) < 5 * 60_000
+    && !!badge.advertisedAt && nowMs - Date.parse(badge.advertisedAt) < 5 * 60_000;
 }
 
 /** Host Git setup state on the shared indicator: waiting on the operator warns, in-flight work runs. */
@@ -80,4 +80,16 @@ export function downloadTextFile(name: string, text: string): void {
   link.download = name;
   link.click();
   URL.revokeObjectURL(blobUrl);
+}
+
+/** Names the server's error code for the statuses the join-token route answers with a reason. */
+export function joinTokenErrorMessage(failure: unknown): string {
+  const status = (failure as { status?: number } | null)?.status;
+  const body = (failure as { error?: unknown } | null)?.error as { code?: unknown; error?: unknown } | null | undefined;
+  const raw = body && typeof body === 'object' ? (body.code ?? body.error) : null;
+  const code = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  if ((status === 400 || status === 403 || status === 409) && code) {
+    return `The join token could not be issued (${status}: ${code}).`;
+  }
+  return 'The join token could not be issued. Check the host name and owner session.';
 }

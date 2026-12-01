@@ -425,6 +425,21 @@ token statistics and are omitted from USD samples. The project overview and
 usage cockpit show the same read-only tiles and link each tile to the matching
 review rows. Miss-rate feedback awaits AGT-3269.
 
+### Delivery size per settled review (AGT-4660)
+
+The runner fills `report.workspace.changedPaths` as diagnosis scope, mostly
+when a semantic aspect blocks; a passing report usually leaves it empty. The
+server therefore records `changeSize` on every settlement journal entry,
+whatever the outcome: `changedPathCount` and `changedLineCount` (added plus
+deleted lines) from `git diff base...result` in the project repository. The
+base is the reviewed merge base, else the plan's integration ref. A result
+already contained in its target keeps only the runner's delivery path count
+(`source: report-paths`); a delivery that cannot be measured is stored as
+`source: unavailable` with its `reason`. The member is derived evidence
+outside every journal hash. Entries written before it load unchanged, and
+`RemoteReviewSettlementReconciler` measures a completed entry without it
+once on replay.
+
 ## Deep review selection (AGT-3268)
 
 `RemoteReviewPlanBuilder` freezes a `deepReviewDecision` receipt on each coding
@@ -2226,17 +2241,73 @@ and a review-format `timing.json` beside each readable TRX. Archive that entire
 directory. The receipt gives the candidate commit and tree, each command and
 filter, and separate first-failure and final-result timestamps. Frontend
 entries include the Angular test bundle and Vitest runner durations.
+Each order uses a separate Angular compilation and a fresh Vitest run.
+Angular 21.2 keeps the compiled test artifacts and generated setup inside its
+unit-test executor. Revisit compilation reuse when Angular exposes a supported
+way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
 interrupt uses the conventional signal exit code and records an incomplete
 receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, or empty selection
-is incomplete, even if a report contains some passing cases.
+receipt checkpoint. An aborted test host, missing report, stale Vitest report,
+or empty selection is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,
 readable cgroup v2 quota and throttling data, load, CPU pressure, and the largest
 reaped child's peak RSS.
+
+### Two-lane verification pilot
+
+The serial schedule is the default. The opt-in overlap schedule starts both
+lanes after a green .NET restore and build. The frontend lane runs its build,
+default order, seed 3641, seed 1110, and lint in sequence. The .NET lane
+runs the backend suite, engine suite, and the backend, runner, and Task Server
+guards in sequence. The lanes share the candidate checkout. Angular and npm
+own the frontend build and cache outputs, and the .NET lane uses the built
+assemblies with `--no-build`. Each lane gets a private temporary directory,
+log, and per-step reports. The full log still records both lanes.
+
+Use the same gate account for all trials. Its host lock serializes attempts
+across worktrees. Before the pilot, provide a dedicated cgroup v2 subtree with
+finite `cpu.max` and `memory.max`, at least two CPU equivalents, and enabled
+`cpu` and `memory` subtree controllers. Give the gate account permission to
+create and remove descendants, move its launched children from its current
+cgroup into the subtree, and kill interrupted children. Keep other workloads
+out of the reserved subtree. The build uses the full budget. Each post-build
+lane receives half the CPU and memory limit in both schedules. If the
+reservation cannot be acquired before starting the checks, the receipt gives
+the reason and the gate uses the existing serial order.
+
+On the prepared candidate checkout, set `VERIFY_CAPACITY_ROOT` to that cgroup
+path. Run the pair in the foreground with a timeout that fits the gate host.
+
+```bash
+candidate="$(git rev-parse HEAD)"
+scripts/operator/fastpath-verify-full.sh "$candidate" /home/agent/fastpath/verification \
+  --schedule serial --capacity-root "$VERIFY_CAPACITY_ROOT"
+scripts/operator/fastpath-verify-full.sh "$candidate" /home/agent/fastpath/verification \
+  --schedule overlap --capacity-root "$VERIFY_CAPACITY_ROOT"
+```
+
+For the pilot decision, collect at least five pairs and alternate which
+schedule runs first. Match candidate commit and tree, toolchain, prepared
+cache and build conditions, resource budget, and host load band within each
+pair. Use `schedule.used` and `capacity` to exclude fallbacks from the
+comparison. Compare the median final `wallSeconds`, the time to
+`firstFailure` on red runs, `peakMemory`, and the required step verdicts.
+With reserved capacity, the peak is the kernel's aggregate cgroup peak for
+the attempt, including the build. The receipt also gives each lane's peak.
+Without capacity the receipt labels its memory figure as largest reaped
+child RSS. Keep serial as the default until complete matched trials show an
+improvement without more interruptions or missing results.
+
+Release requires exit 0 and a finalized green receipt for the exact commit
+and tree being deployed. A failed prerequisite blocks the lanes, and green
+requires each planned step exactly once with its required evidence. Missing
+reports, interrupted commands, capacity failures during a run, and a changed
+candidate checkout block release. Preserve the whole attempt directory for
+both green and failed trials.
 
 ## No-change results skip the tool gates (AGT-3079)
 

@@ -897,7 +897,7 @@ public sealed class RemoteRunnerDaemon
                                     permitClaim.MechanicalDelta,
                                     permitClaim.FreshRunReason,
                                     continuationBaseReason: permitClaim.ContinuationBaseReason,
-                                    claimSubjectId: permitClaim.JobId))));
+                                    claimSubjectId: permitClaim.JobId, physicalGrant: permitClaim.PhysicalGrant))));
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
@@ -994,7 +994,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.FreshRunReason,
                                 claim.RequiredCapabilities,
                                 claim.ContinuationBaseReason,
-                                claimSubjectId: claim.JobId)));
+                                claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
                         idleWatchdog.RecordActiveSlots(active.Count);
                     }

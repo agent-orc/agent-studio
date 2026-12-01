@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ARTIFACTS = ("api", "web", "engine", "agent_host", "gate_worker")
@@ -172,6 +173,11 @@ def validate(manifest):
             raise DeployError(f"{host['id']} services must list agent-runner.service "
                               "and optionally agent-runner-review.service")
     quiet_policy(manifest)
+    if "availability_probe" in manifest["commands"]:
+        command(manifest, "availability_probe")
+        interval = manifest.get("availabilityIntervalSeconds", 1)
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0.2 <= interval <= 30:
+            raise DeployError("availabilityIntervalSeconds must be between 0.2 and 30")
     for artifact in ARTIFACTS:
         build_command = command(manifest, "build", artifact)
         if not any("{commit}" in part for part in build_command):
@@ -250,6 +256,92 @@ def artifact(result, commit, name):
         if actual.hexdigest() != digest:
             raise DeployError(f"{name} local artifact digest mismatch")
     return {"ref": ref, "sha256": digest, "commit": commit}
+
+
+class AvailabilitySampler:
+    """Samples the public path while the server converges (AGT-4548).
+
+    The release record keeps what clients saw (external availability) apart
+    from how long the hosts took to reach the new release (host convergence).
+    A sample is one run of the operator's probe command; exit 0 is available.
+    """
+
+    def __init__(self, argv, interval, timeout=10):
+        self.argv, self.interval, self.timeout = argv, interval, timeout
+        self.samples = self.failures = 0
+        self.longest = 0.0
+        self._failing_since = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def sample(self):
+        started = time.monotonic()
+        try:
+            ok = subprocess.run(self.argv, capture_output=True, timeout=self.timeout, check=False).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        self.samples += 1
+        if ok:
+            if self._failing_since is not None:
+                # The streak lasts until this probe returned and observed recovery.
+                self.longest = max(self.longest, time.monotonic() - self._failing_since)
+            self._failing_since = None
+            return
+        self.failures += 1
+        if self._failing_since is None:
+            self._failing_since = started
+        self.longest = max(self.longest, time.monotonic() - self._failing_since)
+
+    def _loop(self):
+        while not self._stop.is_set():
+            self.sample()
+            self._stop.wait(self.interval)
+
+    def __enter__(self):
+        self.startedAtUtc = timestamp()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._stop.set()
+        self._thread.join()
+        # One closing sample proves the path answers after convergence.
+        self.sample()
+        self.endedAtUtc = timestamp()
+
+    def result(self, window):
+        return {"window": window, "startedAtUtc": self.startedAtUtc, "endedAtUtc": self.endedAtUtc,
+                "samples": self.samples, "failures": self.failures,
+                "longestFailureSeconds": round(self.longest, 3),
+                "available": self.failures == 0}
+
+
+def availability_window(manifest, state, journal, window, action):
+    """Run the server switch under the configured public probe, if any."""
+    probe = manifest["commands"].get("availability_probe")
+    if probe is None:
+        return action()
+    interval = manifest.get("availabilityIntervalSeconds", 1)
+    sampler = AvailabilitySampler(render(command(manifest, "availability_probe"), values(state)), interval)
+    try:
+        with sampler:
+            return action()
+    finally:
+        state.setdefault("externalAvailability", []).append(sampler.result(window))
+        save_json(journal, state)
+
+
+def record_convergence(state, journal, window, first, last):
+    """Host convergence: start of the first switch step to the end of its last health step."""
+    steps = {step["step"]: step for step in state["steps"]}
+    if first not in steps or last not in steps or steps[last].get("status") != "passed":
+        return
+    start = dt.datetime.fromisoformat(steps[first]["startedAtUtc"].replace("Z", "+00:00"))
+    end = dt.datetime.fromisoformat(steps[last]["endedAtUtc"].replace("Z", "+00:00"))
+    state.setdefault("hostConvergence", []).append({
+        "window": window, "startedAtUtc": steps[first]["startedAtUtc"], "endedAtUtc": steps[last]["endedAtUtc"],
+        "seconds": round((end - start).total_seconds(), 3)})
+    save_json(journal, state)
 
 
 def check_plan(result, commit):
@@ -524,13 +616,16 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         checked("gate_verify", gate), "sha256", state["artifacts"]["gate_worker"]["sha256"]))
     run_step(state, journal, "preflight_before_switch", preflight)
     run_step(state, journal, "work_state_before_switch", work_state)
-    run_step(state, journal, "server_switch", lambda: checked("server_switch", server,
-        gate_worker_path=state["gateWorkerPath"]))
     def health(name, host):
         result = checked(name, host)
         require(result, "healthy", True)
         require(result, "commit", args.commit)
-    run_step(state, journal, "server_health", lambda: health("server_health", server))
+    def switch_server():
+        run_step(state, journal, "server_switch", lambda: checked("server_switch", server,
+            gate_worker_path=state["gateWorkerPath"]))
+        run_step(state, journal, "server_health", lambda: health("server_health", server))
+    availability_window(manifest, state, journal, "server_switch", switch_server)
+    record_convergence(state, journal, "server_switch", "server_switch", "server_health")
     run_step(state, journal, "engine_switch", lambda: checked("engine_switch", engine))
     run_step(state, journal, "engine_health", lambda: health("engine_health", engine))
     for host in host_of(manifest, "coding"):
@@ -629,9 +724,15 @@ def rollback(args, manifest):
             if role == "review":
                 run_step(state, journal, f"rollback_review_idle:{host['id']}",
                          lambda h=host: require(execute(manifest, "review_idle", state, h), "idle", True))
-            run_step(state, journal, f"rollback:{host['id']}",
-                     lambda h=host: require(
-                         invoke(command(manifest, "rollback", h["role"]), values(state, h)), "restored", True))
+            def restore(h=host):
+                run_step(state, journal, f"rollback:{h['id']}", lambda: require(
+                    invoke(command(manifest, "rollback", h["role"]), values(state, h)), "restored", True))
+            if role == "server":
+                availability_window(manifest, state, journal, "server_rollback", restore)
+                record_convergence(state, journal, "server_rollback",
+                                   f"rollback:{host['id']}", f"rollback:{host['id']}")
+            else:
+                restore()
     run_step(state, journal, "rollback_resume", lambda: require(
         execute(manifest, "resume", state, server), "admitting", True))
     for host in manifest["hosts"]:

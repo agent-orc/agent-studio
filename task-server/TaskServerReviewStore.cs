@@ -328,14 +328,22 @@ public sealed partial class TaskServerStore
                     "Review executor has no available slot.");
                 return;
             }
-            var reservation = await EvaluateReviewReservationAsync(
-                connection, transaction, executor.HostId, request.ExecutorId, request.RuntimeCapacityAppliedVersion, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, executor.HostId, ct);
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? executor.HostId,
+                capacity?.PhysicalReservation is not null, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, executor.HostId, request.ExecutorId,
+                ReservationRole.Review, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             if (!reservation.Admission.Admitted)
             {
                 response = ReviewClaimEmptyResponses.Empty(
                     ReviewClaimEmptyReasons.CapabilityAdmission,
                     reservation.Admission.Message ?? "Review host capacity admission is closed.")
-                    with { AdmissionReason = reservation.Admission.Reason };
+                    with
+                    {
+                        AdmissionReason = reservation.Admission.Reason,
+                        RuntimeCapacity = CapacityForRoleHost(capacity, executor.HostId),
+                    };
                 return;
             }
             if (!await AuthorCheckHostHasRoomAsync(connection, transaction, executor.HostId, ct))
@@ -587,6 +595,7 @@ public sealed partial class TaskServerStore
                 capabilityAdmission.Canaries,
                 attempt.AttemptId,
                 ct);
+            await SavePhysicalLaunchGrantAsync(connection, transaction, attempt.AttemptId, reservation.Grant, ct);
             await StoreModelRouteAssignmentsAsync(connection, transaction, attempt.TaskId, attempt.AttemptId,
                 request.ExecutorId, executor.HostId, subject.Plan.Commands
                     .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
@@ -1022,7 +1031,8 @@ public sealed partial class TaskServerStore
                 AcquiredAt = now,
                 ExpiresAt = expires,
             };
-            var grant = reclaimed.ReservationVersion is { } allocation && reclaimed.ReservationHalfCores is { } charge
+            var grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            grant ??= reclaimed.ReservationVersion is { } allocation && reclaimed.ReservationHalfCores is { } charge
                 ? new PhysicalHostGrant(await ResolvePhysicalHostIdAsync(connection, transaction, executor.HostId, ct),
                     allocation, charge)
                 : null;
@@ -1266,7 +1276,10 @@ public sealed partial class TaskServerStore
                     && !TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(attempt.FailureClassification, attempt.AttemptNumber));
                 return;
             }
-            ValidateReviewAuthority(attempt, request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence, requireLeased: false);
+            var grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            ValidateReviewAuthority(attempt, request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence,
+                requireLeased: false, allowProcessUnknown: PhysicalHostReservationPolicy.MayConfirmUnknownReviewCleanup(
+                    attempt.Status, grant, request.WorkspaceRemoved));
             if (!request.WorkspaceRemoved)
             {
                 var failedAt = UtcNow;
@@ -2187,7 +2200,8 @@ public sealed partial class TaskServerStore
         string instanceId,
         string leaseId,
         long fence,
-        bool requireLeased)
+        bool requireLeased,
+        bool allowProcessUnknown = false)
     {
         if (!string.Equals(attempt.ExecutorId, executorId, StringComparison.Ordinal)
             || !string.Equals(attempt.InstanceId, instanceId, StringComparison.Ordinal)
@@ -2196,7 +2210,7 @@ public sealed partial class TaskServerStore
             throw new TaskServerConflictException("stale-review-fence", "Review lease, executor instance, or fence is stale.");
         if (requireLeased && !string.Equals(attempt.Status, "leased", StringComparison.Ordinal))
             throw new TaskServerConflictException("review-lease-not-active", $"Review attempt status is '{attempt.Status}'.");
-        if (!requireLeased && attempt.Status is not ("leased" or "reported"))
+        if (!requireLeased && !allowProcessUnknown && attempt.Status is not ("leased" or "reported"))
             throw new TaskServerConflictException("review-cleanup-not-current", $"Review attempt status is '{attempt.Status}'.");
     }
 

@@ -2292,6 +2292,13 @@ Without a stored override, the configuration values above remain the defaults.
 `RemoteGate:HostCores` and `RemoteGate:AllowOversubscription` supply the
 optional host-core and oversubscription defaults.
 
+On a physical reservation profile, a claimed gate carries the Task Server's
+pinned launch grant through its verification commands and cleanup. For the
+unconverted SSH bridge, size the fixed physical-host exclusion from the
+bridge's verified aggregate ceilings. Existing bridge slots and processor
+controls continue to govern its execution. See the
+[runner launch contract](runner.md#shared-physical-launch-limits-agt-4404).
+
 ### Gate capacity API contract
 
 `GET /api/system/gate-capacity` requires `workspace.operate` and returns the
@@ -5534,3 +5541,26 @@ the record marks `hasIncompleteGateTimings` and the phase totals remain unknown
 in the percentile input, rather than presenting the final attempt as the whole
 integration. Initial admission and held re-entry waits are summed. The standard
 median averages the two middle values for an even sample count.
+
+## Hourly integration-lane report (AGT-4658)
+
+`GET /api/gate-economics/lane-hours?hours=24&project=<name>` aggregates the
+`integration-lane-events.jsonl` files of every visible card folder per project
+and UTC hour. `hours` is 1 to 168 (default 24); `project` narrows to one
+project. The route uses the permission and project filter of
+`GET /api/gate-economics` (WorkspaceRead), so an operator-agent or viewer API
+token can read it from a research run.
+
+A delivery (card plus lane sequence) counts once, in the hour of its last
+`published` or `ejected` event; deliveries still in the lane and hand-offs are
+left out. Each row lists, with the delivery identifiers behind every number:
+integrated deliveries, conflict ejections (`Conflict`, `AgentRoundRequired`)
+before any gate verdict and after one, red-gate ejections, post-merge train
+members and their share of integrated deliveries, and median and p90 of
+`queueWait` (enqueue to dequeue), `mergeLockWait`, `merge`, `gateTokenWait`
+(`QueueWaitMs` of `gate-finished`), `gateRun` (`DurationMs` of
+`gate-finished`) and `push`. A reused verdict (`GateAttempts` 0, such as a
+train compile) is not a gate run. A delivery that reached a stage whose events
+carry no duration, as rows written before these fields existed do, is listed
+under that stage's `unknown` and stays out of its percentiles. Batch
+publications write no `push-finished` per member, so their push is unknown.

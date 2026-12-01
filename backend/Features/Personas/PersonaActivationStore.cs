@@ -664,6 +664,7 @@ public sealed partial class PersonaActivationStore
 
     private void SaveLocked(PersonaWorkspaceStateV1 state)
     {
+        using var change = _security.BeginAuthorityChange();
         if (PathFor(state.WorkspaceId) is { } path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
