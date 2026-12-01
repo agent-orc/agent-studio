@@ -85,6 +85,7 @@ public static class EndpointMapping
         app.MapCodingCapacityEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
+        app.MapOperatorAdmission();
         app.MapMagazineEndpoints();
         app.MapDeployPreflightEndpoints();
         app.MapOrchestratorSessionEndpoints();

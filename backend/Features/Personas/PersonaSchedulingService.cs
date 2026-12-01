@@ -62,7 +62,7 @@ public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSes
 /// <summary>Typed facts assembled by the Watcher. The policy never asks a model.</summary>
 public sealed record PersonaAdmissionFacts(string QuotaStatus, bool MeterComplete,
     IReadOnlyList<string> IdleHostIds, bool ReadyCardWaiting, bool GrantLive, bool ModelReady = true,
-    bool InvestigationModelReady = true);
+    bool InvestigationModelReady = true, IReadOnlyList<string>? InvestigationIdleHostIds = null);
 
 /// <summary>
 /// PT-D3 and PT-D4 option B. A single application store owns occurrence keys and
@@ -382,8 +382,13 @@ public sealed class PersonaSchedulingService
             if (previous is not null && previous.State != PersonaOccurrenceStates.Waiting) continue;
             var budget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
             var allowance = budget.Personas[activation.PersonaId];
-            var admission = Available(facts(activation), receipts, now);
-            if (strong) admission = admission with { ModelReady = admission.InvestigationModelReady };
+            var admission = facts(activation);
+            if (strong) admission = admission with
+            {
+                ModelReady = admission.InvestigationModelReady,
+                IdleHostIds = admission.InvestigationIdleHostIds ?? admission.IdleHostIds,
+            };
+            admission = Available(admission, receipts, now);
             var roleRows = receipts.Where(r => r.RoleId == FleetOperatorPolicy.RoleId
                 && r.CreatedAtUtc >= weekStart && r.State != PersonaOccurrenceStates.Waiting
                 && (r.ReservedTokens > 0 || r.ClaimedAtUtc is not null)).ToArray();
@@ -585,8 +590,8 @@ public sealed class PersonaSchedulingService
         if (open.Any(r => r.PersonaId == activation.PersonaId)) return "persona-occurrence-open";
         if (open.Count >= maxOpen) return "workspace-occurrences-full";
         if (facts.ReadyCardWaiting) return "ready-card-waiting";
-        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         if (!facts.ModelReady) return "model-route-wait";
+        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         return null;
     }
 

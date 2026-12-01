@@ -10,6 +10,7 @@ import { MODEL_IDS } from '../../../cli';
 import { ProviderAuthStatusService } from '../../../remote-hosts';
 import { TaskService } from '../../../../services/task.service';
 import { AuthService } from '../../../../services/auth.service';
+import { ErrorDialogService } from '../../../../services/error-dialog.service';
 import { BoardMutationsService } from '../../state/board-mutations.service';
 import { LaneCollapseService } from '../../state/lane-collapse.service';
 import { MOVE_BOTTOM_ID, MOVE_PREFIX, MOVE_TOP_ID } from './task-card-view-model';
@@ -1138,6 +1139,67 @@ describe('TaskCardComponent (smoke)', () => {
   });
 
   // ── Canonical execution-location badge ─────────────────────────────────
+
+  it('keeps the remote Manual pickup action when the server supplies a waiting reason', async () => {
+    const waitingReason = 'Auto-pickup is off; switch the project to auto to let its runner claim the card.';
+    const manual = makeJob({
+      state: '2-ready',
+      waitingReason,
+      executionLocation: {
+        state: 'no-active-execution', executionKind: 'none',
+        configuredRunnerId: 'coding-runner', hostDisplayName: 'coding-runner',
+      },
+      liveStatus: {
+        attempt: 1, nextSteps: [],
+        queue: { kind: 'runner', position: 1, reasonCode: 'manual-mode', reason: waitingReason },
+      },
+    });
+    const fixture = await renderCard(manual);
+    const card = fixture.nativeElement as HTMLElement;
+    const button = card.querySelector<HTMLButtonElement>('[data-testid="task-live-switch-auto"]');
+    expect(button?.textContent?.trim()).toBe('Switch to Auto');
+    expect(card.querySelector('[data-testid="task-live-headline"]')?.textContent)
+      .toContain('Pickup is Manual: switch to Auto to let coding-runner claim it');
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')).toBeNull();
+    expect(card.querySelector('[data-testid="task-live-detail"]')).toBeNull();
+
+    const refresh = vi.spyOn(TestBed.inject(TaskService), 'refresh').mockReturnValue(undefined);
+    const http = TestBed.inject(HttpTestingController);
+    button!.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'PUT', url: '/api/runner/Test/mode' });
+    expect(request.request.body).toEqual({ mode: 'auto-continuous' });
+    expect(button!.disabled).toBe(true);
+    expect(button!.textContent?.trim()).toBe('Switching…');
+
+    fixture.componentRef.setInput('job', { ...manual, waitingReason: null });
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="task-live-switch-auto"]')).toBe(button);
+    expect(button!.disabled).toBe(true);
+
+    request.flush({ error: 'Pickup mode change refused.' }, { status: 409, statusText: 'Conflict' });
+    fixture.detectChanges();
+    expect(button!.disabled).toBe(false);
+    expect(button!.textContent?.trim()).toBe('Switch to Auto');
+    expect(refresh).not.toHaveBeenCalled();
+    expect(TestBed.inject(ErrorDialogService).activeError()).toMatchObject({
+      title: 'Failed to enable auto-pickup', message: 'Pickup mode change refused.',
+    });
+
+    button!.click();
+    http.expectOne({ method: 'PUT', url: '/api/runner/Test/mode' }).flush({});
+    fixture.detectChanges();
+    expect(button!.disabled).toBe(false);
+    expect(refresh).toHaveBeenCalledWith(true);
+
+    fixture.componentRef.setInput('job', {
+      ...manual, waitingReason: null,
+      liveStatus: { attempt: 1, nextSteps: [], queue: { kind: 'runner', position: 1 } },
+    });
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="task-live-status"]')).toBeNull();
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')).toBeNull();
+  });
 
   for (const projection of ['absent', 'null', 'populated', 'active-step'] as const) {
     it(`names the leased host exactly once with ${projection} live status`, async () => {

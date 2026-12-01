@@ -46,6 +46,8 @@ public static class ReviewAspectModelPolicy
     /// </summary>
     public static string DefaultModelFor(string cliType)
     {
+        if (CliTypes.Normalize(cliType) == CliTypes.Claude)
+            return ModelIds.ClaudeOpus5;
         var support = PipelineStepModelDefaults.QualityModel;
         return ModelMetadataRegistry.IsCompatibleWithCli(cliType, support)
             ? support

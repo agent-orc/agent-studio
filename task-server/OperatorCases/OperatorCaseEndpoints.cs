@@ -25,6 +25,9 @@ public static class OperatorCaseEndpoints
             DispatchTaskServerAsync(context, new(project, "read", caseId)));
         group.MapPost("", (HttpContext context, string project, JsonElement body) =>
             DispatchTaskServerAsync(context, new(project, "create", Body: body))).RequireTaskServerScope(TaskServerScopes.TasksWrite);
+        group.MapPost("/family-issuance", (HttpContext context, string project, OperatorCaseFamilyIssuance issuance) =>
+            DispatchTaskServerAsync(context, new(project, "family-issuance", Body: JsonSerializer.SerializeToElement(issuance))))
+            .RequireTaskServerScope(TaskServerScopes.Management);
         MapAppend("revisions");
         MapAppend("reviews");
         MapAppend("hold");
@@ -47,6 +50,8 @@ public static class OperatorCaseEndpoints
                 "list" => Results.Ok(store.List(project, request.Family, request.Provenance)),
                 "export" => Results.Ok(store.Export(project, request.Family, request.Provenance)),
                 "read" => Results.Ok(store.Read(project, request.CaseId!.Value)),
+                "family-issuance" => Results.Ok(store.RecordFamilyIssuance(project,
+                    request.Body!.Value.Deserialize<OperatorCaseFamilyIssuance>()!)),
                 _ => Results.Ok(store.Append(project, request.CaseId!.Value, actor, request.Body!.Value, request.Operation)),
             };
         }
@@ -75,7 +80,7 @@ public static class OperatorCaseEndpoints
             if (token is not null && user is null) return Results.Unauthorized();
             var role = user?.Role ?? await StudioRoleGate.ResolveAsync(context, store,
                 svc.GetRequiredService<TaskServerBootstrapOptions>(), ct);
-            if (request.Operation == "hold" && (role is not (null or StudioUserRoles.Owner)
+            if (request.Operation is "hold" or "family-issuance" && (role is not (null or StudioUserRoles.Owner)
                 || user is null && principal is not null && !principal.Scopes.Contains(TaskServerScopes.Management)))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (request.IsWrite && role is StudioUserRoles.Viewer or StudioUserRoles.Contributor)

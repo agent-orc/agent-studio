@@ -11,6 +11,7 @@ $baseUrl = 'http://127.0.0.1:5071'
 $studioToken = Join-Path $config 'studio.token'
 $ownerCode = Join-Path $config 'owner-bootstrap.code'
 $ownerSession = Join-Path $work 'owner.session'
+$ownerFactor = Join-Path $work 'owner.factor'
 $remote = $null
 $workers = @()
 $gitDaemon = $null
@@ -69,7 +70,7 @@ try {
 
   & python (Join-Path $repoRoot 'scripts/release/installation-first-use.py') `
     --server-url $baseUrl --studio-token-file $studioToken --owner-code-file $ownerCode `
-    --owner-session-file $ownerSession --repository-url $remote | Out-Null
+    --owner-session-file $ownerSession --owner-factor-file $ownerFactor --repository-url $remote | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Owner bootstrap and project registration failed.' }
   $shell = (Get-Command sh.exe -ErrorAction SilentlyContinue).Source
   if (-not $shell) { $shell = Join-Path $env:ProgramFiles 'Git/bin/bash.exe' }
@@ -78,12 +79,12 @@ try {
   $integrationToken = Join-Path $work 'integration.token'
   $cardFile = Join-Path $work 'card.json'
   & python (Join-Path $repoRoot 'scripts/release/installation-card.py') prepare `
-    --server-url $baseUrl --studio-token-file $studioToken --owner-session-file $ownerSession `
+    --server-url $baseUrl --studio-token-file $studioToken --owner-session-file $ownerSession --owner-factor-file $ownerFactor `
     --repository-url $remote --card-file $cardFile `
     --review-token-file $reviewToken --integration-token-file $integrationToken `
     --review-shell $shell | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Installed card preparation failed.' }
-  Remove-Item -LiteralPath $ownerSession -Force
+  Remove-Item -LiteralPath $ownerSession, $ownerFactor -Force
 
   $fakeProject = Join-Path $repoRoot 'scripts/release/InstalledFakeCodex/InstalledFakeCodex.csproj'
   $fakeOutput = Join-Path $work 'fake-cli'
@@ -110,6 +111,7 @@ try {
     $env:RUNNER_ID = $runnerId
     $env:RUNNER_NAME = $runnerId
     $env:RUNNER_ROLE = $role
+    if ($role -eq 'integration') { $env:RUNNER_HOSTNAME = 'scenario-integration-host' }
     $env:RUNNER_GIT_REMOTE = $remote
     $env:RUNNER_CLI_TYPE = 'codex'
     $env:RUNNER_CODEX_CLI_BIN = $fakeCodex

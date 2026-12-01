@@ -56,6 +56,41 @@ public sealed class ModelMigrationProjectEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, unknownProject.StatusCode);
     }
 
+    [Fact]
+    public async Task Claude_migration_stores_model_and_effort_together_and_keeps_the_hard_pin()
+    {
+        Seed("AGT-bulk", TaskStates.Ready, ModelIds.ClaudeHaiku45, true, CliTypes.Claude, "hard");
+        Seed("AGT-single", TaskStates.Ready, ModelIds.ClaudeOpus5, true, CliTypes.Claude, "hard");
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>()
+            .EnsureProjectForStorage(Jobs, "Migration Project", "default");
+
+        var path = $"/api/projects/{project.Id}/model-migrations/apply";
+        var request = new ApplyProjectModelMigrationRequest(ModelIds.ClaudeHaiku45);
+        using var bulk = await client.PostAsJsonAsync(path, request);
+        bulk.EnsureSuccessStatusCode();
+        Assert.Equal(["AGT-bulk"], (await bulk.Content.ReadFromJsonAsync<ApplyProjectModelMigrationResult>())!.UpdatedTaskIds);
+        using var repeated = await client.PostAsJsonAsync(path, request);
+        Assert.Empty((await repeated.Content.ReadFromJsonAsync<ApplyProjectModelMigrationResult>())!.UpdatedTaskIds);
+        using var single = await client.PutAsJsonAsync($"/api/tasks/AGT-single/model?project={project.Id}",
+            new SetJobModelRequest { Model = ModelIds.ClaudeOpus55, ThinkingLevel = "medium", PinMode = "hard" });
+        single.EnsureSuccessStatusCode();
+
+        AssertRoute("AGT-bulk", ModelIds.ClaudeHaiku55, "low");
+        AssertRoute("AGT-single", ModelIds.ClaudeOpus55, "medium");
+    }
+
+    private void AssertRoute(string id, string model, string effort)
+    {
+        using var card = JsonDocument.Parse(File.ReadAllText(Path.Combine(Jobs, TaskStates.Ready, id, "task.json")));
+        Assert.Equal(model, card.RootElement.GetProperty("model").GetString());
+        Assert.Equal(effort, card.RootElement.GetProperty("thinkingLevel").GetString());
+        Assert.True(card.RootElement.GetProperty("thinkingLevelExplicit").GetBoolean());
+        Assert.Equal("hard", card.RootElement.GetProperty("pinMode").GetString());
+    }
+
     private WebApplicationFactory<Program> Factory() =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -70,15 +105,16 @@ public sealed class ModelMigrationProjectEndpointTests : IDisposable
             }));
         });
 
-    private void Seed(string id, string state, string model, bool explicitModel)
+    private void Seed(string id, string state, string model, bool explicitModel,
+        string cliType = "codex", string pinMode = "preference")
     {
         var folder = Path.Combine(Jobs, state, id);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id, key = id, title = id, state, order = 1,
-            cliType = "codex", model, modelExplicit = explicitModel,
-            thinkingLevel = "medium",
+            cliType, model, modelExplicit = explicitModel, pinMode,
+            thinkingLevel = "high",
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "A model migration request.");
     }

@@ -208,6 +208,8 @@ public sealed partial class ScenarioContext : IDisposable
                 new CreatePrincipalRequest(
                     $"runner:{ReviewExecutorId}",
                     TaskServerPrincipalKinds.Runner,
+                    [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite,
+                        TaskServerScopes.ReviewsClaim, TaskServerScopes.ReviewsWrite, TaskServerScopes.EventsWrite],
                     RunnerId: ReviewExecutorId)));
         _reviewCredential = reviewCredential.Credential;
 
@@ -227,14 +229,20 @@ public sealed partial class ScenarioContext : IDisposable
             return $"bootstrapped coding, review-executor, and engine principals; Studio BFF is healthy";
         }
 
-        var response = await _serverClient.PostAsJsonAsync(
-            "/api/v1/management/principals",
-            new CreatePrincipalRequest(
-                $"runner:{CodingRunnerId}",
-                TaskServerPrincipalKinds.Runner,
-                RunnerId: CodingRunnerId));
-        var credential = await ReadAsync<IssuedPrincipalCredential>(response);
-        _runnerCredential = credential.Credential;
+        var owner = await ReadAsync<StudioOwnerBootstrapSessionDto>(
+            await _serverClient.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
+                new StudioBootstrapRequest("scenario-owner", "fixture owner password " + Guid.NewGuid().ToString("N"))));
+        using var ownerClient = ProtocolClient(_serverUrl);
+        ownerClient.DefaultRequestHeaders.Add("X-Studio-Session-Token", owner.SessionToken);
+        var code = await StudioFactorTestHelper.EnrollTotpAsync(ownerClient);
+        (await ownerClient.PostAsJsonAsync("/api/v1/studio/auth/step-up", new StudioStepUpRequest(code)))
+            .EnsureSuccessStatusCode();
+        var credential = await ReadAsync<IssuedPrincipalCredential>(
+            await ownerClient.PostAsJsonAsync("/api/v1/management/principals",
+                new CreatePrincipalRequest($"runner:{CodingRunnerId}", TaskServerPrincipalKinds.Runner,
+                    RunnerId: CodingRunnerId, HostId: CodingHostId)));
+        _runnerCredential = credential.Credential
+            ?? throw new InvalidOperationException("The isolated Task Server returned no coding credential.");
         return $"issued separate coding and review credentials for {CodingRunnerId} and {ReviewExecutorId}";
     }
 
@@ -262,13 +270,12 @@ public sealed partial class ScenarioContext : IDisposable
                 _root,
                 "runner",
                 "agent-host.dll",
-                new Dictionary<string, string?>
+                new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixtureDirectory))
                 {
                     ["RUNNER_AUTH_TOKEN"] = _runnerCredential,
                     ["RUNNER_HEARTBEAT_SECONDS"] = "5",
                     ["RUNNER_RUN_TIMEOUT_SECONDS"] = ScenarioExecutionBudgets.CodingRunTimeoutSeconds
                         .ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    ["SCENARIO_RELEASE_FILE"] = _fakeCliReleaseFile,
                 },
                 "--poll",
                 "--server", _serverUrl,
@@ -288,11 +295,11 @@ public sealed partial class ScenarioContext : IDisposable
         await WaitForConditionAsync(
             async () =>
             {
-                var runners = await _serverClient.GetFromJsonAsync<List<RunnerDto>>("/api/v1/runners");
+                var runners = await _serverClient.GetFromJsonAsync<List<RunnerCapabilitySnapshotDto>>("/api/v1/management/remote-hosts");
                 return runners?.Any(runner => runner.RunnerId == CodingRunnerId) == true;
             },
             _runner,
-            TimeSpan.FromSeconds(20),
+            DefaultReadinessTimeout,
             $"runner '{CodingRunnerId}' registered");
         return $"runner '{CodingRunnerId}' is registered";
     }
@@ -438,7 +445,11 @@ public sealed partial class ScenarioContext : IDisposable
             _root,
             "runner",
             "agent-host.dll",
-            LegacyRunnerEnvironment(releaseFile),
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(legacyRoot))
+            {
+                ["RUNNER_HEARTBEAT_SECONDS"] = "5",
+                ["RUNNER_RUN_TIMEOUT_SECONDS"] = "45",
+            },
             "--poll",
             "--server", backendUrl,
             "--runner-id", LegacyRunnerId,
@@ -529,22 +540,6 @@ public sealed partial class ScenarioContext : IDisposable
         }));
         File.WriteAllText(Path.Combine(task, "prompt.md"), _fixture.Task.Body);
         File.WriteAllText(Path.Combine(task, "status.md"), "Result: pending.");
-    }
-
-    /// <summary>
-    /// A managed runner host exports its own RUNNER_* configuration (client id,
-    /// server URL, CLI arguments). The scenario runner must not inherit it.
-    /// </summary>
-    private static Dictionary<string, string?> LegacyRunnerEnvironment(string releaseFile)
-    {
-        var environment = Environment.GetEnvironmentVariables().Keys
-            .Cast<string>()
-            .Where(name => name.StartsWith("RUNNER_", StringComparison.Ordinal))
-            .ToDictionary(name => name, string? (_) => null, StringComparer.Ordinal);
-        environment["RUNNER_HEARTBEAT_SECONDS"] = "5";
-        environment["RUNNER_RUN_TIMEOUT_SECONDS"] = "45";
-        environment["SCENARIO_RELEASE_FILE"] = releaseFile;
-        return environment;
     }
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response)
@@ -813,7 +808,7 @@ public sealed partial class ScenarioContext : IDisposable
               printf 'scenario-coding-agent 1.0.0\n'
               exit 0
             fi
-            while [ ! -f "$SCENARIO_RELEASE_FILE" ]; do
+            while [ ! -f "$(dirname "$0")/release" ]; do
               sleep 0.05
             done
             passing_status=0

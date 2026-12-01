@@ -202,6 +202,10 @@ a picker below 760 px, keeping the checklist at the top of the content area.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
+Lane card titles are buttons. Enter or Space opens the focused task. In windowed
+lanes, arrow and paging keys move focus between titles. Tab reaches the card's
+other controls, and Shift+F10 opens its task actions menu.
+
 ## Manual task creation
 
 The create dialog resolves the selected project's `cliDefault` and

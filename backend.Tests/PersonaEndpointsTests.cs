@@ -5,11 +5,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Cli;
+using AgentStudio.Clients;
 using AgentStudio.Host;
 using AgentStudio.Personas;
 using AgentStudio.Pipeline;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
+using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
@@ -54,6 +57,76 @@ public sealed class PersonaEndpointsTests : IDisposable
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Persona_admission_and_claim_require_current_acceptance_of_the_configured_model()
+    {
+        using var factory = BuildFactory();
+        var services = factory.Services;
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var runner = security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("persona-runner", [RunnerScopes.Claim], null, null)).Code);
+        var runnerId = runner.Runner.Id;
+        const string instanceId = "instance-a";
+        var clients = services.GetRequiredService<ClientIdentityStore>();
+        clients.EnsureEnrolledRunner(runnerId, "persona-runner");
+        clients.RecordRunnerActivity(runnerId, activeSlots: 0, availableSlots: 1, claimed: false);
+        var registry = services.GetRequiredService<V1ReviewExecutorRegistry>();
+        registry.Register(runnerId, new RegisterRunnerRequest("persona-runner", "host-a", instanceId, "test",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var workspace = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+        using var owner = await OwnerClientAsync(factory);
+        var persona = $"/api/workspaces/{workspace}/personas/operations-warden";
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync($"{persona}/activate", new { }));
+        services.GetRequiredService<ModelSelectionPolicyStore>().SetConsumer(SelectionConsumers.Persona,
+            new ConsumerModelPolicy(new ConsumerPolicyRoute(CliTypes.Claude, ClaudeCliRelease.Haiku55, "low")));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", runner.Secret);
+        var sweeps = services.GetRequiredService<PersonaSweepCoordinator>();
+        var scheduling = services.GetRequiredService<PersonaSchedulingService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(
+            CliTypes.Claude, new string('a', 64), "host-a", now, "2.1.293", "Max",
+            [new HostQuotaWindowDto("Weekly", 10, now.AddDays(1), null)], null));
+
+        void Advertise(string version, string acceptance, long generation) =>
+            registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(
+                runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, now, 180, generation,
+                [
+                    new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version),
+                    new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
+                        "model-acceptance", acceptance, CredentialGeneration: "login-1",
+                        CredentialObservedAt: now, ProbeSequence: generation),
+                ]));
+
+        Advertise("2.1.292", "ready", 1);
+        Assert.True(sweeps.RequestRun(workspace, "operations-warden", now));
+        var waiting = Assert.Single(await sweeps.SweepAsync(now, [], default), row =>
+            row.PersonaId == "operations-warden" && row.TriggerRefs.Any(trigger => trigger.StartsWith("run-now:")));
+        Assert.Equal((PersonaOccurrenceStates.Waiting, "model-route-wait"), (waiting.State, waiting.Reason));
+        Assert.Null(waiting.HostId);
+
+        Advertise("2.1.293", "ready", 2);
+        var admitted = Assert.Single(await sweeps.SweepAsync(now, [], default), row => row.Key == waiting.Key);
+        Assert.Equal((PersonaOccurrenceStates.Admitted, runnerId), (admitted.State, admitted.HostId));
+
+        Advertise("2.1.293", "unavailable", 3);
+        using (var refused = await client.PostAsJsonAsync("/api/runner/personas/claim", new { runnerId, instanceId }))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        Assert.Equal(PersonaOccurrenceStates.Admitted,
+            Assert.Single(scheduling.Receipts(workspace), row => row.Key == admitted.Key).State);
+
+        Advertise("2.1.293", "ready", 4);
+        using (var stale = await client.PostAsJsonAsync("/api/runner/personas/claim",
+                   new { runnerId, instanceId = "stale-instance" }))
+            Assert.Equal(HttpStatusCode.NoContent, stale.StatusCode);
+        var lease = await ReadOk(client.PostAsJsonAsync("/api/runner/personas/claim", new { runnerId, instanceId }));
+        Assert.Equal(admitted.Key, lease.GetProperty("key").GetString());
+        Assert.Equal(ClaudeCliRelease.Haiku55, lease.GetProperty("model").GetString());
+        Assert.Equal("low", lease.GetProperty("thinking").GetString());
     }
 
     [Fact]
