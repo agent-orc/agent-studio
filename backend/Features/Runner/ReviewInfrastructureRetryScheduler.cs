@@ -322,7 +322,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
     internal void ParkPlanFailure(TaskInfo task, string attemptId, ReviewPlanFailure failure)
     {
         var reason = HumanReviewEscalation.FormatReason(ParkedBlockerCatalog.ReviewInfrastructureExhausted,
-            $"Review plan for {attemptId} failed {failure.Count} times. {failure.Reason}");
+            HeldPlanFailureSummary(attemptId, failure));
         var parked = _escalation.EscalateAsync(task.Id, task.WatchPath, task.ProjectName,
             ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason, expectedSourceState: TaskStates.AutoReview,
             acquireMoveGuard: () => _authority.TryGuardExhaustedPlan(attemptId, failure))
@@ -330,6 +330,18 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         if (parked.Status == MoveJobStatus.Success && _authority.HasScheduledReviewInfrastructureRetry(attemptId))
             _authority.ClearScheduledReviewInfrastructureRetry(attemptId);
     }
+
+    /// <summary>
+    /// AGT-4655: the visible cause of a held attempt names the typed stage, so
+    /// the card and the operations feed tell a hand-out fault from a plan that
+    /// could not be prepared. Failures recorded before the stage existed keep
+    /// the original wording.
+    /// </summary>
+    internal static string HeldPlanFailureSummary(string attemptId, ReviewPlanFailure failure)
+        => failure.Stage is not { } stage
+            ? $"Review plan for {attemptId} failed {failure.Count} times. {failure.Reason}"
+            : $"Review {(stage == ReviewPlanFailure.HandOutStage ? "hand-out" : "plan")} for {attemptId} failed "
+              + $"{failure.Count} times and the attempt is held ({stage}). {failure.Reason}";
 
     private Contract.ReviewPlanDto BuildPlan(TaskInfo task, string resultSha)
     {

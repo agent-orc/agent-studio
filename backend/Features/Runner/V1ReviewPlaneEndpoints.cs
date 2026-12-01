@@ -545,7 +545,10 @@ public static class V1ReviewPlaneEndpoints
                 if (authority.DeferredPlanFailure(pending.AttemptId) is { } failure)
                 {
                     deferredAttempts.Add(pending.AttemptId);
-                    deferredResponse ??= PlanUnavailable(pending, failure.Reason);
+                    deferredResponse ??= failure.RetryAtUtc is null
+                        ? PlanUnavailable(pending, ReviewInfrastructureRetryScheduler.HeldPlanFailureSummary(
+                            pending.AttemptId, failure))
+                        : PlanUnavailable(pending, failure.Reason);
                     continue;
                 }
                 try
