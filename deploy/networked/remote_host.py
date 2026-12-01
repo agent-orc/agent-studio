@@ -330,7 +330,8 @@ CODING_REVIEW_SERVICE = "agent-runner-review.service"
 def coding_services(host):
     """Native systemd units the coding host runs; defaults to the runner pair."""
     services = host.get("services", list(CODING_SERVICES))
-    if not isinstance(services, list) or "agent-runner.service" not in services \
+    if not isinstance(services, list) or not all(isinstance(item, str) for item in services) \
+            or "agent-runner.service" not in services \
             or not set(services) <= set(CODING_SERVICES) or len(set(services)) != len(services):
         fail("coding services must list agent-runner.service and optionally agent-runner-review.service")
     return services
@@ -446,6 +447,7 @@ def main(request):
         return {"healthy": True, "commit": expected}
     if action == "coding_install":
         archive, original, expected, commit = fields
+        services = coding_services(host)
         incoming = Path(host["runnerIncoming"])
         if not re.fullmatch(r"[0-9a-f]{64}", expected) or digest(archive) != expected:
             fail("transferred coding release digest mismatch")
@@ -469,7 +471,7 @@ def main(request):
                 stream.extractall(incoming, filter="data")
             (incoming / "COMMIT").write_text(commit + "\n")
             (incoming / "release-id").write_text(release_id + "\n")
-        if CODING_REVIEW_SERVICE in coding_services(host):
+        if CODING_REVIEW_SERVICE in services:
             run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
         else:
             run(["sudo", "/usr/local/sbin/agent-runner-deploy"])

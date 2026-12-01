@@ -272,6 +272,20 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected],
                                  [c for c in calls if c[:2] == ["systemctl", "is-active"]])
 
+    def test_coding_install_rejects_bad_services_before_touching_incoming(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            host = self.coding_host(root, ["agent-runner-review.service"])
+            archive = root / "release.tar.gz"
+            checksum = self.release_archive(archive)
+            incoming = Path(host["runnerIncoming"])
+            before = sorted(incoming.rglob("*")) if incoming.exists() else None
+            with patch.object(remote, "run") as command, self.assertRaisesRegex(RuntimeError, "services"):
+                remote.main({"action": "coding_install", "host": host, "settings": {},
+                             "fields": [str(archive), "o", checksum, "a" * 40]})
+            command.assert_not_called()
+            self.assertEqual(before, sorted(incoming.rglob("*")) if incoming.exists() else None)
+
     def test_coding_health_failure_names_the_declared_service(self):
         with tempfile.TemporaryDirectory() as folder:
             host = self.coding_host(Path(folder), ["agent-runner.service"])
@@ -289,7 +303,9 @@ class HostAdapterTests(unittest.TestCase):
         manifest["hosts"].append(second)
         deploy.validate(manifest)
         self.assertEqual(["coding", "kori"], [h["id"] for h in deploy.host_of(manifest, "coding")])
-        for bad in (["agent-runner-review.service"], ["agent-runner.service", "ssh.service"], "agent-runner.service"):
+        for bad in (["agent-runner-review.service"], ["agent-runner.service", "ssh.service"], "agent-runner.service",
+                    ["agent-runner.service", ["agent-runner-review.service"]],
+                    ["agent-runner.service", {"unit": "x"}]):
             second["services"] = bad
             with self.subTest(bad=bad), self.assertRaisesRegex(deploy.DeployError, "services"):
                 deploy.validate(manifest)
