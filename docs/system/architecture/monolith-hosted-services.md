@@ -102,6 +102,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | ResultSummaryRetryScheduler | !PD | apply-recover | Authority |
 | AttemptArchiveIndexWarmupService | always | infra | Authority host |
 | RemoteQueueStarvationWatchdog | !PD | report | Authority host |
+| RemoteAttemptReceiptSweep | !PD | apply-recover | Authority. AGT-4660: writes the usage receipt or unpriced marker of remote coding attempts that ended (terminal, or lease expired) without a completion. No lane move. |
 | AcceptedResearchPublicationRecovery | !PD, outside test hosts | infra | Authority host. Reconciles indexed, committed Magazine publications and updates card receipts. Makes no transition decision. |
 | AuditSinkForwarder | always | infra | Authority host. Copies control plane audit entries to the configured off-host sink, records the forwarded position, and alerts when the sink stops accepting entries (security model SM-1). Idle without a sink. Makes no transition decision. |
 | ControlPlaneAuditVerifier | always | report | Authority host. Recomputes the control plane audit chain, compares it with the sink, and raises an acute alert on a change, gap, or mismatch (security model SM-1). Makes no transition decision. |
