@@ -150,7 +150,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         // standard short-context estimate that the price note describes.
         if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice
             && cost.ModelId is { } seededId && ShortContextOnlySeeds.Contains(seededId))
-            return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, seededId, ModelKnown: false, cost.Status,
+            return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, seededId, ModelKnown: false,
+                EconomyPricing.PriceStatus.NoPriceForDate,
                 PriceBasis: null, IncompleteReason: UnsupportedLongContext);
 
         if (!cost.HasPrice || cost.Total is null || cost.Price is null)

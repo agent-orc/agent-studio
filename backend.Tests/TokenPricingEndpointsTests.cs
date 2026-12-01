@@ -21,10 +21,13 @@ public class TokenPricingEndpointsTests
         ]));
 
         Assert.False(rows[0].Estimate.ModelKnown);
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, rows[0].Estimate.Status);
+        Assert.Equal(0m, rows[0].Estimate.Total);
         Assert.Equal("unsupported-long-context", rows[0].Estimate.IncompleteReason);
         Assert.Null(rows[0].Estimate.PriceBasis);
         // Without request-size evidence the row is the documented short-context estimate.
         Assert.True(rows[1].Estimate.ModelKnown);
+        Assert.Equal(TokenEconomy.PriceStatus.Resolved, rows[1].Estimate.Status);
         Assert.StartsWith("Standard short-context API tariff", rows[1].Estimate.PriceBasis!.Note);
     }
 
