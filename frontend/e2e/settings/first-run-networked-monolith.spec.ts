@@ -145,9 +145,9 @@ test('networked monolith verifies the owner and explains the Task Server topolog
     await hostStep.scrollIntoViewIfNeeded();
     await hostStep.screenshot({ path: join(resultDir, `first-run-monolith-host-${theme}.png`) });
   }
-  await page.getByTestId('first-run-open-runner-enrollment').click();
-  await expect(page).toHaveURL(/workspace\/settings\/access/);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: join(resultDir, 'first-run-monolith-390.png'), fullPage: true });
+  await page.getByTestId('first-run-open-runner-enrollment').click();
+  await expect(page).toHaveURL(/workspace\/settings\/access/);
 });
