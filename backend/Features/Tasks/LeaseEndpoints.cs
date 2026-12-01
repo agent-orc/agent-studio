@@ -5,6 +5,8 @@ using AgentStudio.Runner;
 using System.Text;
 using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
+using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
+using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
 
 namespace AgentStudio.Tasks;
 
@@ -1184,6 +1186,18 @@ public static class LeaseEndpoints
                     {
                         if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                         {
+                            QuotaWaitMarker.Clear(task.FolderPath);
+                            var installed = capabilityRegistry.CliModelCapabilityFor(
+                                req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
+                            if (quotaPlan.CliType == CliTypes.Claude
+                                && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
+                                && InstalledCliVersionPolicy.IsBelow(installed, minimum))
+                            {
+                                var versionRefusal = ModelPinAdmissionPolicy.Evaluate(quotaPlan.CliType, quotaPlan.Model,
+                                    task.ModelExplicit, installed);
+                                RecordRejection(task, ModelPinAdmissionPolicy.RejectionCode, versionRefusal.Reason);
+                                continue;
+                            }
                             var modelDecision = capabilityRegistry.ModelAdmission(
                                 req.RunnerId.Trim(), req.CapabilityInstanceId,
                                 quotaPlan.CliType, quotaPlan.Model);
@@ -1191,7 +1205,6 @@ public static class LeaseEndpoints
                                 quotaPlan.CliType, quotaPlan.Model!);
                             var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                 req.RunnerName, key, modelDecision);
-                            QuotaWaitMarker.Clear(task.FolderPath);
                             RecordRejection(task,
                                 modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
                                     ? "host-model-unavailable" : "host-capability-missing", reason, key);
@@ -1222,12 +1235,18 @@ public static class LeaseEndpoints
                         req.RunnerId.Trim(),
                         req.CapabilityInstanceId,
                         cliType);
+                    // For version-gated Claude routes the claiming host's live acceptance
+                    // is authoritative. Claude runners do not advertise a picker model list.
+                    var supportedModels = modelCapability?.SupportedModels;
+                    if (cliType == CliTypes.Claude && quotaPlan.Model is { } claudeModel
+                        && ClaudeCliRelease.MinimumVersionForModel(claudeModel) is not null)
+                        supportedModels = capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                            cliType, claudeModel) == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                            ? [claudeModel] : [];
                     var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
-                        cliType,
-                        quotaPlan.Model,
+                        cliType, quotaPlan.Model,
                         explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
-                        modelCapability?.InstalledVersion,
-                        modelCapability?.SupportedModels);
+                        modelCapability?.InstalledVersion, supportedModels);
                     if (!modelAdmission.IsAllowed)
                     {
                         RecordRejection(

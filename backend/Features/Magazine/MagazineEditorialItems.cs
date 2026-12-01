@@ -11,7 +11,8 @@ public sealed record MagazineEditorialItem(
     string HowDerived,
     IReadOnlyList<string> Evidence,
     string Proposal,
-    [property: JsonRequired] bool NeedsOwner);
+    [property: JsonRequired] bool NeedsOwner,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Origin = null);
 
 /// <summary>Validates editorial findings for Magazine writes and report delivery readers.</summary>
 public static class MagazineEditorialItems
@@ -41,6 +42,12 @@ public static class MagazineEditorialItems
                 throw Invalid("Item IDs must be free of whitespace and control characters.");
             if (!ids.Add(item.Id))
                 throw Invalid("Item IDs must be unique within an article.");
+            if (item.Origin is not null)
+            {
+                ValidateText(item.Origin, "item origin", MaxIdLength);
+                if (item.Origin.Any(char.IsWhiteSpace) || item.Origin.Any(char.IsControl))
+                    throw Invalid("Item origins must be free of whitespace and control characters.");
+            }
             if (item.Importance is < 0 or > 100)
                 throw Invalid("Item importance must be an integer from 0 to 100.");
 

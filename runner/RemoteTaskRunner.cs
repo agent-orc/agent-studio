@@ -1725,8 +1725,11 @@ public sealed class RemoteTaskRunner
                     var completedGeneration = processResult.ExitCode == 0
                         ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc) : null;
                     if (processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
-                        && classified.Decision.Outcome is ExecutionOutcomeKind.SuccessfulCompletion
+                        && classified.Decision.Outcome is (ExecutionOutcomeKind.SuccessfulCompletion
                             or ExecutionOutcomeKind.ExplicitAgentBlocker)
+                        && (invocation.CliType != CliSelection.ClaudeCli
+                            || ClaudeCliRelease.MinimumVersionForModel(invocation.Model) is null
+                            || RunnerModelAcceptanceProbe.ObservedRequestedModel(processResult, invocation.Model)))
                         RunnerModelAcceptanceProbe.Shared.RecordSuccess(invocation.CliType, invocation.Model, completedGeneration ?? modelGeneration);
                     var stopped = operatorStopRequested?.Invoke() == true;
                     var raw = classified.Decision.RawFacts;

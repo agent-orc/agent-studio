@@ -275,7 +275,8 @@ public sealed partial class AttemptAuthorityService
         Func<DateTime>? utcNow,
         IAtomicJsonFileWriter? writer,
         Func<string, string> readArchiveText,
-        bool suppressStartupWrites = false)
+        bool suppressStartupWrites = false,
+        bool compatibilityProbe = false)
     {
         _logger = logger;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -284,10 +285,13 @@ public sealed partial class AttemptAuthorityService
         _useJournal = _writer is AtomicJsonFileWriter;
         var root = configuration["TaskRepository"];
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
-        LoadReviewRestartFences();
-        CleanupStaleTemporaryFiles();
-        _state = Load(out var recovery, out var pending);
-        if (recovery is not null)
+        if (!compatibilityProbe)
+        {
+            LoadReviewRestartFences();
+            CleanupStaleTemporaryFiles();
+        }
+        _state = Load(out var recovery, out var pending, compatibilityProbe);
+        if (recovery is not null && !compatibilityProbe)
             CompleteJournalRecovery(_state, recovery, pending);
         var requiresCompactionMigration = _state.SchemaVersion < CurrentSchemaVersion;
         if (requiresCompactionMigration && !suppressStartupWrites && _path is not null
@@ -319,6 +323,19 @@ public sealed partial class AttemptAuthorityService
     }
 
     public string? RecoverySource => _recoverySource;
+
+    internal static void VerifyServingCompatibility(string workspace)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = workspace }).Build();
+        var reader = new AttemptAuthorityService(configuration,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AttemptAuthorityService>.Instance,
+            null, null, File.ReadAllText, suppressStartupWrites: true, compatibilityProbe: true);
+        var directory = Path.GetDirectoryName(reader._path!)!;
+        if (Directory.Exists(directory))
+            foreach (var path in Directory.EnumerateFiles(directory, ArchiveFilePattern))
+                reader.LoadArchive(path);
+    }
 
     private void WriteSchema6MigrationBackup()
     {
@@ -3107,10 +3124,11 @@ public sealed partial class AttemptAuthorityService
     private ReviewAttemptRecord? FindIdempotentReview(string taskKey, string key) => _state.ReviewAttempts.FirstOrDefault(
         x => Same(x.TaskKey, taskKey) && x.IdempotencyKeys.Contains(key));
 
-    private AuthorityState Load(out JournalRecoveryIntent? recovery, out JournalRecoveryIntent? pending)
+    private AuthorityState Load(out JournalRecoveryIntent? recovery, out JournalRecoveryIntent? pending,
+        bool compatibilityProbe = false)
     {
         pending = _useJournal && _path is not null ? ReadJournalRecoveryIntent() : null;
-        var state = LoadSnapshot(pending, out recovery);
+        var state = LoadSnapshot(pending, out recovery, compatibilityProbe);
         if (recovery is not null)
         {
             // Fence after replay. A later delta can carry the old epoch and live leases.
@@ -3120,7 +3138,20 @@ public sealed partial class AttemptAuthorityService
         return state;
     }
 
-    private AuthorityState LoadSnapshot(JournalRecoveryIntent? pending, out JournalRecoveryIntent? recovery)
+    private static AuthorityState ReadSnapshot(string text)
+    {
+        var state = JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)
+            ?? throw new InvalidDataException("Attempt authority snapshot contained null.");
+        if (state.SchemaVersion < 0 || state.SchemaVersion > CurrentSchemaVersion)
+            throw new UnsupportedAuthoritySchemaException(state.SchemaVersion);
+        return state;
+    }
+
+    private sealed class UnsupportedAuthoritySchemaException(int schemaVersion)
+        : NotSupportedException($"Attempt authority schema {schemaVersion} is incompatible.");
+
+    private AuthorityState LoadSnapshot(JournalRecoveryIntent? pending, out JournalRecoveryIntent? recovery,
+        bool compatibilityProbe)
     {
         recovery = null;
         if (_path is null) return new AuthorityState();
@@ -3128,12 +3159,12 @@ public sealed partial class AttemptAuthorityService
         {
             if (!File.Exists(_path + ".bak"))
             {
-                if (pending is not null)
+                if (pending is not null || (compatibilityProbe
+                    && (File.Exists(JournalPath) || File.Exists(JournalPath + ".bak"))))
                     throw new InvalidDataException("Attempt authority journal recovery requires a snapshot.");
                 return new AuthorityState();
             }
-            var backup = JsonSerializer.Deserialize<AuthorityState>(File.ReadAllText(_path + ".bak"), JsonOptions)
-                ?? throw new InvalidDataException("Attempt authority backup contained null.");
+            var backup = ReadSnapshot(File.ReadAllText(_path + ".bak"));
             recovery = ReplayJournal(backup, pending);
             backup.AuthorityEpoch++;
             FenceRecoveredAttempts(backup);
@@ -3143,21 +3174,19 @@ public sealed partial class AttemptAuthorityService
             return backup;
         }
         string? primaryText = null;
+        AuthorityState state;
         try
         {
             primaryText = File.ReadAllText(_path);
-            var state = JsonSerializer.Deserialize<AuthorityState>(primaryText, JsonOptions)
-                ?? throw new InvalidDataException("Attempt authority primary contained null.");
+            state = ReadSnapshot(primaryText);
             recovery = ReplayJournal(state, pending);
-            return state;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not UnsupportedAuthoritySchemaException)
         {
             var backupPath = _path + ".bak";
             try
             {
-                var backup = JsonSerializer.Deserialize<AuthorityState>(File.ReadAllText(backupPath), JsonOptions)
-                    ?? throw new InvalidDataException("Attempt authority backup contained null.");
+                var backup = ReadSnapshot(File.ReadAllText(backupPath));
                 var corruptText = primaryText ?? File.ReadAllText(_path);
                 recovery = ReplayJournal(backup, pending);
                 backup.LastFenceByTask = new Dictionary<string, long>(
@@ -3168,6 +3197,8 @@ public sealed partial class AttemptAuthorityService
                 // A recovered epoch uses a new numeric fence range as well, so
                 // a lease whose last write was lost cannot reuse its old fence.
                 FenceRecoveredAttempts(backup);
+                if (compatibilityProbe) return backup;
+
                 var quarantinedPath = _path + $".corrupt-{_utcNow():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json";
                 // Journal recovery may still need the epoch and fences readable from this
                 // file if interrupted before it publishes the replacement snapshot.
@@ -3186,6 +3217,20 @@ public sealed partial class AttemptAuthorityService
                     new AggregateException(ex, backupFailure));
             }
         }
+        if (compatibilityProbe && File.Exists(_path + ".bak"))
+        {
+            try
+            {
+                _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                // The primary and journal replayed successfully. Keep rejecting
+                // recognizable unsupported schemas, but tolerate a malformed spare.
+                _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
+            }
+        }
+        return state;
     }
 
     private static Dictionary<string, long> ReadRecoverableFences(string text)
@@ -4250,6 +4295,8 @@ public sealed partial class AttemptAuthorityService
             var archive = JsonSerializer.Deserialize<AuthorityArchive>(
                 _readArchiveText(path),
                 JsonOptions) ?? new AuthorityArchive();
+            if (archive.SchemaVersion < 0 || archive.SchemaVersion > ArchiveSchemaVersion)
+                throw new UnsupportedAuthoritySchemaException(archive.SchemaVersion);
             archive.RunAttempts ??= [];
             archive.ReviewAttempts ??= [];
             NormalizeRecords(archive.RunAttempts, archive.ReviewAttempts, migrateUnscopedIdempotency: false);

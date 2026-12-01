@@ -10,8 +10,25 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
 
+if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
+{
+    try
+    {
+        Environment.ExitCode = ServingGeneration.Probe(workspace, stateRoot, Console.Out);
+    }
+    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+        or InvalidDataException or NotSupportedException or System.Text.Json.JsonException or OverflowException)
+    {
+        Console.Error.WriteLine($"Serving candidate verification failed. {exception.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args is ["--downgrade-attempt-authority-schema6", var taskRepository])
 {
+    if (ServingGeneration.IsManaged(taskRepository))
+        throw new InvalidOperationException("Managed serving generations require rollback by verified transfer.");
     AgentStudio.Runner.AttemptAuthorityService.DowngradeToSchema6(taskRepository);
     return;
 }
@@ -97,6 +114,24 @@ var underTestHost = Array.Exists(
     AppDomain.CurrentDomain.GetAssemblies(),
     a => a.GetName().Name?.StartsWith("xunit", StringComparison.OrdinalIgnoreCase) == true);
 HostStartupConfiguration.LoadLocalSettings(builder, args, underTestHost);
+
+// Acquire before constructing any writer, initializing durable state, or
+// starting Kestrel. The process, including its shutdown work, owns the grant.
+long? servingGeneration;
+try
+{
+    servingGeneration = ServingGeneration.Start(builder.Configuration,
+        AgentStudio.TaskServer.Contracts.LocalStateRoot.Resolve);
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+    or InvalidDataException or NotSupportedException or System.Text.Json.JsonException or OverflowException
+    or AgentStudio.TaskServer.Contracts.LocalStateRootUnavailableException)
+{
+    Log.Fatal("serving-generation-startup-failed {Reason}", exception.Message);
+    await Log.CloseAndFlushAsync();
+    Environment.ExitCode = 1;
+    return;
+}
 
 // AGT-3401: machine-local state (batch gates, gate cache, quota and routing
 // state) lives below an absolute local data directory. Resolve it before any
@@ -1593,6 +1628,9 @@ builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseR
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
+builder.Services.AddSingleton<AgentStudio.Magazine.AcceptedResearchArticlePublisher>();
+if (!publicDemoExecutionProfile && !underTestHost)
+    builder.Services.AddHostedService<AgentStudio.Magazine.AcceptedResearchPublicationRecovery>();
 builder.Services.AddSingleton(sp => new OperatorDecisionLog(
     OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<OperatorDecisionOptions>().Retention, sp.GetRequiredService<TimeProvider>(),
@@ -2043,6 +2081,9 @@ app.UseGitReadRequestGuard(app.Configuration);
 var publishedArtifactSha = app.Services.GetRequiredService<PublishedArtifactSha>().Value;
 app.Use(async (context, next) =>
 {
+    if (servingGeneration is { } generation)
+        context.Response.Headers[ServingGeneration.Header] =
+            generation.ToString(System.Globalization.CultureInfo.InvariantCulture);
     if (publishedArtifactSha is not null && context.Request.Path.StartsWithSegments("/api"))
         context.Response.OnStarting(() =>
         {
