@@ -279,6 +279,7 @@ export interface DecisionHistoryEntry {
   actor: string;
   at: string;
   note?: string | null;
+  applyOutcome?: string | null;
 }
 
 /**
