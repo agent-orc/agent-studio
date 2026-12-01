@@ -44,8 +44,9 @@ push markers.
 The edge and frontend containers stay in front of the switch (AGT-4548). The
 frontend Caddy holds API requests for up to 90 seconds (longer than the 10 s stop grace plus
 70 s health wait; a candidate not healthy by then fails the switch) while the API container
-is stopped and its successor starts, and the edge holds requests the same way
-while the frontend container is replaced. Caddy retries only requests it could
+is stopped and its successor starts. The frontend that holds those requests is
+replaced only after the new API is healthy, and the edge holds requests the same
+way while the frontend container is replaced. Caddy retries only requests it could
 not dial, so a write that reached the old API settles there and is never sent
 twice. The hold stays below the 100 second Cloudflare origin timeout. SignalR
 streams of the old API close at stop and reconnect through the held path.
@@ -54,16 +55,19 @@ Install the current `compose.yaml` and Caddyfiles of
 and recreate `edge` once outside a deploy; later switches leave it running.
 
 Before any container stops, the switch copies the static bundle of the running
-frontend and of the candidate web image into `<STUDIO_DATA_DIR>/web-assets/`.
+frontend into `<STUDIO_DATA_DIR>/web-assets/` and checks the candidate web
+image's bundle against it; the candidate's files are copied there only after
+the cutover, so a rejected switch never publishes them.
 The frontend mounts `web-assets/files` read-only at `/srv/retained` and serves
 a requested file from there when its own release lacks it, so open tabs keep
 loading the lazy chunks of their release. `index.html` always comes from the
 serving release. The newest three release manifests under
 `web-assets/releases/` keep their files; releases are recorded and older files
 pruned only after a switch has cut over, so a rejected switch keeps every
-retained bundle. A retained file is never overwritten: when a later release has
-different bytes at the same path, the earlier bytes stay and the later release
-does not claim that path. Rollback stages the same way. On a managed workspace the candidate API
+retained bundle. A retained file is never overwritten: deploy and rollback
+reject a running or candidate bundle that changes the bytes at a path a kept
+release claims, so give a changed static file a new name. Rollback stages the
+same way. On a managed workspace the candidate API
 passes the serving-generation probe before anything is staged or stopped, so a
 candidate or rollback image that cannot read the active durable format leaves
 the current release serving.

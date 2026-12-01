@@ -166,19 +166,18 @@ def retain_web_assets(root, staged, release):
     return names
 
 
-def copy_web_assets(root, staged, release, claimed=(), strict=False):
+def copy_web_assets(root, staged, release, claimed=(), write=True):
     """Copy one release's static files into the retained set without pruning.
 
     Files land atomically so the frontend never serves a partial asset.
     index.html is never retained because the shell must come from the serving
     release. A path claimed by a kept release (or by a release staged earlier
-    in the same switch, passed in `claimed`) is never overwritten with other
-    bytes. With `strict`, a release that brings different bytes for such a
-    path is refused, because the URL could then serve only one of them and a
-    retained client would receive foreign bytes. Without `strict` (the
-    serving release, whose bytes clients already receive) the path is left
-    unclaimed. Files no kept release claims are leftovers of a rejected
-    candidate and may be replaced.
+    in the same switch, passed in `claimed`) is never overwritten: a release
+    that brings different bytes for it is refused, because one URL can serve
+    only one of them and a retained or serving client would receive foreign
+    bytes. Files no kept release claims may be replaced.
+    With `write=False` the release is only checked and nothing is copied, so
+    a candidate's files stay private until its cutover succeeded.
     Returns the paths this release claims.
     """
     root, staged = Path(root), Path(staged)
@@ -200,10 +199,11 @@ def copy_web_assets(root, staged, release, claimed=(), strict=False):
                 names.append(relative.as_posix())
                 continue
             if relative.as_posix() in claimed:
-                if strict:
-                    fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
-                         "give changed static files a new name")
-                continue
+                fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
+                     "give changed static files a new name")
+        if not write:
+            names.append(relative.as_posix())
+            continue
         target.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(target.parent, 0o755)
         descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
@@ -261,7 +261,7 @@ def record_web_releases(root, staged_releases):
             path.rmdir()
 
 
-def stage_web_assets(root, source, release, from_image, claimed=(), strict=False):
+def stage_web_assets(root, source, release, from_image, claimed=(), write=True):
     """Copy /srv/studio out of a web image or running container into the retained set."""
     created = run(["docker", "create", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
@@ -270,18 +270,20 @@ def stage_web_assets(root, source, release, from_image, claimed=(), strict=False
         finally:
             if created:
                 subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
-        return release, copy_web_assets(root, staged, release, claimed, strict)
+        return release, copy_web_assets(root, staged, release, claimed, write)
 
 
 def stage_switch_web_assets(directory, env_file, data, web_image):
     """Stage both bundles before any container stops (AGT-4548).
 
     Open tabs of the serving release keep loading their lazy chunks after the
-    switch, and the candidate's files are in place before its shell is served.
-    The running bundle is copied first; a candidate that changes the bytes
-    of a path the running or a kept release claims is refused.
-    Returns a commit callable that records both releases and prunes; call it
-    only after the cutover succeeded.
+    switch. The running bundle (already public) is copied first. The
+    candidate is only checked here, so a rejected switch never publishes its
+    files through the retained mount; the candidate frontend serves its own
+    bundle from /srv/studio. A bundle that changes the bytes of a path the
+    running or a kept release claims is refused.
+    Returns a commit callable that copies the candidate, records both
+    releases and prunes; call it only after the cutover succeeded.
     """
     if not data.is_absolute():
         fail("server switch needs an absolute STUDIO_DATA_DIR")
@@ -292,9 +294,13 @@ def stage_switch_web_assets(directory, env_file, data, web_image):
         running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
         staged.append(stage_web_assets(retained, running_web, running_image, from_image=False))
     claimed = {name for _, names in staged for name in names}
-    staged.append(stage_web_assets(retained, web_image, image_identity(web_image), from_image=True,
-                                   claimed=claimed, strict=True))
-    return lambda: record_web_releases(retained, staged)
+    candidate = image_identity(web_image)
+    stage_web_assets(retained, web_image, candidate, from_image=True, claimed=claimed, write=False)
+
+    def commit():
+        staged.append(stage_web_assets(retained, web_image, candidate, from_image=True, claimed=claimed))
+        record_web_releases(retained, staged)
+    return commit
 
 
 def image_identity(reference):
@@ -339,9 +345,12 @@ def switch_server_locked(host, api_image, web_image, changes, env_file):
         # The fenced writer handover needs the old owner gone before the new one
         # starts. Stop grace plus the health wait must stay inside the edge's
         # lb_try_duration (Caddyfile.frontend, EDGE_HOLD_SECONDS) so held
-        # requests reach the replacement instead of failing.
+        # requests reach the replacement instead of failing. The frontend that
+        # holds those requests stays up through the handover and is replaced
+        # only after the API is healthy, so no held request loses its proxy.
         run([*args, "stop", "--timeout", str(API_STOP_SECONDS), "api"], cwd=directory)
-        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api", "frontend")
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api")
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
     else:
         commit_web_assets = stage_switch_web_assets(directory, env_file, data, web_image)
         env_set(env_file, changes)
