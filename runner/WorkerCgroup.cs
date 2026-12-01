@@ -433,6 +433,7 @@ internal sealed class WorkerCgroup
         string fileName, IReadOnlyList<string> arguments, string workingDirectory,
         IReadOnlyDictionary<string, string?> environment, CancellationToken ct, Action<string>? onOutput = null)
     {
+        VerifyEffective(grant);
         var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
         try
         {

@@ -85,7 +85,7 @@ public sealed class PostWorkDaemonTests : IDisposable
     [InlineData(125, 0, "2026-11-30T18:00:00.123Z", false)] // clock-independent: inspect output is parsed, never compared with now
     [InlineData(125, 0, "0001-01-01T00:00:00Z", true)]
     [InlineData(125, 0, "", true)]
-    [InlineData(125, 1, "", true)]
+    [InlineData(125, 1, "", false)] // a failed inspect proves nothing about the start
     [InlineData(1, 1, "", false)]
     [InlineData(0, 0, "0001-01-01T00:00:00Z", false)]
     public void Only_a_container_that_never_started_counts_as_a_launch_refusal(
