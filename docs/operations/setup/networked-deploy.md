@@ -58,8 +58,11 @@ The frontend mounts `web-assets/files` read-only at `/srv/retained` and serves
 a requested file from there when its own release lacks it, so open tabs keep
 loading the lazy chunks of their release. `index.html` always comes from the
 serving release. The newest three release manifests under
-`web-assets/releases/` keep their files; older files are pruned at the next
-switch. Rollback stages the same way. On a managed workspace the candidate API
+`web-assets/releases/` keep their files; releases are recorded and older files
+pruned only after a switch has cut over, so a rejected switch keeps every
+retained bundle. A retained file is never overwritten: when a later release has
+different bytes at the same path, the earlier bytes stay and the later release
+does not claim that path. Rollback stages the same way. On a managed workspace the candidate API
 passes the serving-generation probe before anything is staged or stopped, so a
 candidate or rollback image that cannot read the active durable format leaves
 the current release serving.

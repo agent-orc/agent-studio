@@ -81,7 +81,8 @@ class HostAdapterTests(unittest.TestCase):
                 remote.switch_server(host, "previous-release", "web-image", {"STUDIO_API_DIGEST": "previous-digest"})
             verify.assert_called_once_with("previous-release", Path(folder) / "workspace", Path(folder) / "home")
             stage.assert_called_once_with(folder, str(env), Path(folder), "web-image")
-            self.assertEqual(["stop", "api"], docker.call_args_list[1].args[0][-2:])
+            self.assertEqual(["stop", "--timeout", "30", "api"], docker.call_args_list[1].args[0][-4:])
+            stage.return_value.assert_called_once_with()
             self.assertEqual(["--wait", "--wait-timeout", "180", "api", "frontend"],
                              docker.call_args_list[2].args[0][-5:])
 
@@ -93,12 +94,13 @@ class HostAdapterTests(unittest.TestCase):
             host = {"envFile": str(env), "composeDir": folder}
             rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
             with patch.object(remote, "verify_serving_candidate", return_value=5), \
-                    patch.object(remote, "stage_switch_web_assets"), \
+                    patch.object(remote, "stage_switch_web_assets") as stage, \
                     patch.object(remote, "run", return_value=json.dumps(rendered)) as docker:
                 with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
                     remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "incoming-digest"})
                 docker.assert_called_once()
                 self.assertEqual("config", docker.call_args.args[0][4])
+                stage.return_value.assert_not_called()
             self.assertEqual(original, env.read_text())
             self.assertEqual([], list(Path(folder).glob(".networked-env-*")))
 
@@ -349,12 +351,12 @@ class HostAdapterTests(unittest.TestCase):
             self.assertFalse((files / "index.html").exists())
             self.assertEqual("chunk a", (files / "chunk-old.js").read_text())
             self.assertEqual("chunk b", (files / "chunk-new.js").read_text())
-            self.assertEqual("logo b", (files / "media" / "logo.svg").read_text())
+            self.assertEqual("logo a", (files / "media" / "logo.svg").read_text())
             self.assertEqual(0o644, (files / "chunk-new.js").stat().st_mode & 0o777)
             release("c", "c")
             release("d", "d")
             self.assertFalse((files / "chunk-old.js").exists())
-            self.assertEqual({"chunk-new.js", "chunk-c.js", "chunk-d.js", "media/logo.svg"},
+            self.assertEqual({"chunk-new.js", "chunk-c.js", "chunk-d.js"},
                              {p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()})
             self.assertEqual({"b" * 12, "c" * 12, "d" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
             # Restaging the serving release makes it newest again instead of dropping it.
@@ -362,6 +364,71 @@ class HostAdapterTests(unittest.TestCase):
             release("e", "e")
             self.assertTrue((files / "chunk-new.js").exists())
             self.assertFalse((files / "chunk-c.js").exists())
+
+    def test_retained_path_keeps_the_bytes_of_the_release_that_wrote_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "web-assets"
+
+            def release(name):
+                staged = Path(folder) / f"stage-{name}"
+                staged.mkdir()
+                (staged / "favicon.svg").write_text(f"icon {name}")
+                return remote.retain_web_assets(root, staged, name * 12)
+
+            self.assertEqual(["favicon.svg"], release("a"))
+            # The later release does not claim the path and cannot replace the bytes.
+            self.assertEqual([], release("b"))
+            self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
+
+    def test_rejected_switch_keeps_retained_bundles_until_cutover(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            root = Path(folder) / "web-assets"
+            for name in "abc":
+                staged = Path(folder) / f"stage-{name}"
+                staged.mkdir()
+                (staged / f"chunk-{name}.js").write_text(name)
+                remote.retain_web_assets(root, staged, name * 12)
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
+
+            def fake_run(argv, cwd=None, timeout=None):
+                if argv[:2] == ["docker", "inspect"]:
+                    return "sha256:" + "c" * 12
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    return "sha256:" + "d" * 12
+                if argv[:2] == ["docker", "create"]:
+                    return "created"
+                if argv[:2] == ["docker", "cp"]:
+                    (Path(argv[3]) / "chunk-d.js").write_text("d")
+                    return ""
+                return json.dumps(rendered)
+
+            with patch.object(remote, "verify_serving_candidate", return_value=5), \
+                    patch.object(remote, "compose_ps", return_value="running"), \
+                    patch.object(remote, "run", side_effect=fake_run), \
+                    patch.object(remote.subprocess, "run"):
+                with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
+                    remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "x"})
+            self.assertTrue((root / "files" / "chunk-a.js").exists())
+            self.assertEqual({"a" * 12, "b" * 12, "c" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
+
+    def test_failure_streak_is_measured_through_the_recovering_probe(self):
+        sampler = deploy.AvailabilitySampler(["probe"], 1)
+        results = iter([1, 0])
+        clock = iter([10.0, 10.0, 13.5])
+        with patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: subprocess.CompletedProcess(a, next(results))), \
+                patch.object(deploy.time, "monotonic", side_effect=lambda: next(clock)):
+            sampler.sample()
+            sampler.sample()
+        self.assertEqual(3.5, sampler.longest)
+
+    def test_edge_hold_outlasts_api_stop_and_health_wait(self):
+        caddy = (ROOT.parents[0] / "compose" / "monolith-networked" / "Caddyfile.frontend").read_text()
+        holds = {int(v) for v in __import__("re").findall(r"lb_try_duration (\d+)s", caddy)}
+        self.assertEqual({remote.EDGE_HOLD_SECONDS}, holds)
+        self.assertGreater(remote.EDGE_HOLD_SECONDS, remote.API_STOP_SECONDS + remote.API_WAIT_SECONDS)
 
     def test_retained_web_assets_refuse_links_and_unidentified_releases(self):
         with tempfile.TemporaryDirectory() as folder:
