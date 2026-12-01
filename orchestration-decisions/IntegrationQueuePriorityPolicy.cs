@@ -1,0 +1,62 @@
+namespace AgentStudio.OrchestrationDecisions;
+
+/// <summary>
+/// One red-develop incident as the post-merge record holds it: the repair card it registered,
+/// its fingerprint and whether the incident is still open.
+/// </summary>
+public sealed record RedDevelopRepairRegistration(string RepairCard, string Fingerprint, bool Resolved);
+
+/// <summary>
+/// Frozen red-develop facts of one project, read by the host from its post-merge record.
+/// <paramref name="DevelopState"/> is the recorded develop disposition (<c>green</c>, <c>red</c>,
+/// <c>running</c>, <c>inconclusive</c>); <paramref name="LineStopped"/> is true while a line stop is recorded.
+/// </summary>
+public sealed record IntegrationRedDevelopFacts(string DevelopState, bool LineStopped,
+    IReadOnlyList<RedDevelopRepairRegistration> Repairs)
+{
+    /// <summary>No post-merge record: nothing is red, so nothing is a red-develop repair.</summary>
+    public static IntegrationRedDevelopFacts None { get; } = new("green", false, []);
+}
+
+/// <summary>Queue tier of a waiting delivery. A lower value is dequeued first.</summary>
+public enum IntegrationQueueClass
+{
+    /// <summary>The card holds a queued conflict-recovery reservation on this target.</summary>
+    ConflictRecovery = 0,
+    /// <summary>The card is the registered repair of an open incident of the current red develop.</summary>
+    RedDevelopRepair = 1,
+    Ordinary = 2,
+}
+
+/// <summary><see cref="Reason"/> is set when the tier moves the delivery ahead of ordinary deliveries.</summary>
+public sealed record IntegrationQueuePlacement(IntegrationQueueClass Class, string? Reason);
+
+/// <summary>
+/// AGT-4656: the order of waiting deliveries in the integration lane. A running integration is never
+/// preempted. Conflict-recovery reservations keep their place first; a registered red-develop repair
+/// for the current red state follows them, ahead of ordinary deliveries. Within one tier the host's
+/// delivery order holds. The classification comes from the post-merge incident record, never from text.
+/// </summary>
+public static class IntegrationQueuePriorityPolicy
+{
+    public const string RedDevelopRepairReason = "red-develop-repair";
+
+    public static IntegrationQueuePlacement Place(string card, bool holdsConflictReservation,
+        IntegrationRedDevelopFacts redDevelop)
+    {
+        ArgumentNullException.ThrowIfNull(redDevelop);
+        if (holdsConflictReservation) return new(IntegrationQueueClass.ConflictRecovery, null);
+        if (!IsRed(redDevelop)) return new(IntegrationQueueClass.Ordinary, null);
+        var incident = redDevelop.Repairs.FirstOrDefault(item => !item.Resolved
+            && string.Equals(item.RepairCard, card, StringComparison.Ordinal));
+        return incident is null
+            ? new(IntegrationQueueClass.Ordinary, null)
+            : new(IntegrationQueueClass.RedDevelopRepair,
+                $"{RedDevelopRepairReason}: the card repairs open red-develop incident {incident.Fingerprint} "
+                + $"while develop is {(redDevelop.LineStopped ? "line-stopped" : redDevelop.DevelopState)}.");
+    }
+
+    /// <summary>A recorded line stop, or any recorded disposition other than green, keeps the red state current.</summary>
+    public static bool IsRed(IntegrationRedDevelopFacts redDevelop)
+        => redDevelop.LineStopped || !string.Equals(redDevelop.DevelopState, "green", StringComparison.Ordinal);
+}

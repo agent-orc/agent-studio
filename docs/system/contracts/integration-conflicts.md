@@ -150,3 +150,26 @@ receipt. The cost is waiting on shared files for the recovery and its review,
 plus repeated receipt and Git reads while waiting. Reservation-wait sleeps are
 capped at one second. An already running merge
 cannot be preempted. Batch formation, gates and review verdicts are unchanged.
+
+## Red-develop repair priority (AGT-4656)
+
+The individual integration queue orders waiting deliveries in three tiers,
+decided by `IntegrationQueuePriorityPolicy` in the decision library. A delivery
+whose card holds a queued conflict-recovery reservation on its target comes
+first, at its reserved original time. A delivery whose card is the registered
+repair card of an open post-merge incident comes next, while the project's
+post-merge record shows develop as not green or records a line stop. Every
+other delivery follows. Within a tier the delivery order holds, so two repairs
+keep their delivery order. A running merge is never preempted, and a repair
+whose paths overlap an older reservation is still held by it.
+
+The host reads the facts from the project's post-merge record
+(`PostMergeRunStore`): develop state, line stop, and each incident's repair
+card and resolution. It never reads card titles. The record is read again at
+each selection, so a restarted coordinator orders the same way, and a repair
+whose incident is resolved or whose develop is green is ordered normally. If
+the record cannot be read, the lane keeps delivery order. When a repair is
+dequeued ahead of older waiting deliveries, its `dequeued` lane event carries
+the reason `red-develop-repair: ...` with the incident fingerprint and the
+number of deliveries it passed. The board and the post-merge train use the
+same order.

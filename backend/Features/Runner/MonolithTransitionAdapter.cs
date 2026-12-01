@@ -85,6 +85,9 @@ public static class MonolithTransitionAdapter
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
+    public static IntegrationQueuePlacement IntegrationQueuePlace(string card, bool holdsConflictReservation,
+        IntegrationRedDevelopFacts redDevelop)
+        => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
