@@ -155,7 +155,7 @@ public sealed class IntegrationConflictRecovery
     /// </param>
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
         Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
-        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass>? tier = null)
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
         var reservations = Reservations(queue[0]);
@@ -178,7 +178,7 @@ public sealed class IntegrationConflictRecovery
     }
 
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
-        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass>? tier = null)
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
         return ByTier(queue, Reservations(queue[0]), tier);
@@ -188,15 +188,16 @@ public sealed class IntegrationConflictRecovery
     // otherwise the reservation-time and delivery-time order holds unchanged.
     private static RemoteDeliveryIntegrationRequest[] ByTier(IEnumerable<RemoteDeliveryIntegrationRequest> queue,
         IReadOnlyList<IntegrationRecoveryReservation> reservations,
-        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass>? tier)
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier)
     {
         var items = queue.Select(request => (Request: request,
-                Tier: tier?.Invoke(request, reservations.Any(reservation => reservation.Card == request.JobId
-                    && reservation.Target == request.IntegrationBranch)) ?? IntegrationQueueClass.Ordinary))
+                Placement: tier?.Invoke(request, reservations.Any(reservation => reservation.Card == request.JobId
+                    && reservation.Target == request.IntegrationBranch))))
             .ToArray();
-        var repairWaiting = items.Any(item => item.Tier == IntegrationQueueClass.RedDevelopRepair);
+        var repairWaiting = items.Any(item => item.Placement?.IsRedDevelopRepair == true);
         return items
-            .OrderBy(item => MonolithTransitionAdapter.IntegrationQueueRank(item.Tier, repairWaiting))
+            .OrderBy(item => MonolithTransitionAdapter.IntegrationQueueRank(
+                item.Placement?.Class ?? IntegrationQueueClass.Ordinary, repairWaiting))
             .ThenBy(item => MonolithTransitionAdapter.IntegrationConflictOrder(item.Request.JobId,
                 item.Request.IntegrationBranch, item.Request.DeliveredAtUtc, reservations))
             .Select(item => item.Request).ToArray();

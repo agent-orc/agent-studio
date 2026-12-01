@@ -23,7 +23,7 @@ public sealed class IntegrationQueuePriorityTests : IDisposable
 
         Assert.Equal(IntegrationQueueClass.RedDevelopRepair, IntegrationQueuePriorityPolicy.Place("repair", false, red).Class);
         Assert.StartsWith(IntegrationQueuePriorityPolicy.RedDevelopRepairReason,
-            IntegrationQueuePriorityPolicy.Place("repair", false, red).Reason);
+            IntegrationQueuePriorityPolicy.Place("repair", false, red).RedDevelopRepairReason);
         Assert.Equal(IntegrationQueueClass.Ordinary, IntegrationQueuePriorityPolicy.Place("other", false, red).Class);
         Assert.Equal(IntegrationQueueClass.Ordinary, IntegrationQueuePriorityPolicy.Place("repair", false,
             red with { DevelopState = "green" }).Class);
@@ -125,6 +125,33 @@ public sealed class IntegrationQueuePriorityTests : IDisposable
         var lane = await Drain(Facts(store), [Request("old-1", 1), Request("repair", 9), Request("old-2", 2)]);
 
         Assert.Equal(["running", "old-1", "old-2", "repair"], lane);
+    }
+
+    [Theory]
+    [InlineData("red", true)]
+    [InlineData("green", false)]
+    public async Task Repair_holding_a_reservation_activates_priority_only_while_develop_is_red(
+        string developState, bool repairFirst)
+    {
+        var store = RedStore(developState, resolved: false, "holder");
+        var (holder, recovery) = Holder(5);
+
+        var lane = await Drain(Facts(store),
+            [Request("old-1", 1), holder with { ReviewedResultSha = "resolved", DeliveredAtUtc = At.AddMinutes(10) }],
+            recovery);
+
+        string[] expected = repairFirst ? ["running", "holder", "old-1"] : ["running", "old-1", "holder"];
+        Assert.Equal(expected, lane);
+        var dequeued = IntegrationLaneEvents.Read(holder.JobFolderPath).Single(row => row.Kind == "dequeued");
+        if (repairFirst)
+        {
+            Assert.StartsWith(IntegrationQueuePriorityPolicy.RedDevelopRepairReason, dequeued.Reason);
+            Assert.Contains("ahead of 1 older waiting delivery", dequeued.Reason);
+        }
+        else
+        {
+            Assert.Null(dequeued.Reason);
+        }
     }
 
     private (RemoteDeliveryIntegrationRequest Request, IntegrationConflictRecovery Recovery) Holder(int minute)

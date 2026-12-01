@@ -28,8 +28,11 @@ public enum IntegrationQueueClass
     Ordinary = 2,
 }
 
-/// <summary><see cref="Reason"/> is set when the tier moves the delivery ahead of ordinary deliveries.</summary>
-public sealed record IntegrationQueuePlacement(IntegrationQueueClass Class, string? Reason);
+/// <summary>A registered red-develop repair carries its reason even when placed in the reservation tier.</summary>
+public sealed record IntegrationQueuePlacement(IntegrationQueueClass Class, string? RedDevelopRepairReason)
+{
+    public bool IsRedDevelopRepair => RedDevelopRepairReason is not null;
+}
 
 /// <summary>
 /// AGT-4656: the order of waiting deliveries in the integration lane. A running integration is never
@@ -45,15 +48,17 @@ public static class IntegrationQueuePriorityPolicy
         IntegrationRedDevelopFacts redDevelop)
     {
         ArgumentNullException.ThrowIfNull(redDevelop);
-        if (holdsConflictReservation) return new(IntegrationQueueClass.ConflictRecovery, null);
-        if (!IsRed(redDevelop)) return new(IntegrationQueueClass.Ordinary, null);
-        var incident = redDevelop.Repairs.FirstOrDefault(item => !item.Resolved
-            && string.Equals(item.RepairCard, card, StringComparison.Ordinal));
-        return incident is null
-            ? new(IntegrationQueueClass.Ordinary, null)
-            : new(IntegrationQueueClass.RedDevelopRepair,
-                $"{RedDevelopRepairReason}: the card repairs open red-develop incident {incident.Fingerprint} "
-                + $"while develop is {(redDevelop.LineStopped ? "line-stopped" : redDevelop.DevelopState)}.");
+        var incident = IsRed(redDevelop)
+            ? redDevelop.Repairs.FirstOrDefault(item => !item.Resolved
+                && string.Equals(item.RepairCard, card, StringComparison.Ordinal))
+            : null;
+        if (incident is null)
+            return new(holdsConflictReservation ? IntegrationQueueClass.ConflictRecovery : IntegrationQueueClass.Ordinary,
+                null);
+
+        return new(holdsConflictReservation ? IntegrationQueueClass.ConflictRecovery : IntegrationQueueClass.RedDevelopRepair,
+            $"{RedDevelopRepairReason}: the card repairs open red-develop incident {incident.Fingerprint} "
+            + $"while develop is {(redDevelop.LineStopped ? "line-stopped" : redDevelop.DevelopState)}.");
     }
 
     /// <summary>

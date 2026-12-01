@@ -862,7 +862,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     /// red-develop record. Read outside <c>_gate</c>: the record is a file. A failed read only costs the
     /// priority; the lane then keeps delivery order.
     /// </summary>
-    private Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass> Tiering(
+    private Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement> Tiering(
         IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
         Dictionary<RemoteDeliveryIntegrationRequest, IntegrationQueuePlacement>? placements = null)
     {
@@ -885,27 +885,28 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             var placement = MonolithTransitionAdapter.IntegrationQueuePlace(
                 request.JobId, holdsConflictReservation, redDevelop);
             if (placements is not null) placements[request] = placement;
-            return placement.Class;
+            return placement;
         };
     }
 
     private static RemoteDeliveryIntegrationRequest[] OrderByTier(
         IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
-        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass> tier)
-        => queue.OrderBy(request => tier(request, false)).ToArray();
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement> tier)
+        => queue.OrderBy(request => tier(request, false).Class).ToArray();
 
     /// <summary>The lane-event reason of a delivery its tier moved ahead of older waiting deliveries.</summary>
     private static string? PriorityReason(QueuedDelivery delivery, IReadOnlyList<QueuedDelivery> candidates,
         IReadOnlyList<RemoteDeliveryIntegrationRequest> eligible,
         IReadOnlyDictionary<RemoteDeliveryIntegrationRequest, IntegrationQueuePlacement> placements)
     {
-        if (!placements.TryGetValue(delivery.Request, out var placement) || placement.Reason is null) return null;
+        if (!placements.TryGetValue(delivery.Request, out var placement)
+            || placement.RedDevelopRepairReason is not { } reason) return null;
         // Only deliveries that could have run count; a delivery held by a reservation was not passed.
         var passed = candidates.Count(item => !ReferenceEquals(item, delivery)
             && eligible.Contains(item.Request, ReferenceEqualityComparer.Instance)
             && QueuedDeliveryComparer.Instance.Compare(item, delivery) < 0);
         return passed == 0 ? null
-            : $"{placement.Reason.TrimEnd('.')}; dequeued ahead of {passed} older waiting deliver{(passed == 1 ? "y" : "ies")}.";
+            : $"{reason.TrimEnd('.')}; dequeued ahead of {passed} older waiting deliver{(passed == 1 ? "y" : "ies")}.";
     }
 
     private sealed record QueuedDelivery(
