@@ -52,4 +52,33 @@ describe('OrchestratorFeedEntryComponent', () => {
     expect(projects).toEqual(['Agent Studio']);
     expect(selections).toEqual([]);
   });
+  it('links an owner-attention row to the cited Magazine revision with its asks and score', async () => {
+    await TestBed.configureTestingModule({
+      imports: [OrchestratorFeedEntryComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(OrchestratorFeedEntryComponent);
+    fixture.componentRef.setInput('entry', {
+      ts: '2026-11-28T08:00:00Z', kind: 'alert', topic: 'magazine-owner-attention',
+      summary: 'Owner attention: Security report', project: null,
+      magazine: {
+        eventId: 'workspace:ws-1/security-report@3', scope: 'workspace:ws-1', slug: 'security-report', revision: 3,
+        currentRevision: 4, title: 'Security report', score: 96, ownerItems: 2, reason: 'first', status: 'open',
+        closedAtRevision: null,
+      },
+    });
+    const selections: unknown[] = [];
+    fixture.componentInstance.selectRequest.subscribe(entry => selections.push(entry));
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="orchestrator-entry-magazine"]')!;
+    expect(link.getAttribute('href')).toContain('/magazine/workspace%3Aws-1/security-report/3');
+    expect(link.textContent?.trim()).toBe('Revision 3');
+    expect(root.querySelector('[data-testid="orchestrator-entry-owner-items"]')?.textContent?.trim()).toBe('2 asks · 96');
+    link.addEventListener('click', event => event.preventDefault());
+    link.click();
+    expect(selections).toEqual([]);
+    fixture.destroy();
+  });
 });
