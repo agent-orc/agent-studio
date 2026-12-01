@@ -77,6 +77,8 @@ public static class MonolithTransitionAdapter
 
     public static IntegrationConflictAction IntegrationConflictRound(string outcome, int used, int maximum)
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
+    public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
+        => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
