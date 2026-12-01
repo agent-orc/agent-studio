@@ -302,7 +302,9 @@ Read the receipt with
 `GET /api/operator/attention/{project}/receipts/{receiptId}` using
 `project.read` in that project. The receipt records the actor, written
 reason, UTC time, source revision, target lane, and available approval,
-grant, audit and timeline references. Its status is `recorded` while an
+grant, audit and timeline references, plus a bounded set of source evidence
+links from the preview. In the Decision Desk, use **Reopen receipt** to
+return to the server record from a new browser session. Its status is `recorded` while an
 admitted command is in progress, `pending-approval` while it awaits the
 approval handoff, `applied` once its effect is known, or `refused` or
 `failed` with the owning operation's reason. An applied send-back reports
@@ -317,6 +319,15 @@ lane and follow-up status and finishes the corresponding review records.
 A saved follow-up can still require a Ready move. A key reused with different
 terms returns 409. A new submission against stale card or occurrence evidence
 returns 412.
+
+The Decision Desk uses the native decision owner for other questions. The
+`decide` action on a native decision includes the required decider and a
+`cardRevision`. Send that revision in `If-Match` when submitting the option ID
+and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
+older clients that omit the header. A mismatched revision is refused before
+the choice is recorded. Dossier choices use the existing `record-only`
+prepare/confirm flow with the Dossier revision or fingerprint, preserving
+other responses in the document.
 
 ## Magazine
 
