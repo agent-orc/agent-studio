@@ -287,6 +287,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
     {
         _clock.Advance(TimeSpan.FromDays(9));
@@ -379,6 +380,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
