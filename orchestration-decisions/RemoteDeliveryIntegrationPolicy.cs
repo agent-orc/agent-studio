@@ -282,7 +282,17 @@ public static class ReviewMeasurementPolicy
            && commands.Any(repeat => repeat.StepId == command.StepId && repeat.Phase == "clean-repeat"
                && repeat.WorkspaceRole == "clean-repeat" && repeat.Signal is null && repeat.ExitCode is > 0 and < 124);
 
+    /// <summary>
+    /// Settlement normalization of a review report. After the measurement
+    /// rules, a report that would pass without a verdict for a planned content
+    /// aspect settles as retryable review infrastructure (AGT-4691), using the
+    /// content-verdict definition the completion gate applies.
+    /// </summary>
     public static Contract.ReviewReportRequest NormalizeReport(
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
+        => Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
+
+    private static Contract.ReviewReportRequest NormalizeMeasuredReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
     {
         // Measurements from a stopped attempt cannot replace the host failure
@@ -343,6 +353,8 @@ public static class ReviewMeasurementPolicy
         // reviewer concern or an omitted aspect verdict is not an incomplete
         // measurement, so an actionable concern still reaches its fix round
         // and the settled attempt is recorded as a delivered round (AGT-4243).
+        // An omitted content verdict is the exception NormalizeReport applies
+        // afterwards: the completion gate refuses a delivery without one.
         var measurements = Measurements(plan, normalized.Verdicts);
         if (request.Outcome == "ReviewInfra" && !string.IsNullOrWhiteSpace(request.FailureClassification)
             && normalized.Outcome is "Pass" or "IntegrationBranchDefect"

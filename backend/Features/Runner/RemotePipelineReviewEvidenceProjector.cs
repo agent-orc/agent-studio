@@ -534,6 +534,47 @@ public sealed class RemotePipelineReviewEvidenceProjector
         }
 
         ProjectSupersededWorkerRelease(task, review, report, evidenceFile, receivedAt, existing);
+        ProjectMissingContentVerdict(task, review, report, evidenceFile, receivedAt, existing);
+    }
+
+    /// <summary>
+    /// AGT-4691: a review whose plan ran a content aspect without a verdict
+    /// settled as review infrastructure. Name the missing aspect on the card
+    /// so the operator sees why a review retry, not a coding run, is next.
+    /// </summary>
+    private void ProjectMissingContentVerdict(
+        TaskInfo task,
+        ReviewAttemptDto review,
+        Contract.ReviewReportRequest report,
+        string evidenceFile,
+        DateTime receivedAt,
+        HashSet<string> existing)
+    {
+        if (!string.Equals(report.FailureClassification, Contract.ContentVerdictPolicy.MissingClassification,
+                StringComparison.Ordinal)) return;
+        if (!existing.Add($"{TimelineEventKinds.ReviewContentVerdictMissing}:")) return;
+        var aspect = Contract.ContentVerdictPolicy.MissingPlannedVerdict(review.Subject.Plan, report.Verdicts)
+            ?? review.Subject.Plan?.Commands.Select(command => command.Aspect)
+                .FirstOrDefault(Contract.ContentVerdictPolicy.IsContentAspect)
+            ?? Contract.ContentVerdictPolicy.RequirementFit;
+        _timeline.Append(task.FolderPath, new TimelineEvent
+        {
+            Ts = receivedAt,
+            Kind = TimelineEventKinds.ReviewContentVerdictMissing,
+            Actor = TimelineActors.System,
+            Summary = $"Review {review.AttemptId} returned no {aspect} verdict; settled as review infrastructure. "
+                + "Retry the review to re-run the aspect; no coding run is needed.",
+            RunId = review.AttemptId,
+            PayloadRef = evidenceFile,
+            Details = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["attemptId"] = review.AttemptId,
+                ["aspect"] = aspect,
+                ["failureClassification"] = Contract.ContentVerdictPolicy.MissingClassification,
+                ["verdictAspects"] = string.Join(",", report.Verdicts.Select(verdict => verdict.Aspect)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)),
+            },
+        });
     }
 
     /// <summary>

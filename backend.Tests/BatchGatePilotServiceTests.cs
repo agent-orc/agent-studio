@@ -3578,9 +3578,12 @@ public sealed class BatchGatePilotRecoveryTests : BatchGatePilotServiceTests
             new Contract.ReviewClaimRequest(ReviewRunnerId, ReviewInstance, 300, AvailableSlots: 1));
         claimed.EnsureSuccessStatusCode();
         var claim = (await claimed.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
-        var report = PassingReport(claim, "batch-concern") with
+        var passing = PassingReport(claim, "batch-concern");
+        // The planned requirement-fit verdict stays: without it the report
+        // settles as review infrastructure, not as a concern round (AGT-4691).
+        var report = passing with
         {
-            Verdicts = [new Contract.ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
+            Verdicts = [.. passing.Verdicts, new Contract.ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
                 "docs/concern.md omits the required retry behavior.", "docs/concern.md",
                 "Describe how retry errors are handled.")],
         };

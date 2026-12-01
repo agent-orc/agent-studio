@@ -1796,6 +1796,16 @@ claim and a `completion_content_overridden` timeline entry. The Human Review
 delivery panel displays these grounds, the content citations, and ran/skipped
 aspects before acceptance.
 
+Remote review settlement applies the same content-verdict definition
+(`ContentVerdictPolicy` in the contracts, AGT-4691). A report whose frozen plan
+ran a content aspect as a command, without a recorded skip reason in
+`skippedAspects`, and that carries no verdict for it does not settle `Pass`:
+`ReviewMeasurementPolicy.NormalizeReport` settles it as `ReviewInfra` with
+classification `ContentVerdictMissing`. The review infrastructure retry re-runs
+the aspect within its budget; afterwards the card is parked and retryable
+through review retry, without a coding run. A
+`review_content_verdict_missing` timeline entry names the missing aspect.
+
 Completion's content evidence exposes `runAttemptId`, `reviewAttemptId`,
 `reviewedAtUtc`, and `reportRef` alongside the aspect status, summary and
 missing evidence. A content refusal returns those facts as `contentReview`

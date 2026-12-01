@@ -1,3 +1,5 @@
+using Contract = AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Tasks;
 
 /// <summary>Brief and content evidence for the delivery being accepted.</summary>
@@ -58,9 +60,9 @@ public static class CompletionContentPolicy
     public static bool NeedsHistoricalReview(TaskCompletionClaim? claim, string? mode = null)
         => claim is null
            || !string.Equals(claim.ContentStatus, "pass", StringComparison.OrdinalIgnoreCase)
-           || claim.ContentAspect is not ("requirement-fit" or "concept-fit")
+           || !Contract.ContentVerdictPolicy.IsContentAspect(claim.ContentAspect)
            || mode is not null && !string.Equals(claim.ContentAspect,
-               TaskModes.IsConcept(mode) ? "concept-fit" : "requirement-fit",
+               Contract.ContentVerdictPolicy.RequiredAspect(TaskModes.IsConcept(mode)),
                StringComparison.OrdinalIgnoreCase)
            || string.IsNullOrWhiteSpace(claim.CurrentBriefVersion)
            || !string.Equals(claim.CurrentBriefVersion, claim.DeliveryBriefVersion,
@@ -71,7 +73,7 @@ public static class CompletionContentPolicy
     public static CompletionContentDecision Decide(CompletionContentFacts facts)
     {
         var gaps = new List<string>();
-        var expectedAspect = TaskModes.IsConcept(facts.Mode) ? "concept-fit" : "requirement-fit";
+        var expectedAspect = Contract.ContentVerdictPolicy.RequiredAspect(TaskModes.IsConcept(facts.Mode));
         if (facts.AdmissionProblem is { } admissionProblem) gaps.Add(admissionProblem);
         if (!string.Equals(facts.RequiredAspect, expectedAspect, StringComparison.OrdinalIgnoreCase))
             gaps.Add($"content aspect must be {expectedAspect}, not {facts.RequiredAspect}");
