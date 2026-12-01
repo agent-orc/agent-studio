@@ -67,6 +67,10 @@ public static class RoutePermissionEndpointExtensions
 /// </summary>
 public static class RoutePermissionCatalog
 {
+    internal const string ModelSelectionPlanPath = AgentStudio.TaskServer.Contracts.ModelRouteAuthorityPaths.Plan;
+    internal const string ModelSelectionExecutionsPath = AgentStudio.TaskServer.Contracts.ModelRouteAuthorityPaths.Executions;
+    internal const string ModelSelectionEventsPath = "/api/model-selection/events";
+
     private sealed record Rule(string Methods, string[] Segments, RequiredPermissionMetadata Permission);
 
     private static readonly IReadOnlyList<Rule> Rules = Build();
@@ -214,7 +218,10 @@ public static class RoutePermissionCatalog
 
         // --- Runner and engine service routes (credential scopes decide) ----
         Add("R", IamPermissions.RunnerService, "/api/quota/admission/{}");
-        Add("POST", IamPermissions.RunnerService, "/api/model-selection/events", "/api/model-selection/plan");
+        // AccessSecurityMiddleware requires the dedicated Task Server bearer for planning.
+        Add("GET", IamPermissions.RunnerService, ModelSelectionPlanPath);
+        Add("POST", IamPermissions.RunnerService, ModelSelectionPlanPath, ModelSelectionExecutionsPath);
+        Add("POST", IamPermissions.RunnerService, ModelSelectionEventsPath);
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/claim");
         Add("PUT", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/report");
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/review-package-claims");

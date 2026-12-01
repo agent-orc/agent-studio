@@ -216,6 +216,8 @@ public sealed class PersonaEndpointsTests : IDisposable
     [Fact]
     public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
     {
+        _clock.Advance(TimeSpan.FromDays(9));
+        WorktreeRepositorySeed.CopySeedTo(_workspace);
         using var factory = BuildFactory(maintenanceProject: "alpha");
         using var owner = await OwnerClientAsync(factory);
         var project = RegisterAlpha(factory);
@@ -252,7 +254,7 @@ public sealed class PersonaEndpointsTests : IDisposable
         var reopened = new PersonaSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
         var stored = reopened.AssignmentLedger(state => (state, Assert.Single(state.Assignments)));
         var first = Assert.Single(stored.Occurrences);
-        Assert.Equal("awaiting-evidence", first.State);
+        Assert.True(first.State == "awaiting-evidence", $"Occurrence {first.State}: {first.Reason}");
         var card = scanner.FindJob(first.Reservation!.Card!, project.StorageLocation);
         Assert.NotNull(card);
         Assert.Equal(TaskStates.Backlog, card.State);
@@ -260,10 +262,35 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(TimelineActors.Persona("quality-lead", first.Key), card.CreatedBy);
         var lane = factory.Services.GetRequiredService<TaskStateMachine>().MoveJob(card.Id, TaskStates.Ready, project.StorageLocation);
         Assert.Equal(MoveJobStatus.Failure, lane.Status);
-        using (var falseReceipt = await owner.PostAsJsonAsync(
-                   $"{path}/{id}/occurrences/{Uri.EscapeDataString(first.Key)}/accept",
-                   new { resultVersion = "git-" + new string('a', 40), evidence = "Accepted" }))
+        var receiptUrl = $"{path}/{id}/occurrences/{Uri.EscapeDataString(first.Key)}/accept";
+        const string evidence = "The report lists the matched failures and cites their receipts.";
+        var externalUrl = $"/api/tasks/{card.Id}/external-completion?project={project.Id}";
+        using (var missingReport = await owner.PostAsJsonAsync(externalUrl, new { summary = evidence }))
+            Assert.Equal(HttpStatusCode.BadRequest, missingReport.StatusCode);
+        var external = await ReadOk(owner.PostAsJsonAsync(externalUrl, new
+        {
+            summary = evidence, assignmentReportHtml = "<!doctype html><html><body>Matched failures: receipt A.</body></html>",
+        }));
+        var reviewSha = external.GetProperty("evidenceCommitSha").GetString();
+        Assert.NotNull(reviewSha);
+        var review = scanner.FindJob(card.Id, project.StorageLocation)!;
+        Assert.Equal(TaskStates.HumanReview, review.State);
+        using (var falseReceipt = await owner.PostAsJsonAsync(receiptUrl, new { resultVersion = "git-" + reviewSha, evidence }))
             Assert.Equal(HttpStatusCode.Conflict, falseReceipt.StatusCode);
+
+        await ReadOk(owner.PostAsJsonAsync($"/api/tasks/{card.Id}/move?project={project.Id}",
+            new { targetState = TaskStates.Completed, operatorOverride = true, reason = "Reviewed the external research report manually." }));
+        var completed = scanner.FindJob(card.Id, project.StorageLocation)!;
+        Assert.Equal(TaskStates.Completed, completed.State);
+        var committed = factory.Services.GetRequiredService<WorkspaceArtifactCommitService>()
+            .TryCommitEvidence(_workspace, [project.StorageLocation], [], "test: persist the completed lane");
+        Assert.True(committed.Success, committed.Error);
+        var (acceptedSha, error, code) = WorktreeRepositorySeed.RunGit(_workspace, "rev-parse HEAD");
+        Assert.True(code == 0, error);
+        var receipt = new { resultVersion = "git-" + acceptedSha.Trim(), evidence };
+        var recorded = await ReadOk(owner.PostAsJsonAsync(receiptUrl, receipt));
+        Assert.Equal("accepted", Assert.Single(recorded.GetProperty("occurrences").EnumerateArray()).GetProperty("state").GetString());
+        await ReadOk(owner.PostAsJsonAsync(receiptUrl, receipt));
 
         var control = $"{path}/{id}/control";
         await ReadOk(owner.PostAsJsonAsync(control, new { action = "pause", revision = 1 }));
@@ -281,6 +308,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     [Fact]
     public async Task Installation_assignment_drafts_require_authority_and_budget_again_at_admission()
     {
+        _clock.Advance(TimeSpan.FromDays(9));
         using var factory = BuildFactory(maintenanceProject: "alpha");
         using var owner = await OwnerClientAsync(factory);
         RegisterAlpha(factory);

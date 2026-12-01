@@ -8,6 +8,7 @@
         <button type="button" (click)="show()" [disabled]="busy()">Refresh</button>
         <button type="button" (click)="open.set(false)">Close</button>
       </header>
+      <p>Assignment cards accept externally produced evidence through standard review. Automated execution is unavailable.</p>
       @if (busy()) { <p role="status">Working on assignments…</p> }
       @if (error()) { <p role="alert">{{ error() }}</p> }
       @if (history(); as data) {
@@ -21,7 +22,7 @@
               <dt>Deliverable</dt><dd>{{ pending.draft.deliverable }}</dd>
               <dt>Finish condition</dt><dd>{{ pending.draft.finishCondition }}</dd>
               <dt>Cost cap</dt><dd>USD {{ pending.draft.costCapUsd }}</dd>
-              <dt>Route</dt><dd>{{ data.model }} · {{ data.thinking }}</dd>
+              <dt>Budget estimate route</dt><dd>{{ data.model }} · {{ data.thinking }}</dd>
               <dt>Earliest</dt><dd>{{ pending.draft.earliestAtUtc | date:'medium' }}</dd>
               <dt>First due</dt><dd>{{ pending.draft.dueAtUtc | date:'medium' }}</dd>
               <dt>Cadence</dt><dd>{{ pending.draft.cadence }}</dd>
@@ -50,7 +51,7 @@
               <label>Deliverable <textarea name="deliverable" [ngModel]="deliverable()" (ngModelChange)="deliverable.set($event)" maxlength="1800" required></textarea></label>
               <label>Finish condition <textarea name="finish" [ngModel]="finish()" (ngModelChange)="finish.set($event)" maxlength="1800" required></textarea></label>
               <label>First due (local time) <input type="datetime-local" name="due" [ngModel]="due()" (ngModelChange)="due.set($event)" required /></label>
-              <label>Earliest start (optional) <input type="datetime-local" name="earliest" [ngModel]="earliest()" (ngModelChange)="earliest.set($event)" /></label>
+              <label>Earliest admission (optional) <input type="datetime-local" name="earliest" [ngModel]="earliest()" (ngModelChange)="earliest.set($event)" /></label>
               <label>Cost cap in USD (optional) <input type="number" name="cap" min="0.01" max="1" step="0.01" [ngModel]="cap()" (ngModelChange)="cap.set($event)" /></label>
               <label>Cadence
                 <select name="cadence" [ngModel]="cadence()" (ngModelChange)="cadence.set($event)">
@@ -75,7 +76,7 @@
             <div class="controls">
               @if (row.state === 'active') {
                 <button type="button" (click)="control(row, 'pause')" [disabled]="busy()">Pause</button>
-                @if (row.nextDueUtc) { <button type="button" (click)="control(row, 'run-next')" [disabled]="busy()">Run next early</button> }
+                @if (row.nextDueUtc) { <button type="button" (click)="control(row, 'run-next')" [disabled]="busy()">Admit next early</button> }
               }
               @if (row.state === 'paused') { <button type="button" (click)="control(row, 'resume')" [disabled]="busy()">Resume</button> }
               @if (row.state === 'active' || row.state === 'paused') {
@@ -95,10 +96,10 @@
                   <app-status-indicator [tone]="tone(item.state)" [label]="item.state.replaceAll('-', ' ')" [compact]="true" />
                 </p>
                 @if (item.reason === 'bounded-card-execution-unavailable') {
-                  <p>Automated execution is held until a budget-enforced route is available.</p>
+                  <p>Submit external evidence on the linked card, then record its accepted result here.</p>
                 } @else if (item.reason) { <p>{{ item.reason }}</p> }
                 @if (item.reservation?.card; as card) {
-                  <button type="button" (click)="openCard(card)">Open execution card</button>
+                  <button type="button" (click)="openCard(card)">Open assignment card</button>
                 }
                 @if (row.state === 'active' && item.state === 'held') {
                   <button type="button" (click)="control(row, 'retry', item.key)" [disabled]="busy()">Retry admission</button>

@@ -203,8 +203,9 @@ test('Owner previews exact installation research before it enters assignment his
   });
   const panel = page.getByRole('region', { name: 'Installation assignments' });
   await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
-  await panel.getByLabel('Persona', { exact: true }).selectOption('cost-controller');
-  await panel.getByLabel('Fact scope').selectOption('model.watch');
+  await expect(panel).toContainText('Automated execution is unavailable.');
+  await panel.getByRole('combobox', { name: 'Persona', exact: true }).selectOption('cost-controller');
+  await panel.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
   await panel.getByLabel('Deliverable', { exact: true }).fill('Compare the cost and quality of the Codex review fallback.');
   await panel.getByLabel('Finish condition', { exact: true }).fill('Cite the effective route and list any evidence gaps.');
   await panel.getByLabel('First due').fill('2027-01-12T15:00');

@@ -5091,8 +5091,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string contentSummary = "The fixture delivery answers its brief.",
         string taskKey = TaskKey,
         string slug = Slug,
-        PostMergeRunStore? postMergeRuns = null)
+        PostMergeRunStore? postMergeRuns = null,
+        bool canonicalRepository = false)
     {
+        var repositoryId = canonicalRepository ? Contract.RepositoryIdentityContract.FromUrl(_origin)! : "PROJ-FIXTURE";
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -5136,7 +5138,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var deliveryBriefVersion = briefVersion ?? RunDispositionPolicy.BriefVersion("Fixture brief");
         var sourceRun = authority.AcquireRun(
             taskKey,
-            "PROJ-FIXTURE",
+            repositoryId,
             null,
             "agent-runner-01",
             "host-fixture",
@@ -5153,7 +5155,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             Outcome = "done",
             ResultSha = deliverySha,
             ResultEnvelope = new AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope(
-                "PROJ-FIXTURE",
+                repositoryId,
                 sourceRun.AttemptId,
                 Git(_repo, "rev-parse", $"{deliverySha}^").Out.Trim(),
                 deliverySha,
@@ -5221,6 +5223,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
                 Repository = _origin,
                 ResultSha = deliverySha,
                 ResultRef = deliveryRef,
+                BaseSha = canonicalRepository ? settled.RunAttempt!.ResultEnvelope!.BaseSha : null,
                 AttemptChainId = sourceRun.Lease!.LeaseId,
                 Executor = "agent-runner-01",
                 LeaseId = sourceRun.Lease.LeaseId,
@@ -5305,18 +5308,18 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string taskKey = TaskKey, string deliveryRef = DeliveryRef)
     {
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
-            taskKey, "PROJ-FIXTURE", deliverySha, sourceRun.AttemptId,
+            taskKey, sourceRun.RepositoryId, deliverySha, sourceRun.AttemptId,
             briefVersion, AttemptAuthorityService.Hash("fixture-review-policy"), [],
-            "content-fixture", RepositoryUrl: _origin, ResultRef: deliveryRef, Plan: plan));
+            $"content-fixture:{sourceRun.AttemptId}", RepositoryUrl: _origin, ResultRef: deliveryRef, Plan: plan));
         Assert.True(created.Accepted, created.Message);
         var claimed = authority.ClaimReview(created.AttemptId, "fixture-reviewer", "fixture-host",
-            60, "claim-content-fixture");
+            60, $"claim-content-fixture:{sourceRun.AttemptId}");
         Assert.True(claimed.Accepted, claimed.Message);
         var review = claimed.ReviewAttempt!;
         var report = new Contract.ReviewReportRequest(
             "fixture-reviewer", "fixture-instance", review.Lease!.LeaseId,
-            review.LastFence, "settle-content-fixture", "Pass", null, "Content fits the brief.",
-            new Contract.ReviewWorkspaceProofDto("PROJ-FIXTURE", deliverySha, deliverySha,
+            review.LastFence, $"settle-content-fixture:{sourceRun.AttemptId}", "Pass", null, "Content fits the brief.",
+            new Contract.ReviewWorkspaceProofDto(sourceRun.RepositoryId, deliverySha, deliverySha,
                 "fixture-tree", false, false, "fixture-workspace", "fixture-namespace"),
             new Contract.ReviewEnvironmentDto("fixture-host", "fixture-reviewer", "fixture-instance",
                 "fixture-os", "fixture-arch", "fixture-runtime",

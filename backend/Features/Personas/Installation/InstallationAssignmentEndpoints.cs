@@ -20,7 +20,8 @@ internal static class InstallationAssignmentEndpoints
             Owner(context, access, _ => assignments.Control(id, request.Action, request.Revision, request.Occurrence)));
         group.MapPost("/{id}/occurrences/{key}/accept", (string id, string key, AssignmentEvidence request,
             HttpContext context, AccessSecurityStore access, InstallationAssignments assignments) =>
-            Owner(context, access, owner => assignments.Accept(owner, id, key, request.ResultVersion, request.Evidence)));
+            Owner(context, access, owner => assignments.Accept(owner, id,
+                key.Replace("%2F", "/", StringComparison.OrdinalIgnoreCase), request.ResultVersion, request.Evidence)));
     }
 
     private static IResult Owner(HttpContext context, AccessSecurityStore access, Func<string, object> run) =>

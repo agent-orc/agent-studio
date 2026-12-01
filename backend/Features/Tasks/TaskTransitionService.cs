@@ -1,4 +1,7 @@
-
+using System.Text.Json;
+using AgentStudio.Magazine;
+using MagazinePublication = AgentStudio.TaskServer.Contracts.MagazinePublication;
+using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
 
 namespace AgentStudio.Tasks;
 
@@ -207,11 +210,12 @@ public sealed class TaskTransitionService
         long? expectedSourceTaskJsonWriteTicks = null,
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false,
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
-        if (!AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.AllowsLane(info.CreationSource, targetState))
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (ActiveBatchMemberRefusal(info, targetState, cause, batchWithdrawalId) is { } batchRefusal)
             return batchRefusal;
@@ -380,23 +384,55 @@ public sealed class TaskTransitionService
             && ReportDeliverable.DeliverySummaryNotice(info) is { } summaryNotice
                 ? string.IsNullOrWhiteSpace(reason) ? summaryNotice : $"{reason} {summaryNotice}"
                 : reason;
+        var magazinePublisher = (targetState is TaskStates.HumanReview or TaskStates.Completed)
+            && MagazineDeliverableContract.IsResearch(info.Mode, info.Kind)
+            ? _services?.GetService<AcceptedResearchArticlePublisher>() : null;
+        var magazineFields = magazinePublisher is null ? null : new Dictionary<string, object>();
+        MagazinePublication? magazinePublication = null;
         MoveJobOutcome MoveCore()
         {
             MoveJobOutcome? EnsureResultAfterAdmission(TaskInfo admitted)
             {
                 if (!ResultRequiredStates.Contains(targetState)) return null;
-                return TryEnsureResultDocument(admitted, targetState,
+                if (!TryEnsureResultDocument(admitted, targetState,
                     operatorBackfill: false, refreshOwnedScaffold: true,
                     atUtc: _time.GetUtcNow().UtcDateTime, integrationReferenceOverride: null,
-                    out var resultError)
-                    ? null
-                    : new MoveJobOutcome(MoveJobStatus.Failure,
+                    out var resultError))
+                    return new MoveJobOutcome(MoveJobStatus.Failure,
                         $"Cannot move task to {targetState} because status.md could not be ensured: {resultError}");
+
+                if (magazinePublisher is null || !MagazineDeliverableContract.IsResearch(admitted.Mode, admitted.Kind))
+                    return null;
+                try
+                {
+                    if (targetState == TaskStates.HumanReview)
+                        magazineFields![AcceptedResearchArticlePublisher.ReviewField] = magazinePublisher.CaptureReview(admitted);
+                    else if (targetState == TaskStates.Completed && admitted.State == TaskStates.HumanReview
+                        && admitted.MagazineDeliverable is { } declaration)
+                    {
+                        if (fromState != admitted.State || info.EnteredLaneAt != admitted.EnteredLaneAt)
+                            return new(MoveJobStatus.SourceStateMismatch, "The card entered a new Human Review generation.");
+                        magazinePublication = magazinePublisher.StageAcceptance(admitted, declaration);
+                        magazineFields![AcceptedResearchArticlePublisher.PublicationField] =
+                            JsonSerializer.SerializeToElement(magazinePublication, AcceptedResearchArticlePublisher.Json);
+                    }
+                }
+                catch (MagazineException ex)
+                {
+                    return new(MoveJobStatus.MagazinePublicationRefused, $"{admitted.Key ?? admitted.Id}: {ex.Message}", admitted.FolderPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    _logger.LogWarning(ex, "Could not stage Magazine evidence for {TaskKey}", admitted.Key ?? admitted.Id);
+                    return new(MoveJobStatus.Failure, $"{admitted.Key ?? admitted.Id}: Magazine evidence could not be staged.",
+                        admitted.FolderPath);
+                }
+                return null;
             }
             var moved = _states.MoveJob(
                 jobId,
                 targetState,
-                watchPath,
+                magazineFields is null ? watchPath : info.WatchPath,
                 cause,
                 authorityWrite,
                 expectedSourceState,
@@ -408,7 +444,8 @@ public sealed class TaskTransitionService
                 beforeMove: EnsureResultAfterAdmission,
                 expectedSourceEnteredLaneAt: expectedSourceEnteredLaneAt,
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
-                recutArchive: recutArchive, operationId: operationId);
+                recutArchive: recutArchive, operationId: operationId,
+                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -519,6 +556,9 @@ public sealed class TaskTransitionService
             ? MoveWithTerminalLifecycle()
             : await occurrenceStore.WithCardMoveAsync(projectName, info.Id, fromState, targetState,
                 () => Task.FromResult(MoveWithTerminalLifecycle()), ct);
+        if (outcome.Status == MoveJobStatus.Success && magazinePublication is not null)
+            magazinePublisher!.Complete(magazinePublication);
+
         if (engineContinuationBase is not null && outcome.Status != MoveJobStatus.Success)
         {
             if (priorContinuationBase is null)
