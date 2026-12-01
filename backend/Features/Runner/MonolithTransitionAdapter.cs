@@ -88,6 +88,8 @@ public static class MonolithTransitionAdapter
     public static IntegrationQueuePlacement IntegrationQueuePlace(string card, bool holdsConflictReservation,
         IntegrationRedDevelopFacts redDevelop)
         => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
+    public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
+        => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);

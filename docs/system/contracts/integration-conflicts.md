@@ -153,13 +153,16 @@ cannot be preempted. Batch formation, gates and review verdicts are unchanged.
 
 ## Red-develop repair priority (AGT-4656)
 
-The individual integration queue orders waiting deliveries in three tiers,
-decided by `IntegrationQueuePriorityPolicy` in the decision library. A delivery
-whose card holds a queued conflict-recovery reservation on its target comes
-first, at its reserved original time. A delivery whose card is the registered
-repair card of an open post-merge incident comes next, while the project's
-post-merge record shows develop as not green or records a line stop. Every
-other delivery follows. Within a tier the delivery order holds, so two repairs
+While a red-develop repair is waiting, the individual integration queue orders
+waiting deliveries in three tiers, decided by `IntegrationQueuePriorityPolicy`
+in the decision library. A delivery whose card holds a queued conflict-recovery
+reservation on its target comes first, at its reserved original time. A
+delivery whose card is the registered repair card of an open post-merge
+incident comes next, while the project's post-merge record shows develop as
+`red` or records a line stop (`running` or `inconclusive` alone is no evidence
+of a red develop). Every other delivery follows. When no such repair is
+waiting, the tiers do not apply: reservation holders and ordinary deliveries
+keep the reservation-time and delivery-time order described above. Within a tier the delivery order holds, so two repairs
 keep their delivery order. A running merge is never preempted, and a repair
 whose paths overlap an older reservation is still held by it.
 

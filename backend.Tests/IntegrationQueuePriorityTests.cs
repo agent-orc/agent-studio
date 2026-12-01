@@ -31,7 +31,15 @@ public sealed class IntegrationQueuePriorityTests : IDisposable
             red with { Repairs = [open with { Resolved = true }] }).Class);
         Assert.Equal(IntegrationQueueClass.RedDevelopRepair, IntegrationQueuePriorityPolicy.Place("repair", false,
             red with { DevelopState = "running", LineStopped = true }).Class);
+        Assert.Equal(IntegrationQueueClass.Ordinary, IntegrationQueuePriorityPolicy.Place("repair", false,
+            red with { DevelopState = "running" }).Class);
+        Assert.Equal(IntegrationQueueClass.Ordinary, IntegrationQueuePriorityPolicy.Place("repair", false,
+            red with { DevelopState = "inconclusive" }).Class);
+        Assert.Equal(IntegrationQueueClass.RedDevelopRepair, IntegrationQueuePriorityPolicy.Place("repair", false,
+            red with { DevelopState = "inconclusive", LineStopped = true }).Class);
         Assert.Equal(IntegrationQueueClass.ConflictRecovery, IntegrationQueuePriorityPolicy.Place("repair", true, red).Class);
+        Assert.Equal(0, IntegrationQueuePriorityPolicy.Rank(IntegrationQueueClass.ConflictRecovery, redRepairWaiting: false));
+        Assert.Equal(0, IntegrationQueuePriorityPolicy.Rank(IntegrationQueueClass.Ordinary, redRepairWaiting: false));
         Assert.Equal(IntegrationQueueClass.Ordinary,
             IntegrationQueuePriorityPolicy.Place("repair", false, IntegrationRedDevelopFacts.None).Class);
     }
@@ -86,19 +94,49 @@ public sealed class IntegrationQueuePriorityTests : IDisposable
     public async Task Conflict_recovery_reservation_stays_ahead_of_a_red_repair()
     {
         var store = RedStore(developState: "red", resolved: false, "repair");
-        var holder = Request("holder", 5);
-        var current = new TaskInfo { Id = "holder", FolderPath = holder.JobFolderPath, State = TaskStates.AutoReview };
-        var recovery = new IntegrationConflictRecovery(_ => "tip", (_, _, _) => false,
-            request => request.JobId == "holder" ? ["shared.cs"] : ["other-" + request.JobId + ".cs"], _ => [current]);
-        recovery.Record(holder, MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs"], "conflict",
-            new IntegrationConflictReport { IntegrationTipSha = "tip", DeliverySha = "delivery-holder", ConflictedFiles = ["shared.cs"] }));
-        IntegrationConflictRecovery.MarkQueued(holder.JobFolderPath);
+        var (holder, recovery) = Holder(5);
 
         var lane = await Drain(Facts(store),
             [Request("old-1", 1), Request("repair", 9), holder with { ReviewedResultSha = "resolved", DeliveredAtUtc = At.AddMinutes(10) }],
             recovery);
 
         Assert.Equal(["running", "holder", "repair", "old-1"], lane);
+    }
+
+    [Fact]
+    public async Task Without_a_waiting_repair_a_holder_keeps_its_reserved_time_behind_an_older_ordinary_delivery()
+    {
+        var store = RedStore(developState: "red", resolved: false, "repair");
+        var holder = Holder(5);
+
+        var lane = await Drain(Facts(store),
+            [Request("old-1", 1), holder.Request with { ReviewedResultSha = "resolved", DeliveredAtUtc = At.AddMinutes(10) }],
+            holder.Recovery);
+
+        Assert.Equal(["running", "old-1", "holder"], lane);
+    }
+
+    [Theory]
+    [InlineData("running")]
+    [InlineData("inconclusive")]
+    public async Task Repair_without_evidence_of_a_red_develop_keeps_delivery_order(string developState)
+    {
+        var store = RedStore(developState, resolved: false, "repair");
+        var lane = await Drain(Facts(store), [Request("old-1", 1), Request("repair", 9), Request("old-2", 2)]);
+
+        Assert.Equal(["running", "old-1", "old-2", "repair"], lane);
+    }
+
+    private (RemoteDeliveryIntegrationRequest Request, IntegrationConflictRecovery Recovery) Holder(int minute)
+    {
+        var holder = Request("holder", minute);
+        var current = new TaskInfo { Id = "holder", FolderPath = holder.JobFolderPath, State = TaskStates.AutoReview };
+        var recovery = new IntegrationConflictRecovery(_ => "tip", (_, _, _) => false,
+            request => request.JobId == "holder" ? ["shared.cs"] : ["other-" + request.JobId + ".cs"], _ => [current]);
+        recovery.Record(holder, MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs"], "conflict",
+            new IntegrationConflictReport { IntegrationTipSha = "tip", DeliverySha = "delivery-holder", ConflictedFiles = ["shared.cs"] }));
+        IntegrationConflictRecovery.MarkQueued(holder.JobFolderPath);
+        return (holder, recovery);
     }
 
     /// <summary>Holds the lane on a running delivery, queues the rest, then releases it and records the dequeue order.</summary>

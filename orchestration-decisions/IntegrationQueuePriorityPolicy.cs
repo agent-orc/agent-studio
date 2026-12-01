@@ -56,7 +56,18 @@ public static class IntegrationQueuePriorityPolicy
                 + $"while develop is {(redDevelop.LineStopped ? "line-stopped" : redDevelop.DevelopState)}.");
     }
 
-    /// <summary>A recorded line stop, or any recorded disposition other than green, keeps the red state current.</summary>
+    /// <summary>
+    /// Only evidence keeps the red state current: a recorded line stop or a recorded <c>red</c> disposition.
+    /// <c>running</c> and <c>inconclusive</c> without a line stop do not show that develop is red.
+    /// </summary>
     public static bool IsRed(IntegrationRedDevelopFacts redDevelop)
-        => redDevelop.LineStopped || !string.Equals(redDevelop.DevelopState, "green", StringComparison.Ordinal);
+        => redDevelop.LineStopped || string.Equals(redDevelop.DevelopState, "red", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The sort rank of a placement. Tiers only apply while a red-develop repair is waiting in the same
+    /// queue; otherwise conflict-recovery holders and ordinary deliveries share one rank, so the existing
+    /// reservation-time and delivery-time order decides between them.
+    /// </summary>
+    public static int Rank(IntegrationQueueClass placement, bool redRepairWaiting)
+        => redRepairWaiting ? (int)placement : 0;
 }

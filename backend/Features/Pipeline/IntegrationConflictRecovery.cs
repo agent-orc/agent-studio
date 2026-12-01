@@ -184,17 +184,23 @@ public sealed class IntegrationConflictRecovery
         return ByTier(queue, Reservations(queue[0]), tier);
     }
 
-    // Stable: equal keys keep the caller's delivery order.
+    // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
+    // otherwise the reservation-time and delivery-time order holds unchanged.
     private static RemoteDeliveryIntegrationRequest[] ByTier(IEnumerable<RemoteDeliveryIntegrationRequest> queue,
         IReadOnlyList<IntegrationRecoveryReservation> reservations,
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueueClass>? tier)
-        => queue.Select(request => (Request: request,
+    {
+        var items = queue.Select(request => (Request: request,
                 Tier: tier?.Invoke(request, reservations.Any(reservation => reservation.Card == request.JobId
                     && reservation.Target == request.IntegrationBranch)) ?? IntegrationQueueClass.Ordinary))
-            .OrderBy(item => item.Tier)
+            .ToArray();
+        var repairWaiting = items.Any(item => item.Tier == IntegrationQueueClass.RedDevelopRepair);
+        return items
+            .OrderBy(item => MonolithTransitionAdapter.IntegrationQueueRank(item.Tier, repairWaiting))
             .ThenBy(item => MonolithTransitionAdapter.IntegrationConflictOrder(item.Request.JobId,
                 item.Request.IntegrationBranch, item.Request.DeliveredAtUtc, reservations))
             .Select(item => item.Request).ToArray();
+    }
 
     internal static IntegrationConflictReceipt? ReadReservation(TaskInfo card)
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
