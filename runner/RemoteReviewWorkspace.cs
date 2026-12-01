@@ -1026,8 +1026,6 @@ public sealed class RemoteReviewWorkspace
                         throw await InfrastructureFailureAsync(
                             missingReport.Classification, missingReport.Message, commands, artifacts, ct);
 
-                    // Retry the full frozen selection on the candidate. A targeted
-                    // repeat could miss a failure hidden by the incomplete report.
                     commands.Add(await AddCommandEvidenceAsync(
                         command.StepId, command.Aspect, command.FileName, command.Arguments,
                         headBefore, treeBefore, execution.Process, execution.StartedAt,
@@ -1035,15 +1033,9 @@ public sealed class RemoteReviewWorkspace
                         "verification", "candidate-report-first", null, null, false, false, null,
                         artifacts, ct, command, envelope: execution.Envelope));
                     RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
-                    await EnsureCandidateDependenciesAsync(command, ct);
-                    var repeat = await RunCommandAsync(command, RepositoryPath, ct);
-                    ThrowIfDiskFull(repeat.Process);
-                    RecordCandidateDependencyLoss(command.StepId);
-                    commands.Add(await AddCommandEvidenceAsync(
-                        command.StepId, command.Aspect, command.FileName, command.Arguments,
-                        headBefore, treeBefore, repeat.Process, repeat.StartedAt, repeat.FinishedAt,
-                        repeat.Signal, command.TimeoutSeconds, "verification", "candidate",
-                        null, null, true, false, null, artifacts, ct, command, envelope: repeat.Envelope));
+                    // A targeted repeat could miss a failure hidden by the incomplete report.
+                    var repeat = await RunCleanRepeatAsync(command, command, [], commands, artifacts, ct,
+                        role: ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + command.StepId);
                     if (repeat.Signal is not null || !repeat.Process.Success
                         || ReviewTestReportPolicy.Missing(command, repeat.Process)
                         || !ReviewBaselineTestResultPolicy.HasResult([], repeat.Process.StdOut, repeat.Process.StdErr)
@@ -2926,6 +2918,8 @@ public sealed class RemoteReviewWorkspace
         ICollection<ReviewArtifactEvidenceDto> artifacts,
         CancellationToken ct, string role = "clean-repeat")
     {
+        var afterUnreadableBaseline = role.StartsWith(
+            ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix, StringComparison.Ordinal);
         var hash = CommandHash(plannedCommand);
         var path = Path.Combine(AttemptRoot, $"clean-repeat-{hash[..12]}-{Guid.NewGuid():N}");
         var cloned = await ProcessRunner.RunAsync(
@@ -2947,8 +2941,7 @@ public sealed class RemoteReviewWorkspace
             await ExecutePreparationAsync(
                 path, role, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
-            var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
-            var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
+            var (head, tree) = await ReadSourceAsync();
             var isolatedBuild = await BuildBeforeNoBuildAsync(
                 plannedCommand, path, environment, "CleanRepeatUnavailable", ct);
             if (isolatedBuild is { Execution.Process.Success: false })
@@ -2959,6 +2952,18 @@ public sealed class RemoteReviewWorkspace
                         isolatedBuild, head, tree, role, _baselineSha,
                         "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
+            }
+            if (afterUnreadableBaseline)
+            {
+                if (isolatedBuild is not null)
+                    (head, tree) = await ReadSourceAsync();
+                var repeat = await RunCommandAsync(plannedCommand, path, ct, environment);
+                commands.Add(await AddCommandEvidenceAsync(
+                    plannedCommand.StepId, plannedCommand.Aspect, plannedCommand.FileName, plannedCommand.Arguments,
+                    head, tree, repeat.Process, repeat.StartedAt, repeat.FinishedAt, repeat.Signal,
+                    plannedCommand.TimeoutSeconds, "verification", "candidate", null, null, true,
+                    false, null, artifacts, ct, plannedCommand, envelope: repeat.Envelope));
+                return repeat;
             }
             var command = selectedCommand;
             // AGT-3650: the repeat must show that the failed tests ran. Vitest
@@ -3029,6 +3034,24 @@ public sealed class RemoteReviewWorkspace
                 throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
                     $"Clean repeat, {command.StepId}: previously failed cases were not observed passing.", commands, artifacts, ct);
             return execution;
+
+            async Task<(string Head, string Tree)> ReadSourceAsync()
+            {
+                var actualHead = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
+                var actualTree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
+                if (afterUnreadableBaseline)
+                {
+                    var trackedChanges = await GitValueAtAsync(
+                        path, ["status", "--porcelain", "--untracked-files=no"], environment, ct);
+                    if (!string.Equals(actualHead, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(actualTree, _initialTree, StringComparison.OrdinalIgnoreCase)
+                        || trackedChanges.Length > 0)
+                        throw new ReviewInfrastructureException("CommandSubjectMismatch",
+                            $"The isolated retry of '{plannedCommand.StepId}' has tracked source changes " +
+                            "or a different revision after preparation or build.");
+                }
+                return (actualHead, actualTree);
+            }
         }
         finally
         {

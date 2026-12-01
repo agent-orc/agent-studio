@@ -2361,21 +2361,28 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         }
     }
 
-    [Fact]
-    public async Task Report_admits_passing_candidate_retry_with_unreadable_baseline()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Report_admits_passing_candidate_retry_with_unreadable_baseline(bool isolatedPreparation)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var plan = new ReviewPlanDto(
             [new ReviewCommandDto("verify-2", "build-tests", "dotnet", ["test"], CompareToBaseline: true)],
-            ["build-tests"], IntegrationRef: "refs/heads/develop");
+            ["build-tests"], IntegrationRef: "refs/heads/develop",
+            Preparation: [new ReviewPreparationCommandDto("prepare-dependencies", "dotnet", ["restore"])]);
         await SeedReviewSubjectAsync(store, plan: plan);
         await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
         var claim = await store.ClaimReviewAsync(
             new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
         var request = PassingReport(claim);
-        var candidate = Assert.Single(request.Commands);
+        var candidate = Assert.Single(request.Commands, command => command.Phase == "verification");
+        var preparation = Assert.Single(request.Commands, command => command.Phase == "preparation");
+        ReviewCommandEvidenceDto[] retryPreparation = isolatedPreparation
+            ? [preparation with { WorkspaceRole = ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + candidate.StepId }]
+            : [];
         var baselineSha = new string('c', 40);
         var baseline = candidate with
         {
@@ -2388,6 +2395,8 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         {
             Commands =
             [
+                preparation,
+                ..retryPreparation,
                 candidate with { WorkspaceRole = "candidate-report-first", ExitCode = 1 },
                 baseline,
                 baseline with { WorkspaceRole = "baseline-verify-report-retry", RetryPerformed = true },

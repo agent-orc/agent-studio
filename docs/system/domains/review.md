@@ -108,8 +108,10 @@ measurement is environmental. Human holds, immutable results and attempt
 fences remain admission requirements.
 
 When an ordinary test baseline still lacks a completed report after its report
-retry, Remote Review can retry the full frozen candidate selection once. A
-completed, passing candidate retry records `BaselineUnavailableCandidatePassed`
+retry, Remote Review can retry the full frozen candidate selection once in a
+fresh checkout. It runs the declared preparation and any build needed for
+`--no-build`, then checks the delivery revision and tracked source before
+running the tests. A completed, passing retry records `BaselineUnavailableCandidatePassed`
 and lets model aspects run. Both baseline runs remain in the evidence and the
 unreadable result never enters the baseline cache. An unsuccessful or incomplete
 candidate retry keeps the infrastructure outcome. Required test controls retain
