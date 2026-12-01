@@ -54,6 +54,9 @@ public static class GateEnvironmentRetryReasons
         NotAGateEnvironmentFailure => "This task has no integration failure that can be replayed for the same delivery.",
         NoPassedReview => "The current delivery has no settled passed review to reuse.",
         ReplayChanged => "The delivery, admission or retry budget changed before replay.",
+        HostQuarantined =>
+            "The gate host this delivery failed on is quarantined and no other gate route can take the replay; "
+            + "the delivery waits for that host.",
         ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
     };

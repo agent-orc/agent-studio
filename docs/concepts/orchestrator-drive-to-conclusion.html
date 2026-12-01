@@ -4071,6 +4071,13 @@
           <td>After restart, a newly eligible host sorted ahead of the reserved destination. Both replay paths refused and left the reservation pending.</td>
           <td>Both paths now resume on the recorded destination while it remains eligible, using the original replay ID and budget charge. If that destination is unavailable, the reservation stays pending.</td>
         </tr>
+        <tr id="case-agt-4694-quarantined-gate-host-lane-route">
+          <td>2026-12-01</td>
+          <td><code>AGT-4694</code><br><span class="small">quarantined-gate-host-lane-route</span></td>
+          <td>No CLI crashed. AGT-4640, AGT-4656 and AGT-4293 kept a <code>GateEnvironmentFailure</code> on a quarantined gate host for five to nine hours while the lane integrated other deliveries through the bridge gate.</td>
+          <td>No shard host was configured, so relocation was unavailable. The operator retry answered 409 <code>gate-host-quarantined</code>, and the stranding watchdog read the integrating phase as an owner. The operator sent unchanged-redelivery coding rounds.</td>
+          <td>A held delivery on a quarantined host now relocates once through the lane's own gate route. This requires another delivery to have passed an executed integration gate on that route after this failure. Both the sweep and the operator retry use the retained review. Without a route, the card reads "Waiting for gate host &lt;host&gt;" with the quarantine cause. The watchdog escalates it once the wait passes its threshold.</td>
+        </tr>
         <tr id="case-reviewed-attribution-before-merge">
           <td>2026-11-27</td>
           <td><code>AGT-4108</code><br><span class="small">reviewed-attribution-before-merge</span></td>

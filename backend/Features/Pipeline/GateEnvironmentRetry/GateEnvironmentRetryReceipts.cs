@@ -32,10 +32,14 @@ public static class GateEnvironmentRetrySources
 /// </param>
 /// <param name="LastAttemptAt">Instant of the most recent replay from any source.</param>
 /// <param name="Parked">Whether a parked receipt for this delivery SHA is already durable.</param>
+/// <param name="ParkedAt">Instant of the current parked receipt, or null.</param>
+/// <param name="ParkedReason">The current parked receipt's operator-facing reason, or null.</param>
 public sealed record GateEnvironmentRetryLedger(
     int AttemptsSpent,
     DateTimeOffset? LastAttemptAt,
-    bool Parked)
+    bool Parked,
+    DateTimeOffset? ParkedAt = null,
+    string? ParkedReason = null)
 {
     public static GateEnvironmentRetryLedger Empty { get; } = new(0, null, false);
 }
@@ -94,14 +98,16 @@ public static class GateEnvironmentRetryReceipts
             entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
-        var parked = entries.Any(entry =>
+        var parked = entries.LastOrDefault(entry =>
             entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentParked
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
         return new GateEnvironmentRetryLedger(
             spent,
             retries.Count == 0 ? null : retries.Max(entry => Utc(entry.Ts)),
-            parked);
+            parked is not null,
+            parked is null ? null : Utc(parked.Ts),
+            parked?.Summary);
     }
 
     public static bool RecordRetry(

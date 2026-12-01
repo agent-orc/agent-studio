@@ -19,6 +19,18 @@ public sealed class AutoReviewStrandingPolicyTests
             AutoReviewStrandingPolicy.Decide(Stranded() with { HostCapacityHeld = true }));
 
     [Fact]
+    public void Gate_host_wait_escalates_after_threshold_even_for_a_passed_review()
+    {
+        var waiting = Stranded() with { GateHostWait = true, HasReview = true };
+        Assert.Equal(AutoReviewStrandingAction.Escalate, AutoReviewStrandingPolicy.Decide(waiting));
+        Assert.Equal(AutoReviewStrandingAction.Leave, AutoReviewStrandingPolicy.Decide(
+            waiting with { WithoutOwner = TimeSpan.FromMinutes(29) }));
+        var passed = waiting with { PassedReview = true };
+        Assert.Equal(AutoReviewStrandingAction.Escalate, AutoReviewStrandingPolicy.RouteBatch(
+            AutoReviewStrandingPolicy.Decide(passed), passed, new AutoReviewBatchRouteFacts(false)));
+    }
+
+    [Fact]
     public void Report_waits_for_model_host_then_restarts_review_when_capability_returns()
     {
         var waiting = Stranded() with
