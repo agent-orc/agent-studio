@@ -2452,6 +2452,9 @@ public class TaskMutationService
         WatchPathEntry destination)
         => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
 
+    internal string? CreateReviewGapFollowUp(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExactReviewGap: true);
+
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
 
@@ -2488,7 +2491,8 @@ public class TaskMutationService
     }
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null)
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
+        bool createExactReviewGap = false)
     {
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
@@ -2626,6 +2630,7 @@ public class TaskMutationService
                         taskKey = $"{project.ShortCode}-{_projectRegistry.IssueNextTaskKey(project.Id)}";
                 }
 
+                if (createExactReviewGap && used.Contains(baseSlug)) return null;
                 jobId = EnsureUniqueJobId(entry.Path, baseSlug, used);
                 if (taskKey is not null)
                     _reservedJobIds.GetOrAdd(entry.Path, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))
@@ -2769,11 +2774,14 @@ public class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedPersona || declaration is not null)
+            if (authenticatedPersona || declaration is not null || createExactReviewGap)
             {
                 // The scanner only recognizes a card once its metadata is
                 // visible. Publish it after the required prompt is written.
-                File.WriteAllText(promptPath, prompt!);
+                if (createExactReviewGap)
+                    (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(promptPath, prompt!);
+                else
+                    File.WriteAllText(promptPath, prompt!);
                 (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
             }
             else

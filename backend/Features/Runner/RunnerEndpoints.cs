@@ -54,7 +54,9 @@ public static class RunnerEndpoints
                 SteeringFeedbackProjection feedback,
                 AgentStudio.Registry.ProjectRegistry projects,
                 AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
-                AgentStudio.Pipeline.PipelineHealthService health) =>
+                AgentStudio.Pipeline.PipelineHealthService health,
+                AgentStudio.Magazine.MagazineStore magazine,
+                AgentStudio.Registry.WorkspaceRegistry workspaces) =>
             {
                 var perProject = scanner.GetWatchPaths()
                     .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
@@ -168,7 +170,12 @@ public static class RunnerEndpoints
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var ownerEntries = OwnerActivityProjection.Read(scanner.ScanAllJobsWithArchive(),
                     timeline, docs.GetPublishedWikiWorkbenches, allowed);
-                return Results.Ok(new { entries, ownerEntries });
+                // ED-11: articles that ask the owner to act. Each Magazine
+                // scope is authorized before its titles or counts are read,
+                // and the row cap applies after that check.
+                var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
+                    context, magazine, projects, workspaces);
+                return Results.Ok(new { entries, ownerEntries, magazineEntries });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>

@@ -50,7 +50,10 @@ internal sealed record DeskDelivery(
     DeskEvidence<ReviewAttempt> CurrentReview, ReviewProjectionView Review,
     CompletionContentFacts? Content, AcceptanceReadinessItem? Readiness, DeskStop? Stop,
     ParkedBlockerStatus? Park, DeskEvidence<IReadOnlyList<TimelineEvent>> Timeline,
-    DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps);
+    DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps)
+{
+    public DeskGapTransfer? GapTransfer { get; init; }
+}
 
 internal sealed record DecisionDeskDetail(
     string OccurrenceId, string SubjectKind, string SubjectKey, string? Project, string Revision,

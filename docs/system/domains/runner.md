@@ -3109,6 +3109,11 @@ epoch-scoped count sees it as well. A requeue, a `/continue`, or a sweep never
 refills the budget. Every orchestrator path that starts a new reissue checks
 this lifetime budget at its common Ready move, including deterministic gates.
 Remote Review checks it before settling a finding or concern continuation.
+The fix-round sweep honors an engine `DegradeWithFollowUp` decision for the
+same settled review attempt, including when a review limit is reached before
+the card-wide cap. It displays the engine's reason with the used and allowed
+rounds for the limit that was reached. A later review attempt has its own
+disposition.
 At exhaustion, non-test findings move to one linked follow-up and test or
 evidence blocks move to Escalated with a timeline receipt that names used and
 allowed rounds and the open aspects. The local aspect path uses the same

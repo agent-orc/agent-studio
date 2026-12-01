@@ -6,6 +6,11 @@
       <p data-testid="decision-action-effect">{{ effectLabel(effect) }}</p>
       @if (effect.nextRoundId) { <p>Round <code>{{ effect.nextRoundId }}</code></p> }
     }
+    @if (receipt().status === 'failed' || receipt().status === 'refused') {
+      @if (receipt().gap; as gap) {
+        <p>{{ gap.created ? 'Follow-up created, parent held.' : 'Follow-up linked, parent held.' }}</p>
+      }
+    }
     @if (receipt().failure; as failure) { <p>{{ errorText(failure, 'The owner did not provide a reason.') }}</p> }
   </div>
   <dl>
@@ -29,6 +34,9 @@
   <div class="receipt-links">
     <a [href]="reopenUrl()" target="_blank" rel="noopener">Reopen receipt</a>
     <a [href]="apiUrl()" target="_blank" rel="noopener">Receipt data</a>
+    @if (receipt().gap; as gap) {
+      <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: gap.link, label: 'Follow-up ' + gap.targetKey }" />
+    }
     @if (receipt().timeline; as timeline) {
       <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: { label: 'Task timeline', href: timeline } }" />
     }

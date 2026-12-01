@@ -36,8 +36,29 @@ export interface RecordedChoice {
   effectReason?: string | null;
   affectedCards?: { key: string; link?: DecisionLink | null }[];
 }
+export interface GapTarget {
+  key: string;
+  title: string;
+  lane: string;
+  link: DecisionLink;
+}
+export interface GapFinding {
+  id: string;
+  aspect: string;
+  status: string;
+  finding: string;
+  runAttemptId: string;
+  reviewAttemptId: string;
+  result: string;
+  report?: DecisionLink | null;
+  requiresOverride: boolean;
+  targetFixed: boolean;
+  target?: GapTarget | null;
+  saved?: { targetTitle: string; work: string; criterion: string; reason: string } | null;
+}
 export interface DecisionDelivery {
   cardRevision: string;
+  gapTransfer?: { findings: GapFinding[]; targets: GapTarget[] } | null;
   brief: {
     original: DecisionBrief;
     current?: DecisionBrief | null;
@@ -149,6 +170,8 @@ export const deliveryActionLabels: Readonly<Record<string, string>> = {
   accept: 'Accept as delivered',
   'send-back': 'Send back for another round',
   'accept-with-reason': 'Accept with an exception',
+  'accept-and-move-gap': 'Accept and move gap',
+  'accept-and-move-gap-with-override': 'Accept and move gap',
 };
 
 export function evidenceValue<T>(evidence?: DecisionEvidence<T> | null): T | null {
@@ -202,5 +225,5 @@ export function decisionOptions(detail: DecisionDetail): DecisionOption[] {
       label: deliveryActionLabels[action.id],
       ...(action.requiresReason ? { consequences: 'Requires a written reason.' } : {}),
     }));
-  return [...detail.options, ...mapped];
+  return [...detail.options, ...mapped.filter((option, index) => mapped.findIndex(other => other.label === option.label) === index)];
 }
