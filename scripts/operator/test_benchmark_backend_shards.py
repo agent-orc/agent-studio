@@ -7,9 +7,12 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 
-from benchmark_backend_shards import GATE_PREFIX, Stop, case_identity, gate_locks, run_command
+from benchmark_backend_shards import (
+    GATE_PREFIX, Stop, benchmark_build_digest, build_digest, case_identity, gate_locks, read_observation, run_command,
+)
 from verify_full_reports import trx_report
 
 
@@ -43,6 +46,19 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotEqual(case_identity(serial), case_identity([
             (first, "Passed"), (first, "NotExecuted"), (second, "Passed")]))
 
+    def test_build_identity_changes_with_each_output(self):
+        with tempfile.TemporaryDirectory() as work:
+            test_output, gate_output = Path(work) / "tests", Path(work) / "gate"
+            for output in (test_output, gate_output):
+                output.mkdir()
+                (output / "Assembly.dll").write_bytes(b"first build")
+            original = benchmark_build_digest(build_digest(test_output), build_digest(gate_output))
+            for output in (test_output, gate_output):
+                assembly = output / "Assembly.dll"
+                assembly.write_bytes(b"second build")
+                self.assertNotEqual(original, benchmark_build_digest(build_digest(test_output), build_digest(gate_output)))
+                assembly.write_bytes(b"first build")
+
     def test_completed_skipped_only_shards_are_evidence_for_the_benchmark(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "skipped.trx"
@@ -62,6 +78,12 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(report["total"]["skipped"], 1)
             _, operator_problem = trx_report(path, **inputs)
             self.assertIsNotNone(operator_problem)
+
+            hang_problem = "completed report but host still alive"
+            path.with_suffix(".hang").write_text(hang_problem)
+            child = SimpleNamespace(problem=None, exit_code=1, duration_ms=10, log=path.with_suffix(".log"), peak=0)
+            observation, _ = read_observation(child, 0, path)
+            self.assertEqual(observation["problem"], hang_problem)
 
     def test_interruption_terminates_the_running_command(self):
         with tempfile.TemporaryDirectory() as work:

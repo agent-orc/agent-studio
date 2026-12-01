@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.Loader;
 using System.Text.Json;
 using AgentStudio.Pipeline;
@@ -22,13 +24,16 @@ internal static class Benchmark
         {
             if (args is ["plan", var repository, var timingPath, .. var selectors])
                 Write(Plan(repository, timingPath, selectors));
+            else if (args is ["watch", var metadata, var trx, .. var command])
+                return WatchAsync(JsonSerializer.Deserialize<WatchRequest>(metadata, Json)!, trx, command)
+                    .GetAwaiter().GetResult();
             else if (args is ["verdict"])
                 Write(Verdict(JsonSerializer.Deserialize<Trial>(Console.In.ReadToEnd(), Json)!));
             else
-                throw new ArgumentException("Expected plan or verdict.");
+                throw new ArgumentException("Expected plan, watch or verdict.");
             return 0;
         }
-        catch (Exception error) when (error is IOException or ArgumentException or JsonException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or ArgumentException or JsonException or InvalidOperationException or Win32Exception)
         {
             Console.Error.WriteLine(error.Message);
             return 1;
@@ -86,11 +91,60 @@ internal static class Benchmark
                     .Select(shard => new
                     {
                         shard.Index,
+                        shard.Classes,
+                        shard.EstimatedMs,
                         Settings = GateShardCommand.RunSettings(GateShardCommand.Filter(command, plan, shard.Index)),
                     }),
             };
         });
         return new { command.CommandWithoutFilter, command.BaseFilter, command.TestProject, TimingDigest = timings.Digest(), Layouts = layouts };
+    }
+
+    private sealed record WatchRequest(int Index, int Count, string[] Classes, double EstimatedMs);
+
+    private static async Task<int> WatchAsync(WatchRequest shard, string trx, string[] command)
+    {
+        // The pinned candidate can expose the gate watcher only to its own tests.
+        var type = typeof(GateShardHangPolicy).Assembly.GetType("AgentStudio.Pipeline.GateShardHangWatch", throwOnError: true)!;
+        var watch = Activator.CreateInstance(type, SuiteId, shard.Index, shard.Count, shard.Classes,
+            GateShardHangPolicy.IdleBound(shard.EstimatedMs), GateShardHangPolicy.CompletedGrace)!;
+        var observe = type.GetMethod("Observe")!.CreateDelegate<Action<string>>(watch);
+        var check = type.GetMethod("Check")!.CreateDelegate<Func<string, string, GateShardHangEvidence?>>(watch);
+
+        var launch = new ProcessStartInfo(command[0])
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var argument in command.Skip(1))
+            launch.ArgumentList.Add(argument);
+        using var process = Process.Start(launch) ?? throw new InvalidOperationException("Test command did not start.");
+        var exit = Task.WhenAll(process.WaitForExitAsync(),
+            ForwardAsync(process.StandardOutput, observe), ForwardAsync(process.StandardError, observe));
+        var directory = Path.GetDirectoryName(trx)!;
+        var prefix = Path.GetFileNameWithoutExtension(trx);
+        while (!exit.IsCompleted)
+        {
+            if (check(directory, prefix) is { } hang)
+            {
+                // The Python scheduler owns the process group and kills any remaining children.
+                File.WriteAllText(Path.ChangeExtension(trx, ".hang"), hang.Summary());
+                return 1;
+            }
+            await Task.WhenAny(exit, Task.Delay(TimeSpan.FromSeconds(1)));
+        }
+        await exit;
+        return process.ExitCode;
+    }
+
+    private static async Task ForwardAsync(StreamReader reader, Action<string> observe)
+    {
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            observe(line);
+            Console.WriteLine(line);
+        }
     }
 
     private sealed record Observation(int Index, int? ExitCode, long DurationMs, string? Problem,

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
@@ -84,6 +85,10 @@ def sha256_file(stream):
     return digest.digest()
 
 
+def benchmark_build_digest(test_digest, gate_digest):
+    return sha256(bytes.fromhex(test_digest) + bytes.fromhex(gate_digest)).hexdigest()
+
+
 def session_rss(sessions):
     totals = dict.fromkeys(sessions, 0)
     if not totals:
@@ -150,13 +155,15 @@ def run_command(command, directory, env, log, stop, seconds, stdin=None):
 
 
 def read_observation(child, index, trx):
+    hang_path = trx.with_suffix(".hang")
+    hang = hang_path.read_text() if hang_path.exists() else None
     timing, problem = trx_report(trx, recorded_at=utc_now(), host="", host_load=None,
                                  exit_code=child.exit_code, allow_skipped_only=True)
     cases = timing["cases"] if timing else []
     totals = timing["total"] if timing else dict.fromkeys(("tests", "passed", "failed", "skipped"), 0)
     return {
         "index": index, "exitCode": child.exit_code, "durationMs": child.duration_ms,
-        "problem": child.problem or problem, "log": str(child.log),
+        "problem": child.problem or hang or problem, "log": str(child.log),
         "tests": {"total": totals["tests"], **{key: totals[key] for key in ("passed", "failed", "skipped")}},
         "classes": sorted({case["class"].strip() for case in cases}),
         "failedTests": sorted({case["name"] for case in cases if case["outcome"] == "Failed"}),
@@ -222,7 +229,11 @@ def run_trial(args, repo, env, helper, plan, layout, directory, stop, baseline):
                 settings.write_text(shard["settings"])
                 trx = directory / f"shard-{index + 1}.trx"
                 flags = ["--settings", str(settings)] if count > 1 else ["--filter", plan["baseFilter"]]
-                command = [*shlex.split(plan["commandWithoutFilter"]), *flags, *HANG_FLAGS,
+                watch = json.dumps({
+                    "index": index, "count": count, "classes": shard["classes"], "estimatedMs": shard["estimatedMs"],
+                })
+                command = [*helper, "watch", watch, str(trx),
+                           *shlex.split(plan["commandWithoutFilter"]), *flags, *HANG_FLAGS,
                            "--results-directory", str(directory), "--logger", f"trx;LogFileName={trx.name}",
                            "--logger", "console;verbosity=normal"]
                 active[index] = (Child(command, repo, trial_env, trx.with_suffix(".log")), trx)
@@ -371,9 +382,12 @@ def benchmark(args, repo, sha, directory, before, stop):
            "JOB_RESULTS_DIR": str(directory / "build-check")}
     if not args.smoke_build_from:
         run_command(["bash", "scripts/agent-check.sh", "build"], repo, env, directory / "build.log", stop, 2400)
-    build_bin = repo / "backend/bin/Debug/net10.0"
     with tempfile.TemporaryDirectory(prefix="backend-shard-planner-") as work:
         scratch = Path(work)
+        # Compile and resolve gate assemblies from the same private snapshot.
+        build_bin = scratch / "gate-bin"
+        shutil.copytree(repo / "backend/bin/Debug/net10.0", build_bin)
+        gate_digest = build_digest(build_bin)
         # Keep the helper's obj/bin out of both source checkouts and the evidence.
         for path in (HERE / "backend-shard-benchmark").iterdir():
             if path.suffix in {".csproj", ".cs"}:
@@ -394,13 +408,15 @@ def benchmark(args, repo, sha, directory, before, stop):
         if not args.select and any(len(layout["shards"]) != layout["plan"]["count"] for layout in plan["layouts"]):
             raise ValueError("The gate catalog cannot produce all requested lanes for this candidate.")
         test_output = repo / Path(plan["testProject"]).parent / "bin/Debug/net10.0"
-        digest = build_digest(test_output)
+        test_digest = build_digest(test_output)
+        digest = benchmark_build_digest(test_digest, gate_digest)
         if args.smoke_build_from:
             previous = json.loads(args.smoke_build_from.read_text())
             if not (previous.get("smoke") and previous.get("sha") == sha and previous.get("buildDigest") == digest):
                 raise ValueError("Reused smoke build does not match the previous run's SHA and digest.")
         write_json(directory / "run.json", {
-            "sha": sha, "buildDigest": digest, "baseFilter": plan["baseFilter"],
+            "sha": sha, "buildDigest": digest, "testBuildDigest": test_digest, "gateBuildDigest": gate_digest,
+            "baseFilter": plan["baseFilter"],
             "cpus": sorted(args.cpus), "hostBefore": before, "trialsPerLayout": args.trials,
             "effectiveProcessorCount": args.effective_cpus,
             "loadBand": [args.load_min, args.load_max], "trialTimeoutSeconds": args.trial_timeout,
@@ -410,6 +426,7 @@ def benchmark(args, repo, sha, directory, before, stop):
         results = []
         baseline = None
         valid_inputs = False
+        test_output_unchanged = True
         os.sched_setaffinity(0, args.cpus)
         try:
             for index in range(args.trials):
@@ -423,11 +440,16 @@ def benchmark(args, repo, sha, directory, before, stop):
                     result, baseline = run_trial(args, repo, env, helper, plan, layout,
                                                  directory / f"trial-{index + 1:02d}-layout-{count}", stop, baseline)
                     results.append(result)
+                    if not stop.signal and build_digest(test_output) != test_digest:
+                        test_output_unchanged = False
+                        break
+                if stop.signal or not test_output_unchanged:
+                    break
             if stop.signal:
                 return 1
             check_checkout(repo, sha, args.select)
             after = host_sample()
-            valid_inputs = (digest == build_digest(test_output)
+            valid_inputs = (test_output_unchanged and gate_digest == build_digest(build_bin)
                             and cpu_budget(before) == cpu_budget(after)
                             and set(after["affinityCpus"]) == args.cpus)
             write_json(directory / "validation.json", {"inputsUnchanged": valid_inputs, "hostAfter": after})
