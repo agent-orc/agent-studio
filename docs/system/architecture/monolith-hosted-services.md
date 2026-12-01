@@ -115,6 +115,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AdaptiveReviewParallelismAdvisor | !PD | report | Authority host (advisory) |
 | CodingYieldAdvisor | !PD | report | Authority host (advisory) |
 | ReviewInfrastructureRetryScheduler | !PD | apply-recover | Authority. Mints the successor attempt for a retry the review decision already scheduled. |
+| CapacityTrialMonitor | always | report | Measures active backend runner capacity trials and records when the confirmed stop condition calls for an Owner restore. |
 | CauseBreakerHostedService | !PD | decide, operator | AI Operator decider `cause-breaker` (`CauseBreakerClosePolicy`). Effect: `CauseBreakerService.ApplyCloseReceipt` releases the waiting cards. A green probe closes on the review report path. |
 | SystemLoadThrottle | always | infra | Authority host |
 | AutoTagCreationWorker | not Test | infra | Authority host |

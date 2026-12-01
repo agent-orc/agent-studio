@@ -26,7 +26,7 @@ using OperatorCaseStore = TaskServerAssembly::AgentStudio.TaskServer.OperatorCas
 
 namespace AgentStudio.Tests;
 
-public sealed class OperatorAdmissionTests
+public sealed partial class OperatorAdmissionTests
 {
     [Fact]
     public async Task Review_requires_prospective_paired_evidence_and_an_explicit_owner_issue()
@@ -389,7 +389,7 @@ public sealed class OperatorAdmissionTests
         Assert.Equal("restart-wait-unproven", preview.Decision.Reason);
     }
 
-    private sealed class Fixture : IDisposable
+    private sealed partial class Fixture : IDisposable
     {
         private const string Host = "fixture-host";
         private const string Login = "fixture.owner";
@@ -460,12 +460,13 @@ public sealed class OperatorAdmissionTests
         internal void Restart()
         {
             Journal = new(_config, new AtomicJsonFileWriter());
+            if (Capacity is not null) ReloadCapacityStore();
             ArtifactWriter = new(Artifact.Id, Path.Combine(_root, "artifact-writer"), Clock, null, Host);
             CardWriter = new(Continuation.Id, Path.Combine(_root, "card-writer"), Clock, Card.TaskKey, null);
             var effects = new OperatorFamilyEffects([ArtifactWriter, CardWriter]);
             Reviews = new(Journal, _cases, _authority, effects, Clock);
             Admission = new(Journal, _cases, _authority, effects, _gateway, Coordination, _scanner, _projects,
-                new BatchIsolationGuard(_batch, activeFlight: _ => true), new ActiveBatchMemberGuard(_batch), Clock);
+                new BatchIsolationGuard(_batch, activeFlight: _ => true), new ActiveBatchMemberGuard(_batch), Clock, Capacity);
         }
 
         internal OperatorFamilyReviewService ProxiedReviews(IHttpClientFactory proxy)
@@ -546,7 +547,7 @@ public sealed class OperatorAdmissionTests
             => Admission.ApplyAsync(Scope, permit.Family, permit.Id, undo, Owner.User.Id, default);
 
         internal OperatorPreviewRequest NewRequest(OperatorFamilyDefinition family, bool paired = false, bool prospective = true,
-            string? operation = null, string? wait = null)
+            string? operation = null, string? wait = null, object? capacityArguments = null)
         {
             var store = Coordination.LocalOperatorCases!;
             var key = Guid.NewGuid();
@@ -567,6 +568,7 @@ public sealed class OperatorAdmissionTests
                 OperatorFamilyCatalog.ArtifactRetry => (object)new { host = Host, artifact = "backend",
                     commit = new string('a', 40), manifest = "manifest-1", version = "1.0" },
                 OperatorFamilyCatalog.Continuation => new { card = Card.TaskKey, evidenceRevision = "new-evidence" },
+                OperatorFamilyCatalog.Capacity => capacityArguments ?? TrialPlan(),
                 OperatorFamilyCatalog.Restart => new { host = Host, service = "api" },
                 _ => new { strategy = "full" },
             };

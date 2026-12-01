@@ -544,6 +544,16 @@ public static class MonolithTransitionAdapter
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
 
+    internal static string? CapacityTrialPressure(double? load, double? localLimit, string? gate, double stopLimit)
+        => CapacityTrialPolicy.PressureRefusal(load, localLimit, gate, stopLimit);
+
+    internal static string? CapacityTrialStop(CapacityTrialStopFacts facts)
+        => CapacityTrialPolicy.StopReason(facts);
+
+    internal static string CapacityTrialThroughput(CapacityTrialComparison? comparison, string workloadMix,
+        DateTimeOffset started, DateTimeOffset? stopped)
+        => CapacityTrialPolicy.Assess(comparison, workloadMix, started, stopped);
+
     internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
         => OperatorAdmissionPolicy.Decide(facts);
 
