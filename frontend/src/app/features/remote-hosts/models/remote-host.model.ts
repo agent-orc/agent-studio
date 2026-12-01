@@ -297,6 +297,13 @@ export interface ReviewPlaneBudget {
   alarmSuggestion?: string | null;
 }
 
+/** Task Server admission evidence for a pinned coding CLI's default model. */
+export interface PinnedCodingProviderReadiness {
+  provider: string;
+  readyUntil: string | null;
+  refusal: string | null;
+}
+
 /** Wire shape returned by GET /api/v1/management/remote-hosts. */
 export interface TaskServerRunnerCapabilitySnapshot {
   runnerId: string;
@@ -310,6 +317,7 @@ export interface TaskServerRunnerCapabilitySnapshot {
   lastSeenAt: string;
   hostAdmission: RemoteHostAdmission;
   capabilities: RemoteHostCapabilityHealth[];
+  pinnedCodingProviders?: readonly PinnedCodingProviderReadiness[] | null;
   telemetry?: TaskServerTelemetrySnapshot | null;
   runtimeCapacity?: NonNullable<RemoteHost['runtimeCapacity']>;
   effectiveMaxParallelism?: number | null;
@@ -495,6 +503,7 @@ export interface RemoteHost {
   availableSlots?: number;
   retireRequestedAt?: string | null;
   capabilityHealth?: readonly RemoteHostCapabilityHealth[];
+  pinnedCodingProviders?: readonly PinnedCodingProviderReadiness[];
   /** AGT-3840: held or indeterminate capabilities of this role. */
   heldCapabilities?: readonly HeldCapability[];
   hostAdmission?: RemoteHostAdmission | null;

@@ -354,6 +354,7 @@ export class RemoteHostsService {
               runnerInstanceId: snapshot.instanceId,
               runnerProtocolVersion: snapshot.protocolVersion,
               capabilityHealth: snapshot.capabilities,
+              pinnedCodingProviders: snapshot.pinnedCodingProviders ?? [],
               heldCapabilities: snapshot.heldCapabilities ?? [],
               capabilities: snapshot.capabilities.map(capability =>
                 capability.version ? `${capability.key} ${capability.version}` : capability.key),

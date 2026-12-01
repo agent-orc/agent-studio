@@ -40,7 +40,7 @@
 .first-run__steps p { margin-top: var(--studio-spacing-2); }
 .first-run__steps button { margin-top: var(--studio-spacing-2); }
 .first-run__state { justify-self: end; }
-.first-run__subrow { display: flex; align-items: center; gap: var(--studio-spacing-3); }
+.first-run__subrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-3); }
 .first-run__form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--studio-spacing-3); margin-top: var(--studio-spacing-3); }
 .first-run__form label { display: grid; gap: var(--studio-spacing-1); }
 .first-run__form input, .first-run__form select { border: 1px solid var(--studio-border); border-radius: var(--studio-compat-radius-5); background: var(--studio-bg-surface); color: var(--studio-fg); padding: var(--studio-spacing-2); }

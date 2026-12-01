@@ -47,8 +47,9 @@
     <li data-testid="first-run-providers" [attr.data-state]="providersReady() ? 'ready' : 'pending'">
       <span class="first-run__number">2</span>
       <div><h3>Provider login on an execution host</h3>
-        <p>The sample uses {{ selectedProvider()?.providerLabel ?? 'a working provider' }} for coding. Review needs the providers named in the project plan.</p>
         @for (reason of readiness().providerReasons; track reason) { <p>{{ reason }}</p> }
+        @if (selectedProvider(); as provider) { <p>The sample uses {{ provider.providerLabel }} for coding.</p> }
+        <p>Review needs the providers named in the project plan.</p>
         @for (badge of providerBadges(); track badge.id) {
           <div class="first-run__subrow" [attr.data-testid]="'first-run-provider-' + badge.id">
             <span>{{ badge.hostName }} · {{ badge.providerLabel }}:</span>

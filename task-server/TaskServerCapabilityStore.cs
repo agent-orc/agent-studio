@@ -781,6 +781,15 @@ public sealed partial class TaskServerStore
                  WHERE host_id = $host
                    AND state IN ('claimed','materializing','running','reporting','cleaning');
                 """, ct, ("$host", runner.HostId)) ?? 0);
+            PinnedCodingProviderReadinessDto[] pinnedCodingProviders;
+            using (var transaction = connection.BeginTransaction(deferred: true))
+            {
+                pinnedCodingProviders =
+                [
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "claude", ct),
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "codex", ct),
+                ];
+            }
             result.Add(new RunnerCapabilitySnapshotDto(
                 runner.Id,
                 runner.Name,
@@ -809,7 +818,8 @@ public sealed partial class TaskServerStore
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
-                Containers: telemetry?.Containers));
+                Containers: telemetry?.Containers,
+                PinnedCodingProviders: pinnedCodingProviders));
         }
         return result;
     }

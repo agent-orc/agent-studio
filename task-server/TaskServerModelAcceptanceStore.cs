@@ -142,6 +142,26 @@ public sealed partial class TaskServerStore
         return count > 0;
     }
 
+    private async Task<PinnedCodingProviderReadinessDto> ReadPinnedCodingProviderReadinessAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId,
+        string provider, CancellationToken ct)
+    {
+        var execution = CapabilityProtocol.CliExecution(provider);
+        var executionUntil = await RunnerCapabilityReadyUntilAsync(connection, transaction, runnerId, execution, ct);
+        if (executionUntil is null)
+            return new(provider, null, $"Required capability '{execution}' is not ready on runner '{runnerId}'.");
+
+        if (await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, provider, ct))
+            return new(provider, null, $"Provider authorization for '{provider}' is blocked on this host.");
+
+        var auth = CapabilityProtocol.ProviderAuthentication(provider);
+        var authUntil = await RunnerCapabilityReadyUntilAsync(connection, transaction, runnerId, auth, ct);
+        if (authUntil is null)
+            return new(provider, null, $"Required capability '{auth}' is not ready on runner '{runnerId}'.");
+
+        return new(provider, executionUntil < authUntil ? executionUntil : authUntil, null);
+    }
+
     private static async Task RecordModelRejectionAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
@@ -259,14 +279,7 @@ public sealed partial class TaskServerStore
         {
             if (selected is not null || !requirePrimaryProvider || !usesSavedCli)
                 return null;
-            var execution = CapabilityProtocol.CliExecution(provider);
-            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, execution, ct))
-                return $"Required capability '{execution}' is not ready on runner '{runnerId}'.";
-            var auth = CapabilityProtocol.ProviderAuthentication(provider);
-            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, auth, ct)
-                || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, provider, ct))
-                return $"Required capability '{auth}' is not ready on runner '{runnerId}'.";
-            return null;
+            return (await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runnerId, provider, ct)).Refusal;
         }
         var claudeMinimum = provider == "claude" ? ClaudeCliRelease.MinimumVersionForModel(model) : null;
         if (claudeMinimum is not null)

@@ -93,6 +93,61 @@ public sealed class ProjectPlacementTests
     }
 
     [Fact]
+    public async Task Pinned_provider_readiness_and_claim_honor_sibling_authorization_block_until_recovery()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, 0);
+        const string origin = "https://github.com/org/demo.git";
+        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "main"), "owner", default);
+        var sample = await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Sample", State: "2-ready")
+            { CliType = "codex" }, "owner", default);
+        await HostAsync(store, clock, "coder", "box", "platform:linux", provider: "codex");
+        await HostAsync(store, clock, "sibling", "box", "platform:linux", provider: "codex");
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder",
+            new ProjectRepositoryProbeRequest(origin, origin, true, true, false), default);
+
+        var failure = await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
+            "sibling", "sibling:1", CapabilityProtocol.ProviderAuthentication("codex"), "ProviderUnauthorized",
+            "Codex returned 401", clock.GetUtcNow().UtcDateTime, "unauthorized-sibling"), "sibling", default);
+        Assert.NotNull(failure.CooldownUntil);
+
+        async Task<PinnedCodingProviderReadinessDto> ReadinessAsync()
+        {
+            var snapshots = await store.ListRunnerCapabilitySnapshotsAsync(default);
+            var coder = Assert.Single(snapshots, snapshot => snapshot.RunnerId == "coder");
+            Assert.Contains(coder.Capabilities, capability => capability.Key == "cli-execution:codex"
+                && capability.IsFresh && capability.AdvertisedStatus == "ready" && capability.HealthState == "healthy");
+            Assert.Contains(coder.Capabilities, capability => capability.Key == "provider-auth:codex"
+                && capability.IsFresh && capability.AdvertisedStatus == "ready" && capability.HealthState == "healthy");
+            return Assert.Single(coder.PinnedCodingProviders!, fact => fact.Provider == "codex");
+        }
+
+        var blocked = await ReadinessAsync();
+        Assert.Null(blocked.ReadyUntil);
+        Assert.Contains("authorization", blocked.Refusal);
+        var refused = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("empty", refused.Status);
+        Assert.Null(refused.Lease);
+        Assert.Equal(blocked.Refusal, refused.Message);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "sibling", "sibling:1", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 2,
+            [new("provider-auth:codex", "provider-auth", "ready", Signal: "ok")]), "sibling", default);
+        var ready = await ReadinessAsync();
+        Assert.Null(ready.Refusal);
+        Assert.Equal(Start.UtcDateTime.AddSeconds(300), ready.ReadyUntil);
+        var claim = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal(sample.TaskId, claim.Task!.TaskId);
+        Assert.NotNull(claim.Lease);
+    }
+
+    [Fact]
     public async Task Matching_peer_claims_after_drain_without_task_rewrite()
     {
         using var temp = new TempDirectory();
