@@ -289,35 +289,57 @@ class VerifyFullTests(unittest.TestCase):
         self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
 
     def test_late_signal_with_failed_restore_preserves_incomplete_checkpoint(self):
-        for copy_publish_fails in (False, True):
-            with self.subTest(copy_publish_fails=copy_publish_fails):
+        for rollback in ("republish", "withdraw", "overwrite", "retain-checkpoint"):
+            with self.subTest(rollback=rollback):
                 attempt = self.make_attempt()
                 previous = signal.signal(signal.SIGTERM, attempt.interrupt)
                 self.addCleanup(signal.signal, signal.SIGTERM, previous)
                 replace = Path.replace
+                unlink = Path.unlink
+                copyfile = shutil.copyfile
 
                 def interrupt_then_fail_restore(source, target):
                     if source.name == "receipt.checkpoint":
                         raise OSError(errno.EIO, "Fixture restore failed")
-                    if copy_publish_fails and attempt.interruption and source.name == "receipt.tmp":
+                    if rollback != "republish" and attempt.interruption and source.name == "receipt.tmp":
                         raise OSError(errno.EIO, "Fixture checkpoint copy publication failed")
                     result = replace(source, target)
                     if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
                         signal.raise_signal(signal.SIGTERM)
                     return result
 
-                with patch.object(Path, "replace", autospec=True, side_effect=interrupt_then_fail_restore):
+                def withdraw_receipt(path, *args, **kwargs):
+                    if rollback in ("overwrite", "retain-checkpoint") and path.name == "receipt.json":
+                        raise OSError(errno.EIO, "Fixture receipt withdrawal failed")
+                    return unlink(path, *args, **kwargs)
+
+                def copy_checkpoint(source, target):
+                    if rollback == "retain-checkpoint" and target.name == "receipt.json":
+                        raise OSError(errno.EIO, "Fixture in-place restore failed")
+                    return copyfile(source, target)
+
+                with (
+                    patch.object(Path, "replace", autospec=True, side_effect=interrupt_then_fail_restore),
+                    patch.object(Path, "unlink", autospec=True, side_effect=withdraw_receipt),
+                    patch.object(shutil, "copyfile", side_effect=copy_checkpoint) as copy,
+                ):
                     self.assertEqual(attempt.run(self.commit), 143)
 
                 receipt_path = attempt.directory / "receipt.json"
                 backup = attempt.directory / "receipt.checkpoint"
-                self.assertEqual(receipt_path.exists(), not copy_publish_fails)
-                self.assertEqual(backup.exists(), copy_publish_fails)
-                receipt = json.loads((backup if copy_publish_fails else receipt_path).read_text())
-                self.assertEqual(receipt["status"], "incomplete")
-                self.assertIsNone(receipt["exitCode"])
-                self.assertIsNone(receipt["finishedAtUtc"])
-                self.assertEqual(receipt["steps"][0]["status"], "green")
+                if rollback in ("overwrite", "retain-checkpoint"):
+                    copy.assert_called_with(backup, receipt_path)
+                self.assertEqual(receipt_path.exists(), rollback != "withdraw")
+                self.assertEqual(backup.exists(), rollback != "republish")
+                checkpoints = [receipt_path] if rollback in ("republish", "overwrite") else []
+                if backup.exists():
+                    checkpoints.append(backup)
+                for checkpoint in checkpoints:
+                    receipt = json.loads(checkpoint.read_text())
+                    self.assertEqual(receipt["status"], "incomplete")
+                    self.assertIsNone(receipt["exitCode"])
+                    self.assertIsNone(receipt["finishedAtUtc"])
+                    self.assertEqual(receipt["steps"][0]["status"], "green")
                 self.assertFalse((attempt.directory / "receipt.tmp").exists())
                 self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
 

@@ -353,8 +353,13 @@ class Attempt:
                     except OSError:
                         try:
                             receipt_path.unlink(missing_ok=True)
-                        except OSError as withdrawal_error:
-                            error = withdrawal_error
+                        except OSError:
+                            # The receipt may still be writable even if directory updates fail.
+                            # Keep the backup as evidence if the in-place write also fails.
+                            try:
+                                shutil.copyfile(backup, receipt_path)
+                            except OSError as overwrite_error:
+                                error = overwrite_error
                     else:
                         with suppress(OSError):
                             backup.unlink(missing_ok=True)

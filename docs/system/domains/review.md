@@ -2231,10 +2231,14 @@ Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
 interrupt uses the conventional signal exit code and records an incomplete
 receipt when terminal publication succeeds. If publication fails, the verifier
 keeps or restores the last incomplete checkpoint and removes the terminal log
-record. If restoration fails, it attempts to remove the superseded receipt and
-keeps the checkpoint as `receipt.checkpoint`. An aborted test host, missing
-report, or empty selection is incomplete, even if a report contains some
-passing cases.
+record. If atomic restoration fails, the verifier tries to remove the
+superseded receipt, then overwrite it in place if removal fails. Both fallback
+paths retain `receipt.checkpoint`. Accept an archived terminal verdict only
+when `receipt.json` agrees with the log's terminal record and no
+`receipt.checkpoint` remains. A retained checkpoint marks the archive as
+incomplete even if filesystem errors leave an earlier verdict visible.
+An aborted test host, missing report, or empty selection is incomplete, even
+if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,

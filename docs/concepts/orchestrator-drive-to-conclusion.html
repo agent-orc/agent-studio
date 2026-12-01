@@ -4099,6 +4099,13 @@
           <td>Publication and rollback could let a filesystem error escape before signal exit handling. The integrated fix retained the signal exit code, but failed backup renames could still remove the public receipt.</td>
           <td>The regression fixture exits 143, republishes the incomplete checkpoint after both backup renames fail, and removes the superseded terminal log record.</td>
         </tr>
+        <tr id="case-agt-4616-verifier-sigterm-withdrawal">
+          <td>2026-12-01</td>
+          <td><code>AGT-4616</code><br><span class="small">verifier-sigterm-withdrawal</span></td>
+          <td>The verifier exited 143 after SIGTERM while a superseded green receipt remained at the public path.</td>
+          <td>Checkpoint republication and receipt removal both failed.</td>
+          <td>The verifier exits 143 and restores the checkpoint in place when the public receipt is writable. If the overwrite fails, the retained checkpoint marks the archive incomplete.</td>
+        </tr>
       </tbody>
     </table>
 
