@@ -243,10 +243,13 @@ public sealed partial class TaskServerStore
                     $"Project '{projectId}' refuses runner '{request.RunnerId}': {placementRefusal}.");
             // Rechecked in the accept transaction: a rejection or a stale probe
             // after the offer must not become a lease.
-            if (await ModelAcceptanceRefusalAsync(connection, transaction, taskId, request.RunnerId, ct)
+            SelectionResult? selectedRoute = null;
+            SelectionResult? routeWait = null;
+            if (await ModelAcceptanceRefusalAsync(connection, transaction, taskId, request.RunnerId, ct,
+                    onRouteWait: result => routeWait = result, onRouteSelected: result => selectedRoute = result)
                 is { } modelRefusal)
                 throw new TaskServerConflictException(
-                    "work-permit-model-unverified",
+                    routeWait?.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "work-permit-model-unverified",
                     $"Runner '{request.RunnerId}' has no fresh acceptance for the task route ({modelRefusal}).");
             if (expiresAt <= UtcNow)
                 throw new TaskServerConflictException("work-permit-expired", $"Permit '{permitId}' has expired.");
@@ -263,7 +266,8 @@ public sealed partial class TaskServerStore
             {
                 var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, true, ct);
                 var reservation = await EvaluateHostReservationAsync(connection, transaction, request.HostId,
-                    request.RunnerId, ReservationRole.Coding, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+                    request.RunnerId, ReservationRole.Coding, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                    physicalLaunchReady: request.PhysicalLaunchReady);
                 if (!reservation.Admission.Admitted)
                     throw new TaskServerConflictException(reservation.Admission.Reason!, reservation.Admission.Message!);
                 grant = reservation.Grant;
@@ -273,6 +277,7 @@ public sealed partial class TaskServerStore
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", taskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
             var createdRunId = $"run_{Guid.NewGuid():N}";
+            await SavePhysicalLaunchGrantAsync(connection, transaction, createdRunId, grant, ct);
             var leaseId = $"lse_{Guid.NewGuid():N}";
             var now = UtcNow;
             var authorityDeadline = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
@@ -327,6 +332,9 @@ public sealed partial class TaskServerStore
             if (await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct) is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct);
             await BindPermitContinuationAsync(connection, transaction, taskId, createdRunId, fence, ct);
+            if (selectedRoute is not null)
+                await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
+                    request.HostId, selectedRoute, ct);
             await AuditAsync(connection, transaction, actorId, "work.permit.accepted", "run", createdRunId,
                 JsonSerializer.Serialize(new
                 {
@@ -706,6 +714,7 @@ public sealed partial class TaskServerStore
             statusCommandInterval = reader.IsDBNull(20) ? null : reader.GetInt32(20);
         }
 
+        grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, runId, ct) ?? grant;
         var steps = await ReadPostStepsAsync(connection, transaction, runId, ct);
         SessionContinuationLedgerEntry? previousSession = null;
         var previousJson = Convert.ToString(await ScalarAsync(connection, """
@@ -723,6 +732,10 @@ public sealed partial class TaskServerStore
         var mechanicalBase = MechanicalFallbackBase(previousSession);
         var (baseRef, baseSha, baseReason) = await ReadRunContinuationBaseAsync(connection, transaction, runId, ct);
         var followUp = await ReadRunFollowUpAsync(connection, transaction, task.TaskId, runId, ct);
+        var selectionJson = await ScalarAsync(connection, """
+            SELECT json_extract(payload_json, '$.selection') FROM events
+             WHERE run_id = $run AND kind = 'run.model-selection' ORDER BY rowid DESC LIMIT 1;
+            """, ct, transaction, ("$run", runId)) as string;
         return new WorkPermitAcceptanceDto(
             status,
             permitId,
@@ -741,7 +754,8 @@ public sealed partial class TaskServerStore
             FollowUp: followUp,
             PhysicalGrant: grant,
             StatusCommandIntervalSeconds: statusCommandInterval
-                ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
+                ?? await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct),
+            ModelSelection: selectionJson is null ? null : JsonSerializer.Deserialize<SelectionResult>(selectionJson));
     }
 
     private static async Task<PostStepPlanDto> ReadPostStepAsync(

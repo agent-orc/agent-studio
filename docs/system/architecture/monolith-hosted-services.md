@@ -92,6 +92,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
+| MemoryFootprintCensusService | always | infra | Authority host |
 | LastSeenPersistenceService | always | infra | Authority host. Flushes coalesced client and runner last-seen updates outside request paths. |
 | AgentMessageBusSeedHostedService | always | infra | Authority host. Seeds built-in bus participants and awaits the active JSON write on shutdown. |
 | BoardSummaryPersister | always | infra | Authority host. Single writer of the persisted slim board (`board-summaries.db`, Git facts S5): after each task index publication it writes the changed projects' board cards, which a cold board read serves as `restored`. Makes no transition decision. |
@@ -102,12 +103,15 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | ResultSummaryRetryScheduler | !PD | apply-recover | Authority |
 | AttemptArchiveIndexWarmupService | always | infra | Authority host |
 | RemoteQueueStarvationWatchdog | !PD | report | Authority host |
+| RemoteAttemptReceiptSweep | !PD | apply-recover | Authority. AGT-4660: writes the usage receipt or unpriced marker of remote coding attempts that ended (terminal, or lease expired) without a completion. No lane move. |
+| AcceptedResearchPublicationRecovery | !PD, outside test hosts | infra | Authority host. Reconciles indexed, committed Magazine publications and updates card receipts. Makes no transition decision. |
 | AuditSinkForwarder | always | infra | Authority host. Copies control plane audit entries to the configured off-host sink, records the forwarded position, and alerts when the sink stops accepting entries (security model SM-1). Idle without a sink. Makes no transition decision. |
 | ControlPlaneAuditVerifier | always | report | Authority host. Recomputes the control plane audit chain, compares it with the sink, and raises an acute alert on a change, gap, or mismatch (security model SM-1). Makes no transition decision. |
 | OperatorKillSwitchService | always | infra | Authority host. Holds the control plane lock the out-of-band kill switch checks, applies its latch, retries the Operations Server revocation of operator principals, sends pending Owner notices, and runs the scheduled kill switch drill (security model SM-2). Makes no transition decision. |
 | BreakGlassWindowService | always | apply-recover | Authority host. Closes expired break-glass windows, retries opening alerts, and creates one Human review card per closed window after control-plane recovery (security model SM-7). Makes no transition decision. |
 | OperatorApprovalNotifier | always | report | Authority host. Sends the operator-feed notice and the optional push link for a new Owner approval request (security model SM-5). Carries no decision route; makes no transition decision. |
 | HostReleaseDriftWatchdog | !PD | report | Authority host |
+| ReviewCapabilityBlockerService | always | report | Projects aged capability blockers from queued review attempts in local authority mode. Queue replacement is an operator action. |
 | AutoReviewQueueStagnationWatchdog | !PD | report | Authority host |
 | AutoReviewStrandingWatchdog | !PD | decide, switched | Per-card ownerless Auto Review recovery reads the `ReviewReport` transition profile, runs in both Monolith and Engine modes, and applies `AutoReviewStrandingPolicy`. Starts the missing step, re-enters the batch gate, routes a passed review that ran its own build and tests to per-task integration or a re-planned review (AGT-3740), or escalates with a stall-intervention receipt that names the active mode. While the engine owns Auto Review, a report card's missing step is the report review of `EngineReportReviewService`, and report cards stranded before AGT-3797 take it once per run attempt. In Engine mode the per-task route reads and reports the engine's integration state and asks the engine once per lane visit through `EngineDeliveryIntegrationPolicy` (AGT-3883). |
 | AdaptiveReviewParallelismAdvisor | !PD | report | Authority host (advisory) |

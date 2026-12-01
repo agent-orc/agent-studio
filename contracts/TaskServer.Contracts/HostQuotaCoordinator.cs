@@ -20,8 +20,10 @@ public sealed class HostQuotaCoordinator
     public HostQuotaCoordinator(int ttlSeconds = DefaultTtlSeconds)
         => _ttl = TimeSpan.FromSeconds(ttlSeconds);
 
+    public static bool SupportsProvider(string provider) => provider is "claude" or "codex";
+
     public static bool Valid(string provider, string? subscriptionKey)
-        => provider is "claude" or "codex" && subscriptionKey is not null && Digest.IsMatch(subscriptionKey);
+        => SupportsProvider(provider) && subscriptionKey is not null && Digest.IsMatch(subscriptionKey);
 
     public HostQuotaClaimResponse Claim(string runnerId, HostQuotaClaimRequest request,
         DateTime nowUtc, bool hasHealthyCapability, IReadOnlySet<string> healthyRunnerIds,
@@ -51,7 +53,8 @@ public sealed class HostQuotaCoordinator
         }
     }
 
-    public bool Report(string runnerId, HostQuotaReportRequest report, DateTime nowUtc, bool hasHealthyCapability)
+    public bool Report(string runnerId, HostQuotaReportRequest report, DateTime nowUtc, bool hasHealthyCapability,
+        string? currentAccountKey = null)
     {
         if (!Valid(report.Provider, report.SubscriptionKey)
             || report.Windows.Count > 12 || report.Windows.Any(w => !SafeLabel.IsMatch(w.Label)
@@ -72,6 +75,8 @@ public sealed class HostQuotaCoordinator
                 || active.Provider != report.Provider || active.RequestKey != report.SubscriptionKey) return false;
             _activeProbes.Remove(report.ProbeId);
             state.Lease = null;
+            if (currentAccountKey is not null && active.CanonicalKey != currentAccountKey
+                && active.CanonicalKey != ProviderAccountDigest.Create(active.Provider, null)) return false;
             if (report.Error is { Length: > 0 })
             {
                 state.FailedHosts[runnerId] = nowUtc + FailedHostCooldown;

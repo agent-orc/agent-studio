@@ -77,14 +77,24 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
             item => item.Kind == TimelineEventKinds.ReviewGradedBySupersededRelease);
     }
 
-    [Fact]
-    public void Remote_concern_projects_the_same_passed_status_and_verdict_as_local_execution()
+    [Theory]
+    [InlineData("concerns", false)]
+    [InlineData("pass", true)]
+    public void Remote_aspect_projects_its_verdict_and_reviewed_file_count(string verdict, bool contained)
     {
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var task = Job();
         var started = new DateTime(2026, 9, 18, 8, 10, 0, DateTimeKind.Utc);
-        var report = Report(null) with
+        string[] reviewedPaths = ["docs/review.md", "one.txt", "two.txt"];
+        var report = Report(null);
+        report = report with
         {
+            Workspace = report.Workspace with
+            {
+                MergeBaseSha = contained ? report.Workspace.ExpectedResultSha : new string('e', 40),
+                ChangedPaths = contained ? [] : reviewedPaths,
+                DeliveryChangedPaths = contained ? reviewedPaths : null,
+            },
             Commands =
             [
                 new Contract.ReviewCommandEvidenceDto(
@@ -98,7 +108,7 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
             Verdicts =
             [
                 new Contract.ReviewVerdictDto(
-                    "code-quality", "concerns", "RemoteAspectVerdict",
+                    "code-quality", verdict, "RemoteAspectVerdict",
                     "Clean diff with one dead no-op assertion.", "spec and diff", "none"),
             ],
         };
@@ -119,7 +129,8 @@ public sealed class RemoteReviewWorkerReleaseProjectionTests : IDisposable
             pipeline.Read(task.FolderPath)!.Steps,
             candidate => candidate.StepId == "aspect-code-quality");
         Assert.Equal(PipelineStepStatus.Passed, step.Status);
-        Assert.Equal("concerns", step.Verdict);
+        Assert.Equal(verdict, step.Verdict);
+        Assert.Equal(3, step.ReviewedFileCount);
         Assert.Equal("Clean diff with one dead no-op assertion.", step.VerdictSummary);
         Assert.Equal("aspect-code-quality.md", step.EvidenceRef);
     }

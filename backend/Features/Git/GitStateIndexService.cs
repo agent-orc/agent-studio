@@ -728,6 +728,8 @@ public sealed class GitStateIndexService : BackgroundService
         await _repoSlots.WaitAsync().ConfigureAwait(false);
         var stopwatch = Stopwatch.StartNew();
         var spawns = 0;
+        var commands = "";
+        string? processFailure = null;
         (string Command, int Count, long Ms)? slowest = null;
         var run = new RunContext();
         try
@@ -740,7 +742,7 @@ public sealed class GitStateIndexService : BackgroundService
                 }
                 finally
                 {
-                    spawns = GitProcessTelemetry.CurrentTally()?.Spawns ?? 0;
+                    (spawns, commands, processFailure) = GitProcessTelemetry.CurrentRunEvidence();
                     slowest = GitProcessTelemetry.CurrentSlowestCommand();
                 }
             }
@@ -749,6 +751,7 @@ public sealed class GitStateIndexService : BackgroundService
         {
             _logger.LogWarning(ex, "git-index-run-failed repository={Repository} trigger={Trigger}", state.ProjectName, trigger);
             run.Outcome = "failed";
+            run.Error = ex.Message;
             var reason = ex is OperationCanceledException ? "timeout"
                 : ex is DirectoryNotFoundException ? "repository-unavailable"
                 : "refresh-failed";
@@ -760,9 +763,12 @@ public sealed class GitStateIndexService : BackgroundService
             stopwatch.Stop();
             _repoSlots.Release();
             var elapsedMs = stopwatch.ElapsedMilliseconds;
+            var report = new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
+                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error);
             _logger.LogInformation(
-                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome}",
-                state.ProjectName, spawns, elapsedMs, trigger, run.Outcome);
+                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
+                report.ProjectName, report.Spawns, report.ElapsedMs, report.Trigger, report.Outcome,
+                report.InputVersion, report.Commands, report.ProcessFailure, report.Error);
             if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
             {
                 _logger.LogWarning(
@@ -772,8 +778,7 @@ public sealed class GitStateIndexService : BackgroundService
             RecordRunHealth(state, run.Outcome, spawns, slowest);
             try
             {
-                RunCompleted?.Invoke(new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
-                    elapsedMs, run.ConfigCaptured));
+                RunCompleted?.Invoke(report);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -871,8 +876,8 @@ public sealed class GitStateIndexService : BackgroundService
             _logger.LogWarning(
                 "git-index-repository-degraded repository={Repository} lookup={Lookup} reason={Reason} detail={Detail}",
                 state.ProjectName, failure.Lookup, failure.ReasonCode, failure.Detail);
-            var retry = RecordFailure(state, "repository-degraded",
-                $"{failure.Lookup}: {failure.ReasonCode}: {failure.Detail}", input);
+            run.Error = $"{failure.Lookup}: {failure.ReasonCode}: {failure.Detail}";
+            var retry = RecordFailure(state, "repository-degraded", run.Error, input);
             if (retry > 0) _ = RetryAfterBackoffAsync(state, retry);
             return "degraded";
         }
@@ -1297,6 +1302,7 @@ public sealed class GitStateIndexService : BackgroundService
         public RepoInput? Attempted;
         public bool ConfigCaptured;
         public string Outcome = "failed";
+        public string? Error;
     }
 
     private sealed record RepoInput(string RepositoryPath, GitRefSignature Refs, string RefFingerprint,
@@ -1325,7 +1331,7 @@ public sealed record GitStateRepositoryStatus(
 
 /// <summary>One finished index run, for tests and diagnostics.</summary>
 internal sealed record GitIndexRunReport(string ProjectName, string Trigger, string Outcome, int Spawns,
-    long ElapsedMs, bool ConfigCaptured);
+    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error);
 
 /// <summary>Tunable knobs for <see cref="GitStateIndexService"/>, all with safe defaults.</summary>
 public sealed record GitStateIndexOptions(

@@ -200,29 +200,35 @@ public class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var stored) ? stored : new ProjectSettings();
-            var consumer = ModelConsumerForStep(stepId);
-            var map = current.ModelSelectionOverrides is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(current.ModelSelectionOverrides, StringComparer.OrdinalIgnoreCase);
-            var parent = map.GetValueOrDefault(consumer) ?? new ModelSelectionOverride();
-            var types = parent.ByPipelineType is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(parent.ByPipelineType, StringComparer.OrdinalIgnoreCase);
-            var typeEntry = types.GetValueOrDefault(pipelineType) ?? new ModelSelectionOverride();
-            var steps = typeEntry.ByStep is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(typeEntry.ByStep, StringComparer.OrdinalIgnoreCase);
-            if (value is null) steps.Remove(stepId); else steps[stepId] = value;
-            var updatedType = typeEntry with { ByStep = steps.Count == 0 ? null : steps };
-            if (EmptySelectionOverride(updatedType)) types.Remove(pipelineType);
-            else types[pipelineType] = updatedType;
-            var updatedParent = parent with { ByPipelineType = types.Count == 0 ? null : types };
-            if (EmptySelectionOverride(updatedParent)) map.Remove(consumer);
-            else map[consumer] = updatedParent;
-            _cache[key] = current with { ModelSelectionOverrides = map.Count == 0 ? null : map };
+            _cache[key] = WithModelSelectionStepOverride(current, pipelineType, stepId, value);
             Persist();
             return _cache[key];
         }
+    }
+
+    private static ProjectSettings WithModelSelectionStepOverride(ProjectSettings current,
+        string pipelineType, string stepId, ModelSelectionOverride? value)
+    {
+        var consumer = ModelConsumerForStep(stepId);
+        var map = current.ModelSelectionOverrides is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(current.ModelSelectionOverrides, StringComparer.OrdinalIgnoreCase);
+        var parent = map.GetValueOrDefault(consumer) ?? new ModelSelectionOverride();
+        var types = parent.ByPipelineType is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(parent.ByPipelineType, StringComparer.OrdinalIgnoreCase);
+        var typeEntry = types.GetValueOrDefault(pipelineType) ?? new ModelSelectionOverride();
+        var steps = typeEntry.ByStep is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(typeEntry.ByStep, StringComparer.OrdinalIgnoreCase);
+        if (value is null) steps.Remove(stepId); else steps[stepId] = value;
+        var updatedType = typeEntry with { ByStep = steps.Count == 0 ? null : steps };
+        if (EmptySelectionOverride(updatedType)) types.Remove(pipelineType);
+        else types[pipelineType] = updatedType;
+        var updatedParent = parent with { ByPipelineType = types.Count == 0 ? null : types };
+        if (EmptySelectionOverride(updatedParent)) map.Remove(consumer);
+        else map[consumer] = updatedParent;
+        return current with { ModelSelectionOverrides = map.Count == 0 ? null : map };
     }
 
     private static bool EmptySelectionOverride(ModelSelectionOverride value) =>
@@ -1361,7 +1367,8 @@ public class ProjectSettingsService
         string projectName,
         string pipelineType,
         string stepId,
-        PipelineStepSetting? setting)
+        PipelineStepSetting? setting,
+        bool synchronizeModelRoute = false)
     {
         if (string.IsNullOrWhiteSpace(stepId)) return;
         var type = PipelineTypes.Normalize(pipelineType);
@@ -1369,7 +1376,8 @@ public class ProjectSettingsService
         lock (_lock)
         {
             var key = ResolveAliasLocked(projectName);
-            var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
+            var existed = _cache.TryGetValue(key, out var stored);
+            var current = stored ?? new ProjectSettings();
             var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
             var map = byType.TryGetValue(type, out var existing)
                 ? new Dictionary<string, PipelineStepSetting>(existing, StringComparer.OrdinalIgnoreCase)
@@ -1386,11 +1394,30 @@ public class ProjectSettingsService
             else
                 byType[type] = map;
 
-            _cache[key] = current with
+            var updated = current with { PipelineStepsByType = byType.Count == 0 ? null : byType };
+            if (synchronizeModelRoute)
             {
-                PipelineStepsByType = byType.Count == 0 ? null : byType,
-            };
-            Persist();
+                var route = normalized is null || normalized.Model is null && normalized.CliType is null
+                    ? null
+                    : new ModelSelectionOverride
+                    {
+                        Primary = new AgentStudio.TaskServer.Contracts.SelectionRoute(
+                            normalized.CliType ?? (normalized.Model?.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) == true
+                                ? "codex" : "claude"), normalized.Model, normalized.ThinkingLevel),
+                        PinMode = normalized.PinMode,
+                    };
+                updated = WithModelSelectionStepOverride(updated, type, stepId, route);
+            }
+
+            _cache[key] = updated;
+            try { Persist(requireDurability: synchronizeModelRoute); }
+            catch
+            {
+                if (existed) _cache[key] = current;
+                else _cache.Remove(key);
+                _version--;
+                throw;
+            }
         }
         _logger.LogInformation(
             "Pipeline step '{StepId}' config updated for project {Project}, type {PipelineType}",
@@ -1856,7 +1883,7 @@ public class ProjectSettingsService
         return changed;
     }
 
-    private void Persist()
+    private void Persist(bool requireDurability = false)
     {
         // Every mutation funnels through here, so this is the one place that
         // has to move the version. Callers already hold _lock.
@@ -1870,6 +1897,7 @@ public class ProjectSettingsService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to write project-settings.json at {Path}", path);
+            if (requireDurability) throw;
         }
     }
 

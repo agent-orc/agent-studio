@@ -37,10 +37,7 @@
     </div>
     <div footer class="batch-sheet__footer">
       @if (current.state === 'pending') {
-        <p>Use a passkey, or enter an authenticator code.</p>
-        <label class="batch-sheet__factor">Authenticator code
-          <input autocomplete="one-time-code" inputmode="numeric" placeholder="6-digit code (optional)" [value]="code()" [disabled]="service.busy()" (input)="code.set($any($event.target).value)" />
-        </label>
+        <app-owner-step-up [disabled]="service.busy()" />
         <div class="batch-sheet__actions">
           <button type="button" class="btn btn--primary" [disabled]="service.busy() || !selected().size" (click)="decide(true)">Confirm {{ selected().size }} items</button>
           <button type="button" class="btn btn--secondary access-secondary" [disabled]="service.busy()" (click)="decide(false)">Reject batch</button>

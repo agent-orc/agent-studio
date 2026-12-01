@@ -75,6 +75,8 @@ public sealed partial class TaskServerStore
             var freshUntil = advertisedAt.AddSeconds(request.FreshForSeconds);
             var carriesCredentialObservation = request.SchemaVersion != CapabilityProtocol.LegacySchemaVersion;
             var now = Iso(UtcNow);
+            var claudeVersion = request.Capabilities.FirstOrDefault(capability =>
+                NormalizeCapability(capability.Key) == CapabilityProtocol.CliExecution("claude"))?.Version;
             foreach (var capability in request.Capabilities)
             {
                 ValidateCredentialCapability(request, capability);
@@ -99,6 +101,18 @@ public sealed partial class TaskServerStore
                                        string.Equals(capability.Status, "ready", StringComparison.OrdinalIgnoreCase)
                     ? ModelRefusedDetail
                     : capability.Detail;
+                const string claudeModelPrefix = "model-acceptance:claude:";
+                if (advertisedStatus == "ready" && key.StartsWith(claudeModelPrefix, StringComparison.Ordinal)
+                    && ClaudeCliRelease.MinimumVersionForModel(key[claudeModelPrefix.Length..]) is { } minimum)
+                {
+                    var version = claudeVersion ?? await ReadReadyClaudeVersionAsync(
+                        connection, transaction, request.RunnerId, ct);
+                    if (!InstalledCliVersionPolicy.IsAtLeast(version, minimum))
+                    {
+                        advertisedStatus = "unavailable";
+                        advertisedDetail = $"Model acceptance requires a reported Claude Code version of {minimum} or newer.";
+                    }
+                }
                 var tracksProbeHistory = key.StartsWith("provider-auth:", StringComparison.Ordinal);
                 var positiveRecovery = key == ReviewCapabilities.CodexCheckoutRead && advertisedStatus == "ready"
                     && await ScalarAsync(connection, """
@@ -625,8 +639,9 @@ public sealed partial class TaskServerStore
                        failure_since, http_status, request
                   FROM runner_capabilities
                  WHERE runner_id = $runner
+                   AND (capability_key NOT LIKE 'model-acceptance:%' OR advertised_instance_id = $instance)
                  ORDER BY category, capability_key;
-                """, ("$runner", runner.Id)))
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
@@ -730,8 +745,12 @@ public sealed partial class TaskServerStore
             }
             HostTelemetrySnapshotDto? telemetry = null;
             await using (var telemetryCommand = Command(connection, """
-                SELECT payload_json FROM runner_telemetry_latest WHERE runner_id = $runner;
-                """, ("$runner", runner.Id)))
+                SELECT t.payload_json
+                  FROM runner_telemetry_latest t
+                  JOIN runners r ON r.id = t.runner_id
+                 WHERE t.runner_id = $runner AND r.instance_id = $instance
+                   AND (r.instance_started_at IS NULL OR t.observed_at >= r.instance_started_at);
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             {
                 var json = Convert.ToString(await telemetryCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 if (!string.IsNullOrWhiteSpace(json))

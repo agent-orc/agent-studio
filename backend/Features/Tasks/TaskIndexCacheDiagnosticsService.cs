@@ -47,5 +47,15 @@ public sealed class TaskIndexCacheDiagnosticsService : BackgroundService
             stats.StaleHits,
             stats.ExternalInvalidations,
             stats.MutationInvalidations);
+        if (_cache.Work is not { } work) return;
+        foreach (var (caller, totals) in work.Snapshot())
+        {
+            _logger.LogInformation(
+                "task-index-reader-stats caller={Caller} calls={Calls} elapsedTicks={ElapsedTicks} "
+                + "snapshotRows={SnapshotRows} filterRows={FilterRows} identityRows={IdentityRows} "
+                + "folderRows={FolderRows} markerRows={MarkerRows} fileStats={FileStats} reads={Reads} bytes={Bytes}",
+                caller, totals.Calls, totals.ElapsedTicks, totals.SnapshotRows, totals.FilterRows,
+                totals.IdentityRows, totals.FolderRows, totals.MarkerRows, totals.FileStats, totals.Reads, totals.Bytes);
+        }
     }
 }

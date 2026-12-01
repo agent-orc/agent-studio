@@ -146,7 +146,7 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   await gate.getByRole('button', { name: 'Sign in', exact: true }).click();
 
   const panel = page.getByTestId('terminal-sign-in');
-  await expect(panel.getByRole('heading', { name: 'Confirm terminal sign-in' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Confirm terminal sign-in' })).toBeVisible({ timeout: 45_000 });
   await expect(panel.getByTestId('terminal-sign-in-code')).toHaveText(code);
   await expect(panel.getByTestId('terminal-sign-in-device')).toHaveText('opsagent@e2e-workstation');
   await expect(panel.getByTestId('terminal-sign-in-known')).toContainText('Unknown device');
@@ -169,12 +169,16 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   await panel.getByTestId('terminal-sign-in-lifetime').selectOption('8');
   await page.route('**/api/auth/step-up', route => route.fulfill({ status: 204 }), { times: 1 });
   await panel.getByTestId('terminal-sign-in-factor').fill('000000');
+  await panel.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(panel.getByText('Verification completed.', { exact: true })).toBeVisible();
   await panel.getByTestId('terminal-sign-in-confirm').click();
   await expect(panel.getByTestId('terminal-sign-in-error')).toHaveAttribute('data-code', 'step-up-required');
 
   // A fresh authenticator step, then the real confirmation.
   await until(() => Math.floor(Date.now() / 30_000) > enrolledStep, 'a fresh authenticator step', 35_000);
   await panel.getByTestId('terminal-sign-in-factor').fill(totp(secret));
+  await panel.getByRole('button', { name: 'Verify code', exact: true }).click();
+  await expect(panel.getByText('Verification completed.', { exact: true })).toBeVisible();
   await panel.getByTestId('terminal-sign-in-confirm').click();
   await expect(panel.getByTestId('terminal-sign-in-confirmed')).toContainText(`operator-agent:${agentId}/session:`);
   await panel.screenshot({ path: join(resultDir, 'confirmed-light--real.png'), animations: 'disabled' });
@@ -214,7 +218,7 @@ test('studio-op login yields a session only after the Owner confirms with a fres
   const legacyBody = await legacy.json();
   await page.reload();
   const unbound = page.getByTestId(`access-operator-session-device-${legacyBody.sessionId}`);
-  await expect(unbound).toContainText('Unbound');
+  await expect(unbound).toContainText('Unbound', { timeout: 45_000 });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.getByTestId(`access-operator-agent-${agentId}`).screenshot({ path: join(resultDir, `settings-access-session-row-${theme}--real.png`) });

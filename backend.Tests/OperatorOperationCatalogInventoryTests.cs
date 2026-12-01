@@ -32,6 +32,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
+        { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
@@ -214,12 +215,13 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     }
 
     [Fact]
-    public void Every_t1_operation_except_typed_host_operations_has_a_route()
+    public void Every_t1_operation_has_a_route_or_a_typed_request()
     {
         var routed = OperatorOperationCatalog.Routes.SelectMany(OperatorOperationCatalog.PossibleOperations).ToHashSet(StringComparer.Ordinal);
         var typed = OperatorOperationCatalog.TypedOperations.Values.ToHashSet(StringComparer.Ordinal);
+        var familyRequests = OperatorFamilyCatalog.Families.Select(family => family.OperationId).ToHashSet(StringComparer.Ordinal);
         foreach (var operation in OperatorOperationCatalog.Operations.Where(operation => operation.Tier == OperatorTier.T1))
-            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
+            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
     }
 
     /// <summary>

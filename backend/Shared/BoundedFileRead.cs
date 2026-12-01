@@ -41,16 +41,21 @@ public static class BoundedFileRead
     /// during the read. Byte-order marks are honoured like
     /// <see cref="File.ReadAllText(string)"/>.
     /// </summary>
-    public static bool TryReadAllText(string path, int maxBytes, out string text)
+    public static bool TryReadAllText(string path, int maxBytes, out string text) =>
+        TryReadAllText(path, maxBytes, out text, out _);
+
+    internal static bool TryReadAllText(string path, int maxBytes, out string text, out int bytesRead)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         text = string.Empty;
+        bytesRead = 0;
         using var stream = OpenShared(path);
         if (stream.Length > maxBytes) return false;
 
         var bytes = ReadUpTo(stream, maxBytes + 1);
         if (bytes.Length > maxBytes) return false;
         text = Decode(bytes, bytes.Length);
+        bytesRead = bytes.Length;
         return true;
     }
 

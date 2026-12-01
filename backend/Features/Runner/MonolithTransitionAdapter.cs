@@ -10,6 +10,22 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool IsInstallationAssignment(string creationSource)
+        => AssignmentCardPolicy.IsAssignment(creationSource);
+
+    internal static bool AssignmentAllowsLane(string creationSource, string targetState)
+        => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
+
+    internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
+        => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
+
+    internal static Contract.ReviewCapabilityBlockerDto DescribeReviewCapabilityBlocker(
+        string attemptId, string taskKey, DateTime since, IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Describe(attemptId, taskKey, since, missing);
+
+    internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Reason(missing);
+
     internal static bool AutomaticAcceptancePermits(int autonomyLevel)
         => AutomaticAcceptancePolicy.Permits(autonomyLevel);
 
@@ -67,6 +83,8 @@ public static class MonolithTransitionAdapter
 
     public static IntegrationConflictAction IntegrationConflictRound(string outcome, int used, int maximum)
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
+    public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
+        => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
@@ -235,6 +253,15 @@ public static class MonolithTransitionAdapter
         bool hasSettledResultEnvelope, string? reviewOutcome, ReviewPlanDto? reviewPlan,
         IReadOnlyList<ReviewVerdictDto> verdicts)
         => RemoteDeliveryIntegrationPolicy.Decide(hasSettledResultEnvelope, reviewOutcome, reviewPlan, verdicts);
+
+    public static bool RemoteDeliveryEngineAdmits(TransitionAction? action)
+        => RemoteDeliveryIntegrationPolicy.AdmitsEngineTransition(action?.ToString());
+
+    public static string? RemoteDeliveryReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+        => RemoteDeliveryIntegrationPolicy.ReplayRefusal(facts);
+
+    public static string ExplainRemoteDeliveryReplayRefusal(string code)
+        => RemoteDeliveryIntegrationPolicy.ExplainReplayRefusal(code);
 
     public static ReviewRoundBudgetDecision ReviewRoundBudget(
         ReviewRoundBudgetLedger ledger, string attemptId, IEnumerable<string> blockedAspects,
@@ -516,6 +543,12 @@ public static class MonolithTransitionAdapter
 
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
+
+    internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
+        => OperatorAdmissionPolicy.Decide(facts);
+
+    internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
+        => OperatorAdmissionPolicy.Review(cases, now);
 
     /// <summary>A measured loop boundary, without selecting a terminal action.</summary>
     public static LoopExhaustionSignalV1? LoopSignal(string id, int count, int limit,

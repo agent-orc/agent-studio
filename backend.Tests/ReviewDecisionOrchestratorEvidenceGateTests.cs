@@ -188,7 +188,7 @@ public class ReviewDecisionOrchestratorEvidenceGateTests : IDisposable
         SeedReviewJobWithDone("loop-block", CleanStatus, taskType: TaskTypes.Chore);
         var orchestrator = BuildOrchestrator(aspect => aspect switch
         {
-            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Verified a doc but made no code changes.]]\n[[TASK_DONE]]",
+            "requirement-fit" => "[[ASPECT_VERDICT: status=block; summary=Verified a doc but made no code changes.; evidence_checked=Task prompt and status.md Summary; missing=The requested code change.]]\n[[TASK_DONE]]",
             _ => PassVerdict,
         }, maxReissues: 0);
 

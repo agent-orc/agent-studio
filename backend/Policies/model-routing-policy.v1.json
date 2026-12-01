@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-28",
+  "version": "2026-12-01",
   "wikiPath": "docs/system/domains/model-routing-policy.md",
   "explicitPinModels": {
     "codex": [
@@ -11,7 +11,7 @@
       "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-fable-5-1",
       "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5",
       "claude-sonnet-5-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5",
-      "claude-haiku-4-5"
+      "claude-haiku-5-5", "claude-haiku-4-5"
     ]
   },
   "explicitThinkingLevels": {
@@ -27,8 +27,8 @@
       "estimatedSavingsPercent": 0,
       "vendorOverrides": {
         "anthropic": {
-          "model": "claude-haiku-4-5",
-          "thinkingLevel": "medium"
+          "model": "claude-haiku-5-5",
+          "thinkingLevel": "low"
         }
       }
     },
@@ -40,7 +40,7 @@
       "estimatedSavingsPercent": 0,
       "vendorOverrides": {
         "anthropic": {
-          "model": "claude-sonnet-5",
+          "model": "claude-sonnet-5-5",
           "thinkingLevel": "low"
         }
       }
@@ -53,7 +53,7 @@
       "estimatedSavingsPercent": 0,
       "vendorOverrides": {
         "anthropic": {
-          "model": "claude-sonnet-5",
+          "model": "claude-sonnet-5-5",
           "thinkingLevel": "medium"
         }
       }
@@ -66,7 +66,7 @@
       "estimatedSavingsPercent": 0,
       "vendorOverrides": {
         "anthropic": {
-          "model": "claude-sonnet-5",
+          "model": "claude-sonnet-5-5",
           "thinkingLevel": "medium"
         }
       }
@@ -79,8 +79,8 @@
       "estimatedSavingsPercent": 0,
       "vendorOverrides": {
         "anthropic": {
-          "model": "claude-opus-5",
-          "thinkingLevel": "xhigh"
+          "model": "claude-opus-5-5",
+          "thinkingLevel": "high"
         }
       }
     },
@@ -92,23 +92,34 @@
       "estimatedSavingsPercent": 0
     }
   ],
+  "pinOnlyTiers": ["astra-high"],
+  "largeCardTag": "size-large",
   "taskTypeDefaults": {
     "chore": {
       "tier": "luna-medium",
+      "largeCardTier": "sol-high",
       "score": 15
     },
     "feature": {
       "tier": "sol-medium",
+      "largeCardTier": "sol-high",
       "economyFloorTier": "sonnet-low",
       "score": 51
     },
     "bug": {
       "tier": "sol-medium",
+      "largeCardTier": "sol-high",
       "hardFloorTier": "terra-medium",
       "score": 51
     }
   },
   "providerRejectionFallbacks": [
+    {
+      "cliType": "claude",
+      "fromModel": "claude-haiku-5-5",
+      "toModel": "claude-haiku-4-5",
+      "reason": "The declared Anthropic Haiku sibling when Haiku 5.5 is unavailable."
+    },
     {
       "cliType": "claude",
       "fromModel": "claude-sonnet-5-5",

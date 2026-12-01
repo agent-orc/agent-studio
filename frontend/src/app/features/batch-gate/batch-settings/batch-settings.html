@@ -4,13 +4,19 @@
   </header>
   @if (loading()) { <p>Loading batch settings…</p> }
   @if (error()) { <p role="alert" data-testid="batch-settings-error">{{ error() }} @if (fieldError()) { ({{ fieldError() }}) }</p> }
-  @if (settings(); as form) {
+  @if (view(); as values) {
+    @let form = values.draft;
+    @let server = values.confirmed;
     <app-batch-phase-metrics [summary]="state()?.dailySummary" />
     <form (ngSubmit)="save()">
       <fieldset><legend>Enable and scope</legend>
         <label><input type="checkbox" name="enabled" data-testid="batch-settings-enabled" [ngModel]="form.enabled" (ngModelChange)="setEnabled($event)" [attr.aria-invalid]="invalid('enabled')"> Enable batch verification</label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.enabled, draft: form.enabled, display: server.enabled ? 'On' : 'Off' }" />
         @if (invalid('enabled')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Scope <select name="scope" data-testid="batch-settings-scope" [ngModel]="form.scope" (ngModelChange)="setScope($event)" [attr.aria-invalid]="invalid('scope')" aria-describedby="batch-scope-help"><option value="documentation">Documentation</option><option value="code">Code</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.scope, draft: form.scope, display: server.scope === 'code' ? 'Code' : 'Documentation' }" />
         @if (invalid('scope')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         @if (scopeDefaulted()) {
           <p class="batch-settings__scope-note" role="status" data-testid="batch-settings-scope-defaulted">Scope set to Code. Choose Documentation to batch only documentation cards.</p>
@@ -20,37 +26,61 @@
       <fieldset><legend>Planner and bounds</legend>
         <p>The planner waits for enough cards or a deadline. Look ahead also considers cards likely to finish soon.</p>
         <label>Planner <select name="planner" [ngModel]="form.planner" (ngModelChange)="update('planner', $event)" [attr.aria-invalid]="invalid('planner')"><option value="threshold">Threshold</option><option value="look-ahead">Look ahead</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.planner, draft: form.planner, display: server.planner === 'threshold' ? 'Threshold' : 'Look ahead' }" />
         @if (invalid('planner')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Minimum size <input type="number" name="minimumSize" min="1" [max]="maximum()" [ngModel]="form.minimumSize" (ngModelChange)="update('minimumSize', +$event)" [attr.aria-invalid]="invalid('minimumSize')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.minimumSize, draft: form.minimumSize }" />
         @if (invalid('minimumSize')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Maximum size <input type="number" name="maximumSize" min="1" [max]="maximum()" [ngModel]="form.maximumSize" (ngModelChange)="update('maximumSize', +$event)" [attr.aria-invalid]="invalid('maximumSize')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.maximumSize, draft: form.maximumSize }" />
         @if (invalid('maximumSize')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <p>Hard limit: {{ maximum() }} cards.</p>
         <label>Deadline (minutes) <input type="number" name="deadlineMinutes" min="1" [ngModel]="form.deadlineMinutes" (ngModelChange)="update('deadlineMinutes', +$event)" [attr.aria-invalid]="invalid('deadlineMinutes')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.deadlineMinutes, draft: form.deadlineMinutes }" />
         @if (invalid('deadlineMinutes')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Look ahead (minutes) <input type="number" name="lookAheadMinutes" min="0" [ngModel]="form.lookAheadMinutes" (ngModelChange)="update('lookAheadMinutes', +$event)" [attr.aria-invalid]="invalid('lookAheadMinutes')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.lookAheadMinutes, draft: form.lookAheadMinutes }" />
         @if (invalid('lookAheadMinutes')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
-        <label>Urgent tags <input type="text" name="urgentTags" [ngModel]="tagsDraft()" (ngModelChange)="tagsDraft.set($event)" [attr.aria-invalid]="invalid('urgentTags')" aria-describedby="batch-tags-help"></label>
+        <label>Urgent tags <input type="text" name="urgentTags" [ngModel]="tagsDraft()" (ngModelChange)="updateTags($event)" [attr.aria-invalid]="invalid('urgentTags')" aria-describedby="batch-tags-help"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: confirmedTags(), draft: tagsDraft(), display: confirmedTags() || 'None' }" />
         @if (invalid('urgentTags')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <p id="batch-tags-help">Separate tags with commas. Urgent cards can close a batch sooner.</p>
       </fieldset>
       <fieldset><legend>Risk and overlap</legend>
         <label>Risk policy <select name="riskPolicy" [ngModel]="form.riskPolicy" (ngModelChange)="update('riskPolicy', $event)" [attr.aria-invalid]="invalid('riskPolicy')"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="aggressive">Aggressive</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.riskPolicy, draft: form.riskPolicy }" />
         @if (invalid('riskPolicy')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Calibration <select name="calibration" data-testid="batch-settings-calibration" [ngModel]="form.calibration" (ngModelChange)="update('calibration', $event)" [attr.aria-invalid]="invalid('calibration')" aria-describedby="batch-calibration-help"><option value="empirical">Empirical</option><option value="legacy">Legacy</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.calibration, draft: form.calibration }" />
         @if (invalid('calibration')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <p id="batch-calibration-help">Empirical adjusts batch size and the risk limit from recorded batch verdicts. Legacy keeps the fixed rule.</p>
         <label>Overlapping work <select name="overlap" [ngModel]="form.overlap" (ngModelChange)="update('overlap', $event)" [attr.aria-invalid]="invalid('overlap')"><option value="adjacent">Keep adjacent</option><option value="separate">Separate</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.overlap, draft: form.overlap, display: server.overlap === 'adjacent' ? 'Keep adjacent' : 'Separate' }" />
         @if (invalid('overlap')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
       </fieldset>
       <fieldset><legend>Stacking</legend>
         <p id="batch-stacking-help">One successor lets the next formed batch test on the running batch's candidate in a spare gate slot. It publishes only after that batch. Keep at least two gate slots.</p>
         <label>Stacked batches <select name="stacking" data-testid="batch-settings-stacking" [ngModel]="form.stacking" (ngModelChange)="update('stacking', $event)" [attr.aria-invalid]="invalid('stacking')" aria-describedby="batch-stacking-help"><option value="off">Off</option><option value="1">One successor</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.stacking, draft: form.stacking, display: server.stacking === '1' ? 'One successor' : 'Off' }" />
         @if (invalid('stacking')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
       </fieldset>
       <fieldset><legend>Review test level</legend>
         <label>Before batch <select name="reviewTestLevel" [ngModel]="form.reviewTestLevel" (ngModelChange)="update('reviewTestLevel', $event)" [attr.aria-invalid]="invalid('reviewTestLevel')"><option value="work-package">Work package</option><option value="build-only">Build only</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.reviewTestLevel, draft: form.reviewTestLevel, display: server.reviewTestLevel === 'work-package' ? 'Work package' : 'Build only' }" />
         <label><input type="checkbox" name="preCheckEnabled" [ngModel]="form.preCheckEnabled" (ngModelChange)="update('preCheckEnabled', $event)"> Pre-check reviewed deliveries in spare gate slots</label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.preCheckEnabled, draft: form.preCheckEnabled, display: server.preCheckEnabled ? 'On' : 'Off' }" />
         @if (state()?.dailySummary?.preCheckYield; as yield) {
           <p data-testid="batch-pre-check-yield">Today: {{ yield.runs }} runs, {{ yield.red }} red, {{ yield.cardsKeptOut }} cards kept out of a red batch. Cost: {{ yield.costMinutes.toFixed(1) }} gate minutes.
             @if (yield.cardsKeptOut === 0) { Pre-check yield is 0 today. }
@@ -60,6 +90,8 @@
       </fieldset>
       <fieldset><legend>Gate timeout</legend>
         <label>Timeout (minutes) <input type="number" name="gateTimeoutMinutes" min="1" [ngModel]="form.gateTimeoutMinutes" (ngModelChange)="update('gateTimeoutMinutes', +$event)" [attr.aria-invalid]="invalid('gateTimeoutMinutes')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.gateTimeoutMinutes, draft: form.gateTimeoutMinutes }" />
         @if (invalid('gateTimeoutMinutes')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
       </fieldset>
       <fieldset><legend>LLM advisor</legend>
@@ -68,17 +100,34 @@
           <p class="batch-settings__advisor-off" role="status" data-testid="batch-settings-advisor-off">Advisor is off on this server. {{ reason }}</p>
         }
         <label>Mode <select name="advisorMode" [ngModel]="form.advisor.mode" (ngModelChange)="advisor('mode', $event)" [attr.aria-invalid]="invalid('mode')"><option value="off">Off</option><option value="advise">Advise</option><option value="enforce">Enforce</option></select></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.advisor.mode, draft: form.advisor.mode }" />
         @if (invalid('mode')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>CLI type <input type="text" name="advisorCliType" [ngModel]="form.advisor.cliType" (ngModelChange)="advisor('cliType', $event)" [attr.aria-invalid]="invalid('cliType')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.advisor.cliType, draft: form.advisor.cliType, display: server.advisor.cliType || 'None' }" />
         @if (invalid('cliType')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Model <input type="text" name="advisorModel" [ngModel]="form.advisor.model ?? ''" (ngModelChange)="advisor('model', $event)" [attr.aria-invalid]="invalid('model')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.advisor.model ?? '', draft: form.advisor.model ?? '', display: server.advisor.model || 'None' }" />
         @if (invalid('model')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
         <label>Timeout (seconds) <input type="number" name="advisorTimeout" min="1" [ngModel]="form.advisor.timeoutSeconds" (ngModelChange)="advisor('timeoutSeconds', +$event)" [attr.aria-invalid]="invalid('timeoutSeconds')"></label>
+        <ng-container [ngTemplateOutlet]="confirmedValue"
+          [ngTemplateOutletContext]="{ $implicit: server.advisor.timeoutSeconds, draft: form.advisor.timeoutSeconds }" />
         @if (invalid('timeoutSeconds')) { <small class="batch-settings__field-error" role="alert">{{ error() }}</small> }
       </fieldset>
-      <div class="batch-settings__footer"><button type="submit" data-testid="batch-settings-save" [disabled]="saving()">{{ saving() ? 'Saving…' : 'Save batch settings' }}</button>
-        @if (saved()) { <span role="status">Saved</span> }
+      <div class="batch-settings__footer">
+        <button type="submit" data-testid="batch-settings-save" [appPendingButton]="saving()" pendingLabel="Saving…">Save batch settings</button>
+        <span role="status">
+          @if (saved()) { <app-status-indicator tone="success" label="Saved" /> }
+          @else if (!saving() && hasUnsavedChanges()) { <app-status-indicator tone="neutral" label="Unsaved changes" /> }
+        </span>
       </div>
     </form>
+    <ng-template #confirmedValue let-value let-draft="draft" let-display="display">
+      @if (value !== draft) {
+        <small>Confirmed value <strong>{{ display ?? value }}</strong></small>
+      }
+    </ng-template>
   } @else if (!loading()) { <button type="button" (click)="load(project())">Retry</button> }
 </section>

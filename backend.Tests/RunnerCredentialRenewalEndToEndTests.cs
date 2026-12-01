@@ -22,17 +22,17 @@ namespace AgentStudio.Tests;
 public sealed class RunnerCredentialRenewalEndToEndTests
 {
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Enrolled_host_proves_three_successors_and_owner_revocation_stops_claims()
     {
-        var root = Path.Combine(Path.GetTempPath(), "runner-renewal-e2e-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        var root = Directory.CreateTempSubdirectory("runner-renewal-e2e-").FullName;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(180));
         var ct = deadline.Token;
-        var clock = new AuthorityClock(new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero));
-        using var certificate = CreateCertificate(clock);
-        var claimResponses = Channel.CreateUnbounded<int>();
         try
         {
+            var clock = new AuthorityClock(new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero));
+            using var certificate = CreateCertificate(clock);
+            var claimResponses = Channel.CreateUnbounded<int>();
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
@@ -79,14 +79,18 @@ public sealed class RunnerCredentialRenewalEndToEndTests
             Assert.Equal(TimeSpan.FromMinutes(3), original.ExpiresAt - original.CreatedAt);
             var tokenPath = Path.Combine(hostFiles, "runner.token");
 
+            using var cleanup = new CancellationTokenSource();
             using var daemon = StartAgent(root, address, fingerprint, identity.Id, tokenPath);
-            var stdout = daemon.StandardOutput.ReadToEndAsync();
-            var stderr = daemon.StandardError.ReadToEndAsync();
+            var stdout = daemon.StandardOutput.ReadToEndAsync(cleanup.Token);
+            var stderr = daemon.StandardError.ReadToEndAsync(cleanup.Token);
+            var stage = "initial claim";
+            Exception? failure = null;
             try
             {
                 await WaitForClaimAsync(claimResponses.Reader, 200, daemon, ct);
                 for (var generation = 1; generation <= 3; generation++)
                 {
+                    stage = $"successor {generation}";
                     clock.Advance(TimeSpan.FromMinutes(2));
                     do { await WaitForClaimAsync(claimResponses.Reader, 200, daemon, ct); }
                     while (store.ListRunners().Single().Credentials.Count(item => item.RenewalProvenAt is not null) < generation);
@@ -99,6 +103,7 @@ public sealed class RunnerCredentialRenewalEndToEndTests
                     Assert.Equal(credentials[^1].Id, id);
                 }
 
+                stage = "owner revocation";
                 using var revoke = new HttpRequestMessage(HttpMethod.Delete, $"/api/auth/runners/{identity.Id}");
                 revoke.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
                 revoke.Headers.Add("Origin", address);
@@ -109,16 +114,25 @@ public sealed class RunnerCredentialRenewalEndToEndTests
                 await WaitForClaimAsync(claimResponses.Reader, 401, daemon, ct);
                 Assert.Equal(4, store.ListRunners().Single().Credentials.Count);
             }
-            catch (Exception error) when (error is OperationCanceledException or InvalidOperationException)
+            catch (Exception error)
             {
-                await StopAgentAsync(daemon);
-                throw new InvalidOperationException(
-                    $"Host did not complete the renewal exercise.\n{await stdout}\n{await stderr}", error);
+                failure = error;
             }
             finally
             {
-                await StopAgentAsync(daemon);
+                cleanup.CancelAfter(TimeSpan.FromSeconds(15));
+                try
+                {
+                    await StopAndDrainAsync(daemon, stdout, stderr, cleanup.Token);
+                }
+                catch (Exception cleanupError) when (failure is not null)
+                {
+                    throw new AggregateException($"Renewal exercise failed during {stage} and cleanup failed.",
+                        failure, cleanupError);
+                }
             }
+            if (failure is not null)
+                throw new InvalidOperationException($"Renewal exercise failed during {stage}.\n{await stdout}\n{await stderr}", failure);
         }
         finally
         {
@@ -156,11 +170,21 @@ public sealed class RunnerCredentialRenewalEndToEndTests
         return Process.Start(start) ?? throw new InvalidOperationException("The test host did not start.");
     }
 
-    private static async Task StopAgentAsync(Process daemon)
+    private static async Task StopAndDrainAsync(Process daemon, Task<string> stdout, Task<string> stderr, CancellationToken ct)
     {
-        if (daemon.HasExited) return;
-        daemon.Kill(entireProcessTree: true);
-        await daemon.WaitForExitAsync();
+        try
+        {
+            if (!daemon.HasExited)
+            {
+                try { daemon.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (daemon.HasExited) { }
+            }
+            await daemon.WaitForExitAsync(ct);
+        }
+        finally
+        {
+            await Task.WhenAll(stdout, stderr);
+        }
     }
 
     private static async Task WaitForClaimAsync(ChannelReader<int> claims, int status, Process daemon, CancellationToken ct)

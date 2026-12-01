@@ -22,6 +22,15 @@ describe('Studio route contract', () => {
     history.replaceState(null, '', '/');
   });
 
+  it('round-trips the Decision Desk while keeping the board filter segment', () => {
+    history.replaceState(null, '', '/#/board&filters=type%3Abug');
+    const route = studioRouteForTab({ kind: 'decision-desk' });
+    expect(route).toBe('/decision-desk');
+    navigateStudioRoute(route!);
+    expect(location.hash).toBe('#/decision-desk&filters=type%3Abug');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
+  });
+
   it('parses every state-bearing primary surface', () => {
     expect(parseStudioRoute('#/board&filters=type%3Abug')).toEqual({
       kind: 'board',
