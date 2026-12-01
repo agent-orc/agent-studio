@@ -2,7 +2,7 @@ import type { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import type { AuthService } from '../../../../services/auth.service';
 import { getPasskey } from '../../../../services/webauthn';
-import type { HostJoinToken } from './first-run-checklist.models';
+import { joinTokenErrorMessage, type HostJoinToken } from './first-run-checklist.models';
 
 export async function requestHostJoin(
   http: HttpClient, auth: AuthService, request: { serverUrl: string; runnerName: string; role: 'coding' | 'review' },
@@ -21,7 +21,7 @@ export async function requestHostJoin(
   try {
     const token = await firstValueFrom(http.post<HostJoinToken>('/api/v1/management/host-join-tokens', request));
     return { token, error: null };
-  } catch {
-    return { token: null, error: 'The join token could not be issued. Check the host name and owner session.' };
+  } catch (failure: unknown) {
+    return { token: null, error: joinTokenErrorMessage(failure) };
   }
 }

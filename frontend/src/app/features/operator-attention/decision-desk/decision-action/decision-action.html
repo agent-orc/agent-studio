@@ -1,0 +1,94 @@
+@if (currentReceipt(); as entry) {
+  <div class="action-receipt">
+    <app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" (refreshRequested)="receiptUpdated()" />
+  </div>
+}
+@if (proof() && !currentReceipt()?.receipt?.uncoveredPublication) {
+  <app-decision-proof-step [sha]="proof()!" [route]="proofRoute()" />
+}
+@if (mode(); as kind) {
+  <div class="decision-action" data-testid="decision-action">
+    <h3 #actionHeading tabindex="-1">Record a decision</h3>
+    @if (kind === 'native') { <p>Required decider · {{ decider() }}</p> }
+    @if (stale()) {
+      <p role="alert">{{ staleMessage }}</p>
+      <button type="button" class="btn" (click)="refreshDetail()">Refresh decision evidence</button>
+    }
+    @if (error(); as message) { <p role="alert">{{ message }}</p> }
+
+    @if (preview(); as confirmation) {
+      @if (outdated()) {
+        <p role="status">The evidence changed. Review a new preview before submitting.</p>
+        <button type="button" class="btn" [disabled]="busy()" (click)="cancel()">Close outdated preview</button>
+      } @else if (pendingReceipt()) {
+        @if (pendingReceipt()?.approvedBy) {
+          <button type="button" class="btn btn--primary" [disabled]="busy()"
+            (click)="confirm(pendingReceipt()?.approvalId ?? undefined)">Submit approved request</button>
+        }
+      } @else {
+        <section class="action-preview" aria-labelledby="decision-preview-title" data-testid="decision-action-preview">
+          <h4 id="decision-preview-title" #previewHeading tabindex="-1">Confirm decision</h4>
+          <ul>
+            @for (id of confirmation.draft.ids; track id) { <li><strong>{{ label(id) }}</strong></li> }
+          </ul>
+          <dl>
+            <div><dt>Reason to record</dt><dd>{{ confirmation.draft.reason }}</dd></div>
+            @if (confirmation.draft.ids.includes('send-back') && kind === 'delivery') {
+              <div><dt>Round instruction</dt><dd>{{ confirmation.draft.instruction }}</dd></div>
+            }
+          </dl>
+          <div class="action-buttons">
+            <button type="button" class="btn btn--primary" data-testid="decision-action-confirm"
+              [disabled]="busy() || stale() || confirmation.detail.revision !== detail().revision"
+              (click)="confirm()">{{ busy() ? 'Submitting…' : 'Confirm and submit' }}</button>
+            <button type="button" class="btn" [disabled]="busy()" (click)="cancel()">Cancel preview</button>
+          </div>
+        </section>
+      }
+    } @else if (!pendingReceipt() && !stale()) {
+      <form aria-label="Decision response" (submit)="$event.preventDefault(); review()">
+        <fieldset [disabled]="busy()">
+          <legend>{{ multi() ? 'Select one or more choices' : 'Select a choice' }}</legend>
+          @for (option of options(); track option.id) {
+            <label class="action-choice">
+              <input [type]="multi() ? 'checkbox' : 'radio'" name="decision-option" [value]="option.id"
+                [checked]="draft().ids.includes(option.id)" (change)="choose(option.id, $any($event.target).checked)" />
+              <span>
+                <strong>{{ option.label }}</strong>
+                @if (recommendation()?.optionId === option.id) { <small>Recommended</small> }
+                @if (option.consequences) { <span>{{ option.consequences }}</span> }
+                @if (option.effort) { <small>Effort · {{ option.effort }}</small> }
+                @if (option.risk) { <small>Risk · {{ option.risk }}</small> }
+              </span>
+            </label>
+          }
+        </fieldset>
+        <div class="action-field">
+          <label for="desk-action-reason">Reason</label>
+          @let needsException = kind === 'delivery' && draft().ids.includes('accept-with-reason');
+          <textarea id="desk-action-reason" rows="3" [maxLength]="reasonLength()" [value]="draft().reason" [disabled]="busy()"
+            [attr.aria-describedby]="needsException ? 'desk-action-reason-help' : null"
+            (input)="setText('reason', $event)"></textarea>
+          @if (needsException) {
+            <small id="desk-action-reason-help">Enter at least eight characters describing the exception.</small>
+          }
+        </div>
+        @if (sendBack()) {
+          <label class="action-field">
+            <span>Instruction for the next round</span>
+            <textarea rows="3" maxlength="4000" [value]="draft().instruction" [disabled]="busy()"
+              (input)="setText('instruction', $event)"></textarea>
+          </label>
+        }
+        <div class="action-buttons">
+          <button type="submit" class="btn btn--primary" #reviewButton [disabled]="!canReview()">
+            {{ busy() ? 'Preparing…' : 'Review decision' }}
+          </button>
+          @if (draft().ids.length) {
+            <button type="button" class="btn" [disabled]="busy()" (click)="clear()">Clear draft</button>
+          }
+        </div>
+      </form>
+    }
+  </div>
+}
