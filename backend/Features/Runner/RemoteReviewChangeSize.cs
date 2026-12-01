@@ -31,6 +31,30 @@ public sealed record RemoteReviewChangeSize
     public required string Source { get; init; }
     public string? Reason { get; init; }
     public DateTime MeasuredAtUtc { get; init; }
+    /// <summary>Measurements taken so far, the first included. Absent on older entries, read as one.</summary>
+    public int Attempts { get; init; } = 1;
+
+    /// <summary>Reasons that can change on a later try: Git failed or the repository was not resolvable yet.</summary>
+    public const string GitFailedReason = "git-failed";
+    public const string GitDiffUnavailableReason = "git-diff-unavailable";
+    public const string RepositoryUnknownReason = "repository-unknown";
+    /// <summary>Measurements after which a transient failure is kept as final.</summary>
+    public const int MaxAttempts = 6;
+
+    /// <summary>
+    /// True when this record came from a failure that a later try can resolve
+    /// and the backoff since <see cref="MeasuredAtUtc"/> has passed. The
+    /// backoff doubles from five minutes, so six tries span about 2.5 hours.
+    /// A measured diff, a result already in its target and an unknown base are final.
+    /// </summary>
+    public bool ShouldRemeasure(DateTime nowUtc)
+    {
+        if (Attempts >= MaxAttempts) return false;
+        var transient = (Reason is GitFailedReason or GitDiffUnavailableReason or RepositoryUnknownReason)
+                        && (Source is UnavailableSource or ReportPathsSource);
+        if (!transient) return false;
+        return nowUtc >= MeasuredAtUtc + TimeSpan.FromMinutes(5 * (1 << Math.Max(0, Attempts - 1)));
+    }
 }
 
 /// <summary>Measures <see cref="RemoteReviewChangeSize"/> against the project repository on the server.</summary>
@@ -64,7 +88,7 @@ public sealed class RemoteReviewChangeSizeMeter
                                        or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             _logger.LogWarning(ex, "remote-review-change-size-failed attempt={AttemptId}", review.AttemptId);
-            return Unavailable(review.Subject.ExpectedResultSha, "git-failed", DateTime.UtcNow);
+            return Unavailable(review.Subject.ExpectedResultSha, RemoteReviewChangeSize.GitFailedReason, DateTime.UtcNow);
         }
     }
 
@@ -105,13 +129,13 @@ public sealed class RemoteReviewChangeSizeMeter
                 ChangedPathCount = delivered.Count,
                 ResultSha = result,
                 Source = RemoteReviewChangeSize.ReportPathsSource,
-                Reason = contained ? "result-contained-in-target" : "git-diff-unavailable",
+                Reason = contained ? "result-contained-in-target" : RemoteReviewChangeSize.GitDiffUnavailableReason,
                 MeasuredAtUtc = now,
             };
         return Unavailable(result,
-            string.IsNullOrWhiteSpace(repositoryPath) ? "repository-unknown"
+            string.IsNullOrWhiteSpace(repositoryPath) ? RemoteReviewChangeSize.RepositoryUnknownReason
             : baseRef is null ? (contained ? "result-contained-in-target" : "base-unknown")
-            : "git-diff-unavailable",
+            : RemoteReviewChangeSize.GitDiffUnavailableReason,
             now);
     }
 

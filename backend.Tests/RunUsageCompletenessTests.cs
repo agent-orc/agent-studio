@@ -141,6 +141,37 @@ public sealed class RunUsageCompletenessTests : IDisposable
     }
 
     [Fact]
+    public void Last_lost_attempt_without_a_later_completion_gets_its_receipt_from_the_sweep()
+    {
+        var (scanner, receipts) = BuildServices();
+        var claimedAt = StartedAt;
+        var authority = new AgentStudio.Runner.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => claimedAt);
+        // The runner claimed the card and was lost: no completion, no successor.
+        var lost = authority.AcquireRun("AGT-4305", "PROJ-1", null, "runner-1", "host-1", 60,
+            "lost-attempt-claim").RunAttempt!;
+        WriteTask(tokenSummary: null);
+        AppendRun(scanner, lost.AttemptId, StartedAt, finishedAt: null);
+        WriteCliLog($"[{Stamp(StartedAt.AddSeconds(18))}] [system] [runner] working tree ready");
+        var sweep = new RemoteAttemptReceiptSweep(authority, scanner, receipts,
+            NullLogger<RemoteAttemptReceiptSweep>.Instance);
+
+        // While the lease can still be renewed the attempt is not ended.
+        Assert.Equal(0, sweep.RunOnce(StartedAt.AddMinutes(10)));
+        using (var before = JsonDocument.Parse(File.ReadAllText(TaskJsonPath())))
+            Assert.Equal(JsonValueKind.Null, before.RootElement.GetProperty("tokenSummary").ValueKind);
+
+        var later = StartedAt.AddHours(2);
+        Assert.Equal(1, sweep.RunOnce(later));
+
+        var marker = Assert.Single(ReadReceipt().Entries);
+        Assert.Equal($"agent:remote-runner:{lost.AttemptId}", marker.ParticipantId);
+        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, marker.UnpricedReason);
+        // Idempotent: the next pass writes nothing.
+        Assert.Equal(0, sweep.RunOnce(later));
+    }
+
+    [Fact]
     public void Receipt_written_before_markers_still_loads()
     {
         const string legacy = """
@@ -253,9 +284,8 @@ public sealed class RunUsageCompletenessTests : IDisposable
             .Deserialize<TaskTokenSummary>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 
-    private (TaskScannerService Scanner, RemoteTokenReceiptService Receipts) BuildServices()
-    {
-        var config = new ConfigurationBuilder()
+    private IConfiguration Config()
+        => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
@@ -263,6 +293,10 @@ public sealed class RunUsageCompletenessTests : IDisposable
                 ["WatchPaths:0:Path"] = _watchPath,
             })
             .Build();
+
+    private (TaskScannerService Scanner, RemoteTokenReceiptService Receipts) BuildServices()
+    {
+        var config = Config();
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
             new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
         var mutations = new TaskMutationService(

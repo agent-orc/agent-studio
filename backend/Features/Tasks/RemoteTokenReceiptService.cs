@@ -236,17 +236,40 @@ public sealed class RemoteTokenReceiptService
     /// 27-30 November 2026 had no row at all. Each such attempt gets its logged
     /// usage, or the explicit unpriced marker. Attempts with any row are left
     /// alone, so the pass is idempotent and costs one task.json read when
-    /// nothing is missing.
+    /// nothing is missing. A completion calls it for the earlier attempts of
+    /// its card; <see cref="RemoteAttemptReceiptSweep"/> calls it for attempts
+    /// that ended with no later completion.
     /// </summary>
     public int PersistMissingAttemptReceipts(TaskInfo task, string? exceptAttemptId = null)
+        => PersistMissing(task, exceptAttemptId, endedAttempts: null).Written;
+
+    /// <summary>
+    /// Sweep entry: like <see cref="PersistMissingAttemptReceipts"/>, limited
+    /// to the attempts the authority reports as ended; such an attempt counts
+    /// as finished even when its session row is still open (a lost attempt
+    /// nothing superseded).
+    /// <c>Complete</c> is true when every ended attempt with a session row
+    /// now owns a receipt row, so the caller need not look at it again.
+    /// </summary>
+    public (int Written, bool Complete) PersistEndedAttemptReceipts(TaskInfo task, IReadOnlySet<string> endedAttempts)
+        => PersistMissing(task, exceptAttemptId: null, endedAttempts);
+
+    private (int Written, bool Complete) PersistMissing(TaskInfo task, string? exceptAttemptId,
+        IReadOnlySet<string>? endedAttempts)
     {
         var recorded = RecordedAttempts(task.FolderPath);
-        if (recorded is null) return 0;
+        if (recorded is null) return (0, false);
         var written = 0;
+        var complete = true;
+        // An attempt without a session row is skipped: its log window cannot
+        // be bounded, and the whole card log would be counted against it.
         var finished = _sessions.ReadSessionEvents(task.Id, task.WatchPath)
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.RunAttemptId) && entry.FinishedAt is not null)
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.RunAttemptId)
+                            && (endedAttempts is null || endedAttempts.Contains(entry.RunAttemptId!)))
             .GroupBy(entry => entry.RunAttemptId!, StringComparer.Ordinal)
-            .Select(group => group.Last());
+            .Select(group => group.LastOrDefault(entry => entry.FinishedAt is not null)
+                             ?? (endedAttempts is not null ? group.Last() : null))
+            .OfType<SessionEvent>();
         foreach (var run in finished)
         {
             var attemptId = run.RunAttemptId!;
@@ -258,15 +281,17 @@ public sealed class RemoteTokenReceiptService
                     FirstNonBlank(run.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote,
                     run.Model);
                 if (receipt.Persisted) written++;
+                else complete = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Best effort beside a settled completion: the next completion retries.
+                // Best effort beside a settled completion: the next completion or sweep retries.
+                complete = false;
                 _logger.LogWarning(ex, "remote-token-receipt-predecessor-failed task={TaskKey} attempt={Attempt}",
                     task.Key ?? task.Id, attemptId);
             }
         }
-        return written;
+        return (written, complete);
     }
 
     /// <summary>Attempt ids that already own a receipt row, or null when task.json cannot be read.</summary>

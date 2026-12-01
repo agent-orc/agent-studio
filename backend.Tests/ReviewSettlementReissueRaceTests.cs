@@ -145,6 +145,66 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
         Assert.Equal(card.DeliverySha, size.ResultSha);
     }
 
+    [Fact]
+    public void Replaying_a_settled_review_recovers_its_size_after_a_transient_git_failure()
+    {
+        var stack = Build(measureChangeSize: true);
+        var card = SeedPassedDelivery(stack, "agt-4660-retry", lane: TaskStates.Completed);
+        var mergeBase = Git(_repo, "merge-base", "develop", card.DeliverySha);
+        var entry = JournalEntry(card, stack);
+        // The settlement-time measurement hit a Git failure.
+        RemoteReviewSettlementJournal.Write(card.FolderPath, entry with
+        {
+            Report = entry.Report with { Workspace = entry.Report.Workspace with { MergeBaseSha = mergeBase } },
+            EvidenceComplete = true,
+            ChangeSize = new RemoteReviewChangeSize
+            {
+                ResultSha = card.DeliverySha,
+                Source = RemoteReviewChangeSize.UnavailableSource,
+                Reason = RemoteReviewChangeSize.GitFailedReason,
+                // Any instant before the replay; the backoff is long over.
+                MeasuredAtUtc = _time.GetUtcNow().UtcDateTime,
+            },
+        });
+        File.WriteAllText(Path.Combine(card.FolderPath,
+            RemoteReviewReportEvidence.EvidenceFileName(card.ReviewAttemptId)), "# Review evidence\n");
+
+        Assert.Equal(RemoteReviewSettlementReconcileStatus.Complete,
+            stack.Reconciler.Reconcile(stack.Scanner.FindJob(card.Id, _watchPath)!));
+
+        var size = RemoteReviewSettlementJournal.Read(card.FolderPath, card.ReviewAttemptId).Entry!.ChangeSize!;
+        Assert.Equal(RemoteReviewChangeSize.GitMergeBaseSource, size.Source);
+        Assert.Equal(1, size.ChangedPathCount);
+        Assert.Equal(1, size.ChangedLineCount);
+        Assert.Equal(2, size.Attempts);
+    }
+
+    [Theory]
+    [InlineData(RemoteReviewChangeSize.GitFailedReason, 1, 4, false)]
+    [InlineData(RemoteReviewChangeSize.GitFailedReason, 1, 6, true)]
+    [InlineData(RemoteReviewChangeSize.GitFailedReason, 3, 19, false)]
+    [InlineData(RemoteReviewChangeSize.GitFailedReason, 3, 21, true)]
+    [InlineData(RemoteReviewChangeSize.GitFailedReason, RemoteReviewChangeSize.MaxAttempts, 600, false)]
+    [InlineData(RemoteReviewChangeSize.RepositoryUnknownReason, 1, 6, true)]
+    [InlineData("base-unknown", 1, 600, false)]
+    [InlineData("result-contained-in-target", 1, 600, false)]
+    public void Only_transient_change_size_failures_are_measured_again(
+        string reason, int attempts, int minutesLater, bool expected)
+    {
+        var measuredAt = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+        var size = new RemoteReviewChangeSize
+        {
+            Source = RemoteReviewChangeSize.UnavailableSource,
+            Reason = reason,
+            MeasuredAtUtc = measuredAt,
+            Attempts = attempts,
+        };
+
+        Assert.Equal(expected, size.ShouldRemeasure(measuredAt.AddMinutes(minutesLater)));
+        Assert.False((size with { Source = RemoteReviewChangeSize.GitMergeBaseSource, Reason = null })
+            .ShouldRemeasure(measuredAt.AddDays(1)));
+    }
+
     // ---- 2. Only the reviewed RunAttempt may integrate ---------------------
 
     [Theory]

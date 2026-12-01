@@ -1045,6 +1045,8 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ReviewInfrastructureRetryScheduler>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CauseBreakerHostedService>());
+    // AGT-4660: receipts of remote coding attempts that ended without a completion.
+    builder.Services.AddHostedService<RemoteAttemptReceiptSweep>();
 }
 builder.Services.AddSingleton(sp => new RunLeaseService(
     sp.GetRequiredService<ILogger<RunLeaseService>>(),

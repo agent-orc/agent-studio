@@ -2764,6 +2764,25 @@ public sealed partial class AttemptAuthorityService
         return builder.ToImmutable();
     }
 
+    /// <summary>
+    /// Run attempts that ended at or after <paramref name="sinceUtc"/>: a
+    /// terminal state, or a lease that expired before
+    /// <paramref name="leaseExpiredBeforeUtc"/> without a renewal. Used to
+    /// write the usage receipt of attempts whose completion never arrived
+    /// (AGT-4660). Attempts already compacted into archives are not listed.
+    /// </summary>
+    public IReadOnlyList<(string TaskKey, string AttemptId)> EndedRunAttempts(
+        DateTime sinceUtc, DateTime leaseExpiredBeforeUtc)
+    {
+        lock (_gate)
+            return _state.RunAttempts
+                .Where(run => Terminal(run.State)
+                    ? (run.TerminalAt ?? run.CreatedAt) >= sinceUtc
+                    : run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc && lease.ExpiresAt >= sinceUtc)
+                .Select(run => (run.TaskKey, run.AttemptId))
+                .ToList();
+    }
+
     /// <summary>One pass over the run records for a read of card quota waits.</summary>
     internal IReadOnlyDictionary<string, DateTime> LatestRunStarts()
     {

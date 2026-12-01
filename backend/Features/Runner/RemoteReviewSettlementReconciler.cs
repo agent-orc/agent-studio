@@ -152,16 +152,21 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     /// replay, whatever its outcome. Only a completed entry is touched: the
     /// evidence worker no longer writes it, so this write cannot lose an
     /// update. An unmeasurable delivery is stored as unavailable with its
-    /// reason, so Git runs once per entry. A failed write stays derived
-    /// evidence and never turns the card into a repair.
+    /// reason. A transient failure (Git failed, repository not resolved) is
+    /// measured again with a doubling backoff up to
+    /// <see cref="RemoteReviewChangeSize.MaxAttempts"/> tries; a final reason
+    /// is never retried. A failed write stays derived evidence and never turns
+    /// the card into a repair.
     /// </summary>
     private void RecordChangeSize(TaskInfo task, ReviewAttemptDto review, RemoteReviewSettlementEntry entry)
     {
         if (_changeSizes is null) return;
         try
         {
-            RemoteReviewSettlementJournal.Write(task.FolderPath,
-                entry with { ChangeSize = _changeSizes.Measure(task, entry.Report, review) });
+            var measured = _changeSizes.Measure(task, entry.Report, review);
+            if (entry.ChangeSize is { } previous)
+                measured = measured with { Attempts = previous.Attempts + 1 };
+            RemoteReviewSettlementJournal.Write(task.FolderPath, entry with { ChangeSize = measured });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -270,7 +275,9 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         if (entry.EvidenceComplete && !File.Exists(Path.Combine(task.FolderPath,
                 RemoteReviewReportEvidence.EvidenceFileName(review.AttemptId))))
             return RemoteReviewSettlementReconcileStatus.Repair;
-        if (entry.EvidenceComplete && entry.ChangeSize is null) RecordChangeSize(task, review, entry);
+        if (entry.EvidenceComplete
+            && (entry.ChangeSize is null || entry.ChangeSize.ShouldRemeasure(DateTime.UtcNow)))
+            RecordChangeSize(task, review, entry);
         if (!entry.EvidenceComplete && entry.NextEvidenceAttemptUtc <= DateTime.UtcNow)
             _queue.Enqueue(new RemoteReviewEvidenceProjectionRequest(
                 review.AttemptId, review.TaskKey, review, entry.Report,
