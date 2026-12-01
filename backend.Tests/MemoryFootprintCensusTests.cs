@@ -119,7 +119,37 @@ public sealed class MemoryFootprintCensusTests
 
         var report = new MemoryFootprintCensus(provider).Take(10_000);
 
-        Assert.Contains(report.Largest, e => e.Owner == nameof(CyclicOwner) && e.Field == "Items");
+        var entry = Assert.Single(report.Largest, e => e.Owner == nameof(CyclicOwner) && e.Field == "Items");
+        Assert.InRange(entry.EstimatedBytes, 800_000, 801_000);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Census_counts_shared_reference_array_payloads_once_per_estimate(bool direct)
+    {
+        var inner = new object?[256];
+        Array.Fill(inner, new byte[4_096]);
+        inner[1] = new byte[4_096];
+        var outer = new object?[64];
+        Array.Fill(outer, inner);
+        var owner = new SharedArrayOwner(direct ? outer : new List<object?> { outer });
+        using var provider = new ServiceCollection().AddSingleton(owner).BuildServiceProvider();
+        provider.GetRequiredService<SharedArrayOwner>();
+
+        var report = new MemoryFootprintCensus(provider).Take(10_000);
+
+        var payload = Assert.Single(report.Largest, e => e.Owner == nameof(SharedArrayOwner) && e.Field == nameof(owner.Payload));
+        var buffer = Assert.Single(report.Largest, e => e.Owner == nameof(SharedArrayOwner) && e.Field == nameof(owner.Buffer));
+        // Two arrays contain 320 slots, and the sample reaches two distinct 4 KiB buffers.
+        Assert.InRange(payload.EstimatedBytes, 10_752, 11_000);
+        Assert.True(buffer.EstimatedBytes > payload.EstimatedBytes);
+    }
+
+    private sealed class SharedArrayOwner(object payload)
+    {
+        public readonly object Payload = payload;
+        public readonly byte[] Buffer = new byte[100_000];
     }
 
     private sealed class CyclicOwner

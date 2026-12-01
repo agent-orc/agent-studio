@@ -21,7 +21,35 @@ export interface CapacityQueuedCard {
   nextResetAt: string | null;
 }
 
+/** One review executor's adaptive parallelism recommendation (AGT-4653). */
+export interface ReviewHostParallelism {
+  runnerId: string;
+  hostId: string;
+  machineKey: string;
+  action: 'hold' | 'raise' | 'lower' | string;
+  recommendedParallelism: number;
+  reason: string;
+  gateColocated: boolean;
+  planeCpuCores: number | null;
+  loadPerCore: number | null;
+}
+
+/** Live adaptive review-parallelism settings and per-executor recommendations (AGT-4653). */
+export interface ReviewParallelismSnapshot {
+  evaluatedAt: string;
+  queueDepth: number;
+  queueStagnant: boolean;
+  baselineParallelism: number;
+  raiseQueueDepthThreshold: number;
+  defaultRaiseQueueDepthThreshold: number;
+  raiseOnStagnation: boolean;
+  gateReserveCores: number;
+  hosts: ReviewHostParallelism[];
+}
+
 export interface OperatorCapacityResponse {
   /** Absent on a backend older than AGT-3584. */
   queuedCards?: CapacityQueuedCard[];
+  /** Absent for a project-scoped reader and on a backend older than AGT-4653. */
+  reviewParallelism?: ReviewParallelismSnapshot | null;
 }

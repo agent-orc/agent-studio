@@ -796,13 +796,30 @@ public sealed class PersonaEndpointsTests : IDisposable
                 Reservation = retried.Reservation with { Status = "reserved", Card = null },
             })), true);
         });
-        File.Delete(Path.Combine(written.FolderPath, "prompt.md"));
+        var prompt = Path.Combine(written.FolderPath, "prompt.md");
+        var promptText = File.ReadAllText(prompt);
+        File.Delete(prompt);
         var cancelled = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control", new { action = "cancel", revision = 1 }));
         Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
         var occurrence = Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray());
         Assert.Equal("held", occurrence.GetProperty("state").GetString());
         Assert.Equal("card-reconciliation-required", occurrence.GetProperty("reason").GetString());
         Assert.Equal(JsonValueKind.Null, occurrence.GetProperty("reservation").GetProperty("card").ValueKind);
+
+        // Retrying the cancelled assignment rechecks the written card only; while it still fails, it stays held.
+        var rechecked = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control",
+            new { action = "retry", revision = 1, occurrence = admitted.Key }));
+        Assert.Equal("held", Assert.Single(rechecked.GetProperty("occurrences").EnumerateArray()).GetProperty("state").GetString());
+
+        // Once the card is repaired, the sweep links it under the cancelled assignment without a new admission.
+        File.WriteAllText(prompt, promptText);
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var repaired = ledger.AssignmentLedger(state => (state, state.Find(id)));
+        Assert.Equal("cancelled", repaired.State);
+        var linked = Assert.Single(repaired.Occurrences);
+        Assert.Equal("awaiting-evidence", linked.State);
+        Assert.Equal(retryCard, linked.Reservation!.Card);
+        Assert.Equal("drafted", linked.Reservation.Status);
     }
 
     [Fact]

@@ -2448,8 +2448,12 @@ public class TaskMutationService
         return Results.Ok(declaration);
     }
 
-    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration)
-        => CreateJob(request, initialReferences: null, declaration: declaration);
+    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration,
+        WatchPathEntry destination)
+        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
+
+    internal string? CreateReviewGapFollowUp(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExactReviewGap: true);
 
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
@@ -2462,8 +2466,7 @@ public class TaskMutationService
         }, initialReferences: null,
             authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null)
+    internal WatchPathEntry? ResolveCreationProject(CreateTaskRequest req)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2482,10 +2485,16 @@ public class TaskMutationService
         // slashes / a trailing separator / different drive-letter case matched
         // no entry and returned null → 409 "already exists or invalid input".
         // See WatchPathComparison (AGT-1940).
-        var entry = string.IsNullOrEmpty(requestedPath)
+        return string.IsNullOrEmpty(requestedPath)
             ? watchPaths.FirstOrDefault()
             : watchPaths.FirstOrDefault(w => WatchPathComparison.PathsEqual(w.Path, requestedPath));
+    }
 
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
+        bool createExactReviewGap = false)
+    {
+        var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
             || TimelineActors.IsPersona(req.CreatedBy))) return null;
@@ -2621,6 +2630,7 @@ public class TaskMutationService
                         taskKey = $"{project.ShortCode}-{_projectRegistry.IssueNextTaskKey(project.Id)}";
                 }
 
+                if (createExactReviewGap && used.Contains(baseSlug)) return null;
                 jobId = EnsureUniqueJobId(entry.Path, baseSlug, used);
                 if (taskKey is not null)
                     _reservedJobIds.GetOrAdd(entry.Path, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase))
@@ -2764,11 +2774,14 @@ public class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedPersona || declaration is not null)
+            if (authenticatedPersona || declaration is not null || createExactReviewGap)
             {
                 // The scanner only recognizes a card once its metadata is
                 // visible. Publish it after the required prompt is written.
-                File.WriteAllText(promptPath, prompt!);
+                if (createExactReviewGap)
+                    (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(promptPath, prompt!);
+                else
+                    File.WriteAllText(promptPath, prompt!);
                 (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
             }
             else
