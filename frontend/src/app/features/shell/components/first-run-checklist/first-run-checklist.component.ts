@@ -285,13 +285,12 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
 
   async generateJoinToken(usePasskey = false): Promise<void> {
     const request = { serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(), role: this.joinRole() };
-    const code = this.joinFactorCode();
     if (!this.joinValid() || this.joining() || (request.role === 'coding' && !usePasskey && !this.joinFactorValid())) return;
     this.joining.set(true);
     this.joinToken.set(null);
     this.joinError.set(null);
+    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : this.joinFactorCode());
     this.joinFactorCode.set('');
-    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : code);
     this.joinToken.set(result.token);
     this.joinError.set(result.error);
     this.joining.set(false);
