@@ -38,9 +38,11 @@ public sealed class PersonaEndpointsTests : IDisposable
     private string _ownerTotpSecret = string.Empty;
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Scheduled_report_keeps_its_quota_wait_and_publishes_one_metered_completion(bool interruptPublication)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Scheduled_report_keeps_its_quota_wait_and_publishes_one_metered_completion(
+        bool interruptReport, bool interruptProjectBus)
     {
         const string personaId = "cost-controller";
         const string title = "Workspace quota had room again";
@@ -131,7 +133,7 @@ public sealed class PersonaEndpointsTests : IDisposable
                 100, 30, "claude-sonnet-4-5", CacheReadTokens: 15, CacheWriteTokens: 5);
             _clock.Advance(TimeSpan.FromMinutes(1));
             var now = _clock.GetUtcNow().UtcDateTime;
-            if (interruptPublication)
+            if (interruptReport)
             {
                 var file = Path.Combine(_workspace, ".metadata", "persona-reports", workspaceId + ".json");
                 File.Move(file, file + ".saved");
@@ -147,6 +149,24 @@ public sealed class PersonaEndpointsTests : IDisposable
                     File.Move(file + ".saved", file);
                 }
             }
+            else if (interruptProjectBus)
+            {
+                var directory = AgentMessageBusPaths.ProjectDir(_workspace, projectName);
+                Directory.Move(directory, directory + ".saved");
+                File.WriteAllText(directory, "Block appending to the project bus.");
+                try
+                {
+                    await Assert.ThrowsAnyAsync<IOException>(() => occurrences.CompleteAsync(completion, now, default));
+                }
+                finally
+                {
+                    File.Delete(directory);
+                    Directory.Move(directory + ".saved", directory);
+                }
+                var busBeforeRestart = services.GetRequiredService<AgentMessageBusStore>();
+                Assert.Empty(busBeforeRestart.Query(_workspace, projectName, new AgentMessageQuery(CorrelationId: lease.Key)));
+                Assert.Single(await ReadReportsAsync(renewedOwner, path));
+            }
             else
             {
                 Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
@@ -156,10 +176,11 @@ public sealed class PersonaEndpointsTests : IDisposable
             var itemStore = services.GetRequiredService<PersonaItemStore>();
             var original = Assert.Single(itemStore.List(workspaceId), i => i.Title == title);
             originalImportance = original.Importance;
-            if (interruptPublication)
+            if (interruptReport || interruptProjectBus)
             {
                 var updated = itemStore.Upsert(workspaceId, personaId, lease.RoleId, "later-occurrence",
-                    draft with { Title = laterTitle, Body = laterFinding, Impact = 5 }, 0, now.AddMinutes(1),
+                    draft with { Title = laterTitle, Body = laterFinding, Impact = 5,
+                        Evidence = [new PersonaEvidenceV1("later-source", true)] }, 0, now.AddMinutes(1),
                     replayable: true);
                 Assert.Equal(original.Id, updated.Id);
                 Assert.NotEqual(originalImportance, updated.Importance);
@@ -224,12 +245,18 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(receipt.SessionId, advisory.CliSessionId);
         Assert.Equal(published.Id, advisory.Payload!.Value.GetProperty("id").GetString());
         Assert.Equal(usedTokens, advisory.Payload.Value.GetProperty("tokensUsed").GetInt64());
-        Assert.Single(bus.Query(_workspace, projectName, query), m => m.Summary == title);
+        var observation = Assert.Single(bus.Query(_workspace, projectName, query));
+        Assert.Equal(("observation", title, receipt.SessionId), (observation.Kind, observation.Summary, observation.CliSessionId));
+        var observedItem = observation.Payload!.Value.Deserialize<PersonaItemV1>(json)!;
+        Assert.Equal((reportItem.ItemId, title, finding, originalImportance),
+            (observedItem.Id, observedItem.Title, observedItem.Body, observedItem.Importance));
+        Assert.Equal(new PersonaEvidenceV1(source, true), Assert.Single(observedItem.Evidence));
+        Assert.Equal(completion.Key, Assert.Single(observedItem.History).OccurrenceKey);
 
         var items = restartedServices.GetRequiredService<PersonaItemStore>().List(workspaceId);
         var current = Assert.Single(items, i => i.Id == reportItem.ItemId);
         Assert.Single(current.History, change => change.OccurrenceKey == completion.Key);
-        if (interruptPublication)
+        if (interruptReport || interruptProjectBus)
         {
             Assert.Equal((laterTitle, laterFinding), (current.Title, current.Body));
             Assert.Equal("later-occurrence", current.History[^1].OccurrenceKey);

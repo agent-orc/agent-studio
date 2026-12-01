@@ -132,12 +132,25 @@ public sealed class PersonaItemStore
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
-            if (replayable && items.FirstOrDefault(i => i.PersonaId == personaId && i.Fingerprint == fingerprint &&
-                    i.History.Any(change => change.OccurrenceKey == occurrenceKey && change.AtUtc == now)) is { } delivered)
-                return delivered;
+            var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
+            if (replayable)
+            {
+                foreach (var delivered in items.Where(i => i.PersonaId == personaId && i.Fingerprint == fingerprint))
+                {
+                    var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey && c.AtUtc == now);
+                    if (change is null) continue;
+                    // The pending completion still has its validated draft. Rebuild its finding
+                    // for publication while keeping any later updates in the item store.
+                    return ApplyDraftContent(delivered, draft, confidence) with
+                    {
+                        Importance = change.Importance,
+                        UpdatedAtUtc = change.AtUtc,
+                        History = [.. delivered.History.TakeWhile(c => c != change), change],
+                    };
+                }
+            }
             var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
                 && PersonaItemStates.IsDecidable(i.State));
-            var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
             var score = PersonaImportanceService.Score(draft.Impact, draft.Urgency, confidence, floor);
             PersonaItemV1 item;
             if (priorIndex >= 0)
@@ -145,13 +158,10 @@ public sealed class PersonaItemStore
                 var previous = items[priorIndex];
                 score = Math.Clamp(score + ManagerAdjustment(previous),
                     Math.Max(floor, previous.Floor), 100);
-                item = previous with { Title = draft.Title, Body = draft.Body, Evidence = draft.Evidence,
-                    Impact = draft.Impact, Urgency = draft.Urgency, Confidence = confidence,
+                item = ApplyDraftContent(previous, draft, confidence) with {
                     Floor = Math.Max(floor, previous.Floor), Importance = score, UpdatedAtUtc = now,
                     History = [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
-                        score, "finding-updated", occurrenceKey)], DossierKey = draft.DossierKey,
-                    DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
-                    DraftPrompt = draft.DraftPrompt, Area = draft.Area };
+                        score, "finding-updated", occurrenceKey)] };
                 items[priorIndex] = item;
             }
             else
@@ -175,6 +185,14 @@ public sealed class PersonaItemStore
             return item;
         }
     }
+
+    private static PersonaItemV1 ApplyDraftContent(PersonaItemV1 item, PersonaItemDraftV1 draft, double confidence) => item with
+    {
+        Title = draft.Title, Body = draft.Body, Evidence = draft.Evidence,
+        Impact = draft.Impact, Urgency = draft.Urgency, Confidence = confidence,
+        DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
+        DraftPrompt = draft.DraftPrompt, Area = draft.Area,
+    };
 
     public PersonaItemV1? Find(string workspaceId, string itemId)
     {
