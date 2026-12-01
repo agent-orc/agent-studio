@@ -39,7 +39,8 @@ internal sealed class StructureExecutionHistory
     private sealed record Registration(RunnerCapabilitySnapshotDto Report, HostTelemetrySnapshotDto? Heartbeat,
         HostStructureReading? Cgroup, DateTime? CgroupObservedAt)
     {
-        internal HostPlacementDto? Placement => (Heartbeat ?? Report.Telemetry)?.Placement;
+        // Only an accepted heartbeat valid at the frame time places a runner; rejected future-dated telemetry never does.
+        internal HostPlacementDto? Placement { get; init; }
     }
 
     private readonly Dictionary<string, Registration> _registrations = new(StringComparer.Ordinal);
@@ -172,7 +173,10 @@ internal sealed class StructureExecutionHistory
             }
 
             // An omitted reading is unavailable but keeps the boundary for delayed readings.
-            var registration = new Registration(report, heartbeat, cgroup, cgroupObservedAt);
+            var registration = new Registration(report, heartbeat, cgroup, cgroupObservedAt)
+            {
+                Placement = heartbeat is not null && Heartbeat(report, heartbeat, now) is not null ? heartbeat.Placement : null,
+            };
             _registrations[report.RunnerId] = registration;
             current.Add(registration);
         }

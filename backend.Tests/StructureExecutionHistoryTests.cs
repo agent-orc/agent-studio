@@ -100,6 +100,17 @@ public sealed class StructureExecutionHistoryTests
     }
 
     [Fact]
+    public void Rejected_future_heartbeat_does_not_place_current_observations()
+    {
+        var history = new StructureExecutionHistory();
+        var skewed = Report("review", "a", At, At.AddMinutes(1), 4, 1, 1, boot: "future-boot") with { LastSeenAt = At };
+        history.Sample(At, [skewed], new(At, [Lease(skewed, "project", "a")], false), "studio", null);
+        var binding = Assert.Single(history.Read(At, null, _ => true).CurrentWorkloads!.Bindings!);
+        Assert.Null(binding.Location.KernelId);
+        Assert.Equal("vm", binding.Location.MachineId);
+    }
+
+    [Fact]
     public void Missing_cgroup_keeps_the_timestamp_used_to_reject_old_advertisements()
     {
         var history = new StructureExecutionHistory();
