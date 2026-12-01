@@ -566,9 +566,13 @@ public sealed partial class TaskServerStore
                     "UPDATE principal_credentials SET revoked_at = $now WHERE principal_id = $id AND revoked_at IS NULL;",
                     ct, transaction, ("$now", Iso(now)), ("$id", principalId));
                 await InsertCredentialAsync(connection, transaction, principalId, credential, now, ct, credentialExpiresAt);
-                // Enrolling a host again states its role anew; its other scopes stay as they are.
+                // Enrolling a host again states its role anew; its other scopes stay as they are,
+                // except that an owner-authorized coding role always carries the coding claim scope.
                 var updated = existing!.Scopes.Where(scope => scope != TaskServerScopes.RepositoriesWrite).ToList();
                 if (repositoryWrite) updated.Add(TaskServerScopes.RepositoriesWrite);
+                if ((hostId is not null || role == RunnerCredentialRoles.Coding)
+                    && !updated.Contains(TaskServerScopes.RunsClaim))
+                    updated.Add(TaskServerScopes.RunsClaim);
                 await ExecuteAsync(connection,
                     """
                     UPDATE principals SET scopes_json = $scopes, role = COALESCE($role, role),
