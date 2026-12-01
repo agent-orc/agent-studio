@@ -8,12 +8,15 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteReviewDaemon
 {
+    private static readonly TimeSpan CheckoutReadProbeInterval = TimeSpan.FromMinutes(1);
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
+    internal TimeProvider CapabilityClock { get; init; } = TimeProvider.System;
+    internal Func<CancellationToken, Task<CodexReviewSandboxProbe>>? CheckoutReadProbeOverride { get; init; }
 
     /// <param name="telemetryProbe">
     /// Test seam: deterministic host telemetry (active slots, connectivity ->
@@ -70,6 +73,7 @@ public sealed class RemoteReviewDaemon
         shutdown = daemonStop.Token;
         CodexReviewSandboxProbe? codexReviewSandbox = null;
         string? probedCheckoutReadToken = null;
+        long lastCheckoutReadProbe = 0;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         Task oneShotPoll = Task.CompletedTask;
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log)
@@ -337,13 +341,20 @@ public sealed class RemoteReviewDaemon
                 "review capability advertisement",
                 async operationToken =>
                 {
-                    // A renewed registration challenge requires a new read.
-                    // Ordinary advertisements reuse the existing probe result.
                     var probeToken = _client.CheckoutReadProbeToken;
-                    if (codexReviewSandbox is null || probeToken != probedCheckoutReadToken)
+                    var probeDue = codexReviewSandbox is not null
+                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CheckoutReadProbeInterval;
+                    if (probeDue && probeToken is not null && probeToken == probedCheckoutReadToken)
                     {
-                        codexReviewSandbox = await CodexReviewSandboxProbe.RunAsync(_options, operation.Token, log: _log);
+                        await _client.RenewCheckoutReadProbeAsync(operationToken);
+                        probeToken = _client.CheckoutReadProbeToken;
+                    }
+                    if (codexReviewSandbox is null || probeDue || probeToken != probedCheckoutReadToken)
+                    {
+                        codexReviewSandbox = await (CheckoutReadProbeOverride?.Invoke(operation.Token)
+                            ?? CodexReviewSandboxProbe.RunAsync(_options, operation.Token, log: _log));
                         probedCheckoutReadToken = probeToken;
+                        lastCheckoutReadProbe = CapabilityClock.GetTimestamp();
                         _log($"review Codex checkout read ready={codexReviewSandbox.Ready}: {codexReviewSandbox.Detail}");
                     }
                     var planeBudget = planeBudgetProbe.Sample(
@@ -445,7 +456,7 @@ public sealed class RemoteReviewDaemon
                 quotaPoll = new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token);
             modelProbes.Start();
 
-            var nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+            var nextCapabilityAdvertisement = CapabilityClock.GetUtcNow().UtcDateTime.AddMinutes(1);
             var admissionClosed = false;
             var emptyClaimWarning = new ReviewClaimEmptyWarning();
             int? announcedSlotCeiling = null;
@@ -591,14 +602,14 @@ public sealed class RemoteReviewDaemon
                     }
                     var observedServer = false;
                     var admissionTelemetry = TakeTelemetry(force: true);
-                    if (DateTime.UtcNow >= nextCapabilityAdvertisement)
+                    if (CapabilityClock.GetUtcNow().UtcDateTime >= nextCapabilityAdvertisement)
                     {
                         await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
                         var generation = ++capabilityGeneration;
                         await AdvertiseCapabilitiesWithControlAsync(generation, shutdown);
                         modelProbes.Start();
                         observedServer = true;
-                        nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                        nextCapabilityAdvertisement = CapabilityClock.GetUtcNow().UtcDateTime.AddMinutes(1);
                         // The concurrent control observer may have acknowledged a
                         // barrier just before advertisement won the race. Yield to
                         // the loop's control branch before any claim in that case.

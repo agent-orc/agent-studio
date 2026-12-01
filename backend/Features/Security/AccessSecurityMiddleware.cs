@@ -1416,6 +1416,7 @@ public sealed class AccessSecurityMiddleware
         {
             if (HttpMethods.IsPut(method) && path.EndsWith("/outbox-status", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPut(method) && path.EndsWith("/capabilities", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
+            if (HttpMethods.IsPut(method) && path.EndsWith("/checkout-read-probe", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPut(method) && path.Split('/').Length == 5) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && (path.EndsWith("/claims", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/review-claims", StringComparison.OrdinalIgnoreCase)

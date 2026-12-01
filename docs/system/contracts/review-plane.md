@@ -385,7 +385,11 @@ probe token when a review daemon instance registers. The daemon runs the
 sandbox probe after registration and echoes the token in its capability
 advertisement only on success. To admit a retry on the failed host, the
 monolith compares the token's issuance time with the last failure using its
-own clock. Re-advertising the same token preserves its issuance time.
+own clock. Re-advertising the same token preserves its issuance time. The
+daemon requests a new challenge before its periodic sandbox probe, at most
+once per minute during normal operation. A ready advertisement with a
+challenge issued after the authority received the checkout-read capability
+failure clears that capability's hold, including for the same daemon instance.
 A legacy ready advertisement can serve ordinary claims. A retry on a host
 that already failed requires the ordered proof, even if a fallback provider
 is available.

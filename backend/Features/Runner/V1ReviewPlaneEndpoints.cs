@@ -189,6 +189,18 @@ public static class V1ReviewPlaneEndpoints
             }
         });
 
+        api.MapPut("/runners/{runnerId}/checkout-read-probe", (
+            HttpContext context, string runnerId, Contract.CheckoutReadProbeRequest request,
+            V1ReviewExecutorRegistry registry) =>
+        {
+            if (!RunnerMatches(context, runnerId)) return Results.Unauthorized();
+            var token = registry.RenewCheckoutReadProbe(runnerId, request.InstanceId);
+            return token is not null
+                ? Results.Ok(new Contract.CheckoutReadProbeResponse(token))
+                : Results.Conflict(new Contract.ApiError("review-executor-not-registered",
+                    "Register this review executor instance before requesting a checkout-read probe."));
+        });
+
         api.MapPost("/runners/{runnerId}/quota/claim", (
             HttpContext context, string runnerId, Contract.HostQuotaClaimRequest request,
             V1ReviewExecutorRegistry registry, Contract.HostQuotaCoordinator quota) =>
@@ -4680,8 +4692,17 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             // that provider's circuit without a daemon restart. Retained
             // last-good and transient probe states do not clear a cooldown.
             ClearRecoveredProviderAuthFailuresLocked(runnerId, capabilities);
+            var checkoutRead = Contract.ReviewCapabilities.CodexCheckoutRead;
+            if (registration.CheckoutReadProbe is { } challenge
+                && request.CheckoutReadProbeToken == challenge.Token
+                && _capabilityFailures.TryGetValue(runnerId, out var failures)
+                && failures.TryGetValue(checkoutRead, out var failure)
+                && failure.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification
+                && challenge.IssuedAt > failure.ReceivedAt
+                && capabilities.Any(item => item.Key == checkoutRead && item.AdvertisedStatus == "ready"))
+                failures.Remove(checkoutRead);
             if (!HasActiveCapabilityCooldownLocked(runnerId, now))
-                ClearCapabilityFailures(runnerId);
+                ClearCapabilityFailures(runnerId, preserveCheckoutReadDeliveries: true);
             var restart = RecentReviewRestartLocked(runnerId, now);
             result = new Contract.RunnerCapabilitySnapshotDto(
                 runnerId,
@@ -4863,7 +4884,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 cooldownUntil,
                 consecutive,
                 wholeHost,
-                previous?.ScopedToCapability == true);
+                previous?.ScopedToCapability == true,
+                _time.GetUtcNow().UtcDateTime);
 
             var response = new Contract.CapabilityFailureResponse(
                 "accepted",
@@ -5219,6 +5241,17 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 && _capabilityStates.GetValueOrDefault(runnerId)?.CheckoutReadProbeToken == challenge.Token
                 ? challenge.IssuedAt
                 : null;
+        }
+    }
+
+    internal string? RenewCheckoutReadProbe(string runnerId, string instanceId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetReviewExecutor(runnerId, instanceId, out _)) return null;
+            var challenge = new CheckoutReadProbeChallenge(Guid.NewGuid().ToString("N"), _time.GetUtcNow().UtcDateTime);
+            _registrations[runnerId] = _registrations[runnerId] with { CheckoutReadProbe = challenge };
+            return challenge.Token;
         }
     }
 
@@ -5794,12 +5827,16 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     }
 
     /// <summary>Caller must hold <see cref="_gate"/>.</summary>
-    private void ClearCapabilityFailures(string runnerId)
+    private void ClearCapabilityFailures(string runnerId, bool preserveCheckoutReadDeliveries = false)
     {
         _capabilityFailures.Remove(runnerId);
         var prefix = DiagnosticKey(runnerId, string.Empty);
-        foreach (var key in _capabilityFailureDeliveries.Keys
-                     .Where(key => key.StartsWith(prefix, StringComparison.Ordinal))
+        foreach (var key in _capabilityFailureDeliveries
+                     .Where(entry => entry.Key.StartsWith(prefix, StringComparison.Ordinal)
+                         && !(preserveCheckoutReadDeliveries
+                             && entry.Value.Response.CapabilityKey == Contract.ReviewCapabilities.CodexCheckoutRead
+                             && entry.Value.Response.CooldownUntil == DateTime.MaxValue))
+                     .Select(entry => entry.Key)
                      .ToList())
         {
             _capabilityFailureDeliveries.Remove(key);
@@ -5875,7 +5912,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         DateTime? CooldownUntil,
         int ConsecutiveFailures,
         bool WholeHost,
-        bool ScopedToCapability);
+        bool ScopedToCapability,
+        DateTime ReceivedAt);
 
     private sealed record CapabilityFailureDelivery(
         string PayloadHash,

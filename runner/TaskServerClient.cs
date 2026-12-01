@@ -1570,6 +1570,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private double? _advertisementRoundTripMs;
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
+    internal async Task RenewCheckoutReadProbeAsync(CancellationToken ct)
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        try
+        {
+            var response = await SendJsonAsync<Contract.CheckoutReadProbeRequest, Contract.CheckoutReadProbeResponse>(
+                HttpMethod.Put,
+                $"/api/v1/runners/{Uri.EscapeDataString(options.RunnerId)}/checkout-read-probe",
+                new(RunnerInstanceId),
+                ct);
+            CheckoutReadProbeToken = response?.Token;
+        }
+        catch (TaskServerException exception) when (exception.StatusCode == 404)
+        {
+            // Older authorities have no renewal route. Keep their original challenge.
+        }
+    }
+
     public async Task AdvertiseCapabilitiesAsync(
         IReadOnlyList<Contract.AdvertisedCapabilityDto> capabilities,
         Contract.HostTelemetrySnapshotDto? telemetry,

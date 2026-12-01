@@ -156,14 +156,14 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
             return Assert.IsType<string>(registered.CheckoutReadProbeToken);
         }
 
-        Task<HttpResponseMessage> Advertise(string instance, string? probeToken, bool ready, int clockSkewSeconds = 0)
+        Task<HttpResponseMessage> Advertise(string instance, string? probeToken, bool ready)
             => http.PutAsJsonAsync($"/api/v1/runners/{sibling}/capabilities",
                 new Contract.CapabilityAdvertisementRequest(sibling, instance,
                     Contract.CapabilityProtocol.CurrentSchemaVersion,
-                    _time.GetUtcNow().UtcDateTime.AddSeconds(clockSkewSeconds), 300, ++_advertisementGeneration,
+                    _time.GetUtcNow().UtcDateTime.AddSeconds(-90), 300, ++_advertisementGeneration,
                     [
                         new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", ready ? "ready" : "unavailable",
-                            Since: _time.GetUtcNow().UtcDateTime.AddSeconds(clockSkewSeconds)),
+                            Since: _time.GetUtcNow().UtcDateTime.AddSeconds(-90)),
                         new(Contract.CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", "ready"),
                         new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                         new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
@@ -214,15 +214,36 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
         Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(successor.AttemptId)!.State);
 
-        const string restarted = sibling + ":fixed";
-        var newToken = await Register(restarted);
-        Assert.NotEqual(oldToken, newToken);
-        using (var response = await Advertise(restarted, oldToken, ready: true))
-            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
-        // The new probe's runner clock is still behind the failed settlement.
-        using (var response = await Advertise(restarted, newToken, ready: true, clockSkewSeconds: -90))
+        // A live worker also reports a capability hold before submitting the settlement.
+        var capabilityFailure = new Contract.CapabilityFailureRequest(sibling, sibling,
+            Contract.ReviewCapabilities.CodexCheckoutRead, Contract.ReviewCheckoutReadPolicy.FailureClassification,
+            "Sandbox read denied.", _time.GetUtcNow().UtcDateTime.AddSeconds(90), "checkout-read-failure");
+        using (var response = await http.PostAsJsonAsync($"/api/v1/runners/{sibling}/capability-failures", capabilityFailure))
             response.EnsureSuccessStatusCode();
-        var after = await Claim(restarted);
+        using (var response = await Advertise(sibling, oldToken, ready: true))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await Claim(sibling)).Reason);
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using (var response = await http.PutAsJsonAsync($"/api/v1/runners/{sibling}/checkout-read-probe",
+            new Contract.CheckoutReadProbeRequest(sibling + ":stale")))
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        using var renewed = await http.PutAsJsonAsync($"/api/v1/runners/{sibling}/checkout-read-probe",
+            new Contract.CheckoutReadProbeRequest(sibling));
+        renewed.EnsureSuccessStatusCode();
+        var newToken = (await renewed.Content.ReadFromJsonAsync<Contract.CheckoutReadProbeResponse>())!.Token;
+        Assert.NotEqual(oldToken, newToken);
+        using (var response = await Advertise(sibling, oldToken, ready: true))
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        using (var response = await Advertise(sibling, null, ready: false))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await Claim(sibling)).Reason);
+        // The new probe's runner clock is still behind the failed settlement.
+        using (var response = await Advertise(sibling, newToken, ready: true))
+            response.EnsureSuccessStatusCode();
+        using (var response = await http.PostAsJsonAsync($"/api/v1/runners/{sibling}/capability-failures", capabilityFailure))
+            response.EnsureSuccessStatusCode();
+        var after = await Claim(sibling);
         Assert.True(after.Status == "claimed", after.Message ?? after.Reason);
         Assert.Equal(successor.AttemptId, after.Attempt!.AttemptId);
         Assert.Equal(host, after.Lease!.HostId);

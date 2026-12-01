@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -121,6 +122,60 @@ public sealed class ReviewDaemonDrainTests : IDisposable
             StringComparison.Ordinal));
         ReviewDrainGuard.RequestDrain(options.StateDir, "test complete");
         await run.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Running_daemon_renews_checkout_read_proof_after_the_sandbox_recovers()
+    {
+        var initial = new TaskCompletionSource<CapabilityAdvertisementRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource<CapabilityAdvertisementRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new IdleReviewPlane(issueCheckoutReadChallenge: true)
+        {
+            ObserveAdvertisement = advertisement =>
+            {
+                if (advertisement.CheckoutReadProbeToken == "renewed-challenge")
+                    recovered.TrySetResult(advertisement);
+                else
+                    initial.TrySetResult(advertisement);
+            },
+        };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        var options = Options();
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        var clock = new FakeTimeProvider();
+        var probes = 0;
+        var sampler = new HostTelemetrySampler(options);
+        var daemon = new RemoteReviewDaemon(options, client, _ => { },
+            (activeSlots, _) => sampler.SampleNow(activeSlots) with
+            { CpuPercent = 1, Load1 = 0, Load5 = 0, Load15 = 0, CpuCores = Environment.ProcessorCount },
+            planeBudgetProbe: OpenPlane())
+        {
+            CapabilityClock = clock,
+            CheckoutReadProbeOverride = _ => Task.FromResult(
+                ++probes == 1 ? new CodexReviewSandboxProbe(false, "Sandbox read denied.") : new(true, "Sandbox read passed.")),
+        };
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = daemon.RunAsync(shutdown.Token);
+        try
+        {
+            var before = await initial.Task.WaitAsync(shutdown.Token);
+            Assert.Null(before.CheckoutReadProbeToken);
+            Assert.Contains(before.Capabilities, capability =>
+                capability.Key == ReviewCapabilities.CodexCheckoutRead && capability.Status == "unavailable");
+            // The first loop poll begins only after the daemon sets its next advertisement time.
+            await server.WaitForClaimAsync().WaitAsync(shutdown.Token);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            var after = await recovered.Task.WaitAsync(shutdown.Token);
+            Assert.Equal(before.InstanceId, after.InstanceId);
+            Assert.Contains(after.Capabilities, capability =>
+                capability.Key == ReviewCapabilities.CodexCheckoutRead && capability.Status == "ready");
+            Assert.Equal(2, probes);
+        }
+        finally
+        {
+            await shutdown.CancelAsync();
+            await run;
+        }
     }
 
     [Fact]
@@ -286,7 +341,8 @@ public sealed class ReviewDaemonDrainTests : IDisposable
         => new(() => 12, () => "max 100000", () => "throttled_usec 0");
 
     /// <summary>A review plane that registers the executor and never has work.</summary>
-    private sealed class IdleReviewPlane(bool blockFirstClaim = false, bool reprobeFirstClaim = false) : HttpMessageHandler
+    private sealed class IdleReviewPlane(
+        bool blockFirstClaim = false, bool reprobeFirstClaim = false, bool issueCheckoutReadChallenge = false) : HttpMessageHandler
     {
         private static readonly DateTime Now = new(2026, 9, 7, 3, 10, 0, DateTimeKind.Utc);
         private readonly TaskCompletionSource _claimEntered =
@@ -298,6 +354,7 @@ public sealed class ReviewDaemonDrainTests : IDisposable
 
         public int ClaimAttempts => Volatile.Read(ref _claimAttempts);
         public int CapabilityAdvertisements => Volatile.Read(ref _capabilityAdvertisements);
+        public Action<CapabilityAdvertisementRequest>? ObserveAdvertisement { get; init; }
         public Task WaitForClaimAsync() => _claimEntered.Task;
         public void ReleaseClaim() => _releaseClaim.TrySetResult();
 
@@ -319,6 +376,7 @@ public sealed class ReviewDaemonDrainTests : IDisposable
             {
                 Interlocked.Increment(ref _capabilityAdvertisements);
                 var advertisement = await ReadAsync<CapabilityAdvertisementRequest>(request);
+                ObserveAdvertisement?.Invoke(advertisement);
                 return JsonResponse(new RunnerCapabilitySnapshotDto(
                     advertisement.RunnerId, "review-runner", "review-host",
                     advertisement.InstanceId, "test", TaskServerProtocol.Current, "active",
@@ -327,13 +385,18 @@ public sealed class ReviewDaemonDrainTests : IDisposable
                     [],
                     null));
             }
+            if (path.EndsWith("/checkout-read-probe", StringComparison.Ordinal))
+                return JsonResponse(new CheckoutReadProbeResponse("renewed-challenge"));
             if (request.Method == HttpMethod.Put && path.StartsWith("/api/v1/runners/", StringComparison.Ordinal))
             {
                 var registration = await ReadAsync<RegisterRunnerRequest>(request);
                 return JsonResponse(new RunnerDto(
                     "review-runner", registration.Name, registration.HostId,
                     registration.InstanceId, registration.RunnerVersion,
-                    registration.ProtocolVersion, "active", Now, Now));
+                    registration.ProtocolVersion, "active", Now, Now)
+                {
+                    CheckoutReadProbeToken = issueCheckoutReadChallenge ? "startup-challenge" : null,
+                });
             }
             return new HttpResponseMessage(HttpStatusCode.NotFound)
             {
