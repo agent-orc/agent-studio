@@ -464,6 +464,7 @@ public sealed class PersonaOccurrenceService
         var now = receipt.FinishedAtUtc!.Value;
         var grounds = LoadGrounds(receipt.ClaimToken!) ??
             throw new IOException("Grounds for the completed persona occurrence are unavailable.");
+        var completionItems = new List<PersonaReportItemV1>();
         foreach (var draft in publication.Response.Items)
         {
             var floor = grounds.Sources.Where(s => draft.Evidence.Any(e => e.Ref == s.Ref))
@@ -475,10 +476,13 @@ public sealed class PersonaOccurrenceService
                 continue;
             var item = _items.Upsert(receipt.WorkspaceId, activation.PersonaId,
                 receipt.RoleId, receipt.Key, draft, floor, now, grounds, replayable: true);
+            var change = item.History.First(change => change.OccurrenceKey == receipt.Key && change.AtUtc == now);
+            completionItems.Add(new PersonaReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             await PublishAsync(item, receipt.Key, ct, receipt.SessionId, replayable: true);
         }
         var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
-            _items.List(receipt.WorkspaceId).Where(i => i.PersonaId == activation.PersonaId).ToArray(), now);
+            _items.List(receipt.WorkspaceId).Where(i => i.PersonaId == activation.PersonaId).ToArray(),
+            completionItems, now);
         await PublishReportAsync(report, ct, receipt.SessionId);
         await PublishLifecycleAsync(receipt.PersonaId, receipt.Key, "completed", null, ct, replayable: true);
         _scheduling.MarkReportPublished(receipt.WorkspaceId, receipt.Key);

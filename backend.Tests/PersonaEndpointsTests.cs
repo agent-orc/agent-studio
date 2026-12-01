@@ -45,6 +45,8 @@ public sealed class PersonaEndpointsTests : IDisposable
         const string personaId = "cost-controller";
         const string title = "Workspace quota had room again";
         const string finding = "The raised workspace limit restored report admission.";
+        const string laterTitle = "Workspace quota tightened again";
+        const string laterFinding = "The workspace reopened the quota investigation.";
         const long usedTokens = 150;
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         PersonaLeaseCompletion completion;
@@ -55,6 +57,7 @@ public sealed class PersonaEndpointsTests : IDisposable
         string? publishedId = null;
         DateTime due;
         string source;
+        int originalImportance;
         using (var factory = BuildFactory())
         {
             var services = factory.Services;
@@ -149,6 +152,18 @@ public sealed class PersonaEndpointsTests : IDisposable
                 Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
                 publishedId = Assert.Single(await ReadReportsAsync(renewedOwner, path), r => r.State == "published").Id;
             }
+
+            var itemStore = services.GetRequiredService<PersonaItemStore>();
+            var original = Assert.Single(itemStore.List(workspaceId), i => i.Title == title);
+            originalImportance = original.Importance;
+            if (interruptPublication)
+            {
+                var updated = itemStore.Upsert(workspaceId, personaId, lease.RoleId, "later-occurrence",
+                    draft with { Title = laterTitle, Body = laterFinding, Impact = 5 }, 0, now.AddMinutes(1),
+                    replayable: true);
+                Assert.Equal(original.Id, updated.Id);
+                Assert.NotEqual(originalImportance, updated.Importance);
+            }
         }
 
         using var restarted = BuildFactory(bootstrapOwner: false);
@@ -172,7 +187,7 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal((completion.Key, "completed", usedTokens, 1),
             (published.OccurrenceKey, published.Reason, published.TokensUsed, published.SessionsUsed));
         var reportItem = Assert.Single(published.OpenItems);
-        Assert.Equal((title, finding), (reportItem.Title, reportItem.Body));
+        Assert.Equal((title, finding, originalImportance), (reportItem.Title, reportItem.Body, reportItem.Importance));
         Assert.Contains(source, published.SourcesRead);
         Assert.Empty(published.SourcesMissing);
         await ReadOk(reader.PostAsJsonAsync($"{path}/reports/{published.Id}/rating", new { rating = "useful" }));
@@ -212,7 +227,13 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Single(bus.Query(_workspace, projectName, query), m => m.Summary == title);
 
         var items = restartedServices.GetRequiredService<PersonaItemStore>().List(workspaceId);
-        Assert.Single(Assert.Single(items, i => i.Title == title).History);
+        var current = Assert.Single(items, i => i.Id == reportItem.ItemId);
+        Assert.Single(current.History, change => change.OccurrenceKey == completion.Key);
+        if (interruptPublication)
+        {
+            Assert.Equal((laterTitle, laterFinding), (current.Title, current.Body));
+            Assert.Equal("later-occurrence", current.History[^1].OccurrenceKey);
+        }
         var issueDate = DateOnly.FromDateTime(due).AddDays(6);
         var issue = WeeklyIssueComposer.Compose(workspaceId, issueDate, false,
             items, reports, [new IssuePersona(personaId, "Cost controller", personaId)], null,

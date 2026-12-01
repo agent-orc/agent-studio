@@ -62,7 +62,8 @@ public sealed class PersonaReportStore
 
     public PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds,
-        IReadOnlyList<PersonaItemV1> items, DateTime now)
+        IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportItemV1> completionItems,
+        DateTime now)
     {
         lock (_gate)
         {
@@ -75,17 +76,21 @@ public sealed class PersonaReportStore
                 (grounds.Sources.Any(s => s.Summary.Contains(anchor.Replace('-', ' '), StringComparison.OrdinalIgnoreCase)
                     || s.Summary.Contains(anchor, StringComparison.OrdinalIgnoreCase))
                     ? "observed" : "no-evidence")).ToArray() ?? [];
-            bool FromCompletion(PersonaItemV1 item) => item.History.Any(change =>
-                change.OccurrenceKey == receipt.Key && change.AtUtc == now);
+            var completedById = completionItems.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
+            var reportItems = items.Where(i => !PersonaFingerprint.IsRefusal(i))
+                .Select(i => (Item: i, Completion: completedById.GetValueOrDefault(i.Id)))
+                .Where(entry => entry.Completion is not null || entry.Item.State is "open" or "draft")
+                .OrderByDescending(entry => entry.Completion is not null)
+                .ThenByDescending(entry => entry.Completion?.Importance ?? entry.Item.Importance)
+                .Take(activation.Descriptor.Report.MaxItems)
+                .Select(entry => entry.Completion ??
+                    new PersonaReportItemV1(entry.Item.Id, entry.Item.Title, entry.Item.Importance)
+                    { Body = entry.Item.Body }).ToArray();
             var report = new PersonaReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
                 activation.PersonaId, activation.RoleId ?? activation.Descriptor.Id, receipt.Key,
                 activation.Descriptor.Report.Template,
                 receipt.WindowEndUtc <= activation.ShadowUntil ? "shadow" : "published", "completed", now,
-                items.Where(i => !PersonaFingerprint.IsRefusal(i) &&
-                    (i.State is "open" or "draft" || FromCompletion(i)))
-                    .OrderByDescending(FromCompletion).ThenByDescending(i => i.Importance)
-                    .Take(activation.Descriptor.Report.MaxItems)
-                    .Select(i => new PersonaReportItemV1(i.Id, i.Title, i.Importance) { Body = i.Body }).ToArray(),
+                reportItems,
                 grounds.Sources.Select(s => s.Ref).ToArray(),
                 template?.SourceKinds.Where(kind => !kinds.Contains(kind)).ToArray() ?? [],
                 receipt.Tokens, 1) { Coverage = coverage };

@@ -180,16 +180,16 @@ public sealed class PersonaOccurrenceTests : IDisposable
             activation.DescriptorRevision, Now, Now, PersonaOccurrenceStates.Completed, null, [], "runner", 50);
         var grounds = new PersonaGroundsV1(1, receipt.Key, activation.PersonaId, activation.RoleId!, "main",
             activation.DescriptorRevision, activation.DescriptorDigest, [], []);
-        var completed = store.SaveCompleted("main", receipt, activation, grounds, [], Now);
+        var completed = store.SaveCompleted("main", receipt, activation, grounds, [], [], Now);
         Assert.Equal("published", completed.State);
         Assert.Equal(50, completed.TokensUsed);
         Assert.Equal("prp_previous", store.SaveCompleted("main", receipt with { Key = "previous" },
-            activation, grounds, [], Now).Id);
+            activation, grounds, [], [], Now).Id);
         var restarted = new PersonaReportStore(_root);
         Assert.Equal(["prp_wait", "prp_previous", completed.Id], restarted.List("main").Select(r => r.Id));
         Assert.Equal(100, restarted.List("main")[0].TokensUsed);
         Assert.Equal(["prior"], restarted.List("main")[1].SourcesRead);
-        Assert.Equal(completed.Id, restarted.SaveCompleted("main", receipt, activation, grounds, [], Now).Id);
+        Assert.Equal(completed.Id, restarted.SaveCompleted("main", receipt, activation, grounds, [], [], Now).Id);
         var sheet = PersonaStatsProjection.Build(activation, [], [receipt], restarted.List("main"), Now);
         Assert.All(sheet.Windows, window =>
             Assert.Equal((1, 1), (window.Punctuality.Numerator, window.Punctuality.Denominator)));
@@ -227,13 +227,13 @@ public sealed class PersonaOccurrenceTests : IDisposable
                 var receipt = new PersonaOccurrenceReceipt(grounds.OccurrenceKey, "main", activation.PersonaId,
                     descriptor.Id, descriptor.Revision, at, at, PersonaOccurrenceStates.Completed,
                     null, [], "runner", 120, 30);
-                var report = store.SaveCompleted("main", receipt, activation, grounds, [], at);
+                var report = store.SaveCompleted("main", receipt, activation, grounds, [], [], at);
                 Assert.Equal((descriptor.Report.Template, "shadow", 150L),
                     (report.Template, report.State, report.TokensUsed));
                 Assert.Equal(template.Anchors.Count, report.Coverage.Count);
                 Assert.Contains(report.Coverage, row => row.EndsWith(":observed", StringComparison.Ordinal));
                 Assert.Contains(report.Coverage, row => row.EndsWith(":no-evidence", StringComparison.Ordinal));
-                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], at).Id);
+                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], [], at).Id);
             }
             Assert.Equal(2, store.List("main").Count(r => r.PersonaId == activation.PersonaId));
         }
