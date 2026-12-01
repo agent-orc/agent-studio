@@ -1590,6 +1590,8 @@ export interface ReviewEvidenceEntry {
   fileRefs: string[];
   acknowledged: boolean;
   followupJobId: string | null;
+  gapObligation?: object | null;
+  sourceTaskKey?: string | null;
 }
 
 export interface ContextUsageSnapshot {
