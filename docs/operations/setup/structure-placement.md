@@ -334,10 +334,14 @@ runner proves a current registration, while the enrollment method remains
 unknown. A canonical binding proves account identity for the reporting role.
 It has no effect on coding admission in the current Task Server.
 
-The snapshot accepts a placement receipt from the last 90 seconds for the
-selected project and a current coding role on the selected host. It describes
-that decision, while each new job goes through admission independently. The
-Task Server's `GET /api/v1/hosts/placement-shadow` endpoint accepts an optional
-`projectId` filter with an optional `projectName` fallback for Studio registry
-IDs. Filtered responses identify the canonical project when receipts are
-present. Each receipt includes the project ID when its task still exists.
+Active coding canary placement requires fresh coding executor evidence. The
+snapshot also describes the latest placement receipt from the last 90 seconds
+for the selected project and a current coding role on the selected host. Each
+new job goes through admission independently. The Task Server's
+`GET /api/v1/hosts/placement-shadow` endpoint accepts an optional `projectId`
+filter with a `projectName` fallback for Studio registry IDs. Repeated
+`runnerIds` and the inclusive `observedSince` and `observedThrough` timestamps
+scope the receipts before the limit applies. A runner filter matches receipts
+for the runner's registered host. Filtered responses identify the canonical
+project when receipts are present. Each receipt includes the project ID when
+its task still exists.

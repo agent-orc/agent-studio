@@ -146,6 +146,25 @@ public sealed class WorkPlacementProjectionTests
     }
 
     [Fact]
+    public void A_connected_canary_with_expired_executor_evidence_has_unknown_readiness()
+    {
+        var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
+        var runner = Coding("coding-main", "main");
+        runner = runner with
+        {
+            Capabilities = runner.Capabilities.Select(cap => cap.Key == CapabilityProtocol.CodingExecutor
+                ? cap with { FreshUntil = Now.AddSeconds(-1) } : cap).ToArray(),
+        };
+        var receipt = new PlacementShadowReceipt(1, "task", runner.RunnerId, runner.HostId, "empty", "rejected",
+            [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
+        var view = Build([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
+            evidence: new(null, [receipt]));
+
+        Assert.Equal("unknown", Block(view, "pull-coding").State);
+        Assert.Equal(("unknown", true, "claim-placement-refused"), Facts(view, "load-placement"));
+    }
+
+    [Fact]
     public void A_canary_requires_a_current_role_and_ignores_receipts_for_other_scopes()
     {
         var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };

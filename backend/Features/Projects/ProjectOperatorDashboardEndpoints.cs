@@ -10,6 +10,8 @@ using AgentStudio.Runner;
 using AgentStudio.Host;
 using AgentStudio.Diagnostics;
 using AgentStudio.Shared;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
 using System.Net.Http.Json;
 
 namespace AgentStudio.Projects;
@@ -85,40 +87,50 @@ public static class ProjectOperatorDashboardEndpoints
                 .Select(item => new WorkPlacementProject(item.Id, item.DisplayName,
                     ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings.Get(item.DisplayName)),
                     UsesClaimedGate(item.DisplayName))).ToArray();
-            var selectedProject = locations.FirstOrDefault(item => item.Id == project);
-            WorkPlacementModesDto? modes = null;
-            PlacementClaimsResponse? claims = null;
-            ProviderAccountBindingDto[]? accounts = null;
-            if (remote)
-            {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(4));
-                using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
-                var modesRead = ReadPlacementAuthorityAsync<WorkPlacementModesDto>(client,
-                    "/api/v1/management/work-placement-modes", deadline.Token, ct);
-                var accountsRead = ReadPlacementAuthorityAsync<ProviderAccountBindingDto[]>(client,
-                    "/api/v1/management/provider-account-bindings", deadline.Token, ct);
-                var claimsRead = selectedProject is null || selectedProject.Location == ExecutionLocations.Local
-                    ? Task.FromResult<PlacementClaimsResponse?>(null)
-                    : ReadPlacementAuthorityAsync<PlacementClaimsResponse>(client,
-                        $"/api/v1/hosts/placement-shadow?projectId={Uri.EscapeDataString(selectedProject.Id)}" +
-                        $"&projectName={Uri.EscapeDataString(selectedProject.Name)}",
-                        deadline.Token, ct);
-                await Task.WhenAll(modesRead, accountsRead, claimsRead);
-                modes = await modesRead;
-                accounts = await accountsRead;
-                claims = await claimsRead;
-            }
             var sshSlots = gateSlots.ReportedOrLocalSnapshot();
             var settings = new WorkPlacementSettings(mode, UsesClaimedGate(null),
                 ClaimedBatchGateRunner.Mode(configuration) == ClaimedBatchGateRunner.ExecutionMode,
-                sshSlots.Total, SecurityProfiles.IsLocal(configuration),
-                modes?.DynamicPlacementMode, modes?.GateAdmissionMode,
-                !string.IsNullOrWhiteSpace(inputs.Context.Installation?.GateSshHost),
-                modes?.AttemptCredentialCanaryEnabled, sshSlots.Busy, modes?.DynamicPlacementCanaryHostIds,
-                modes?.GateGrantCanaryHostIds, modes?.AccountAwareAdmission);
-            return Results.Ok(WorkPlacementProjection.Build(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
-                locations, project, settings, clock.GetUtcNow().UtcDateTime, host, new(accounts, claims?.Receipts, claims?.ProjectId)));
+                sshSlots.Total, SecurityProfiles.IsLocal(configuration), null, null,
+                !string.IsNullOrWhiteSpace(inputs.Context.Installation?.GateSshHost), SshBusy: sshSlots.Busy);
+            var now = clock.GetUtcNow().UtcDateTime;
+            var placement = WorkPlacementProjection.Prepare(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
+                locations, project, settings, now, host);
+            if (!remote)
+                return Results.Ok(placement.Build(settings, null));
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(4));
+            using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
+            var modesRead = ReadPlacementAuthorityAsync<WorkPlacementModesDto>(client,
+                "/api/v1/management/work-placement-modes", deadline.Token, ct);
+            var accountsRead = ReadPlacementAuthorityAsync<ProviderAccountBindingDto[]>(client,
+                "/api/v1/management/provider-account-bindings", deadline.Token, ct);
+            var claimsRead = Task.FromResult<PlacementClaimsResponse?>(null);
+            if (placement.Coding.Length > 0 && placement.Project is { } selectedProject)
+            {
+                var route = QueryHelpers.AddQueryString("/api/v1/hosts/placement-shadow",
+                    new Dictionary<string, StringValues>
+                    {
+                        ["projectId"] = selectedProject.Id,
+                        ["projectName"] = selectedProject.Name,
+                        ["runnerIds"] = placement.Coding.Select(report => report.RunnerId).Distinct(StringComparer.Ordinal).ToArray(),
+                        ["observedSince"] = $"{placement.ClaimObservationStart:O}",
+                        ["observedThrough"] = $"{now:O}",
+                    });
+                claimsRead = ReadPlacementAuthorityAsync<PlacementClaimsResponse>(client, route, deadline.Token, ct);
+            }
+            await Task.WhenAll(modesRead, accountsRead, claimsRead);
+            var modes = await modesRead;
+            var claims = await claimsRead;
+            return Results.Ok(placement.Build(settings with
+            {
+                PlacementMode = modes?.DynamicPlacementMode,
+                GateAdmissionMode = modes?.GateAdmissionMode,
+                AttemptCredentialCanary = modes?.AttemptCredentialCanaryEnabled,
+                PlacementCanaryHosts = modes?.DynamicPlacementCanaryHostIds,
+                GateCanaryHosts = modes?.GateGrantCanaryHostIds,
+                AccountAwareAdmission = modes?.AccountAwareAdmission,
+            }, new(await accountsRead, claims?.Receipts, claims?.ProjectId)));
         });
 
         app.MapGet("/api/v1/operations/structure/library", async (StructureLibraryService library,

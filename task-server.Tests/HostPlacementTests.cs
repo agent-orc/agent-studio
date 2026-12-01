@@ -1,5 +1,10 @@
+using System.Net.Http.Json;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -82,6 +87,38 @@ public sealed class HostPlacementTests
             Assert.Null(receipt.LeaseId);
             Assert.Contains("host-advertisement-missing", claim.PlacementReason);
         }
+    }
+
+    [Fact]
+    public async Task A_newer_receipt_from_another_host_does_not_displace_the_selected_canary_refusal()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new PlacementApiFactory(temp.Path);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        client.DefaultRequestHeaders.Add("X-Client-Id", "placement-test");
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var project = await ReadyProjectAsync(store);
+        await RegisterAsync(store);
+        await RegisterAsync(store, "other-host", "other-runner");
+        var refused = await store.ClaimAsync(Acknowledged(), "runner", default);
+        Assert.Equal("empty", refused.Status);
+        var claimed = await store.ClaimAsync(Acknowledged() with { RunnerId = "other-runner" }, "other-runner", default);
+        Assert.Equal("claimed", claimed.Status);
+
+        const string route = "/api/v1/hosts/placement-shadow?limit=1";
+        var unscoped = await client.GetFromJsonAsync<PlacementReceipts>($"{route}&projectId={project.ProjectId}");
+        var newest = Assert.Single(unscoped!.Receipts);
+        Assert.Equal("other-host", newest.HostId);
+        var selectedRoute = $"{route}&projectId=registry-id&projectName={project.Name}&runnerIds=runner&runnerIds=absent";
+        var scoped = await client.GetFromJsonAsync<PlacementReceipts>(
+            $"{selectedRoute}&observedSince={Queued.AddSeconds(-90):O}&observedThrough={Queued:O}");
+        var selected = Assert.Single(scoped!.Receipts);
+        Assert.Equal("host", selected.HostId);
+        Assert.Equal("empty", selected.ActualStatus);
+        Assert.Equal(project.ProjectId, selected.ProjectId);
+        var expired = await client.GetFromJsonAsync<PlacementReceipts>($"{selectedRoute}&observedSince={Queued.AddSeconds(1):O}");
+        Assert.Empty(expired!.Receipts);
     }
 
     [Fact]
@@ -225,4 +262,24 @@ public sealed class HostPlacementTests
     private static ClaimRequest Acknowledged()
         => new("runner", "instance", EffectiveMaxParallelism: 2,
             RuntimeCapacityAppliedVersion: 1);
+
+    private sealed record PlacementReceipts(PlacementShadowReceipt[] Receipts);
+
+    private sealed class PlacementApiFactory(string dataDirectory) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                    ["TaskServer:DynamicPlacementMode"] = "canary",
+                    ["TaskServer:DynamicPlacementCanaryHostIds:0"] = "host",
+                }));
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(new ManualTimeProvider(new DateTimeOffset(Queued))));
+        }
+    }
 }

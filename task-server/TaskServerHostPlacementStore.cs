@@ -155,7 +155,8 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<IReadOnlyList<PlacementShadowReceipt>> ListPlacementShadowReceiptsAsync(
-        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null)
+        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null,
+        IReadOnlyList<string>? runnerIds = null, DateTime? observedSince = null, DateTime? observedThrough = null)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
@@ -170,8 +171,19 @@ public sealed partial class TaskServerStore
                     WHERE id = $project OR name = $projectName COLLATE NOCASE
                     ORDER BY CASE WHEN id = $project THEN 0 ELSE 1 END
                     LIMIT 1))
+               AND ($since IS NULL OR p.observed_at >= $since)
+               AND ($through IS NULL OR p.observed_at <= $through)
+               AND ($runners IS NULL OR EXISTS (
+                   SELECT 1 FROM runners r
+                    WHERE r.id = p.runner_id AND r.host_id = p.host_id
+                      AND r.registered_at <= p.observed_at
+                      AND r.id IN (SELECT value FROM json_each($runners))))
              ORDER BY p.id DESC LIMIT $limit;
-            """, ("$task", taskId), ("$project", projectId), ("$projectName", projectName), ("$limit", Math.Clamp(limit, 1, 500)));
+            """, ("$task", taskId), ("$project", projectId), ("$projectName", projectName),
+            ("$since", observedSince is { } since ? Iso(since) : null),
+            ("$through", observedThrough is { } through ? Iso(through) : null),
+            ("$runners", runnerIds is { Count: > 0 } ? JsonSerializer.Serialize(runnerIds) : null),
+            ("$limit", Math.Clamp(limit, 1, 500)));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<PlacementShadowReceipt>();
         while (await reader.ReadAsync(ct))

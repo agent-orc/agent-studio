@@ -331,10 +331,12 @@ public static class TaskServerEndpoints
                ?? await InvokeAsync(() => store.UpsertHostPlacementAsync(hostId, request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
         hosts.MapGet("/placement-shadow", async (
-            string? taskId, string? projectId, string? projectName, int? limit, TaskServerStore store, CancellationToken ct)
+            string? taskId, string? projectId, string? projectName, string[]? runnerIds,
+            DateTimeOffset? observedSince, DateTimeOffset? observedThrough, int? limit, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(async () =>
             {
-                var receipts = await store.ListPlacementShadowReceiptsAsync(taskId, limit ?? 100, ct, projectId, projectName);
+                var receipts = await store.ListPlacementShadowReceiptsAsync(taskId, limit ?? 100, ct, projectId, projectName,
+                    runnerIds, observedSince?.UtcDateTime, observedThrough?.UtcDateTime);
                 return new
                 {
                     projectId = projectId is null ? null : receipts.FirstOrDefault()?.ProjectId,
