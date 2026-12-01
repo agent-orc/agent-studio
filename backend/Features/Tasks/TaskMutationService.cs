@@ -1777,6 +1777,23 @@ public class TaskMutationService
     /// string clears the field. Validation against the state happens at the
     /// scanner so a corrupt write is rendered inert rather than fatal.
     /// </summary>
+    /// <summary>Persists the intake's size estimate on task.json (AGT-4659).</summary>
+    public bool SetJobEstimatedSize(string folderPath, string estimatedSize)
+    {
+        if (!Directory.Exists(folderPath)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (TaskJsonFile.TryReadStringField(folderPath, "estimatedSize", _logger, out var current)
+                && string.Equals(current, estimatedSize, StringComparison.Ordinal))
+                return true;
+            if (!TaskJsonFile.UpdateFields(
+                folderPath,
+                new Dictionary<string, object> { ["estimatedSize"] = estimatedSize },
+                _logger, _keyFileWriter)) return false;
+        }
+        return Updated(folderPath);
+    }
+
     public bool SetJobPhase(string folderPath, string? phase)
     {
         if (!Directory.Exists(folderPath)) return false;

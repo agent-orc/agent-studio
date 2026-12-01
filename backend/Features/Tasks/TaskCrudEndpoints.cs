@@ -14,6 +14,18 @@ namespace AgentStudio.Tasks;
 /// </summary>
 public static class TaskCrudEndpoints
 {
+    /// <summary>
+    /// Size estimate at creation from the tags exactly as the create writer
+    /// saves them (<see cref="TaskMutationService.NormalizeTagId"/>), the same
+    /// set the intake later estimates from, so creation and run qualification
+    /// agree (AGT-4659).
+    /// </summary>
+    internal static TaskComplexity CreationEstimatedSize(ModelRoutingPolicyRegistry modelRouting, IEnumerable<string>? requestTags)
+        => modelRouting.EstimateSizeFromSavedTags(requestTags?.Select(TaskMutationService.NormalizeTagId))
+            == ModelRoutingPolicyRegistry.LargeEstimate
+            ? TaskComplexity.Large
+            : TaskComplexity.Small;
+
     public static void MapTaskCrudEndpoints(this RouteGroupBuilder group)
     {
         var pricing = ((IEndpointRouteBuilder)group).ServiceProvider.GetRequiredService<ITokenPricing>();
@@ -1223,7 +1235,8 @@ public static class TaskCrudEndpoints
                         catalogue,
                         routingMode.EconomyMode,
                         req.Title,
-                        req.PromptMarkdown);
+                        req.PromptMarkdown,
+                        CreationEstimatedSize(modelRouting, req.Tags));
                     var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                     var effectiveThinking = thinkingExplicit
                         ? req.ThinkingLevel

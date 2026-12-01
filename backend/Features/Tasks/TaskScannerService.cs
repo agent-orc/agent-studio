@@ -1001,6 +1001,8 @@ public class TaskScannerService : ITaskScanner
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
+                EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
+                    ? estimatedSize.GetString() : null,
                 PreferenceModel = raw.TryGetProperty("preferenceModel", out var preferenceModel) ? preferenceModel.GetString() : null,
                 PreferenceThinkingLevel = raw.TryGetProperty("preferenceThinkingLevel", out var preferenceThinking) ? preferenceThinking.GetString() : null,
                 PreferenceExpiresAt = raw.TryGetProperty("preferenceExpiresAt", out var preferenceExpiry)
