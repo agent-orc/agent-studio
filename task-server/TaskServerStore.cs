@@ -68,7 +68,8 @@ public sealed partial class TaskServerStore
     // 45 binds those jobs to the runner instance that claimed them.
     // 46 persists the last accepted TOTP step for each Studio user.
     // 47 persists the sibling-to-physical allocation and immutable CPU reservations.
-    public const int CurrentSchemaVersion = 47;
+    // 48 records Ready entry and current coding placement evidence.
+    public const int CurrentSchemaVersion = 48;
 
     /// <summary>
     /// Reserved <c>projectId</c> route value meaning "resolve this task by id
@@ -1597,6 +1598,11 @@ public sealed partial class TaskServerStore
                 ("$newConfirmation", adoption.EmitAudit ? 1 : 0),
                 ("$appliedVersion", runtimeCapacity.AllocationVersion),
                 ("$id", request.RunnerId));
+            if (IsCodingPlacementHost(capabilityRunner.HostId))
+                await SaveCodingPollAsync(connection, transaction, request.RunnerId, request.InstanceId,
+                    request.AvailableSlots, request.RequiredCapabilities,
+                    adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null,
+                    request.PhysicalLaunchReady, observedAt, ct);
             if (adoption.EmitAudit)
             {
                 await AuditAsync(
@@ -1674,74 +1680,8 @@ public sealed partial class TaskServerStore
                 return;
             }
 
-            var telemetryJson = Convert.ToString(await ScalarAsync(connection, """
-                SELECT payload_json FROM runner_telemetry_latest
-                 WHERE runner_id = $runner AND observed_at > $fresh;
-                """, ct, transaction,
-                ("$runner", request.RunnerId),
-                ("$fresh", Iso(UtcNow.AddMinutes(-2)))), CultureInfo.InvariantCulture);
-            var cpuPercent = string.IsNullOrWhiteSpace(telemetryJson)
-                ? null
-                : JsonSerializer.Deserialize<HostTelemetrySnapshotDto>(telemetryJson)?.CpuPercent;
-            var hostAdmission = capabilityAdmission;
+            var cpuPercent = await ReadCodingCpuPercentAsync(connection, transaction, request.RunnerId, ct);
             var quotaProjectNames = new Dictionary<string, string>(StringComparer.Ordinal);
-            async Task<ClaimPlacementVerdict> EvaluateProjectAsync(string projectId)
-            {
-                if (QuotaAdmissionOn)
-                {
-                    var projectName = await ScalarAsync(connection,
-                        "SELECT name FROM projects WHERE id = $project;", ct, transaction,
-                        ("$project", projectId)) as string;
-                    var quota = CachedWorkspaceQuota(projectName, "Project " + projectId);
-                    if (!quota.Allowed)
-                        return new ClaimPlacementVerdict(projectId,
-                            quota.Message ?? "Workspace quota reached.", null, null);
-                    if (projectName is not null) quotaProjectNames[projectId] = projectName;
-                }
-                var registered = Convert.ToInt64(await ScalarAsync(connection, """
-                    SELECT count(*) FROM project_repositories WHERE project_id = $project;
-                    """, ct, transaction, ("$project", projectId))) > 0;
-                var probeVerdict = registered
-                    ? Convert.ToString(await ScalarAsync(connection, """
-                        SELECT verdict FROM project_repository_probes
-                         WHERE project_id = $project AND runner_id = $runner AND observed_at > $fresh;
-                        """, ct, transaction, ("$project", projectId), ("$runner", request.RunnerId),
-                        ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))))
-                    : null;
-                var probeRefusal = ProjectRepositoryPolicy.ClaimRefusal(registered, probeVerdict);
-                if (probeRefusal is not null)
-                    return new ClaimPlacementVerdict(projectId, probeRefusal, null, null);
-                var placement = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
-                if (placement is null)
-                    return new ClaimPlacementVerdict(
-                        projectId, ProjectPlacementReasons.LegacyRouting, null, hostAdmission);
-                var occupied = await CountProjectLeasesAsync(connection, transaction, projectId, ct);
-                var refusal = ProjectPlacementAdmissionPolicy.Refusal(
-                    placement,
-                    request.RunnerId,
-                    occupied,
-                    await ReadEffectiveProjectParallelismAsync(connection, transaction, placement, ct),
-                    adoption.ConfirmsDesired,
-                    cpuPercent,
-                    runtimeCapacity.TargetLoadPercent);
-                if (refusal is not null)
-                    return new ClaimPlacementVerdict(projectId, refusal, placement, null);
-                var required = (request.RequiredCapabilities ?? [])
-                    .Concat(placement.RequiredCapabilities)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray();
-                var candidateAdmission = await EvaluateCapabilityAdmissionAsync(
-                    connection, transaction, request.RunnerId,
-                    capabilityRunner.HostId, required, ct);
-                return candidateAdmission.Eligible
-                    ? new ClaimPlacementVerdict(
-                        projectId, ProjectPlacementReasons.Matched, placement, candidateAdmission)
-                    : new ClaimPlacementVerdict(
-                        projectId,
-                        "placement-capability-unavailable: " + candidateAdmission.Message,
-                        placement,
-                        null);
-            }
 
             // Each project is evaluated once per poll, and the ready scan stops
             // at the first admissible task, so refused projects cost one
@@ -1749,6 +1689,8 @@ public sealed partial class TaskServerStore
             var verdicts = new List<ClaimPlacementVerdict>();
             string? modelRefusal = null;
             SelectionResult? accountWait = null;
+            string? canaryRefusal = null;
+            (HostPlacementDecision Decision, CodingPlacementEvidence? Evidence)? placementEvaluation = null;
             var (task, selected) = await ProjectPlacementSelection.SelectAsync(
                 WhereCardBudgetAllowedAsync(WhereModelAcceptedAsync(
                     _modelRouteAdmission is not null
@@ -1764,11 +1706,29 @@ public sealed partial class TaskServerStore
                     }, ct), connection, transaction, reason => modelRefusal ??= reason, ct),
                 async projectId =>
                 {
-                    var verdict = await EvaluateProjectAsync(projectId);
+                    var verdict = await EvaluateCodingProjectAsync(connection, transaction, projectId,
+                        capabilityRunner.HostId, request.RunnerId, request.RequiredCapabilities,
+                        capabilityAdmission, runtimeCapacity, adoption.ConfirmsDesired, cpuPercent, quotaProjectNames, ct);
                     verdicts.Add(verdict);
                     return verdict;
                 },
-                verdict => verdict.Admission is not null);
+                verdict => verdict.Admission is not null,
+                async (candidate, verdict) =>
+                {
+                    var evaluation = await EvaluateHostPlacementAsync(connection, transaction,
+                        capabilityRunner.HostId, request.RunnerId, request.InstanceId, request.RequiredCapabilities,
+                        candidate.TaskId, candidate.ProjectId, verdict.Placement, adoption.ConfirmsDesired, ct);
+                    placementEvaluation = evaluation;
+                    var (decision, evidence) = evaluation;
+                    if (evidence is not { CanaryEnforced: true } || (decision.Eligible && !decision.WarmPreferenceActive))
+                        return true;
+
+                    canaryRefusal ??= evidence.Reason;
+                    await RecordPlacementShadowAsync(connection, transaction, candidate.TaskId,
+                        request.RunnerId, capabilityRunner.HostId, "empty", decision,
+                        runtimeCapacity.AllocationVersion, 0, null, null, UtcNow, ct, evidence);
+                    return false;
+                });
             foreach (var verdict in verdicts.Where(verdict => verdict.Placement is not null))
                 await RecordProjectPlacementAdmissionAsync(
                     connection, transaction, verdict.ProjectId, request.RunnerId, verdict.Reason, ct);
@@ -1786,42 +1746,19 @@ public sealed partial class TaskServerStore
             {
                 response = new ClaimResponse(
                     "empty",
-                    Message: accountWait?.Reason ?? modelRefusal ?? "No admissible task is ready.",
+                    Message: canaryRefusal ?? accountWait?.Reason ?? modelRefusal ?? "No admissible task is ready.",
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    PlacementReason: accountWait?.Rule ?? placementReason,
-                    ModelSelection: accountWait);
+                    PlacementReason: canaryRefusal ?? accountWait?.Rule ?? placementReason,
+                    ModelSelection: canaryRefusal is null ? accountWait : null);
                 return;
             }
             capabilityAdmission = selected!.Admission!;
 
-            // DP-S1 compares the new host decision at the existing claim
-            // authority. Shadow is observational; canary is an explicit switch.
-            var placementRequirements = (request.RequiredCapabilities ?? [])
-                .Concat(selectedPlacement?.RequiredCapabilities ?? [])
-                .Distinct(StringComparer.Ordinal).ToArray();
-            var shadowPlacement = await EvaluateHostPlacementAsync(
-                connection, transaction, capabilityRunner.HostId, request.RunnerId, request.InstanceId,
-                task.ProjectId, placementRequirements, task.CreatedAt,
-                adoption.ConfirmsDesired,
-                grantAvailable: true, ct);
-            if (string.Equals(_options.DynamicPlacementMode, "canary", StringComparison.Ordinal)
-                && _options.DynamicPlacementCanaryHostIds.Contains(
-                    capabilityRunner.HostId, StringComparer.Ordinal)
-                && (!shadowPlacement.Eligible || shadowPlacement.WarmPreferenceActive))
-            {
-                await RecordPlacementShadowAsync(connection, transaction, task.TaskId,
-                    request.RunnerId, capabilityRunner.HostId, "empty", shadowPlacement,
-                    runtimeCapacity.AllocationVersion, 0, null, null, UtcNow, ct);
-                response = new ClaimResponse("empty",
-                    Message: "Host placement is not admitted.",
-                    ReconciliationActions: reconciliationActions,
-                    RuntimeCapacity: advertisedCapacity,
-                    PlacementReason: shadowPlacement.WarmPreferenceActive
-                        ? "warm-repository-preference"
-                        : string.Join(",", shadowPlacement.Rejected));
-                return;
-            }
+            var (shadowPlacement, codingEvidence) = placementEvaluation
+                ?? throw new InvalidOperationException("The selected claim has no placement evaluation.");
+            if (codingEvidence is { CanaryEnforced: true })
+                placementReason = codingEvidence.Reason;
 
             var providerContinuation = await ReadProviderFallbackForClaimAsync(
                 connection, transaction, task.TaskId, request.RunnerId, ct);
@@ -1838,9 +1775,12 @@ public sealed partial class TaskServerStore
                 fixedRoute: configuredRoute.FixedRoute);
             if (modelSelection is { ShouldLaunch: false })
             {
+                var refusal = modelSelection.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "model-route-wait";
+                await RecordPlacementShadowAsync(connection, transaction, task.TaskId, request.RunnerId,
+                    capabilityRunner.HostId, "empty", shadowPlacement, runtimeCapacity.AllocationVersion,
+                    0, null, null, UtcNow, ct, codingEvidence is null ? null : codingEvidence with { Reason = refusal });
                 response = new ClaimResponse("empty", Message: modelSelection.Reason,
-                    PlacementReason: modelSelection.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "model-route-wait",
-                    ModelSelection: modelSelection);
+                    PlacementReason: refusal, ModelSelection: modelSelection);
                 return;
             }
             if (modelSelection is not null && configuredRoute.CleanContext)
@@ -1971,10 +1911,12 @@ public sealed partial class TaskServerStore
                     placementVersion = selectedPlacement?.Version,
                     placementReason,
                 }), ct);
+            if (IsCodingPlacementHost(capabilityRunner.HostId))
+                await ConsumeCodingPollSlotAsync(connection, transaction, request.RunnerId, ct);
             await RecordPlacementShadowAsync(connection, transaction, task.TaskId,
                 request.RunnerId, capabilityRunner.HostId, "claimed", shadowPlacement,
                 runtimeCapacity.AllocationVersion, reservation.Grant?.HalfCores
-                    ?? PhysicalHostReservationPolicy.LegacyCodingHalfCores, leaseId, fence, now, ct);
+                    ?? PhysicalHostReservationPolicy.LegacyCodingHalfCores, leaseId, fence, now, ct, codingEvidence);
             string? quotaWarning = null;
             if (quotaProjectNames.TryGetValue(task.ProjectId, out var claimedProjectName))
             {
@@ -5024,6 +4966,7 @@ public sealed partial class TaskServerStore
         await ApplyStudioTaskMetadataMigrationAsync(connection, ct);
         await EnsureAllocationVersionColumnAsync(connection, ct);
         await ApplyPhysicalReservationMigrationAsync(connection, ct);
+        await ApplyCodingPlacementMigrationAsync(connection, ct);
         await ApplyStudioTaskLifecycleExtrasMigrationAsync(connection, ct);
         await ApplyStudioTaskArtifactsMigrationAsync(connection, ct);
         await ApplyTaskContentMigrationAsync(connection, ct);

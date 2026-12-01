@@ -1227,6 +1227,16 @@ The JSON body contains `authority` (`executorId`, `instanceId`, `leaseId`,
 host). A successful confirmation or replay returns HTTP 200 with JSON `true`.
 Containment has no outcome or publication authority.
 
+## Bounded coding placement (AGT-4406)
+
+`HostPlacementPolicy` owns the H10 D6 A eligibility and preference rules.
+The Task Server supplies the current advertisement, Ready entry, and the
+warm peer's eligibility through the existing capability, reservation, project
+and account-admission paths. Both coding claim transports make the decision
+inside the write transaction before minting the lease and fence. An
+unavailable peer or an expired Ready window yields no locality hold. The
+existing shadow journal records the comparison.
+
 ## Author-check admission and lifecycle (AGT-4458)
 
 `AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
