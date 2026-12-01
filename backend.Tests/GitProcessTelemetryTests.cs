@@ -15,11 +15,15 @@ namespace AgentStudio.Tests;
 public class GitProcessTelemetryTests
 {
     [Fact]
-    public void Record_OutsideScope_IsNoOp()
+    public void Record_OutsideScope_StillUpdatesProcessCounters()
     {
         Assert.Null(GitProcessTelemetry.CurrentTally());
-        // No ambient scope: recording must be a silent no-op, never throw.
+        var before = GitProcessTelemetry.GetSpawnCounters();
         GitProcessTelemetry.Record("status", 5, 0);
+        GitProcessTelemetry.Record("fetch", 1500, 0);
+        var after = GitProcessTelemetry.GetSpawnCounters();
+        Assert.True(after.CompletedSpawns >= before.CompletedSpawns + 2);
+        Assert.True(after.SlowSpawns >= before.SlowSpawns + 1);
         Assert.Null(GitProcessTelemetry.CurrentTally());
     }
 

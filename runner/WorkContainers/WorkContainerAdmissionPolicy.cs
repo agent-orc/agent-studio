@@ -7,7 +7,8 @@ namespace AgentRunner.WorkContainers;
 /// the allocation version it was admitted under, plus the version this host
 /// last acknowledged applying.
 /// </summary>
-public sealed record WorkContainerGrant(long AllocationVersion, long AcknowledgedAllocationVersion, int HalfCores);
+public sealed record WorkContainerGrant(long AllocationVersion, long AcknowledgedAllocationVersion, int HalfCores,
+    AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits? PhysicalLimits = null);
 
 /// <summary>Host facts read immediately before launch, under the host grant lock.</summary>
 public sealed record WorkContainerHostBudget(
@@ -57,7 +58,9 @@ public static class WorkContainerAdmissionPolicy
             return WorkContainerAdmission.Deny(
                 $"host-grant-exhausted: {budget.ReservedHalfCores} reserved plus {grant.HalfCores} requested exceeds {settings.ProfileMaxHalfCores} half-cores.");
 
-        var memory = grant.HalfCores * settings.MemoryBytesPerHalfCore;
+        var memory = grant.PhysicalLimits?.MemoryBytes ?? grant.HalfCores * settings.MemoryBytesPerHalfCore;
+        if (memory <= 0 || grant.PhysicalLimits is { TasksMax: <= 0 })
+            return WorkContainerAdmission.Deny("grant-empty: the attempt holds invalid launch limits.");
         if (memory > settings.ProfileMaxMemoryBytes)
             return WorkContainerAdmission.Deny(
                 $"profile-memory-ceiling: {memory >> 20} MiB exceeds the host profile ceiling of {settings.ProfileMaxMemoryBytes >> 20} MiB.");
@@ -66,7 +69,7 @@ public static class WorkContainerAdmissionPolicy
                 $"memory-floor: admitting {memory >> 20} MiB leaves less than {MemoryFloorBytes(budget.TotalMemoryBytes) >> 20} MiB available.");
 
         // Same fork-bomb fuse as the process envelope: 512 tasks per granted core.
-        var pids = Math.Clamp(
+        var pids = grant.PhysicalLimits?.TasksMax ?? Math.Clamp(
             grant.HalfCores * WorkerResourceEnvelope.TasksPerCore / 2,
             WorkerResourceEnvelope.MinimumTasksMax,
             WorkerResourceEnvelope.MaximumTasksMax);

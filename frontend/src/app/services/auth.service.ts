@@ -239,12 +239,12 @@ export class AuthService {
     await firstValueFrom(this.stepUp(undefined, proof));
   }
 
-  private passkeyStepUpOptions(): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${this.authRoot}/passkeys/step-up-options`, {});
+  passkeyStepUpOptions(authRoot = this.authRoot): Observable<PasskeyOptions> {
+    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, {});
   }
 
-  private stepUp(code?: string, passkey?: PasskeyAssertion): Observable<unknown> {
-    return this.http.post(`${this.authRoot}/step-up`, passkey ? { passkey } : { code });
+  stepUp(code?: string, passkey?: PasskeyAssertion, authRoot = this.authRoot): Observable<unknown> {
+    return this.http.post(`${authRoot}/step-up`, passkey ? { passkey } : { code });
   }
 
   finishFactorEnrollment(): void {

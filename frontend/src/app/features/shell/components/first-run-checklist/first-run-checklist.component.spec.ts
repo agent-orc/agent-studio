@@ -14,7 +14,7 @@ import { RemoteHostsService } from '../../../remote-hosts/services/remote-hosts.
 import { ProviderAuthStatusService } from '../../../remote-hosts/services/provider-auth-status.service';
 import { CodexSignInDialogService } from '../../../remote-hosts/services/codex-sign-in-dialog.service';
 import { ClaudeSignInDialogService } from '../../../remote-hosts/services/claude-sign-in-dialog.service';
-import type { RemoteHost } from '../../../remote-hosts/models/remote-host.model';
+import type { RemoteHost, RemoteHostCapabilityHealth } from '../../../remote-hosts/models/remote-host.model';
 import type { ProviderAuthBadge } from '../../../remote-hosts/models/provider-auth.model';
 import { of, throwError } from 'rxjs';
 import { ServerCheckoutStore } from '../../../server-checkout';
@@ -54,6 +54,17 @@ describe('FirstRunChecklistComponent probes', () => {
     lastSeenAt: new Date().toISOString(), consecutiveFailures: 0, reachable: true,
     expiresAt: null, expiresSoon: false, expiryLabel: null, limitedUntil: null,
     history: [],
+  });
+  const codexExecution = (): RemoteHostCapabilityHealth => ({
+    key: 'cli-execution:codex', category: 'cli-execution', advertisedStatus: 'ready',
+    healthState: 'healthy', isFresh: true, advertisedAt: new Date().toISOString(),
+    freshUntil: new Date(Date.now() + 300_000).toISOString(), consecutiveFailures: 0,
+    affectedClaims: [], recoveryHistory: [],
+  });
+  const onlineHost = (id: string, overrides: Partial<RemoteHost> = {}): RemoteHost => ({
+    id, clientId: id, name: id, role: 'remote', address: null, status: 'online', os: 'Linux',
+    lastHeartbeatAt: new Date().toISOString(), uptimeLabel: null, capabilities: [], cliQuotas: [], stats: null,
+    ...overrides,
   });
 
   beforeEach(() => {
@@ -128,8 +139,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('requires an admitted fresh repository proof from a connected host', () => {
-    host.set([{ id: 'runner-a', clientId: 'runner-a', status: 'online',
-      lastHeartbeatAt: new Date().toISOString() } as RemoteHost]);
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -138,7 +148,7 @@ describe('FirstRunChecklistComponent probes', () => {
       shortCode: 'DM', archived: false, storageLocation: '/tmp/demo' }]);
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
-      releaseRef: null, deliveryPolicy: 'reviewed-publication',
+      releaseRef: null, deliveryPolicy: 'manual-publication',
     }, probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
@@ -158,9 +168,68 @@ describe('FirstRunChecklistComponent probes', () => {
     fixture.destroy();
   });
 
-  it('creates a proof card through the networked Task Server project route', () => {
-    host.set([{ id: 'runner-a', clientId: 'runner-a', status: 'online',
-      lastHeartbeatAt: new Date().toISOString() } as RemoteHost]);
+  it('admits a tool-only review and the working coding provider for this project', () => {
+    const now = new Date().toISOString();
+    host.set(['coding', 'review', 'spare'].map(id => onlineHost(id, {
+      serviceRole: id === 'review' ? 'review' : 'coding', lastHeartbeatAt: now, capacityHostId: 'same-machine',
+      capabilityHealth: id === 'spare' ? [codexExecution()] : [],
+    })));
+    badges.set(['codex', 'claude'].map(provider => ({ ...readyBadge(), id: provider, provider,
+      runnerId: 'coding', aliases: ['coding', 'same-machine'], state: provider === 'codex' ? 'ok' : 'unavailable' })));
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
+    http.expectOne('/api/v1/projects').flush([{ projectId: 'p', workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' }]);
+    http.expectOne('/api/v1/projects/p/repository').flush({
+      registration: { projectId: 'p', deliveryPolicy: 'reviewed-publication' }, reviewProviders: [],
+      probes: [{ runnerId: 'coding', admitted: true, verdict: 'admitted', observedAt: now },
+        { runnerId: 'review', admitted: true, verdict: 'admitted-read', observedAt: now }],
+    });
+    const component = fixture.componentInstance;
+    component.demoRepositoryConfirmed.set(true);
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons).toEqual([
+      'Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.',
+    ]);
+    const codexAuth = { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' };
+    const advertiseCodingExecution = (freshUntil: string, auth = true) => host.update(hosts => hosts.map(runner =>
+      runner.id === 'coding' ? { ...runner, capabilityHealth: [{ ...codexExecution(), freshUntil },
+        ...(auth ? [codexAuth] : [])] } : runner));
+    advertiseCodingExecution(now);
+    expect(component.canStartProof()).toBe(false);
+    // Task Server also checks provider-auth before leasing the pinned sample.
+    advertiseCodingExecution(codexExecution().freshUntil, false);
+    expect(component.canStartProof()).toBe(false);
+    advertiseCodingExecution(codexExecution().freshUntil);
+    expect(component.canStartProof()).toBe(true);
+    const repository = component.repository().value!;
+    const [coding, review] = repository.probes;
+    for (const [changed, reason] of [
+      [{ ...review, observedAt: new Date(component.nowMs() - 600_000).toISOString() }, 'Review (review): Repository probe is stale.'],
+      [{ ...review, admitted: false, verdict: 'origin-mismatch' }, 'Review (review): The observed remote differs'],
+      [{ ...coding, admitted: false, verdict: 'push-failed' }, 'Coding (coding): Push to the registered origin'],
+      [{ ...coding, verdict: 'admitted-read' }, 'Coding (coding): Push to the registered origin'],
+    ] as const) {
+      component.repository.set({ error: false, value: { ...repository,
+        probes: repository.probes.map(probe => probe.runnerId === changed.runnerId ? changed : probe) } });
+      fixture.detectChanges();
+      expect(component.canStartProof(), reason).toBe(false);
+      expect(fixture.nativeElement.querySelector('[data-testid="first-run-git"]').textContent).toContain(reason);
+    }
+    component.repository.set({ error: false, value: { ...repository, reviewProviders: ['codex'] } });
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons.join(' ')).toContain('Review (review)');
+    badges.update(all => [...all, { ...all[0], id: 'review:codex', runnerId: 'review' }]);
+    expect(component.canStartProof()).toBe(true);
+    fixture.destroy();
+  });
+
+  it('keeps the sample pending when an explicit placement capability expires between host refreshes', () => {
+    const freshUntil = new Date(Date.now() + 60_000).toISOString();
+    host.set([onlineHost('runner-a', { capabilityHealth: [
+      codexExecution(),
+      { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth', freshUntil },
+    ] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -169,7 +238,33 @@ describe('FirstRunChecklistComponent probes', () => {
       name: 'Demo', taskKeyPrefix: 'DM' }]);
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
-      releaseRef: null, deliveryPolicy: 'reviewed-publication',
+      releaseRef: null, deliveryPolicy: 'manual-publication',
+    }, codingPlacement: { requiredCapabilities: ['provider-auth:codex'] },
+    probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
+      observedAt: new Date().toISOString() }] });
+    const component = fixture.componentInstance;
+    component.demoRepositoryConfirmed.set(true);
+    expect(component.canStartProof()).toBe(true);
+    // No host refresh: the advertisement still says isFresh, but its window has passed.
+    component.nowMs.set(Date.parse(freshUntil) + 1);
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons).toEqual([
+      'Coding (runner-a): Project placement requires provider-auth:codex.',
+    ]);
+    fixture.destroy();
+  });
+
+  it('creates a proof card through the networked Task Server project route', () => {
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
+    badges.set([readyBadge()]);
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
+    http.expectOne('/api/v1/projects').flush([{ projectId: 'PROJ-1', workspaceId: 'ws-a',
+      name: 'Demo', taskKeyPrefix: 'DM' }]);
+    http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
+      projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
+      releaseRef: null, deliveryPolicy: 'manual-publication',
     }, probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
@@ -177,7 +272,7 @@ describe('FirstRunChecklistComponent probes', () => {
     expect(component.canStartProof()).toBe(true);
     component.startProof();
     const request = http.expectOne('/api/v1/projects/PROJ-1/tasks');
-    expect(request.request.body.state).toBe('2-ready');
+    expect(request.request.body).toMatchObject({ state: '2-ready', cliType: 'codex' });
     request.flush({ taskId: 'proof-a' });
     http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a').flush({ taskId: 'proof-a', state: '2-ready' });
     http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a/attempts').flush([]);
@@ -192,7 +287,7 @@ describe('FirstRunChecklistComponent probes', () => {
       name: 'Demo', taskKeyPrefix: 'DM' }]);
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
-      releaseRef: null, deliveryPolicy: 'reviewed-publication',
+      releaseRef: null, deliveryPolicy: 'manual-publication',
     }, probes: [] });
     http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a').flush({ taskId: 'proof-a', state: '6-completed' });
     http.expectOne('/api/v1/projects/PROJ-1/tasks/proof-a/attempts').flush([{
@@ -386,19 +481,21 @@ describe('FirstRunChecklistComponent probes', () => {
     fixture.destroy();
   });
 
-  it('issues a one-time remote join token only for a valid HTTPS authority', () => {
+  it('issues a one-time review join token only for a valid HTTPS authority', async () => {
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
     http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
     http.expectOne('/api/v1/projects').flush([]);
     const component = fixture.componentInstance;
+    component.joinRole.set('review');
     component.joinServerUrl.set('https://studio.example.test');
     component.joinRunnerName.set('linux-a');
     expect(component.joinValid()).toBe(true);
-    component.generateJoinToken();
+    const issuance = component.generateJoinToken();
     const request = http.expectOne('/api/v1/management/host-join-tokens');
     expect(request.request.body.runnerName).toBe('linux-a');
     request.flush({ joinToken: 'aosj2-example', runnerId: 'linux-a', expiresAt: 'soon' });
+    await issuance;
     expect(component.joinCommand()).toContain('--join-token-file ./join.token');
     fixture.destroy();
   });

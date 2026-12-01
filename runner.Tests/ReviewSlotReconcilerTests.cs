@@ -59,6 +59,33 @@ public sealed class ReviewSlotReconcilerTests : IDisposable
             result.JournalLine("startup"));
     }
 
+    [Theory]
+    [InlineData(false, "report-accepted")]
+    [InlineData(true, "running")]
+    public async Task Process_unknown_physical_review_retains_its_cleanup_or_result(bool hasResult, string expectedPhase)
+    {
+        var now = new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc);
+        var state = new ReviewStateStore(_root);
+        var claim = Claim("review-reserved", now.AddDays(-2), now.AddHours(-1)) with
+        {
+            PhysicalGrant = new("physical", 7, 4, new(2L << 30, 512)),
+        };
+        var slot = state.Save(state.Create(claim, Workspace("review-reserved")) with
+        {
+            Phase = "running",
+            CreatedAtUtc = now.AddDays(-2),
+        });
+        var reconciler = new ReviewSlotReconciler(state,
+            (_, _) => Task.FromResult<ReviewAttemptDto?>(slot.Claim.Attempt! with { Status = "process-unknown" }),
+            _ => new ReviewProcessObservation(false, "worker identity unavailable"), _ => hasResult);
+        var result = await reconciler.ReconcileAsync(new HashSet<string>(), utcNow: now, shutdown: default);
+
+        var continuation = Assert.Single(result.Continuations);
+        Assert.Equal(ReviewSlotContinuationKind.Reattach, continuation.Kind);
+        Assert.Equal(expectedPhase, continuation.Slot.Phase);
+        Assert.Equal(claim.PhysicalGrant, Assert.Single(state.LoadAll()).Claim.PhysicalGrant);
+    }
+
     [Fact]
     public async Task Crash_then_restart_purges_a_dead_worker_without_server_authority()
     {

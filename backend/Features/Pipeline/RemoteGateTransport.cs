@@ -50,6 +50,8 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
     private readonly AgentStudio.Tasks.TaskScannerService? _scanner;
     private readonly Func<string, IReadOnlyList<string>, string, TimeSpan, CancellationToken, Action<string>?, Task> _runProcess;
     private readonly string _section;
+    // A relocation replay is bound to one host; every options read refuses another.
+    private readonly string? _pinnedHost;
     private readonly GateHostOutageMonitor? _hostHealth;
     private DateTimeOffset? _orphanSweepDeferredFor;
     private long _lastSweepTicks = NeverSwept;
@@ -76,7 +78,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
     internal RemoteGateTransport(IConfiguration configuration, ILogger<RemoteGateTransport> logger,
         string section, GateSlotUsageTracker slotUsage, TimeProvider? timeProvider = null,
         OrchestratorLog? activity = null, AgentStudio.Tasks.TaskScannerService? scanner = null,
-        GateDurationHistory? durations = null, GateCapacitySettings? capacity = null)
+        GateDurationHistory? durations = null, GateCapacitySettings? capacity = null, string? pinnedHost = null)
         : this(configuration, logger, timeProvider ?? TimeProvider.System,
             Path.Combine(Path.GetTempPath(), "agentstudio-gate-transport"),
             WorktreeDirectoryCleanup.DeleteDirectoryWithoutFollowingReparsePoints, slotUsage,
@@ -84,6 +86,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             activity: activity, scanner: scanner, durations: durations, capacity: capacity)
     {
         _section = section;
+        _pinnedHost = pinnedHost;
     }
 
     internal RemoteGateTransport(IConfiguration configuration, ILogger<RemoteGateTransport> logger,
@@ -369,7 +372,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
     }
 
     private RemoteGateOptions CurrentOptions()
-        => RemoteGateOptions.Read(_configuration, _section, _capacity);
+        => RemoteGateOptions.Read(_configuration, _section, _capacity, _pinnedHost);
 
     internal void TrackLiveRun(string runId) => LiveRuns.TryAdd(_runs.ProcessInstance + ":" + runId, 0);
 
@@ -775,7 +778,7 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
     /// every other unset value from <c>RemoteGate</c>.
     /// </summary>
     internal static RemoteGateOptions Read(IConfiguration configuration, string section = PrimarySection,
-        GateCapacitySettings? capacity = null)
+        GateCapacitySettings? capacity = null, string? pinnedHost = null)
     {
         string? Value(string key) => configuration[$"{section}:{key}"] ?? configuration[$"{PrimarySection}:{key}"];
         // An unparsable count is out of range, so it fails closed below.
@@ -802,6 +805,9 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
             || processors is < 1 or > 64 || slots is < 1 or > 64)
             throw new InvalidOperationException(
                 "Remote gate transport requires RemoteGate:SshHost and an absolute RemoteGate:WorkerPath on an approved remote host; local execution is disabled.");
+        if (pinnedHost is not null && !host.Equals(pinnedHost, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"Remote gate section {section} no longer names the reserved host; the relocated gate is refused.");
         var pruneAge = Count("CachePruneAgeHours", 0);
         return new(host, worker!, root, processors, slots)
             { CachePruneAgeHours = pruneAge is >= 0 and <= 24 * 90 ? pruneAge : 0 };

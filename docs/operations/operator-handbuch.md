@@ -22,6 +22,8 @@ Zwölf Rezepte aus dem Betrieb am 26. und 27. November 2026. Uhrzeiten sind in U
 2. Für jeden fehlgeschlagenen Test eine präzise Reparaturkarte mit Commit, Testname und beobachtetem Fehler anlegen. Zwei Beispiele aus derselben Schicht waren der Hänger in `BatchGateFallbackStallTests.Stalled_gate_flight_that_honours_its_cancellation_resumes_with_the_start_charged` und die fehlgeschlagene Prüfung in `TaskIndexCacheTests.TenConcurrentBoardReads_DuringASlowRefresh_AllReturnAtOnce`. Dafür entstanden AGT-4249 und AGT-4250. Automatisch erzeugte Karten ohne Testnamen ins Backlog legen (Aufrufe: `not recorded`).
 3. Fehler unter Last und in Isolation vergleichen. Nach Integration der Reparaturen den neuen Commit wieder vollständig prüfen. Bis zum sauberen Ergebnis den Deploy zurückhalten.
 
+[Current operator verification command and receipt format](../system/domains/review.md#operator-full-verification-receipts)
+
 **Prüfung.** Für `497d40ebb` meldete der Gate-Host 18.532 bestandene und 15 übersprungene Backend-Tests, 75 bestandene Engine-Tests, grüne Guards und grünes Lint. Alle 5.704 Frontend-Tests bestanden in drei Reihenfolgen.
 
 **Fehler vermeiden.** Der Operator hatte vier Karten nach grüner Einzelprüfung akzeptiert. Erst der volle Lauf auf dem gemeinsamen Stand zeigte die Regressionen. Eine Reparaturkarte ohne Testnamen liefert keinen Ansatz zur Nachprüfung.

@@ -289,7 +289,8 @@ internal static class SetupApplication
         var runnerId = SetupValidation.RequireSimpleName(
             options.Role == "coding" ? runnerName : $"{runnerName}-review",
             "Runner id");
-        if (payload.SchemaVersion == 2 && !string.Equals(payload.RunnerId, runnerId, StringComparison.Ordinal))
+        if (payload.SchemaVersion == 2 && (!string.Equals(payload.RunnerId, runnerId, StringComparison.Ordinal)
+            || payload.HostId is not null && options.Role != "coding"))
             throw new InvalidOperationException($"This join token is bound to Runner '{payload.RunnerId}'. Select the matching host name and role.");
         // Keep the one-time enrolment code unused until local CLI and Git checks pass.
         var runnerCredential = new string('0', 64);
@@ -343,7 +344,8 @@ internal static class SetupApplication
             gitRemote,
             gitPushRemote,
             options.MaxParallelism,
-            sshKeyFile);
+            sshKeyFile,
+            HostId: payload.HostId);
         var native = new NativeInstaller(paths, processes, options.DryRun);
 
         if (gitRemote is not null)
@@ -502,6 +504,7 @@ internal static class SetupApplication
                 if (enrolled.InstallationId != payload.InstallationId
                     || enrolled.Issued.Principal.RunnerId != runnerId
                     || payload.RunnerId != runnerId
+                    || payload.HostId is not null && enrolled.Issued.Principal.BoundHostId != payload.HostId
                     || enrolled.Issued.Principal.Kind != TaskServerPrincipalKinds.Runner)
                     throw new InvalidOperationException("Task Server returned an unexpected installation or Runner identity.");
                 return enrolled.Issued.Credential
