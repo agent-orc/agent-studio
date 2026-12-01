@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentRunner;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
@@ -869,7 +870,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             [command],
             24100,
             integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex);
+            codexCliBin: fakeCodex, deliveryRange: new(sha));
 
         await workspace.PrepareAsync(null!, default);
         var evidence = await workspace.ExecutePlanAsync(default);
@@ -1039,7 +1040,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: "codex", Model: "gpt-5.4-mini");
         var (workspace, _) = Workspace("attempt-checkout-read", sha, [command], 24108,
-            integrationRef: "refs/heads/main", codexCliBin: fakeCodex);
+            integrationRef: "refs/heads/main", codexCliBin: fakeCodex, deliveryRange: new(sha));
         await workspace.PrepareAsync(null!, default);
 
         if (sandboxReady)
@@ -1090,7 +1091,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             [command],
             24130,
             integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex);
+            codexCliBin: fakeCodex, deliveryRange: new(sha));
 
         await workspace.PrepareAsync(null!, default);
         var evidence = await workspace.ExecutePlanAsync(default);
@@ -1139,7 +1140,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             24120,
             integrationRef: "refs/heads/main",
             codexCliBin: fakeCodex,
-            reviewAspectParallelism: 1);
+            reviewAspectParallelism: 1, deliveryRange: new(sha));
         await workspace.PrepareAsync(null!, default);
 
         ReviewExecutionCheckpoint? saved = null;
@@ -1166,8 +1167,15 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
 
     private sealed class StopAfterCheckpointException : Exception;
 
-    [Fact]
-    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input()
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    public async Task Fixture_delivery_docs_change_is_present_in_every_aspect_input(
+        bool contained, bool blocking, bool restartAfterAspect)
     {
         if (OperatingSystem.IsWindows()) return;
         const string documentationPath = "docs/system/domains/review.md";
@@ -1175,13 +1183,26 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             "task/review-material",
             documentationPath,
             "# Review\n\nThe delivery diff is authoritative.\n");
+        var seed = Path.Combine(_root, "seed");
+        await File.WriteAllTextAsync(Path.Combine(seed, "one.txt"), "one");
+        await File.WriteAllTextAsync(Path.Combine(seed, "two.txt"), "two");
+        await GitAsync(seed, "add", "one.txt", "two.txt");
+        await GitAsync(seed, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "complete delivery");
+        subjectSha = (await GitAsync(seed, "rev-parse", "HEAD")).StdOut.Trim();
+        await GitAsync(seed, "push", "origin", "task/review-material");
+        if (contained) await GitAsync(seed, "push", "origin", "HEAD:refs/heads/main");
         var promptCapture = Path.Combine(_root, "aspect-prompt.txt");
         var fakeCodex = Path.Combine(_root, "capture-codex.sh");
+        var verdict = blocking
+            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]"
+            : "[[ASPECT_VERDICT: status=pass; summary=Verified the delivery.]]";
         await File.WriteAllTextAsync(
             fakeCodex,
-            "#!/bin/sh\n" +
-            $"cat > '{promptCapture}'\n" +
-            "printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Checked the documentation diff.\\n[[ASPECT_VERDICT: status=pass; summary=Documentation is present.; evidence_checked=docs/system/domains/review.md; missing=none]]\"}}'\n");
+            $$$"""
+            #!/bin/sh
+            cat > '{{{promptCapture}}}'
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"Checked the documentation diff.\n{{{verdict}}}"}}'
+            """);
         File.SetUnixFileMode(
             fakeCodex,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -1196,24 +1217,100 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             CliType: CliSelection.CodexCli,
             Model: "gpt-5.4-mini",
             ThinkingLevel: "high");
-        var (workspace, _) = Workspace(
+        RemoteReviewWorkspace CreateWorkspace() => Workspace(
             "attempt-doc-material",
             subjectSha,
             [command],
             24110,
             resultRef: "refs/heads/task/review-material",
             integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex);
+            codexCliBin: fakeCodex, deliveryRange: new ReviewDeliveryRange(baselineSha, "original-review", baselineSha)).Workspace;
 
+        var workspace = CreateWorkspace();
         await workspace.PrepareAsync(null!, default);
-        var evidence = await workspace.ExecutePlanAsync(default);
+        ReviewExecutionEvidence evidence;
+        if (restartAfterAspect)
+        {
+            string? saved = null;
+            await Assert.ThrowsAsync<StopAfterCheckpointException>(() => workspace.ExecutePlanAsync(
+                default, resume: null, checkpoint: (progress, _) =>
+                {
+                    saved = JsonSerializer.Serialize(progress);
+                    throw new StopAfterCheckpointException();
+                }));
+            Assert.NotNull(saved);
+            var checkpoint = JsonSerializer.Deserialize<ReviewExecutionCheckpoint>(saved);
+            Assert.NotNull(checkpoint);
+            Assert.Single(checkpoint.Commands!);
+            File.Delete(fakeCodex);
+            var restarted = CreateWorkspace();
+            await restarted.AdoptPreparedAsync(default, relaunched: true);
+            evidence = await restarted.ExecutePlanAsync(default, checkpoint, checkpoint: null);
+        }
+        else
+        {
+            evidence = await workspace.ExecutePlanAsync(default);
+        }
         var prompt = await File.ReadAllTextAsync(promptCapture);
 
-        Assert.Equal("Pass", evidence.Outcome);
-        Assert.Contains($"- Merge base: `{baselineSha}`", prompt, StringComparison.Ordinal);
+        Assert.Equal(blocking ? "ProductFailure" : "Pass", evidence.Outcome);
+        string[] expectedPaths = [documentationPath, "one.txt", "two.txt"];
+        Assert.Equal(expectedPaths, evidence.Workspace.ReviewedPaths);
+        if (contained)
+        {
+            Assert.Empty(evidence.Workspace.ChangedPaths!);
+            Assert.Equal(expectedPaths, evidence.Workspace.DeliveryChangedPaths);
+        }
+        else
+        {
+            Assert.Equal(expectedPaths, evidence.Workspace.ChangedPaths);
+            Assert.Null(evidence.Workspace.DeliveryChangedPaths);
+        }
+        Assert.Contains($"- Target merge base: `{(contained ? subjectSha : baselineSha)}`", prompt);
+        Assert.Contains($"- Delivery base: `{baselineSha}`", prompt);
+        Assert.Contains($"- Target contains the result: {(contained ? "yes" : "no")}", prompt);
+        Assert.Contains("- Changed files: 3", prompt);
+        Assert.Contains("- `one.txt`", prompt);
+        Assert.Contains("- `two.txt`", prompt);
+        Assert.Contains("failure reproduced on the baseline alone", prompt);
+        Assert.Equal(contained ? subjectSha : baselineSha, evidence.Workspace.MergeBaseSha);
         Assert.Contains($"- `{documentationPath}`", prompt, StringComparison.Ordinal);
         Assert.Contains("+# Review", prompt, StringComparison.Ordinal);
         Assert.Contains("### Unified diff", prompt, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("missing")]
+    [InlineData("unreachable")]
+    [InlineData("wrong-reviewed-base")]
+    public async Task Contained_material_distinguishes_a_verified_empty_range_from_missing_proof(string source)
+    {
+        var (parent, result) = await SeedSubjectBranchAsync();
+        await GitAsync(Path.Combine(_root, "seed"), "push", "origin", "HEAD:refs/heads/main");
+        var range = source switch
+        {
+            "empty" => new ReviewDeliveryRange(result),
+            "wrong-reviewed-base" => new ReviewDeliveryRange(parent, "prior", result),
+            "unreachable" => new ReviewDeliveryRange(new string('9', 40)),
+            _ => null,
+        };
+        var (workspace, _) = Workspace("contained", result, [], 24112,
+            integrationRef: "refs/heads/main", deliveryRange: range);
+        await workspace.PrepareAsync(null!, default);
+        if (source == "empty")
+        {
+            var material = await workspace.BuildReviewMaterialAsync(10, 100, default);
+            Assert.Contains("- Changed files: 0", material);
+            Assert.Contains("_No changed files._", material);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<ReviewInfrastructureException>(() =>
+                workspace.BuildReviewMaterialAsync(10, 100, default));
+            Assert.Equal(ReviewDeliveryRange.Unavailable, error.Classification);
+            Assert.Contains("Original delivery range unavailable", error.Message);
+        }
     }
 
     [Fact]
@@ -3108,6 +3205,70 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("Pass", ReviewReportDiagnosisPolicy.Normalize(Report(evidence, workspace), subject.Plan).Outcome);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Required_assertion_reports_inherited_red_and_missing_trx_remains_incomplete(bool writeReport)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string testClass = "Example.RequiredTests";
+        const string testName = testClass + ".Assertion";
+        const string filter = "FullyQualifiedName~" + testClass + ".";
+        await SeedOriginWithFilesAsync(new Dictionary<string, string>
+        {
+            ["test.sh"] = $$"""
+                while [ "$1" != --results-directory ]; do shift; done
+                mkdir -p "$2"
+                cat > "$2/review.trx" <<'TRX'
+                <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                  <TestDefinitions><UnitTest id="one"><TestMethod className="{{testClass}}" /></UnitTest></TestDefinitions>
+                  <Results><UnitTestResult testId="one" testName="{{testName}}" outcome="Failed" /></Results>
+                  <ResultSummary outcome="Failed">
+                    <Counters total="1" passed="0" failed="1" error="0" aborted="0" />
+                    <RunInfos><RunInfo outcome="Error"><Text>[xUnit.net 00:00:00.10]     {{testName}} [FAIL]</Text></RunInfo></RunInfos>
+                  </ResultSummary>
+                </TestRun>
+                TRX
+                exit 1
+                """,
+        });
+        var (baseline, subjectSha) = await SeedSubjectBranchAsync();
+        var body = writeReport ? """sh test.sh "$@" """ : "exit 1";
+        var command = new ReviewCommandDto("verify-required", "build-tests", "sh",
+            ["-lc", $$"""dotnet() { {{body}}; }; dotnet test Fixture.csproj --filter "{{filter}}" """],
+            CompareToBaseline: true, RequiredTests: new(filter, [testClass]));
+        var next = BaselineCommand("exit 0") with { StepId = "verify-next" };
+        var (workspace, subject) = Workspace("required-review", subjectSha, [command, next], 26235,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+
+        var run = await workspace.ExecutePlanAsync(default);
+        var settled = AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(
+            Report(run, workspace), subject.Plan);
+        var verdict = Assert.Single(settled.Verdicts, item => item.EvidenceChecked!
+            .Split(';')[0] == "command:" + command.StepId);
+        if (writeReport)
+        {
+            Assert.Equal("IntegrationBranchDefect", settled.Outcome);
+            Assert.Equal("IntegrationBranchDefect", verdict.Classification);
+            Assert.Contains(testName, verdict.Summary, StringComparison.Ordinal);
+            var measured = Assert.Single(settled.Commands, item => item.StepId == command.StepId
+                && item.WorkspaceRole == "candidate");
+            Assert.Equal(baseline, measured.BaselineSha);
+            Assert.Equal([testName], measured.PreExistingFailures);
+            Assert.Empty(measured.NewFailures!);
+            Assert.Contains(settled.Verdicts, item => item.EvidenceChecked == "command:" + next.StepId
+                && item.Status == "pass");
+        }
+        else
+        {
+            Assert.Equal("ReviewInfra", settled.Outcome);
+            Assert.Equal(ReviewRequiredTestPolicy.Incomplete, settled.FailureClassification);
+            Assert.Equal(ReviewRequiredTestPolicy.Incomplete, verdict.Classification);
+            Assert.Contains("VSTest report unavailable", verdict.Summary, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Candidate_report_retry_with_missing_declared_dependencies_is_harness_defect()
     {
@@ -4604,7 +4765,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         AgentRunner.SourceFacts.ISourceFactsClient? sourceFacts = null,
         bool productionTempBase = false,
         string? planCommitSha = null,
-        IReadOnlyList<ProjectTestQuarantine>? quarantines = null)
+        IReadOnlyList<ProjectTestQuarantine>? quarantines = null,
+        ReviewDeliveryRange? deliveryRange = null)
     {
         var repositoryId = TaskServerClient.RepositoryIdentity(_origin)!;
         var subject = new ReviewSubjectDto(
@@ -4626,7 +4788,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
                 Preparation: preparation,
                 PreserveGlobs: preserveGlobs,
                 PlanCommitSha: planCommitSha) { Quarantines = quarantines ?? [] },
-            DateTime.UtcNow);
+            DateTime.UtcNow) { DeliveryRange = deliveryRange };
         var lease = new ReviewLeaseDto(
             "lease-" + attemptId,
             attemptId,

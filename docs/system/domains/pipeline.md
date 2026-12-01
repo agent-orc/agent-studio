@@ -27,6 +27,40 @@ pipeline view.
   records the serialized-argument failure mode and the validation and resource
   caps required before parallel work starts.
 
+## Result push delivery contract
+
+`GET /api/projects/{projectName}/pipeline-health` requires `ProjectRead`.
+In its `alerts` array, a `result-push-unsecured` entry carries two optional
+fields. `resultPush` is the typed receipt with the attempt ID, repository and
+push remote identities, intended ref, local SHA, UTC observation time,
+custody, refusal, exit code and retry count. `deliveryId` is the stable identifier
+for that rejected delivery. Other alerts, including the repository-wide
+`result-push-incident`, have these fields unset. Operations keeps the incident
+open until each affected delivery is resolved. Deployment information provides
+timeline context.
+
+`POST /api/projects/{projectName}/pipeline-health/result-pushes/{deliveryId}/disposition`
+requires `ProjectRunsOperate` for the named project. Send a JSON body such as
+`{"reason":"Retained work archived in the project recovery repository."}`.
+The reason must contain non-whitespace text and be at most 2,000 characters.
+The server records the actor and reason in the project's delivery journal.
+
+| Status | Meaning |
+| --- | --- |
+| `204 No Content` | The delivery was dispositioned or already has a recorded disposition. |
+| `400 Bad Request` | The body or reason is invalid. |
+| `401 Unauthorized` | Authentication is required. |
+| `403 Forbidden` | The caller lacks the required project access. |
+| `404 Not Found` | The project or delivery is unknown, or remote verification already resolved the delivery. |
+
+Verified containment resolves the delivery for the matching push remote, ref
+and retained SHA. On the monolith path, the runner replays pending receipts
+under the original fenced attempt identity. A refused push receipt is queued
+under the runner work directory if the state outbox cannot be written.
+If neither location is writable, settlement requires a server acknowledgement.
+The project journal deduplicates deliveries and applies dispositions after
+their corresponding rejection even when the runner clock is ahead.
+
 ## Failure evidence for fix rounds
 
 A red integration gate, batch isolation or per-task fallback, and a red Remote
@@ -645,10 +679,16 @@ under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
 (`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
 Git metadata in nested repositories. For a linked worktree, both the per-worktree
-and common Git directories must be covered by the digest. Each symlink hop must
-target a covered path, including when the link is in Git metadata. Recovery
-settles as `inconclusive` when the covered inputs change or a link points into
-an excluded or external directory.
+and common Git directories must be covered by the digest. The digest includes
+the linked worktree's effective Git configuration, including active includes.
+The pinned checkout's digest covers Git configuration, refs, and the resolved
+values of HEAD and covered refs. The object store, reflogs, and dedicated
+post-merge observation ref are excluded from the walk. Observer fetches
+disable tag auto-follow, submodule recursion, and automatic maintenance.
+Each symlink hop must target a covered path outside the pinned checkout's
+Git directory. Recovery settles as
+`inconclusive` when the covered inputs change or a link points into an excluded
+or external directory.
 Accepted delivery removes both writable roots. Older journals retain their
 checkout-local temp path when resuming completed commands. Linux recovery reaps
 orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
@@ -2737,7 +2777,7 @@ comparison before Quality Studio's verdict contract can decide a review.
   durable automatic steer, and bounded hand-off to Human Review. The durable
   Part 2 consumer shape is defined in
   [the UI task pipeline contract](../contracts/ui-task-pipeline.md).
-- `backend/Services/Pipeline/PipelineExecutionLog.cs`: per-run
+- [`backend/Features/Pipeline/PipelineExecutionLog.cs`](../../../backend/Features/Pipeline/PipelineExecutionLog.cs): per-run
   `pipeline-execution.json` history consumed by the Overview and future
   pipeline surfaces.
 - `backend/Features/Pipeline/RemotePipelineExecutionProjection.cs`: read-time
@@ -3115,7 +3155,7 @@ comparison before Quality Studio's verdict contract can decide a review.
   current-state line is derived from the task's title / newest commit / typed
   outcome. Driven from `ReviewDecisionOrchestrator` (`RunAgentsWikiSyncPostStep`),
   next to the wiki-maintenance / wiki-learnings producers.
-- `backend/Services/Pipeline/PipelineStepConfigResolver.cs`: effective model and
+- [`backend/Features/Pipeline/PipelineStepConfigResolver.cs`](../../../backend/Features/Pipeline/PipelineStepConfigResolver.cs): effective model and
   step config resolution.
 - `backend/Shared/Models/PipelineTypes.cs` and
   `backend/Features/Pipeline/PipelineTypeSettings.cs`: resolve each card to the
@@ -3230,9 +3270,9 @@ comparison before Quality Studio's verdict contract can decide a review.
   matches and oversized feature omissions; these are selected paths, not
   attempted tests. The existing wrapper report supplies execution and
   zero-test evidence. Full feature coverage remains a post-merge obligation.
-- `backend/Services/Pipeline/PipelineStepConditionEvaluator.cs`: per-step
+- [`backend/Features/Pipeline/PipelineStepConditionEvaluator.cs`](../../../backend/Features/Pipeline/PipelineStepConditionEvaluator.cs): per-step
   condition evaluation.
-- `backend/Services/Pipeline/ProjectPipelineOrder.cs`: project-level step order
+- [`backend/Features/Pipeline/ProjectPipelineOrder.cs`](../../../backend/Features/Pipeline/ProjectPipelineOrder.cs): project-level step order
   handling.
 - `backend/Features/Pipeline/ProjectStackDetector.cs`: bounded convention-based
   Angular, .NET, and Node detection from repository markers. Pipeline catalogue
@@ -3241,12 +3281,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   `PipelineStepProbeService.cs`: effective shell-command projection and isolated
   per-step probes. Probes do not create or move tasks and execute through the
   build/test gate runner so they share its machine lock.
-- `backend/Services/Pipeline/ProjectPipelineCostService.cs` and
+- [`backend/Features/Pipeline/ProjectPipelineCostService.cs`](../../../backend/Features/Pipeline/ProjectPipelineCostService.cs) and
   `PipelineCostCalculator.cs`: cost summary projection.
-- `backend/Services/Runner/PostAbortReviewStepService.cs` and
-  `backend/Services/Runner/PostAbortReview.cs`: abort-review contract and
+- [`backend/Features/Runner/PostAbortReviewStepService.cs`](../../../backend/Features/Runner/PostAbortReviewStepService.cs) and
+  [`backend/Features/Runner/PostAbortReview.cs`](../../../backend/Features/Runner/PostAbortReview.cs): abort-review contract and
   deterministic decider.
-- `backend/Services/Runner/ReviewDecisionOrchestrator.cs`: post-core review and
+- [`backend/Features/Runner/ReviewDecisionOrchestrator.cs`](../../../backend/Features/Runner/ReviewDecisionOrchestrator.cs): post-core review and
   final orchestrator decision recording. `RunCodeReviewGradePostStepAsync` wires
   the automatic quality-grade step (see below) after the aspect fan-out.
 - `backend/Features/Runner/ReissuePromptExperiment.cs` and
@@ -3257,11 +3297,11 @@ comparison before Quality Studio's verdict contract can decide a review.
   coding model, reviewer, rubric, pipeline, or gate. The predeclared contract
   and promotion threshold live in
   [Finding-first reissue prompt experiment](../../quality/pipeline-time-economy/reissue-prompt-experiment.md).
-- `backend/Services/Review/CodeReviewStepService.cs`: the shared code-review
+- [`backend/Features/Review/CodeReviewStepService.cs`](../../../backend/Features/Review/CodeReviewStepService.cs): the shared code-review
   engine. `CodeReviewMode.Verdict` is the legacy user-triggered pass/concerns/block
   review; `CodeReviewMode.Grade` is the automatic pipeline pass that assigns an
   A/B/C/D quality grade and writes a rendered `code-review-grade-<ts>.md`.
-- `backend/Services/Review/CodeReviewGrade.cs`: grade enum, the
+- [`backend/Features/Review/CodeReviewGrade.cs`](../../../backend/Features/Review/CodeReviewGrade.cs): grade enum, the
   `[[CODE_REVIEW_GRADE: grade=<A|B|C|D>; summary=<short>]]` sentinel parser, the
   `code-review:grade-{a..d}` tag mapping, and the grade->pass/concerns/block
   severity mapping.
@@ -3555,6 +3595,14 @@ move-error dialog.
   retries the gate on its next pass instead of returning the card to an
   operator or spending a rebase-recovery steer round - a toolchain crash is
   never a product failure and the delivery cannot fix it (CAC-18).
+- For a review that admitted integration with findings routed to a linked
+  follow-up, the gate-environment sweep and Retry integration reuse the
+  completed decision, delivery settlement and follow-up routing receipt.
+  These records must match the current review, delivery and target branch.
+  A pending decision, obsolete admission or outstanding follow-up prevents
+  replay. Legacy passed reviews remain reusable. The retry response includes
+  the admission receipt, refusal reason when applicable and replay state.
+  The existing retry ledger and host budget apply across restarts (AGT-4513).
 - AGT-2912: Windows platform verify commands use Git Bash with `-lc`. When Git
   Bash is unavailable, convention-derived commands run with direct process
   arguments: `dotnet` starts directly and `npm` runs through Node with its

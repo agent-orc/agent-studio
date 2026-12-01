@@ -66,9 +66,26 @@ Missing, aborted, empty or mismatched evidence leaves the measurement
 incomplete. A red run uses the same selection on the merge base and in a clean
 candidate repeat. Candidate-only assertions use the existing bounded controls.
 For a theory, the exact method filter selects its rows and the receipts must
-show the same row failing on the candidate and passing on the base. Inherited
-failures retain the integration-branch decision. The integration and deployment
-verification settings continue to govern their existing checks.
+show the same row failing on the candidate and passing on the base. A completed
+VSTest report can include xUnit failure notices for cases recorded as failed.
+Inherited failures are named in the verdict and allow delivery to continue.
+The branch-health reporter alerts once per red transition for the frozen
+required command, even if its position in the plan changes. The integration
+and deployment verification settings continue to govern their existing checks.
+
+The running server reads additive fields in the Studio review inventory,
+project execution definition and test quarantine with a warning naming the
+file and reader version. The review plan retains the known checks and lists
+the warnings with its suite selection. An unreadable fixed-check inventory
+also appears in the review report as a skipped check set. Direct and batch
+integration log compatibility warnings against the candidate commit using
+the integrating server's readers. Project definition authoring stays strict.
+
+A plan failure during hand-out relinquishes that lease and records the error
+on the attempt. The same poll can serve another card. The server persists
+the retry time for failed hand-outs, successor plans and missing-attempt
+recovery. After retries at one and three minutes, the scheduler parks the
+card with the last failure reason.
 
 ## Deterministic measurement dispositions (AGT-4099)
 
@@ -282,6 +299,12 @@ Local and remote coding prompts share the
 with the stock code-quality aspect. Authors check the intended merge-base diff
 and record brief citations for applicable checks in existing delivery evidence.
 The review applies the same severity criteria to its supplied material.
+When a public contract changes, coding authors also compare each changed
+operation's caller and handler with the exact reference paragraph and cite
+that coverage in the same delivery evidence. The check covers only changed
+clauses and skips internal-only refactors. The author checklist and the
+documentation-impact aspect use the same
+[severity rules](../../../prompts/runtime/documentation-impact-severity.md).
 
 ### Where the shared prefix reaches Claude (AGT-3971)
 
@@ -1070,14 +1093,22 @@ verdict naming the missing after evidence. Nonvisual changes skip this aspect.
 
 `runner/RemoteReviewWorkspace.cs` materializes the immutable delivery
 Result-SHA in a disposable candidate checkout. Before the first semantic aspect
-runs, it freshly fetches the frozen plan's integration ref and resolves the Git
-merge-base between that ref and the Result-SHA. It then appends the same
-authoritative material to every semantic aspect prompt:
+runs, it fetches the frozen plan's integration ref and resolves its merge base
+with the Result-SHA. This is the baseline for deterministic checks and records
+target containment. Semantic aspects receive the target tip, merge base,
+containment, delivery base, Result-SHA, changed paths and unified delivery diff.
 
-- the integration ref, resolved merge-base SHA, and delivery Result-SHA;
-- the changed-file list from `git diff --name-only <merge-base> <result-sha>`;
-- the unified delivery diff from
-  `git diff --find-renames --unified=3 --full-index <merge-base> <result-sha>`.
+For an uncontained result the delivery base is the target merge base. Once
+the target contains the result, the review claim supplies the original range
+from the earliest accepted review with matching subject, source run, repository,
+head and integration ref. The executor verifies its merge base against that
+review's recorded target tip. In the absence of such a receipt, the fenced
+source run's immutable envelope can supply its checkout base. The executor
+checks its ancestry before reading the diff. An attested empty range yields
+zero paths. Missing provenance or a base that fails verification yields
+`DeliveryRangeUnavailable`. The same delivery paths support semantic citations
+and visual evidence checks. An independent measured product failure retains
+its existing disposition.
 
 Both diffs run with pinned settings (`MergeBaseDiffMaterial.PinnedConfiguration`:
 no prefix overrides, no colour, no textconv, full object names in `index`
@@ -1085,7 +1116,7 @@ lines), so the bytes do not depend on the Git configuration or object count of
 the host that computes them.
 
 Since AGT-3318 the material is a diff object (AGT-3017 D1) keyed by repository,
-merge-base SHA, Result-SHA, options and renderer version. The fenced source
+delivery base SHA, Result-SHA, options and renderer version. The fenced source
 facts producer on the coding runner host computes it at result handoff, with
 path history and blame for the touched files, and publishes it to the Task
 Server (`/api/v1/source-facts/{repositoryId}/diffs`). The review reads that
@@ -2178,6 +2209,34 @@ frameworks, and test discovery properties still disable deferral. Changes to
 `.agent-studio/project.yml`, `frontend/package.json`, `frontend/angular.json`,
 or `backend/OrchestratorApi.csproj` also disable it. The frozen plan records
 the rule that disabled deferral, and the card's review tool gate cites it.
+
+## Operator full verification receipts
+
+From a clean candidate checkout on the Linux gate host, with the candidate's
+frontend dependencies installed, run this command.
+
+```bash
+scripts/operator/fastpath-verify-full.sh "$(git rev-parse HEAD)" /home/agent/fastpath/verification
+```
+
+The entry point runs the full operator step sequence, including the default
+frontend order and seeds 3641 and 1110. It writes a unique attempt directory
+containing `receipt.json`, the full `verify-full-<sha>.log`, raw test reports,
+and a review-format `timing.json` beside each readable TRX. Archive that entire
+directory. The receipt gives the candidate commit and tree, each command and
+filter, and separate first-failure and final-result timestamps. Frontend
+entries include the Angular test bundle and Vitest runner durations.
+
+Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
+interrupt uses the conventional signal exit code and records an incomplete
+receipt. An attempt that ends before finalization still has its last incomplete
+receipt checkpoint. An aborted test host, missing report, or empty selection
+is incomplete, even if a report contains some passing cases.
+
+Gate wall time comes from one monotonic interval. Child wall times and summed
+case times are available for attribution. Host snapshots include CPU affinity,
+readable cgroup v2 quota and throttling data, load, CPU pressure, and the largest
+reaped child's peak RSS.
 
 ## No-change results skip the tool gates (AGT-3079)
 

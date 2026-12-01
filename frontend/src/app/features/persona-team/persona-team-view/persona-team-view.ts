@@ -1,23 +1,36 @@
-import { DatePipe, DecimalPipe, KeyValuePipe } from '@angular/common';
+import { DatePipe, DecimalPipe, KeyValuePipe, NgTemplateOutlet } from '@angular/common';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
-import { AuthService } from '../../../services/auth.service';
-import { getPasskey } from '../../../services/webauthn';
+import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
+import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 
+interface PersonaStatsContext {
+  $implicit: PersonaStatsWindow;
+}
+
+@Directive({ selector: 'ng-template[appPersonaStats]', exportAs: 'appPersonaStats', standalone: true })
+export class PersonaStatsTemplateDirective {
+  readonly template = inject<TemplateRef<PersonaStatsContext>>(TemplateRef);
+
+  static ngTemplateContextGuard(_directive: PersonaStatsTemplateDirective, _context: unknown): _context is PersonaStatsContext {
+    return true;
+  }
+}
+
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -26,7 +39,6 @@ export class PersonaTeamViewComponent {
   readonly personaId = input<string | null>(null);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
-  private readonly auth = inject(AuthService);
   private readonly tabs = inject(StudioTabStateService);
   private readonly chat = inject(OrchestratorPanelStateService);
   readonly isOpenPersonaItem = isOpenPersonaItem;
@@ -34,7 +46,7 @@ export class PersonaTeamViewComponent {
   readonly loading = signal(false);
   readonly error = signal('');
   readonly busy = signal('');
-  readonly stepUpCode = signal('');
+  readonly showVerification = signal(true);
   readonly entries = signal<PersonaEntry[]>([]);
   readonly items = signal<PersonaItem[]>([]);
   readonly reports = signal<PersonaReport[]>([]);
@@ -142,37 +154,30 @@ export class PersonaTeamViewComponent {
     const attributes = this.editedAttributes(); if (!attributes || !this.focusValid()) return;
     this.busy.set('Save attributes'); this.error.set('');
     try {
-      const code = this.stepUpCode().trim();
-      if (code) await firstValueFrom(this.auth.stepUp(code));
-      else {
-        const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-        await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-      }
-      this.stepUpCode.set('');
       await firstValueFrom(this.http.put(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/${encodeURIComponent(person.id)}/attributes`, { attributes }));
       this.load(); this.loadSheet(this.workspaceId(), person.id);
-    } catch { this.error.set('Attributes could not be saved.'); }
+    } catch (failure) { this.actionFailed(failure, 'Attributes could not be saved.'); }
     finally { this.busy.set(''); }
   }
   open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id }); this.tab.set('feed'); }
-  async action(path: string, key: string, rollback?: () => void, requiresStepUp = false): Promise<void> {
+  async action(path: string, key: string, rollback?: () => void): Promise<void> {
     if (!this.workspaceId()) return;
     this.busy.set(key); this.error.set('');
     try {
-      if (requiresStepUp) {
-        const code = this.stepUpCode().trim();
-        if (code) await firstValueFrom(this.auth.stepUp(code));
-        else {
-          const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-          await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-        }
-        this.stepUpCode.set('');
-      }
       await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/${path}`, {}));
       this.load();
-    } catch {
-      rollback?.(); this.error.set(`${key} failed. The previous state has been restored.`);
+    } catch (failure) {
+      rollback?.();
+      this.actionFailed(failure, rollback ? `${key} failed. The previous state has been restored.` : `${key} failed. Try again.`);
     } finally { this.busy.set(''); }
+  }
+  private actionFailed(failure: unknown, fallback: string): void {
+    if (stepUpErrorCode(failure) === 'step-up-required') this.showVerification.set(true);
+    this.error.set(stepUpMessage(failure, fallback));
+  }
+  verificationCompleted(): void {
+    this.showVerification.set(false);
+    this.error.set('');
   }
   async decide(item: PersonaItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved'): Promise<void> {
     const before = this.items();
@@ -193,7 +198,7 @@ export class PersonaTeamViewComponent {
     void this.action('stop-all', 'Stop all personas', () => this.entries.set(before));
   }
   change(entry: PersonaEntry, verb: string): void {
-    void this.action(`${encodeURIComponent(entry.id)}/${verb}`, verb, undefined, verb === 'activate' || verb === 'adopt');
+    void this.action(`${encodeURIComponent(entry.id)}/${verb}`, verb);
   }
   /**
    * Opens the in-app chat on this tab. The composer's location context for a

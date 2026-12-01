@@ -43,7 +43,7 @@ public sealed class WatcherAnalysisService
     public async Task<WatcherAnalysisReceipt> AnalyzeAsync(WatcherCase watcherCase, WatcherEvidencePack pack, CancellationToken ct)
     {
         var cli = _configuration.GetValue("Watcher:AnalysisCli", "claude") ?? "claude";
-        var model = _configuration.GetValue("Watcher:AnalysisModel", ModelIds.ClaudeSonnet5) ?? ModelIds.ClaudeSonnet5;
+        var model = _configuration.GetValue("Watcher:AnalysisModel", ModelIds.ClaudeSonnet55) ?? ModelIds.ClaudeSonnet55;
         var thinkingLevel = _configuration.GetValue("Watcher:AnalysisThinkingLevel", "medium") ?? "medium";
 
         var oneShot = _oneShots?.Get(cli);
@@ -64,6 +64,7 @@ public sealed class WatcherAnalysisService
         var result = await oneShot.RunAsync(new CliOneShotRequest(cli, model, prompt)
         {
             ThinkingLevel = thinkingLevel,
+            IsExplicitPin = true,
             Timeout = TimeSpan.FromSeconds(120),
             Source = AdHocUsageSources.Watcher,
             RecordUsage = true,
@@ -78,8 +79,8 @@ public sealed class WatcherAnalysisService
             return new WatcherAnalysisReceipt
             {
                 CaseId = watcherCase.Id,
-                Model = model,
-                ThinkingLevel = thinkingLevel,
+                Model = result.Usage?.Model ?? result.EffectiveModel ?? model,
+                ThinkingLevel = result.EffectiveThinkingLevel ?? thinkingLevel,
                 Ok = false,
                 Error = result.Error ?? "Analysis call failed without a diagnostic.",
             };
@@ -89,8 +90,8 @@ public sealed class WatcherAnalysisService
         return new WatcherAnalysisReceipt
         {
             CaseId = watcherCase.Id,
-            Model = model,
-            ThinkingLevel = thinkingLevel,
+            Model = result.Usage?.Model ?? result.EffectiveModel ?? model,
+            ThinkingLevel = result.EffectiveThinkingLevel ?? thinkingLevel,
             Summary = summary.Trim(),
             InputTokens = result.Usage?.InputTokens ?? 0,
             OutputTokens = result.Usage?.OutputTokens ?? 0,

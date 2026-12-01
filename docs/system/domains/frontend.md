@@ -202,6 +202,10 @@ a picker below 760 px, keeping the checklist at the top of the content area.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
+Lane card titles are buttons. Enter or Space opens the focused task. In windowed
+lanes, arrow and paging keys move focus between titles. Tab reaches the card's
+other controls, and Shift+F10 opens its task actions menu.
+
 ## Manual task creation
 
 The create dialog resolves the selected project's `cliDefault` and
@@ -1412,7 +1416,7 @@ occur. It is not a claim about tunnel transfer time.
   `MANUAL_MOVE_LANES`, ordered by `LANE_PRESENTATIONS`; moves use
   `BoardMutationsService.changeStateFromDetail` for optimistic paint, Undo,
   and refusal rollback. Runner and exception lanes are never menu targets.
-- `frontend/src/app/services/cli-catalog.store.ts`: boot-hydrated CLI model
+- [`frontend/src/app/features/cli/services/cli-catalog.store.ts`](../../../frontend/src/app/features/cli/services/cli-catalog.store.ts): boot-hydrated CLI model
   catalog cache.
 - `frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`:
   workspace-persistent GPT model and reasoning selection for the canonical

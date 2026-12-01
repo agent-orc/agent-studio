@@ -35,6 +35,7 @@ public sealed class RemoteReviewWorkspace
     private readonly Dictionary<(string Sha, string Step), ReviewBaselineCacheKey> _baselineKeys = new();
 
     private string? _baselineSha;
+    private string? _deliveryBaseSha;
     private string? _integrationHeadSha;
     private string? _reviewedIntegrationTipSha;
     private readonly HashSet<string> _measuredBaselineCachePaths = new(StringComparer.Ordinal);
@@ -368,6 +369,9 @@ public sealed class RemoteReviewWorkspace
         var candidateDependencyRemovers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? lastCandidateStep = null;
         string? reviewMaterial = null;
+        var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
+        var reviewedTargetPaths = resume?.ReviewedTargetPaths;
+        var reviewedTargetMergeBaseSha = resume?.ReviewedTargetMergeBaseSha;
         // AGT-3971: the lead aspect's first streamed usage releases its siblings.
         var firstUsageObservers = new System.Collections.Concurrent.ConcurrentDictionary<string, Action<RemoteAgentUsage>>(
             StringComparer.Ordinal);
@@ -445,10 +449,31 @@ public sealed class RemoteReviewWorkspace
                 .ToArray();
             if (pendingAspects.Length > 0)
             {
-                reviewMaterial = await BuildReviewMaterialAsync(
-                    ReviewMaterialMaximumFiles,
-                    ReviewMaterialMaximumLines,
-                    ct);
+                try
+                {
+                    var material = await LoadReviewMaterialAsync(
+                        ReviewMaterialMaximumFiles, ReviewMaterialMaximumLines, ct);
+                    var paths = material.TotalFiles == material.ChangedFiles.Count
+                        ? material.ChangedFiles
+                        : await DeliveryChangedPathsAsync(ct);
+                    if (paths.Count != material.TotalFiles)
+                        throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
+                            $"The verified delivery range {material.BaseSha}..{material.HeadSha} "
+                            + "could not supply the complete changed-file list.");
+                    reviewMaterial = RenderReviewMaterial(material);
+                    var contained = string.Equals(_baselineSha, material.HeadSha, StringComparison.OrdinalIgnoreCase);
+                    containedDeliveryPaths = contained ? paths : null;
+                    reviewedTargetPaths = contained ? null : paths;
+                    reviewedTargetMergeBaseSha = contained ? null : material.BaseSha;
+                }
+                catch (ReviewInfrastructureException exception) when (exception.Classification == ReviewDeliveryRange.Unavailable)
+                {
+                    // Preserve completed measurements for the ordinary report
+                    // validator, including independently diagnosed product failures.
+                    throw new ReviewInfrastructureException(exception.Classification, exception.Message,
+                        evidence: new("ReviewInfra", await CurrentProofAsync(ct),
+                            commands.ToArray(), artifacts.ToArray(), verdicts.ToArray()));
+                }
                 await RunAspectsAsync(pendingAspects);
             }
             RestorePlanOrder(commands, plannedCommands, command => command.StepId, item => item.StepId);
@@ -580,8 +605,7 @@ public sealed class RemoteReviewWorkspace
                     authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
                 var input = ReviewAspectInputBudget.Compose(
                     authored,
-                    reviewMaterial ??= await BuildReviewMaterialAsync(
-                        ReviewMaterialMaximumFiles, ReviewMaterialMaximumLines, ct),
+                    reviewMaterial!,
                     screenshots);
                 var prompt = input.Prompt;
                 if (input.Report != "No review input omitted.")
@@ -1342,7 +1366,7 @@ public sealed class RemoteReviewWorkspace
             if (string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase))
             {
                 verdict = VisualReviewEvidence.EnforceMissingScreenshots(verdict,
-                    await ChangedPathsAgainstBaselineAsync(ct),
+                    containedDeliveryPaths ?? reviewedTargetPaths ?? await DeliveryChangedPathsAsync(ct),
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
@@ -1468,7 +1492,10 @@ public sealed class RemoteReviewWorkspace
                     DateTime.UtcNow,
                     commands.ToArray(),
                     artifacts.ToArray(),
-                    verdicts.ToArray()),
+                    verdicts.ToArray(),
+                    containedDeliveryPaths,
+                    reviewedTargetPaths,
+                    reviewedTargetMergeBaseSha),
                 ct);
         }
 
@@ -1476,16 +1503,30 @@ public sealed class RemoteReviewWorkspace
             .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
             .Select(command => command.Aspect)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        IReadOnlyList<string> changedPaths = [];
-        if (verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
-                                   && ReviewGradingPolicy.IsBlockingToken(verdict.Status)))
+        var hasBlockingSemanticVerdict = verdicts.Any(verdict => semanticAspects.Contains(verdict.Aspect)
+                                                                && ReviewGradingPolicy.IsBlockingToken(verdict.Status));
+        var changedPaths = containedDeliveryPaths ?? reviewedTargetPaths
+            ?? (hasBlockingSemanticVerdict ? await DeliveryChangedPathsAsync(ct) : []);
+        if (hasBlockingSemanticVerdict && _deliveryBaseSha is not null
+            && string.Equals(_baselineSha, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+            containedDeliveryPaths ??= changedPaths;
+        if (hasBlockingSemanticVerdict)
         {
-            changedPaths = await ChangedPathsAgainstBaselineAsync(ct);
             for (var index = 0; index < verdicts.Count; index++)
                 if (semanticAspects.Contains(verdicts[index].Aspect))
                     verdicts[index] = ReviewDiffEvidencePolicy.Normalize(verdicts[index], changedPaths);
         }
-        var proof = (await CurrentProofAsync(ct)) with { ChangedPaths = changedPaths };
+        // Legacy checkpoints can retain verdicts without the paths shown to the reviewer.
+        var missingCheckpointMaterial = resume is not null && reviewedTargetPaths is null
+            && !hasBlockingSemanticVerdict && commands.Any(command => semanticAspects.Contains(command.Aspect));
+        var currentProof = await CurrentProofAsync(ct);
+        var proof = currentProof with
+        {
+            MergeBaseSha = reviewedTargetMergeBaseSha ?? currentProof.MergeBaseSha
+                ?? (containedDeliveryPaths is null ? null : _subject.ExpectedResultSha),
+            ChangedPaths = containedDeliveryPaths is not null ? [] : missingCheckpointMaterial ? null : changedPaths,
+            DeliveryChangedPaths = containedDeliveryPaths,
+        };
         // AGT-2749: a lone "concerns" verdict is a reservation, not a refusal
         // (AGT-2706 settled ProductFailure with every aspect pass and one
         // documentation-impact concern). ReviewGradingPolicy is the single
@@ -1536,17 +1577,21 @@ public sealed class RemoteReviewWorkspace
             .Select(command => command.StepId)
             .ToArray();
 
-    private async Task<IReadOnlyList<string>> ChangedPathsAgainstBaselineAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<string>> DeliveryChangedPathsAsync(CancellationToken ct)
     {
         try
         {
-            var baseline = await ResolveBaselineShaAsync(ct);
+            var baseline = await ResolveDeliveryBaseAsync(ct);
+            var paths = new List<string>();
             var result = await ProcessRunner.RunAsync(
-                "git", ["diff", "--name-only", baseline, _subject.ExpectedResultSha],
-                RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
-            return result.Success
-                ? result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-                : [];
+                "git", MergeBaseDiffMaterial.ChangedFileArguments(baseline, _subject.ExpectedResultSha),
+                RepositoryPath,
+                onStdOut: line =>
+                {
+                    if (line.Length > 0) paths.Add(line);
+                },
+                environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+            return result.Success ? paths : [];
         }
         catch (ReviewInfrastructureException exception)
         {
@@ -1735,9 +1780,14 @@ public sealed class RemoteReviewWorkspace
             var execution = await RunCommandAsync(command.StepId, command.FileName,
                 ["-lc", command.Arguments[1] + $" --results-directory \"$1\" --logger 'trx;LogFileName={ReviewDotNetTestRun.FileName}'",
                     "review-vstest", results], command.TimeoutSeconds, directory, ct, environment);
-            var run = ReviewDotNetTestRun.Read(Path.Combine(results, ReviewDotNetTestRun.FileName), filter,
+            var reportPath = Path.Combine(results, ReviewDotNetTestRun.FileName);
+            var run = ReviewDotNetTestRun.Read(reportPath, filter,
                 head, tree, execution.Process, execution.Signal);
-            return execution with { Process = execution.Process with { ReviewTestRun = run } };
+            return execution with { Process = execution.Process with
+            {
+                ReviewTestRun = run,
+                ReviewTestReportPath = reportPath,
+            } };
         }
         finally
         {
@@ -3844,10 +3894,42 @@ public sealed class RemoteReviewWorkspace
         return _baselineSha;
     }
 
+    private async Task<string> ResolveDeliveryBaseAsync(CancellationToken ct)
+    {
+        if (_deliveryBaseSha is not null) return _deliveryBaseSha;
+        var mergeBase = await ResolveBaselineShaAsync(ct);
+        if (!string.Equals(mergeBase, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+            return _deliveryBaseSha = mergeBase;
+
+        var range = _subject.DeliveryRange;
+        if (range?.BaseSha is { Length: 40 or 64 } sha && sha.All(Uri.IsHexDigit))
+        {
+            // The handoff must name an ancestor. A review receipt must also
+            // reproduce its original merge base against its recorded target tip.
+            var target = range.ReviewAttemptId is null ? sha : range.ReviewedTargetTipSha;
+            if (target is { Length: 40 or 64 } && target.All(Uri.IsHexDigit))
+            {
+                var proof = await ProcessRunner.RunAsync("git", ["merge-base", target, _subject.ExpectedResultSha],
+                    RepositoryPath, environment: ProcessEnvironment(), clearEnvironment: true, ct: ct);
+                if (proof.Success && string.Equals(proof.StdOut.Trim(), sha, StringComparison.OrdinalIgnoreCase))
+                    return _deliveryBaseSha = sha.ToLowerInvariant();
+            }
+        }
+        throw new ReviewInfrastructureException(ReviewDeliveryRange.Unavailable,
+            $"Target {_subject.Plan.IntegrationRef} at {_integrationHeadSha} contains result {_subject.ExpectedResultSha}. "
+            + $"Original delivery range unavailable for subject {_subject.SubjectId}, source run {_subject.SourceRunId} "
+            + $"(recorded base: {range?.BaseSha ?? "missing"}).");
+    }
+
+    internal async Task<string> BuildReviewMaterialAsync(
+        int maximumFiles,
+        int maximumLines,
+        CancellationToken ct)
+        => RenderReviewMaterial(await LoadReviewMaterialAsync(maximumFiles, maximumLines, ct));
+
     /// <summary>
-    /// Builds the immutable delivery material appended to every semantic aspect
-    /// prompt. The comparison base is always the merge-base between the exact
-    /// Result-SHA and a freshly fetched integration ref. Both Git streams are
+    /// Loads the immutable delivery material appended to every semantic aspect
+    /// prompt. A contained result uses its attested delivery range. Both Git streams are
     /// counted while only their bounded heads are retained, so exceeding either
     /// budget can never look like a complete diff.
     ///
@@ -3858,7 +3940,7 @@ public sealed class RemoteReviewWorkspace
     /// and the miss is recorded as a demand. Either way the read time is
     /// reported for the review material p95.</para>
     /// </summary>
-    internal async Task<string> BuildReviewMaterialAsync(
+    private async Task<MergeBaseDiffMaterial> LoadReviewMaterialAsync(
         int maximumFiles,
         int maximumLines,
         CancellationToken ct)
@@ -3866,7 +3948,7 @@ public sealed class RemoteReviewWorkspace
         if (maximumFiles <= 0) throw new ArgumentOutOfRangeException(nameof(maximumFiles));
         if (maximumLines <= 0) throw new ArgumentOutOfRangeException(nameof(maximumLines));
 
-        var baselineSha = await ResolveBaselineShaAsync(ct);
+        var baselineSha = await ResolveDeliveryBaseAsync(ct);
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var (stored, missReason) = await ReadStoredReviewMaterialAsync(baselineSha, maximumFiles, maximumLines, ct);
         MergeBaseDiffMaterial material;
@@ -3902,7 +3984,7 @@ public sealed class RemoteReviewWorkspace
             $"lines={material.DiffLines.Count}/{material.TotalDiffLines} truncated={material.Truncated.ToString().ToLowerInvariant()} " +
             $"source={(stored is null ? SourceReviewMaterialSources.Fallback : SourceReviewMaterialSources.Object)} " +
             $"elapsedMs={elapsed} digest={material.ContentSha256}");
-        return RenderReviewMaterial(_subject.Plan.IntegrationRef!, material);
+        return material;
     }
 
     private async Task<(MergeBaseDiffMaterial? Material, string? MissReason)> ReadStoredReviewMaterialAsync(
@@ -3919,6 +4001,13 @@ public sealed class RemoteReviewWorkspace
                 SourceDiffObjectOptions.RendererVersion,
                 ct);
             if (stored is null) return (null, "object-missing");
+            if (stored.RepositoryId != _subject.RepositoryId
+                || !string.Equals(stored.BaseSha, baselineSha, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(stored.HeadSha, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                || stored.Options != SourceDiffObjectOptions.Review(maximumFiles, maximumLines)
+                || stored.RendererVersion != SourceDiffObjectOptions.RendererVersion
+                || stored.MaximumFiles != maximumFiles || stored.MaximumLines != maximumLines)
+                return (null, "object-key-mismatch");
             var material = MergeBaseDiffMaterial.FromObject(stored);
             // A stored body that no longer matches its digest is not evidence.
             return string.Equals(material.ContentSha256, stored.ContentSha256, StringComparison.Ordinal)
@@ -3962,11 +4051,9 @@ public sealed class RemoteReviewWorkspace
     internal const string SharedMaterialMarker = "<!-- remote-review-shared-material-v1 -->";
 
     /// <summary>
-    /// Renders the prompt section from a diff object. The text depends only on
-    /// the integration ref name and the object, so an object read from the Task
-    /// Server and a fallback computation of the same key render byte-identically.
+    /// Renders the same prompt for a stored or locally computed delivery diff.
     /// </summary>
-    internal static string RenderReviewMaterial(string integrationRef, MergeBaseDiffMaterial material)
+    private string RenderReviewMaterial(MergeBaseDiffMaterial material)
     {
         var baselineSha = material.BaseSha;
         var resultSha = material.HeadSha;
@@ -3980,10 +4067,17 @@ public sealed class RemoteReviewWorkspace
         var text = new StringBuilder();
         text.AppendLf("## Authoritative delivery review material");
         text.AppendLf();
-        text.AppendLf($"- Integration ref: `{integrationRef}` (freshly fetched)");
-        text.AppendLf($"- Merge base: `{baselineSha}`");
+        var contained = string.Equals(_baselineSha, resultSha, StringComparison.OrdinalIgnoreCase);
+        text.AppendLf($"- Integration ref: `{_subject.Plan.IntegrationRef}` at `{_integrationHeadSha}` (freshly fetched)");
+        text.AppendLf($"- Target merge base: `{_baselineSha}`");
+        text.AppendLf($"- Target contains the result: {(contained ? "yes" : "no")}");
+        var source = !contained ? "target merge base" : _subject.DeliveryRange?.ReviewAttemptId is { } prior
+            ? $"accepted review {prior}" : $"source run {_subject.SourceRunId}";
+        text.AppendLf($"- Delivery base: `{baselineSha}` ({source})");
         text.AppendLf($"- Delivery Result-SHA: `{resultSha}`");
         text.AppendLf($"- Changed files: {totalFiles}");
+        text.AppendLf("Judge the implementation against this delivery range. Target containment records integration status. "
+            + "A failure reproduced on the baseline alone supplies no evidence of a coding defect. Cite independent delivery findings.");
         text.AppendLf();
         text.AppendLf("### Changed-file list");
         text.AppendLf();
@@ -5032,7 +5126,10 @@ internal sealed record ReviewExecutionCheckpoint(
     DateTime UpdatedAtUtc,
     IReadOnlyList<ReviewCommandEvidenceDto>? Commands = null,
     IReadOnlyList<ReviewArtifactEvidenceDto>? Artifacts = null,
-    IReadOnlyList<ReviewVerdictDto>? Verdicts = null);
+    IReadOnlyList<ReviewVerdictDto>? Verdicts = null,
+    IReadOnlyList<string>? ContainedDeliveryPaths = null,
+    IReadOnlyList<string>? ReviewedTargetPaths = null,
+    string? ReviewedTargetMergeBaseSha = null);
 
 internal sealed record CommandExecution(
     ProcessResult Process,

@@ -79,6 +79,10 @@ public sealed record ModelSelectionPolicy
     public Dictionary<string, CliModelRouteProfile> LegacyProfiles { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public ModelSelectionMigration Migration { get; init; } = new(0, 0, 0, false);
 
+    internal static ConsumerModelPolicy DefaultPersona { get; } = new(
+        new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
+        Fallbacks: ConsumerFallbacks.Catalogue, SameClassOnly: true);
+
     private static Dictionary<string, ConsumerModelPolicy> Defaults()
     {
         var review = new ConsumerModelPolicy(
@@ -93,11 +97,10 @@ public sealed record ModelSelectionPolicy
             ["review-grade"] = review,
             ["concept-fit"] = review,
             ["chat"] = new(new ConsumerPolicyRoute(CliTypes.Codex), Fallbacks: ConsumerFallbacks.Catalogue),
-            ["one-shot"] = new(new ConsumerPolicyRoute("claude", "claude-haiku-4-5"), Fallbacks: ConsumerFallbacks.Catalogue),
-            ["merge-resolver"] = new(new ConsumerPolicyRoute("claude", "claude-opus-5", "high"), Fallbacks: ConsumerFallbacks.Catalogue),
+            ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
+            ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
-            ["persona"] = new(new ConsumerPolicyRoute("claude", "claude-sonnet-4-5", "high"),
-                Fallbacks: ConsumerFallbacks.Catalogue, SameClassOnly: true),
+            [SelectionConsumers.Persona] = DefaultPersona,
         };
     }
 }
@@ -120,7 +123,7 @@ public sealed class ModelSelectionPolicyStore(
             {
                 var stored = JsonSerializer.Deserialize<ModelSelectionPolicy>(File.ReadAllText(path), Json)
                     ?? throw new InvalidDataException($"Invalid model selection policy: {path}");
-                return _cached = stored with
+                var policyWithComparers = stored with
                 {
                     Consumers = new(stored.Consumers, StringComparer.OrdinalIgnoreCase),
                     Caps = stored.Caps.ToDictionary(pair => pair.Key,
@@ -129,6 +132,9 @@ public sealed class ModelSelectionPolicyStore(
                     ModelFallbacks = new(stored.ModelFallbacks, StringComparer.OrdinalIgnoreCase),
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
                 };
+                if (policyWithComparers.Consumers.TryAdd(SelectionConsumers.Persona, ModelSelectionPolicy.DefaultPersona))
+                    Persist(policyWithComparers);
+                return _cached = policyWithComparers;
             }
 
             var policy = new ModelSelectionPolicy();
@@ -169,9 +175,9 @@ public sealed class ModelSelectionPolicyStore(
             {
                 [consumer] = setting,
             };
-            _cached = current with { Consumers = consumers };
-            Persist(_cached);
-            return _cached;
+            var updated = current with { Consumers = consumers };
+            Persist(updated);
+            return _cached = updated;
         }
     }
 
