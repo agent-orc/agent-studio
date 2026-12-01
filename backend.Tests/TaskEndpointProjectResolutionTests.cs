@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -151,6 +152,44 @@ public sealed class TaskEndpointProjectResolutionTests : IDisposable
         Assert.Equal(beta.Id, listing.RootElement.GetProperty("projectId").GetString());
         var item = Assert.Single(listing.RootElement.GetProperty("items").EnumerateArray());
         Assert.Equal("beta-pending", item.GetProperty("jobId").GetString());
+    }
+
+    [Fact]
+    public void Recognized_project_without_storage_fails_instead_of_falling_back_to_a_legacy_alias()
+    {
+        var metadata = Path.Combine(_workspace, ".metadata");
+        Directory.CreateDirectory(metadata);
+        File.WriteAllText(Path.Combine(metadata, "projects.json"), JsonSerializer.Serialize(new ProjectsFile
+        {
+            NextProjectIdSeq = 2,
+            Projects =
+            [
+                new ProjectRecord
+                {
+                    Id = "PROJ-001", DisplayName = "Beta Project", ShortCode = "GHOST",
+                    WorkspaceId = DefaultWorkspace.Id, StorageLocation = "",
+                },
+            ],
+        }));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _workspace,
+            ["WatchPaths:0:Name"] = "Beta Project",
+            ["WatchPaths:0:Path"] = Beta,
+        }).Build();
+        var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        Assert.Contains(scanner.GetWatchPaths(), entry => entry.Name == "Beta Project");
+
+        foreach (var handle in new[] { "Beta Project", "GHOST", "PROJ-001" })
+        {
+            var selection = TaskEndpointHelpers.ResolveTaskProject(
+                registry, scanner, handle, watchPath: null, allowLegacyProjectAlias: true);
+
+            Assert.Null(selection.Project);
+            Assert.NotNull(selection.Error);
+        }
     }
 
     private WebApplicationFactory<Program> BuildFactory(string profile = "local") =>

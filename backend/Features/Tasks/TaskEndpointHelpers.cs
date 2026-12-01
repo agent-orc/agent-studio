@@ -67,7 +67,10 @@ internal static class TaskEndpointHelpers
         ResolvedTaskProject? resolved = null;
         if (record is not null && !string.IsNullOrWhiteSpace(record.StorageLocation))
             resolved = new(record.Id, record.DisplayName, record.StorageLocation);
-        else if (project is null || allowLegacyProjectAlias)
+        // A recognized registry record is the only acceptable answer for its
+        // handle: when it has no storage, fail instead of letting the legacy
+        // alias pick a different project that shares the name or path.
+        else if (record is null && (project is null || allowLegacyProjectAlias))
         {
             var legacy = scanner.GetWatchPaths().FirstOrDefault(entry =>
                 WatchPathComparison.PathsEqual(entry.Path, project ?? watchPath)
