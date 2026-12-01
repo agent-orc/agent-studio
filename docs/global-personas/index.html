@@ -648,7 +648,7 @@
       </li>
       <li data-implementation-entry="" data-task-key="AGT-4424" data-delivered-at="2026-12-01" data-slice="GP-5 Team detail">
         <strong>AGT-4424 · GP-5 Team detail.</strong>
-        <span>Used option B for GP-D1 through GP-D6. In Team, an Owner can open the four-role installation roster and see the selected persona’s goal measurements, deadlines, evidence, assignments and seven-day budget. Receipt links check both installation access and the owning role. Budget subtotals use the same role scope as the visible duty and assignment rows. Model watch remains in shadow with the available observation and proposal evidence. Decision-watch measurements and publication follow in GP-6.</span>
+        <span>Used option B for GP-D1 through GP-D6. In Team, an Owner can open the four-role installation roster and see the selected persona’s goal measurements, deadlines, evidence, assignments and seven-day budget. Receipt links check both installation access and the owning role. Budget subtotals use the same role scope as the visible duty and assignment rows. The Owner API adds Owner-only routes under <code>/api/personas/installation/team</code>: <code>GET</code> returns the roster, <code>GET /{role}</code> the role detail, <code>GET /{role}/receipt?key=&lt;receipt&gt;</code> one authorized receipt, and <code>POST /{role}/{activate|pause|resume|stop}</code> controls a role’s model watch; the installation chief and unknown roles return 404. Each call requires workspace administration and the persona Owner. Model watch remains in shadow with the available observation and proposal evidence. Decision-watch measurements and publication follow in GP-6.</span>
       </li>
 <!-- agent-studio:implementation-log:end -->
     </ol>
