@@ -368,6 +368,7 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
                 Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
                     Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.LibraryStepV1,
+                    Contract.ReviewCapabilities.ToolStepDependencies,
                     Contract.ReviewCapabilities.GitMaterialization, Contract.CapabilityProtocol.DotNet,
                     .. extra]));
         registration.EnsureSuccessStatusCode();
