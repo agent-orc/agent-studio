@@ -310,6 +310,10 @@ public sealed class AuthorCheckWorkerTests
         Assert.Equal(shutdownDuringImport ? null : "timed-out", result?.Status);
     }
 
+    [Fact]
+    public Task Exit_125_before_step_evidence_is_preserved_when_inspect_cannot_confirm_refusal()
+        => Named_worker_runs_approved_steps_and_settles_observed_results("exit-125-before-evidence", "unavailable");
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
@@ -343,10 +347,19 @@ public sealed class AuthorCheckWorkerTests
         await Git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Base");
         var prerequisite = (await Git(repo, "rev-parse", "HEAD")).Trim();
         var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
-        var runtime = Path.Combine(root.Path, scenario == "slow-build" ? "slow-runtime" : "runtime");
+        var runtime = Path.Combine(root.Path, scenario switch
+        {
+            "slow-build" => "slow-runtime",
+            "exit-125-before-evidence" => "exit-125-runtime",
+            _ => "runtime",
+        });
         await File.WriteAllTextAsync(runtime, """
             #!/bin/sh
             set -eu
+            if [ "${0##*/}" = exit-125-runtime ]; then
+                [ "$1" != inspect ] || exit 1
+                [ "$1" != run ] || exec sh -c 'exit 125'
+            fi
             [ "$1" = run ] || exit 0
             shift
             while [ "$1" != --entrypoint ]; do
@@ -374,7 +387,7 @@ public sealed class AuthorCheckWorkerTests
         var name = scenario switch
         {
             "class" or "missing-class" => "test",
-            "red-build" or "exit-124" or "unavailable-build" or "slow-build" or "expired-build" => "build",
+            "red-build" or "exit-124" or "exit-125-before-evidence" or "unavailable-build" or "slow-build" or "expired-build" => "build",
             _ => scenario,
         };
         var planSteps = new List<AuthorCheckPlanStep> { new("prepare", "test -f source.txt; touch prepared") };
@@ -406,6 +419,8 @@ public sealed class AuthorCheckWorkerTests
         var acquired = scenario == "expired-build" ? now.AddSeconds(-budget - 1) : now;
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, acquired, now.AddSeconds(30), 1, 4);
+        if (scenario == "exit-125-before-evidence")
+            lease = lease with { PhysicalGrant = new("host", 1, 4, new(512L << 20, 256)) };
         var work = new AuthorCheckWork(snapshot, profile, AuthorCheckProtocol.PlanDigest(profile.PlanRevision!, name),
             now.AddSeconds(AuthorCheckProtocol.WorkSeconds), Plan: new(name, AuthorCheckProtocol.ProfileDigest(profile), budget, planSteps, selector));
         AuthorCheckSettlement? settlement = null;
@@ -442,7 +457,7 @@ public sealed class AuthorCheckWorkerTests
             Assert.Empty(observed);
             Assert.False(Directory.Exists(checkout));
         }
-        else if (scenario == "unavailable-build")
+        else if (scenario is "unavailable-build" or "exit-125-before-evidence")
             Assert.Empty(observed);
         else
             Assert.Equal(planSteps.Select(step => step.Id), observed.Select(step => step.Id));
@@ -459,6 +474,7 @@ public sealed class AuthorCheckWorkerTests
             Assert.Contains("Error: fixture build failed", log);
         }
         if (scenario == "exit-124") Assert.Equal(124, observed[^1].ExitCode);
+        if (scenario == "exit-125-before-evidence") Assert.Equal(125, settlement.ExitCode);
         if (expectedStatus == "timed-out")
         {
             Assert.Equal(124, settlement.ExitCode);
