@@ -27,6 +27,10 @@ describe('ModelMigrationBadgeComponent', () => {
     from: 'gpt-5.5-sol', to: 'gpt-6-sol', family: 'gpt-sol', safeAuto: true,
     reason: 'Superseded generation.',
   };
+  const haikuMigration: ModelMigrationEntry = {
+    from: 'claude-haiku-4-5', to: 'claude-haiku-5-5', family: 'claude-haiku', safeAuto: false,
+    thinkingLevel: 'low', reason: 'Start with low effort for bounded steps.',
+  };
   const notOfferedNote = 'Not offered by the installed codex-cli 0.151.0.';
   const codexModels: CliModelInfo[] = [
     { id: 'gpt-5.5-sol', label: 'GPT-5.5 Sol', multiplier: null, vendor: 'openai', isDefault: false,
@@ -52,7 +56,7 @@ describe('ModelMigrationBadgeComponent', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: ModelMigrationCatalogStore, useValue: {
-          proposalFor: (model: string | null) => [solMigration, lunaMigration, sol61Migration, retiredMigration].find((m) => m.from === model) ?? null,
+          proposalFor: (model: string | null) => [solMigration, lunaMigration, sol61Migration, retiredMigration, haikuMigration].find((m) => m.from === model) ?? null,
         } },
         { provide: CliCatalogStore, useValue: { modelsFor: () => codexModels } },
         { provide: TaskService, useValue: tasks },
@@ -116,12 +120,23 @@ describe('ModelMigrationBadgeComponent', () => {
     const event = new MouseEvent('click');
 
     component.onApply(event);
-    expect(tasks.setJobModel).toHaveBeenCalledWith('job-1', 'gpt-6-sol', undefined);
+    expect(tasks.setJobModel).toHaveBeenCalledWith('job-1', 'gpt-6-sol', undefined, undefined, undefined);
 
     component.onApplyProject(event);
     expect(tasks.applyProjectModelMigration).toHaveBeenCalledWith('Studio', 'gpt-5.6-sol');
     expect(notifications.success).toHaveBeenLastCalledWith('Model updated to gpt-6-sol on 2 cards.');
     fixture.detectChanges();
+  });
+
+  it('saves the recommended Claude effort and preserves a hard pin', async () => {
+    const { fixture, component, tasks } = await create({
+      model: 'claude-haiku-4-5', cliType: 'claude', thinkingLevel: 'medium', pinMode: 'hard', jobId: 'job-haiku',
+    });
+    component.toggle(new MouseEvent('click'));
+    fixture.detectChanges();
+    expect(component.targetLevel()?.level).toBe('low');
+    component.onApply(new MouseEvent('click'));
+    expect(tasks.setJobModel).toHaveBeenCalledWith('job-haiku', 'claude-haiku-5-5', undefined, 'hard', 'low');
   });
 
   it('reports failed project updates without claiming the migration succeeded', async () => {

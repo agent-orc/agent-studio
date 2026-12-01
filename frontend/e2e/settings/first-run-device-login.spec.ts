@@ -49,6 +49,55 @@ async function mockSignedOutClaudeHost(page: Page): Promise<void> {
   }]));
 }
 
+test('coding join requires owner step-up before requesting a token', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSignedOutClaudeHost(page);
+  let verified = false;
+  let issues = 0;
+  await page.route('**/api/v1/studio/auth/step-up', route => {
+    verified = route.request().postDataJSON().code === '654321';
+    return route.fulfill({ status: verified ? 200 : 401,
+      json: verified ? { verified } : { code: 'invalid-second-factor' } });
+  });
+  await page.route('**/api/v1/management/host-join-tokens', route => {
+    expect(verified).toBe(true);
+    verified = false;
+    issues++;
+    expect(route.request().postDataJSON()).toEqual({
+      serverUrl: 'https://tasks.example.test', runnerName: 'coding-b', role: 'coding',
+    });
+    return route.fulfill({ status: 201, json: {
+      joinToken: 'mock-join-receipt', runnerId: 'coding-b', expiresAt: '2026-11-28T12:15:00Z',
+    } });
+  });
+  await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
+  const form = page.getByTestId('first-run-join-host');
+  const issue = form.getByTestId('first-run-generate-join');
+  const factor = form.getByTestId('first-run-join-factor');
+  await form.getByTestId('first-run-join-url').fill('https://tasks.example.test');
+  await form.getByTestId('first-run-join-name').fill('coding-b');
+  await expect(issue).toBeDisabled();
+  await expect(form.getByTestId('first-run-join-passkey')).toBeEnabled();
+  mkdirSync(shots, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await form.screenshot({ path: join(shots, `coding-join-${theme}.png`) });
+  }
+  await factor.fill('123456');
+  await issue.click();
+  await expect(form.getByRole('alert')).toHaveText(/Owner verification failed/);
+  expect(issues).toBe(0);
+  await expect(factor).toHaveValue('');
+  await factor.fill('654321');
+  await issue.click();
+  await expect(form.getByTestId('first-run-download-join')).toBeVisible();
+  await expect(form.getByTestId('first-run-join-command')).toContainText('--runner-name coding-b --role coding');
+  expect(issues).toBe(1);
+  await form.getByTestId('first-run-join-role').selectOption('review');
+  await expect(factor).toHaveCount(0);
+  await expect(form.getByTestId('first-run-download-join')).toHaveCount(0);
+});
+
 // AGT-3225: the first-run checklist starts provider sign-in through the same Task Server
 // device-login API as the Access and Execution Hosts actions.
 test('networked first-run provider sign-in uses the shared device-login API', async ({ page }) => {

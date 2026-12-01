@@ -844,6 +844,7 @@ public record OrchestratorOverrideRequest
 public record SetJobModelRequest
 {
     public string? Model { get; init; }
+    public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
 }
 

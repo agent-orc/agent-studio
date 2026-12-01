@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,9 +35,10 @@ export function completedTestSummary(report) {
     + `Tests  ${report.numPassedTests} passed (${report.numTotalTests})`;
 }
 
-export async function runUnitTests(args, run = runAngular, writeLine = console.log) {
-  const reportDir = await mkdtemp(join(tmpdir(), 'agent-studio-vitest-'));
-  const reportPath = join(reportDir, 'report.json');
+export async function runUnitTests(args, run = runAngular, writeLine = console.log, retainedReportPath) {
+  const reportDir = retainedReportPath ? null : await mkdtemp(join(tmpdir(), 'agent-studio-vitest-'));
+  const reportPath = retainedReportPath || join(reportDir, 'report.json');
+  if (retainedReportPath) await (await open(retainedReportPath, 'wx')).close();
   try {
     const code = await run(args, reportPath);
     if (code !== 0) return code;
@@ -56,10 +57,12 @@ export async function runUnitTests(args, run = runAngular, writeLine = console.l
     writeLine(summary);
     return 0;
   } finally {
-    await rm(reportDir, { recursive: true, force: true });
+    if (reportDir) await rm(reportDir, { recursive: true, force: true });
   }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exitCode = await runUnitTests(process.argv.slice(2));
+  process.exitCode = await runUnitTests(
+    process.argv.slice(2), undefined, undefined, process.env.AGENT_STUDIO_GATE_VITEST_REPORT,
+  );
 }

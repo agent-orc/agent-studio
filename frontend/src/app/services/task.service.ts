@@ -2262,10 +2262,11 @@ export class TaskService {
     );
   }
 
-  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard') {
+  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard',
+    thinkingLevel?: string) {
     return this.http.put(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/model`,
-      { model, ...(pinMode ? { pinMode } : {}) },
+      { model, ...(pinMode ? { pinMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }

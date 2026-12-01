@@ -18,6 +18,7 @@ import { firstRunReadiness } from './first-run-readiness';
 import { readInstallationIdentity } from './first-run-installation';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
+import { requestHostJoin } from './first-run-host-join';
 
 /** Installation facts are re-read from the authority and runner probes on every refresh. */
 @Component({
@@ -72,6 +73,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   readonly joinCopyLabel = signal('Copy command');
   readonly joinError = signal<string | null>(null);
   readonly joining = signal(false);
+  readonly joinFactorCode = signal('');
+  readonly joinFactorValid = computed(() => /^\d{6}$/.test(this.joinFactorCode()));
   readonly joinValid = computed(() => /^https:\/\/[^\s/@?#]+\/?$/.test(this.joinServerUrl().trim())
     && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(this.joinRunnerName().trim()));
   readonly joinCommand = computed(() => `chmod 600 ./join.token && sudo ./agent-studio-setup --mode agent-host --join-token-file ./join.token --runner-name ${this.joinRunnerName().trim()} --role ${this.joinRole()}`);
@@ -270,21 +273,18 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     if (key) this.keyCopyLabel.set(await copyTextToClipboard(key) ? 'Copied' : 'Copy failed');
   }
 
-  generateJoinToken(): void {
-    if (!this.joinValid() || this.joining()) return;
+  async generateJoinToken(usePasskey = false): Promise<void> {
+    const request = { serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(), role: this.joinRole() };
+    const code = this.joinFactorCode();
+    if (!this.joinValid() || this.joining() || (request.role === 'coding' && !usePasskey && !this.joinFactorValid())) return;
     this.joining.set(true);
     this.joinToken.set(null);
     this.joinError.set(null);
-    this.http.post<HostJoinToken>('/api/v1/management/host-join-tokens', {
-      serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(),
-      role: this.joinRole(),
-    }).subscribe({
-      next: issued => { this.joinToken.set(issued); this.joining.set(false); },
-      error: () => {
-        this.joinError.set('The join token could not be issued. Check the host name and owner session.');
-        this.joining.set(false);
-      },
-    });
+    this.joinFactorCode.set('');
+    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : code);
+    this.joinToken.set(result.token);
+    this.joinError.set(result.error);
+    this.joining.set(false);
   }
   downloadJoinToken(): void {
     const token = this.joinToken()?.joinToken;

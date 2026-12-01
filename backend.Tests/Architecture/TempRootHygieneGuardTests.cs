@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -23,6 +24,47 @@ namespace AgentStudio.Tests.Architecture;
 /// </summary>
 public sealed class TempRootHygieneGuardTests
 {
+    private const string SharedTempRoot =
+        @"(?:TestTempRoot\s*\.\s*(?:SuiteRoot|HostTempRoot)\b|Path\s*\.\s*GetTempPath\s*\(\s*\))";
+
+    private const string DirectoryEnumeration =
+        @"(?:Enumerate|Get)(?:Directories|FileSystem(?:Entries|Infos))\s*\(";
+
+    // The single-argument fault-injection deletes remove empty blockers.
+    // A nonempty DirectoryInfo.Delete argument can enable recursion at runtime.
+    private static readonly Regex BatchPilotCleanup = new(
+        @"\bDirectory\s*\.\s*Delete\s*\((?!\s*blockedPath!\s*\))"
+        + @"|\b(?:TryDelete|DeleteDirectory)\s*\("
+        + @"|(?<!\b(?:File|Directory)\s*)\.\s*Delete\s*\((?!\s*\))",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex SharedRootCleanup = new(
+        @"\bSweepStaleSuiteRoots\s*\([^;]*?\)"
+        + @"|\b(?:Delete|TryDelete|DeleteDirectory)\s*\(\s*(?:path\s*:\s*)?" + SharedTempRoot,
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex SharedRootEnumeration = new(
+        EnumerateRoot(SharedTempRoot), RegexOptions.CultureInvariant);
+
+    private static readonly Regex SharedRootAliasEnumeration = new(
+        @"\b(?<path>\w+)\s*=\s*" + SharedTempRoot + @"\s*;[\s\S]*?"
+        + "(?:" + EnumerateRoot(@"\k<path>") + ")"
+        + @"|\b(?<info>\w+)\s*=\s*new\s+DirectoryInfo\s*\(\s*" + SharedTempRoot
+        + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*" + DirectoryEnumeration,
+        RegexOptions.CultureInvariant);
+
+    // A field initializer, an expression-bodied property, an auto-property
+    // initializer, or a getter that returns the value: each caches the root in a member.
+    private const string MemberValue =
+        @"(?:=>?\s*|\{\s*(?:(?:private|protected|internal)\s+)?get\s*;\s*(?:(?:private\s+|protected\s+|internal\s+)?(?:set|init)\s*;\s*)?\}\s*=\s*"
+        + @"|\{\s*get\s*(?:=>\s*|\{\s*return\s+))";
+
+    private static readonly Regex SharedRootFieldInitializer = new(
+        @"\b(?:string|String)\s+(?<path>\w+)\s*" + MemberValue + SharedTempRoot + @"\s*;"
+        + @"|\bDirectoryInfo\s+(?<info>\w+)\s*" + MemberValue
+        + @"new\s*(?:DirectoryInfo\s*)?\(\s*" + SharedTempRoot + @"\s*\)\s*;",
+        RegexOptions.CultureInvariant);
+
     /// <summary>
     /// Projects whose <see cref="Path.GetTempPath"/> callers rely on the
     /// redirect, so each of them must carry the module initializer that installs
@@ -119,6 +161,172 @@ public sealed class TempRootHygieneGuardTests
 
         Assert.False(Directory.Exists(path));
     }
+
+    [Fact]
+    public void Batch_pilot_fixtures_use_owned_workspaces_for_recursive_cleanup()
+    {
+        var root = RepoRoot();
+        var files = CSharpSourceScanner.SourceFiles(root, "backend.Tests")
+            .Where(file => File.ReadAllText(file).Contains("BatchGatePilotServiceTests", StringComparison.Ordinal));
+        var violations = CleanupSites(root, files, code => BatchPilotCleanup.Matches(code))
+            .Select(match => match.Site).ToArray();
+
+        Assert.True(violations.Length == 0,
+            "Use TempWorkspace for recursive cleanup in batch pilot fixtures:\n"
+            + string.Join("\n", violations));
+    }
+
+    [Theory]
+    [InlineData("sibling.Delete(removeChildren);", true)]
+    [InlineData("sibling.Delete(recursive: removeChildren);", true)]
+    [InlineData("new DirectoryInfo(siblingPath).Delete(removeChildren);", true)]
+    [InlineData("sibling.Delete();", false)]
+    [InlineData("File.Delete(blocker);", false)]
+    [InlineData("Directory.Delete(blockedPath!);", false)]
+    [InlineData("_ownedWorkspace.Dispose();", false)]
+    public void Batch_pilot_cleanup_guard_checks_the_recursive_overload(string source, bool violation)
+        => Assert.Equal(violation, BatchPilotCleanup.IsMatch(CSharpSourceScanner.MaskCommentsAndLiterals(source)));
+
+    [Fact]
+    public void Only_the_suite_owner_sweeps_shared_temp_roots()
+    {
+        var root = RepoRoot();
+        var directories = Directory.EnumerateDirectories(root, "*.Tests")
+            .Select(directory => Path.GetFileName(directory))
+            .Append("testsupport");
+        var files = directories.SelectMany(directory => CSharpSourceScanner.SourceFiles(root, directory))
+            .Where(file => CSharpSourceScanner.Relative(root, file) != "testsupport/TestTempRoot.cs");
+        var violations = CleanupSites(root, files, FindSharedRootCleanup)
+            .Where(match => !(match.File == "backend.Tests/Architecture/TempRootHygieneGuardTests.cs"
+                && match.Source == "SweepStaleSuiteRoots(baseDirectory.Path, now)"))
+            .Select(match => match.Site)
+            .ToArray();
+
+        Assert.True(violations.Length == 0,
+            "TestTempRoot owns shared temp root cleanup:\n" + string.Join("\n", violations));
+    }
+
+    [Theory]
+    [InlineData("foreach (var child in Directory.EnumerateDirectories(TestTempRoot.SuiteRoot)) Directory.Delete(child, true);", true)]
+    [InlineData("var root = Path.GetTempPath(); foreach (var child in Directory.GetDirectories(root)) Directory.Delete(child, true);", true)]
+    [InlineData("var root = TestTempRoot.HostTempRoot; return new DirectoryInfo(root).GetDirectories();", true)]
+    [InlineData("var root = new DirectoryInfo(TestTempRoot.SuiteRoot); return root.EnumerateFileSystemInfos();", true)]
+    [InlineData("var root = Path.Combine(Path.GetTempPath(), name); return Directory.EnumerateDirectories(root);", false)]
+    [InlineData("return Directory.GetDirectories(workspace.Path);", false)]
+    public void Shared_root_cleanup_guard_checks_where_children_are_enumerated(string body, bool violation)
+    {
+        var source = CSharpSourceScanner.MaskCommentsAndLiterals($"void Fixture() {{ {body} }}");
+        Assert.Equal(violation, FindSharedRootCleanup(source).Any());
+    }
+
+    [Theory]
+    [InlineData("private readonly string _root = TestTempRoot.SuiteRoot;",
+        "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", true)]
+    [InlineData("private static readonly string _root = Path.GetTempPath();",
+        "foreach (var child in Directory.EnumerateDirectories(Fixture._root)) Directory.Delete(child, true);", true)]
+    [InlineData("private readonly DirectoryInfo _root = new DirectoryInfo(TestTempRoot.HostTempRoot);",
+        "foreach (var child in this._root.GetDirectories()) child.Delete(true);", true)]
+    [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
+        "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", false)]
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private static string Root { get; } = Path.GetTempPath();",
+        "foreach (var child in Directory.EnumerateDirectories(Fixture.Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root { get => TestTempRoot.HostTempRoot; }",
+        "foreach (var child in Directory.GetDirectories(this.Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root { get { return TestTempRoot.SuiteRoot; } }",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private DirectoryInfo Root => new DirectoryInfo(TestTempRoot.SuiteRoot);",
+        "foreach (var child in Root.GetDirectories()) child.Delete(true);", true)]
+    [InlineData("private string Root => Path.Combine(TestTempRoot.SuiteRoot, name);",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", false)]
+    public void Shared_root_cleanup_guard_checks_field_initializers(string field, string body, bool violation)
+    {
+        var source = CSharpSourceScanner.MaskCommentsAndLiterals(
+            $"class Fixture {{ void Clean() {{ {body} }} {field} }}");
+        Assert.Equal(violation, FindSharedRootCleanup(source).Any());
+    }
+
+    [Fact]
+    public void Shared_root_cleanup_guard_scopes_fields_to_their_declaring_type()
+    {
+        const string source = """
+            class Reader
+            {
+                private readonly string _root = TestTempRoot.SuiteRoot;
+                public bool Exists() => Directory.Exists(_root);
+            }
+            class Fixture
+            {
+                private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, "owned");
+                public string[] Children() => Directory.GetDirectories(_root);
+            }
+            """;
+        Assert.Empty(FindSharedRootCleanup(CSharpSourceScanner.MaskCommentsAndLiterals(source)));
+    }
+
+    private static string EnumerateRoot(string path) =>
+        @"\bDirectory\s*\.\s*" + DirectoryEnumeration + @"\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
+        + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*" + DirectoryEnumeration;
+
+    private static IEnumerable<Match> FindSharedRootCleanup(string code)
+    {
+        // The suite owner alone enumerates shared-root children. Guard the enumeration
+        // so handing off the results to a cleanup helper cannot conceal a sweep.
+        var directMatches = SharedRootCleanup.Matches(code).Concat(SharedRootEnumeration.Matches(code));
+        if (!Regex.IsMatch(code, DirectoryEnumeration, RegexOptions.CultureInvariant))
+            return directMatches;
+
+        var methods = CSharpSourceScanner.Methods(code).ToArray();
+        var localMatches = methods
+            .SelectMany(method => SharedRootAliasEnumeration.Matches(code, method.Start)
+                .TakeWhile(match => match.Index < method.End)
+                .Where(match => match.Index + match.Length <= method.End));
+        return directMatches.Concat(localMatches).Concat(FindSharedRootFieldEnumerations(code, methods));
+    }
+
+    private static IEnumerable<Match> FindSharedRootFieldEnumerations(
+        string code, IReadOnlyList<CSharpSourceScanner.MethodSpan> methods)
+    {
+        var fields = SharedRootFieldInitializer.Matches(code);
+        if (fields.Count == 0)
+            yield break;
+
+        var types = CSharpSourceScanner.Types(code).ToArray();
+        CSharpSourceScanner.TypeSpan? DeclaringType(int index) =>
+            types.LastOrDefault(type => type.Start <= index && index < type.End);
+
+        foreach (Match field in fields)
+        {
+            if (methods.Any(method => method.Start <= field.Index && field.Index < method.End)
+                || DeclaringType(field.Index) is not { } type)
+                continue;
+
+            var qualifier = @"(?:(?:this|" + Regex.Escape(type.Name) + @")\s*\.\s*)?";
+            var path = field.Groups["path"];
+            var name = qualifier + Regex.Escape(path.Success ? path.Value : field.Groups["info"].Value);
+            var pattern = path.Success
+                ? EnumerateRoot(name)
+                : @"(?<![\w.])" + name + @"\s*\.\s*" + DirectoryEnumeration;
+            var enumerations = new Regex(pattern, RegexOptions.CultureInvariant);
+
+            foreach (var match in enumerations.Matches(code, type.Start).TakeWhile(match => match.Index < type.End))
+            {
+                if (DeclaringType(match.Index) == type)
+                    yield return match;
+            }
+        }
+    }
+
+    private static IEnumerable<(string File, string Site, string Source)> CleanupSites(
+        string root, IEnumerable<string> files, Func<string, IEnumerable<Match>> cleanup)
+        => files.SelectMany(file =>
+        {
+            var code = CSharpSourceScanner.MaskCommentsAndLiterals(CSharpSourceScanner.Read(file));
+            var relative = CSharpSourceScanner.Relative(root, file);
+            return cleanup(code).Select(match =>
+                (relative, $"{relative}:{CSharpSourceScanner.LineAt(code, match.Index)}", match.Value));
+        });
 
     /// <summary>
     /// A suite root a killed test host left behind is residue after
