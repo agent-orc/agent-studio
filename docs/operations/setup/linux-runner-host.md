@@ -437,6 +437,68 @@ onboarding path.
 
 ### Host enrolment and capacity record
 
+#### Attach coding to an observed Linux machine
+
+The installation Owner uses the join installer to add a coding service under
+an existing physical allocation. Select an observed review or gate runner and
+its physical parent from the readiness baseline. The parent must have CPU and
+memory launch limits, and its approved sibling list must account for the
+existing review and gate containers. Keep any SSH bridge gate reserve on that
+same profile. If the parent already has a host enrolment, the exchange adds
+the coding role with an initial cap of one slot within the approved total.
+An existing approval for the same coding identity keeps its configured cap.
+The exchange preserves the other roles and caps.
+
+On the Linux machine itself, obtain the fingerprint from its host filesystem.
+Confirm the fingerprint and the observed runner's physical parent with the Owner
+before issuing the join file.
+
+```bash
+printf 'agent-studio/coding-role:%s' "$(tr -d '\n' </etc/machine-id | tr '[:upper:]' '[:lower:]')" | sha256sum
+```
+
+On the authority machine, the Owner runs the existing join issuer with the
+verified fingerprint (the first field above) and the existing Linux-visible
+Task Server route. Use an installer release that includes coding attachment.
+The issuer prompts for Owner sign-in and a fresh authenticator code.
+
+```bash
+agent-studio-setup join-token --runner-name "$PHYSICAL_HOST" \
+  --observed-runner "$OBSERVED_RUNNER" --machine-fingerprint "$MACHINE_FINGERPRINT" \
+  --authority-url "$AUTHORITY_URL" --route https --server-url "$TASK_SERVER_URL" \
+  --join-token-file "$JOIN_FILE"
+```
+
+Use `--route reverse-tunnel --server-url http://127.0.0.1:15031` if that is the
+approved existing tunnel endpoint. The attachment issuer leaves its keeper in place.
+Transfer the protected join file to the Linux host and use the native installer.
+
+```bash
+sudo agent-studio-setup --join --unattended --join-token-file "$JOIN_FILE" --agent-cli codex
+```
+
+The new runner is named `<physical-host>-coding`. It uses the native
+`agent-host.service` supervision profile, the `agent-host-coding` account, and
+its own home, state and work directories under `/var/lib/agent-host`. Its binary
+is pinned in the coding release directory. Existing review and gate units,
+release pointers and credentials remain in place. The join starts the coding
+service for registration. The Owner separately authorizes native provider
+sign-in and repository access in the coding account, then verifies readiness
+before authorizing any canary. The join file grants neither provider nor
+repository write credentials.
+
+If interrupted, rerun with the original join file and CLI selection. The
+installer reports the enrolment ID and resumes the same credential, including
+after a lost exchange response. For a refused exchange, the Owner checks that
+ID in the enrolment list and audit. If it is expired or revoked and still
+unused, the Owner can authorize a replacement operation. A local administrator
+can then move the pending `coding-attachment.json` receipt to protected storage
+before using the replacement. If the operation was consumed and its local
+receipt or credential is lost, the Owner must recover the same principal
+through credential management. Preserve the existing review and gate data.
+
+#### Desired host record
+
 AGT-W63 I03 (Dossier decision D3, option A: one runner-host family) gives
 each host one identity and one owned desired record. The Coding and Review
 role services stay separate processes with separate principals and token
