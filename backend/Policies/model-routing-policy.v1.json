@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29",
+  "version": "2026-12-01",
   "wikiPath": "docs/system/domains/model-routing-policy.md",
   "explicitPinModels": {
     "codex": [
@@ -92,18 +92,23 @@
       "estimatedSavingsPercent": 0
     }
   ],
+  "pinOnlyTiers": ["astra-high"],
+  "largeCardTag": "size-large",
   "taskTypeDefaults": {
     "chore": {
       "tier": "luna-medium",
+      "largeCardTier": "sol-high",
       "score": 15
     },
     "feature": {
       "tier": "sol-medium",
+      "largeCardTier": "sol-high",
       "economyFloorTier": "sonnet-low",
       "score": 51
     },
     "bug": {
       "tier": "sol-medium",
+      "largeCardTier": "sol-high",
       "hardFloorTier": "terra-medium",
       "score": 51
     }

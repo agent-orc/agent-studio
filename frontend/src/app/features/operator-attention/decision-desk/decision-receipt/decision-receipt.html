@@ -1,0 +1,53 @@
+<article class="receipt" data-testid="decision-action-receipt" aria-label="Decision receipt">
+  <h3>{{ receipt().intent.subjectKey }} · {{ actionLabel() }}</h3>
+  <div role="status">
+    <app-status-indicator [tone]="status().tone" [label]="status().label" />
+    @if (receipt().effect; as effect) {
+      <p data-testid="decision-action-effect">{{ effectLabel(effect) }}</p>
+      @if (effect.nextRoundId) { <p>Round <code>{{ effect.nextRoundId }}</code></p> }
+    }
+    @if (receipt().status === 'failed' || receipt().status === 'refused') {
+      @if (receipt().gap; as gap) {
+        <p>{{ gap.created ? 'Follow-up created, parent held.' : 'Follow-up linked, parent held.' }}</p>
+      }
+    }
+    @if (receipt().failure; as failure) { <p>{{ errorText(failure, 'The owner did not provide a reason.') }}</p> }
+  </div>
+  <dl>
+    <div><dt>Reason</dt><dd>{{ receipt().intent.reason }}</dd></div>
+    @if (receipt().intent.instruction; as instruction) {
+      <div><dt>Round instruction</dt><dd>{{ instruction }}</dd></div>
+    }
+    <div><dt>Recorded by</dt><dd>{{ receipt().actor }} · <time>{{ receipt().recordedAtUtc | date:'medium' }}</time></dd></div>
+  </dl>
+  @if (receipt().status === 'pending-approval' && receipt().approvalId) {
+    @if (receipt().approvedBy; as approver) {
+      <p>Approved by {{ approver }}. The original request is awaiting submission.</p>
+    } @else {
+      <p>The owner must approve this exact request before it can take effect.</p>
+    }
+    <a [href]="'#/workspace/settings/access?approval=' + receipt().approvalId" target="_blank" rel="noopener">Open approval</a>
+  }
+  @if (receipt().uncoveredPublication && receipt().proofRoute) {
+    <app-decision-proof-step [sha]="receipt().uncoveredPublication!" [route]="receipt().proofRoute!" />
+  }
+  <div class="receipt-links">
+    <a [href]="reopenUrl()" target="_blank" rel="noopener">Reopen receipt</a>
+    <a [href]="apiUrl()" target="_blank" rel="noopener">Receipt data</a>
+    @if (receipt().gap; as gap) {
+      <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: gap.link, label: 'Follow-up ' + gap.targetKey }" />
+    }
+    @if (receipt().timeline; as timeline) {
+      <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: { label: 'Task timeline', href: timeline } }" />
+    }
+    @for (link of entry().evidence; track $index) {
+      @if (link.href !== receipt().timeline) {
+        <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: link }" />
+      }
+    }
+    @if (receipt().status === 'pending-approval' || receipt().status === 'recorded') {
+      <button class="btn" type="button" [disabled]="busy()" (click)="refresh()">Check receipt status</button>
+    }
+  </div>
+  @if (refreshError()) { <p role="alert">{{ refreshError() }}</p> }
+</article>
