@@ -43,24 +43,27 @@ public sealed class NetworkedCutoverContractTests
     }
 
     [Fact]
-    public void Edge_holds_requests_and_serves_retained_web_assets_across_a_switch()
+    public void Edge_routes_api_and_web_independently_during_a_switch()
     {
-        // AGT-4548: the stable edge holds dial failures while API and frontend
-        // containers are replaced, below the 100 s Cloudflare origin timeout.
         var stack = Path.Combine(FindRepositoryRoot(), "deploy", "compose", "monolith-networked");
-        var frontendCaddy = File.ReadAllText(Path.Combine(stack, "Caddyfile.frontend"));
-        Assert.Equal(2, CountOf(frontendCaddy, "reverse_proxy api:5031 {"));
-        Assert.Equal(2, CountOf(frontendCaddy, "lb_try_duration 90s"));
-        Assert.DoesNotContain("retry_match", frontendCaddy);
         foreach (var edge in new[] { "Caddyfile.public", "Caddyfile.private", "Caddyfile.cloudflare" })
         {
             var text = File.ReadAllText(Path.Combine(stack, edge));
-            Assert.Equal(CountOf(text, "reverse_proxy frontend:8080 {"), CountOf(text, "lb_try_duration 90s"));
+            Assert.Contains("@api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*", text);
+            Assert.Contains("handle @api {", text);
+            Assert.Equal(1, CountOf(text, "reverse_proxy api:5031 {"));
+            Assert.Equal(1, CountOf(text, "reverse_proxy frontend:8080 {"));
+            Assert.Equal(2, CountOf(text, "lb_try_duration 85s"));
+            Assert.Contains("keepalive off", text);
             Assert.DoesNotContain("retry_match", text);
+            Assert.Contains("header @health {", text);
+            Assert.Contains("-X-Agent-Studio-Tag", text);
+            Assert.Contains("-X-Agent-Studio-Commit", text);
         }
+        var frontendCaddy = File.ReadAllText(Path.Combine(stack, "Caddyfile.frontend"));
         Assert.Contains("root /srv/retained", frontendCaddy);
         Assert.Contains("not path /index.html", frontendCaddy);
-        Assert.Contains("${STUDIO_DATA_DIR}/web-assets/files:/srv/retained:ro",
+        Assert.Contains("${STUDIO_DATA_DIR}/web-assets/${STUDIO_WEB_ASSET_PATH:-files}:/srv/retained:ro",
             File.ReadAllText(Path.Combine(stack, "compose.yaml")));
     }
 

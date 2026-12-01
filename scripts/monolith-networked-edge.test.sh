@@ -222,3 +222,9 @@ reject 'Public trusted Cloudflare peer' "$response" 'client=192\.0\.2\.66'
 response="$(request "$cloudflare_peer" /api/whoami -H 'X-Forwarded-For: 192.0.2.66')"
 expect 'Public trusted peer without CF-Connecting-IP' "$response" "^client=${cloudflare_peer//./\\.} proto=https\$"
 echo 'Public mode: trusted Cloudflare peer cannot choose the client through X-Forwarded-For.'
+
+# API routes remain available while a new frontend is installed.
+docker stop "$run_id-frontend" > /dev/null
+response="$(request "$cloudflare_peer" /api/whoami "${spoof[@]}")"
+expect 'API while frontend is stopped' "$response" '^HTTP/[0-9.]* 200'
+expect 'API while frontend is stopped' "$response" '^client=198\.51\.100\.7 proto=https$'
