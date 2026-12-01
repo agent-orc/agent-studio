@@ -47,6 +47,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             Kind = entry.Kind,
             Consumer = entry.Consumer,
             Host = entry.Host,
+            ExecutorId = entry.ExecutorId,
             Project = entry.Project,
             PipelineType = entry.PipelineType,
             StepId = entry.StepId,
@@ -69,6 +70,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             ClosesId = entry.ClosesId,
             NearbyResetWait = entry.NearbyResetWait,
             AdmissionOutcome = entry.AdmissionOutcome?.ToString().ToLowerInvariant(),
+            AccountQuota = entry.AccountQuota,
             PricePerMTok = entry.FromPricePerMTok is null && entry.ToPricePerMTok is null
                 ? null : new ModelSelectionPrice((double?)entry.FromPricePerMTok, (double?)entry.ToPricePerMTok),
         };
@@ -85,5 +87,9 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
         entry.Rule, entry.Reason, null,
         entry.Equivalence is null ? null : new SelectionEquivalence(entry.Equivalence.CapabilityClass,
             entry.Equivalence.CatalogueVersion, null, entry.Equivalence.Source),
-        null, entry.ReturnToPrimaryAt?.UtcDateTime);
+        null, entry.ReturnToPrimaryAt?.UtcDateTime)
+    {
+        QuotaSubscriptionKey = entry.Quota?.SubscriptionKey,
+        AccountQuota = entry.AccountQuota
+    };
 }

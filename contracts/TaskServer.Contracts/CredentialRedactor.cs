@@ -97,14 +97,29 @@ public static class CredentialRedactor
         return PrivateKeyBlock.IsMatch(value) || ProductSecret.IsMatch(value) || ProviderToken.IsMatch(value);
     }
 
-    public static string Redact(string? value)
+    public static string Redact(string? value) => Redact(value, null);
+
+    internal static string Redact(string? value, List<int>? sourceLineEnds)
     {
         if (string.IsNullOrEmpty(value)) return value ?? string.Empty;
         var redacted = value;
+        var lineMap = sourceLineEnds is null ? null : new SourceLineMap(sourceLineEnds);
         foreach (var literal in Volatile.Read(ref _literals))
-            if (redacted.Contains(literal, StringComparison.Ordinal))
-                redacted = redacted.Replace(literal, Masked, StringComparison.Ordinal);
-        redacted = PrivateKeyBlock.Replace(redacted, Masked);
+        {
+            if (!redacted.Contains(literal, StringComparison.Ordinal)) continue;
+            if (lineMap is not null && literal.Contains('\n'))
+            {
+                var offset = 0;
+                while (redacted.IndexOf(literal, offset, StringComparison.Ordinal) is var match && match >= 0)
+                {
+                    lineMap.Track(redacted, match, literal.Length, Masked);
+                    offset = match + literal.Length;
+                }
+                lineMap.FinishPass();
+            }
+            redacted = redacted.Replace(literal, Masked, StringComparison.Ordinal);
+        }
+        redacted = ReplaceMultiline(PrivateKeyBlock, _ => Masked);
         redacted = ProductSecret.Replace(redacted, Masked);
         redacted = ProviderToken.Replace(redacted, Masked);
         redacted = UrlCredentials.Replace(redacted, "$1[REDACTED]@");
@@ -112,9 +127,55 @@ public static class CredentialRedactor
         redacted = SecretHeader.Replace(redacted, "$1[REDACTED]");
         // A value an earlier pattern already masked keeps its marker, so
         // "token: rnr.x.y" reads "token: [REDACTED_CREDENTIAL]" either way.
-        return NamedSecret.Replace(redacted, match => IsMasked(match.Groups[3].Value)
+        return ReplaceMultiline(NamedSecret, match => IsMasked(match.Groups[3].Value)
             ? match.Value
             : match.Groups[1].Value + match.Groups[2].Value + "[REDACTED]");
+
+        string ReplaceMultiline(Regex pattern, MatchEvaluator replace)
+        {
+            if (lineMap is null) return pattern.Replace(redacted, replace);
+            var result = pattern.Replace(redacted, match =>
+            {
+                var replacement = replace(match);
+                lineMap.Track(redacted, match.Index, match.Length, replacement);
+                return replacement;
+            });
+            lineMap.FinishPass();
+            return result;
+        }
+    }
+
+    // Replacements can preserve leading newlines from their match and remove the rest.
+    // Keep each surviving newline's original byte offset across replacement passes.
+    private sealed class SourceLineMap(List<int> ends)
+    {
+        private int _scanned;
+        private int _read;
+        private int _written;
+
+        public void Track(string text, int index, int length, string replacement)
+        {
+            var preserved = replacement.AsSpan().Count('\n');
+            var removed = text.AsSpan(index, length).Count('\n') - preserved;
+            if (removed == 0) return;
+            CopyEnds(text.AsSpan(_scanned, index - _scanned).Count('\n') + preserved);
+            _read += removed;
+            _scanned = index + length;
+        }
+
+        public void FinishPass()
+        {
+            if (_scanned == 0) return;
+            CopyEnds(ends.Count - _read);
+            ends.RemoveRange(_written, ends.Count - _written);
+            _scanned = _read = _written = 0;
+        }
+
+        private void CopyEnds(int count)
+        {
+            for (var i = 0; i < count; i++)
+                ends[_written++] = ends[_read++];
+        }
     }
 
     private static bool IsMasked(string value)

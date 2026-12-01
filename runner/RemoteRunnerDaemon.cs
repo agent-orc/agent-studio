@@ -137,6 +137,7 @@ public sealed class RemoteRunnerDaemon
             "detached workers",
             _log);
         var handoffRecovery = new DurableHandoffRecovery(_options, _client, _log);
+        var resultPushOutbox = new MonolithResultPushOutbox(_options, _client, _log);
 
         var inventory = new RunnerProcessInventoryTracker();
         var active = new List<ActiveSlot>();
@@ -291,6 +292,7 @@ public sealed class RemoteRunnerDaemon
             hostReconciliationRequired = false;
         }
         await handoffRecovery.RecoverAllAsync(shutdown);
+        await resultPushOutbox.ReplayAsync(shutdown);
 
         // Recover heartbeats before the potentially slow fallback-remote probe.
         // This startup result is host diagnostics only. Delivery admission is
@@ -401,6 +403,10 @@ public sealed class RemoteRunnerDaemon
                 worktreeSweep: worktreeRetention.SweepOnceAsync)
             : null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var modelCalls = _client.CanDeliverCodexCalls
+            ? new CodexCallDelivery(_options.StateDir, _options.RunnerId, _client.SendCodexCallBatchAsync, _log)
+                .RunAsync(auxiliaryStop.Token)
+            : Task.CompletedTask;
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
         HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
@@ -529,6 +535,7 @@ public sealed class RemoteRunnerDaemon
             try
             {
                 await handoffRecovery.RecoverAllAsync(shutdown);
+                await resultPushOutbox.ReplayAsync(shutdown);
                 // AGT-2869: re-drive a finalization the Task Server was too busy
                 // restarting to accept. This runs before the claim path so a
                 // stranded delivery is always ahead of new work.
@@ -890,7 +897,7 @@ public sealed class RemoteRunnerDaemon
                                     permitClaim.MechanicalDelta,
                                     permitClaim.FreshRunReason,
                                     continuationBaseReason: permitClaim.ContinuationBaseReason,
-                                    claimSubjectId: permitClaim.JobId))));
+                                    claimSubjectId: permitClaim.JobId, physicalGrant: permitClaim.PhysicalGrant))));
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
@@ -987,7 +994,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.FreshRunReason,
                                 claim.RequiredCapabilities,
                                 claim.ContinuationBaseReason,
-                                claimSubjectId: claim.JobId)));
+                                claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
                         idleWatchdog.RecordActiveSlots(active.Count);
                     }
@@ -1054,6 +1061,7 @@ public sealed class RemoteRunnerDaemon
         await gitSetupPoll;
         await sourceFactsPoll;
         await quotaPoll;
+        await modelCalls;
         await preparationSweep;
         await salvageSweep;
         await postMergePoll;

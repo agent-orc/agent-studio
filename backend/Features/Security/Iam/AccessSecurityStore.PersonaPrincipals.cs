@@ -22,8 +22,26 @@ public sealed partial class AccessSecurityStore
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
-                    && grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft))
+                    && (role == InstallationMeasurements.OperationsRole
+                        || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
                 ? account.Id : null;
+        }
+    }
+
+    internal bool CanDraftInstallationAssignment(string requester, string principal, string project)
+    {
+        if (OperatorKillRequested) return false;
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var owners = ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups);
+            return owners.Contains(requester) && state.ServiceAccounts.Any(account => account.Id == principal
+                && account.DisabledAt is null && account.PersonaWorkspaceId == InstallationModelWatch.ScopeId
+                && account.Origin == ServiceAccountOrigins.Persona && account.CreatedBy is { } owner && owners.Contains(owner)
+                && account.PersonaProjects is { } projects && (projects.Contains("*") || projects.Contains(project)))
+                && OperatorPolicy.Decide(OperatorOperationCatalog.Find(OperatorOperationIds.PersonaProposalDraft),
+                    principal, new OperatorGrantTarget(Project: project), state.StandingGrants, Now,
+                    (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)).Admitted;
         }
     }
 
@@ -112,7 +130,7 @@ public sealed partial class AccessSecurityStore
     {
         if (workspaceId == InstallationModelWatch.ScopeId)
             throw new SecurityOperationException(403, "installation-persona-session-refused",
-                "The installation model watch uses server-side observations.");
+                "Installation duties use server-side observations.");
         if (string.IsNullOrWhiteSpace(occurrenceId) || occurrenceId.Length > 128 || minutes is < 1 or > 30)
             throw new SecurityOperationException(400, "invalid-occurrence", "An occurrence id and a lifetime of 1 to 30 minutes are required.");
         RequireNoOperatorKillRequest();

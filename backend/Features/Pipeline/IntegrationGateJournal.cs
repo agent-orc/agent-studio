@@ -42,6 +42,7 @@ public sealed record IntegrationGateJournalEntry
 
     /// <summary>The merge result under gate, or null while the merge itself had not returned yet.</summary>
     public string? GatedSha { get; init; }
+    public string? BackendGuardTree { get; init; }
 
     public DateTimeOffset StartedAt { get; init; }
 
@@ -98,7 +99,8 @@ public static class IntegrationGateJournal
     /// Completes the entry with the merge result the gate will judge. No-op when
     /// no entry is open, so a caller never resurrects a cleared journal.
     /// </summary>
-    public static void RecordMergeResult(string jobFolderPath, string? gatedSha, string? preMergeTip)
+    public static void RecordMergeResult(string jobFolderPath, string? gatedSha, string? preMergeTip,
+        string? backendGuardTree = null)
     {
         lock (Gate)
         {
@@ -107,6 +109,7 @@ public static class IntegrationGateJournal
             {
                 GatedSha = string.IsNullOrWhiteSpace(gatedSha) ? entry.GatedSha : gatedSha,
                 PreMergeTip = string.IsNullOrWhiteSpace(preMergeTip) ? entry.PreMergeTip : preMergeTip,
+                BackendGuardTree = backendGuardTree ?? entry.BackendGuardTree,
             });
         }
     }

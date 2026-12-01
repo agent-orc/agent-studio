@@ -17,7 +17,7 @@ public sealed class PersonaCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "historian", "improvement-scout", "operations-warden", "packer",
+        "area-warden", "budget-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
         "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "surveyor",
     ];
 
@@ -56,10 +56,10 @@ public sealed class PersonaCatalogueTests
         var entries = new PersonaCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_360_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(1_420_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((9, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
+        Assert.Equal((10, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
             entries.Count(d => d.Kind == PersonaKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) &&
             d.Id != "operations-warden"), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));

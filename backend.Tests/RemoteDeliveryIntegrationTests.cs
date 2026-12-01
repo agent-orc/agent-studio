@@ -1032,6 +1032,19 @@ public sealed class RemoteReviewMeasurementContractTests
     }
 
     [Fact]
+    public void A_red_baseline_cannot_complete_a_contained_review_with_missing_material()
+    {
+        var raw = RedBaselineReport();
+        var sha = new string('a', 40);
+        var stopped = raw with { FailureClassification = Contract.ReviewDeliveryRange.Unavailable,
+            Workspace = raw.Workspace with { ExpectedResultSha = sha, ActualHead = sha, MergeBaseSha = sha } };
+        var settled = ReviewMeasurementPolicy.NormalizeReport(stopped, Plan);
+        Assert.Equal("ReviewInfra", settled.Outcome);
+        Assert.Equal(Contract.ReviewDeliveryRange.Unavailable, settled.FailureClassification);
+        Assert.False(Assert.Single(settled.Verdicts).Diagnosis!.ChargesCard);
+    }
+
+    [Fact]
     public void Product_finding_outranks_environment_and_reaches_the_fix_round()
     {
         var report = RedBaselineReport();

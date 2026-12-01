@@ -3,6 +3,7 @@ using System.Text.Json;
 using AgentStudio.Diagnostics;
 using AgentStudio.Persistence;
 using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Magazine;
 
@@ -67,6 +68,31 @@ public sealed class MagazineStore
             .ToList();
     }
 
+    /// <summary>
+    /// Every unarchived head of a scope with all its readable revisions, oldest
+    /// first, read under the store gate so an issue sees one consistent state.
+    /// </summary>
+    public IReadOnlyList<(MagazineArticleHead Head, IReadOnlyList<MagazineRevision> Revisions)> Snapshot(MagazineScope scope)
+    {
+        var folder = ScopeFolder(scope);
+        var result = new List<(MagazineArticleHead, IReadOnlyList<MagazineRevision>)>();
+        lock (_gate)
+        {
+            if (!Directory.Exists(folder)) return result;
+            foreach (var articleFolder in Directory.EnumerateDirectories(folder))
+            {
+                var slug = Path.GetFileName(articleFolder);
+                if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
+                if (ReadHead(scope, slug) is not { ArchivedAt: null } head) continue;
+                var revisions = new List<MagazineRevision>(head.Revision);
+                for (var number = 1; number <= head.Revision; number++)
+                    if (ReadRevision(scope, slug, number) is { } content) revisions.Add(content);
+                result.Add((head, revisions));
+            }
+        }
+        return result.OrderBy(entry => entry.Item1.Slug, StringComparer.Ordinal).ToArray();
+    }
+
     /// <summary>The article at its current revision, or at <paramref name="revision"/>; null when either is absent.</summary>
     public MagazineArticle? Get(MagazineScope scope, string slug, int? revision = null)
     {
@@ -107,54 +133,142 @@ public sealed class MagazineStore
         RequireSlug(slug);
         var validated = Validate(request);
         lock (_gate)
+            return WriteRevision(scope, slug, ReadHead(scope, slug), validated, request, principal, expectedRevision);
+    }
+
+    internal static void ValidateResearch(MagazineUpsertRequest request) => Validate(request);
+
+    internal MagazinePublication? FindResearchPublication(MagazineScope scope, string slug, string deliveryId)
+    {
+        RequireSlug(slug);
+        lock (_gate)
+            return ReadHead(scope, slug)?.ResearchDeliveries.GetValueOrDefault(deliveryId);
+    }
+
+    internal (MagazinePublication Receipt, string Outcome) PublishResearch(
+        MagazineScope scope, MagazineDeliverableDeclaration declaration, MagazineUpsertRequest request,
+        string principal, string originId, MagazinePublication delivery)
+    {
+        var slug = declaration.Slug;
+        RequireSlug(slug);
+        var validated = Validate(request);
+        lock (_gate)
         {
             var head = ReadHead(scope, slug);
-            if (head is null && expectedRevision is > 0)
-                throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
-                    $"The article does not exist, so revision {expectedRevision} is stale.", 0);
-            if (head is not null && expectedRevision is null)
-                throw new MagazineException(StatusCodes.Status428PreconditionRequired, "if-match-required",
-                    $"The article exists; send If-Match with its current revision {head.Revision}.", head.Revision);
-            if (head is not null && expectedRevision != head.Revision)
-                throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
-                    $"Revision {expectedRevision} is stale; the current revision is {head.Revision}.", head.Revision);
+            if (head?.ResearchDeliveries.GetValueOrDefault(delivery.DeliveryId) is { } existing)
+                return (existing, "recovered");
 
-            var now = _clock.GetUtcNow().UtcDateTime;
-            var author = new MagazineAuthor(principal, validated.Persona,
-                request.PersonaId?.Trim(), request.RoleId?.Trim());
-            var content = new MagazineRevision
+            if (head?.ResearchOwner is { } owner && owner != originId)
+                throw ResearchConflict("The slug belongs to a different research card.", head);
+            if (declaration.MatchRevision is { } match)
             {
-                Revision = (head?.Revision ?? 0) + 1,
-                At = now,
-                Author = author,
-                Title = validated.Title,
-                Summary = validated.Summary,
-                Kind = validated.Kind,
-                Body = validated.Body,
-                Sources = validated.Sources,
-                Items = validated.Items,
-            };
-            var next = new MagazineArticleHead
-            {
-                Scope = scope.ToString(),
-                Slug = slug,
-                Revision = content.Revision,
-                CreatedAt = head?.CreatedAt ?? now,
-                UpdatedAt = now,
-                Title = content.Title,
-                Summary = content.Summary,
-                Kind = content.Kind,
-                Authors = head is null || head.Authors.Contains(author) ? head?.Authors ?? [author] : [.. head.Authors, author],
-                Sources = content.Sources,
-                BodyBytes = validated.BodyBytes,
-                LeadImportance = content.Items.FirstOrDefault()?.Importance,
-                Pinned = head?.Pinned ?? false,
-                ArchivedAt = head?.ArchivedAt,
-            };
-            _writer.WriteJson(RevisionPath(scope, slug, content.Revision), content, Json);
-            _writer.WriteJson(HeadPath(scope, slug), next, Json);
-            return (View(next, content), head is null);
+                var manual = head is not null && match <= head.Revision && match > 0
+                    ? ReadRevision(scope, slug, match) : null;
+                var source = new MagazineSource("card", delivery.TaskKey);
+                if (manual is null || manual.Title != validated.Title || manual.Summary != validated.Summary
+                    || manual.Kind != validated.Kind || manual.Body != validated.Body
+                    || manual.Author.Persona != validated.Persona || manual.Author.PersonaId != request.PersonaId
+                    || manual.Author.RoleId != request.RoleId
+                    || !manual.Sources.Where(item => item != source).ToHashSet()
+                        .SetEquals(validated.Sources.Where(item => item != source))
+                    || manual.Items.Count > 0 && !SameItems(manual.Items, validated.Items))
+                    throw ResearchConflict("The specified Magazine revision does not match the reviewed article.", head);
+
+                if (SameItems(manual.Items, validated.Items) && manual.Sources.Contains(source))
+                {
+                    var receipt = delivery with { Status = "published", Revision = match };
+                    _writer.WriteJson(HeadPath(scope, slug), head! with
+                    {
+                        ResearchOwner = originId, ResearchDeliveries = AddDelivery(head, receipt),
+                    }, Json);
+                    return (receipt, "matched");
+                }
+
+                return AppendResearchRevision(delivery, scope, slug, request, principal, originId, head, validated, match);
+            }
+            if (head is not null && head.ResearchOwner is null)
+                throw ResearchConflict("The slug already exists. Specify a manual match revision to verify its contents.", head);
+
+            return AppendResearchRevision(delivery, scope, slug, request, principal, originId, head, validated,
+                declaration.ExpectedRevision);
         }
+    }
+
+    private (MagazinePublication Receipt, string Outcome) AppendResearchRevision(MagazinePublication delivery,
+        MagazineScope scope, string slug, MagazineUpsertRequest request, string principal, string originId, MagazineArticleHead? head,
+        ValidatedRequest validated, int? expectedRevision)
+    {
+        var receipt = delivery with { Status = "published", Revision = (head?.Revision ?? 0) + 1 };
+        var (_, created) = WriteRevision(scope, slug, head, validated, request, principal, expectedRevision, receipt, originId);
+        return (receipt, created ? "created" : "updated");
+    }
+
+    private static bool SameItems(IReadOnlyList<MagazineEditorialItem> left, IReadOnlyList<MagazineEditorialItem> right)
+        => JsonSerializer.Serialize(left, Json) == JsonSerializer.Serialize(right, Json);
+
+    private static Dictionary<string, MagazinePublication> AddDelivery(MagazineArticleHead? head, MagazinePublication receipt)
+        => new(head?.ResearchDeliveries ?? new Dictionary<string, MagazinePublication>())
+        {
+            [receipt.DeliveryId] = receipt,
+        };
+
+    private static MagazineException ResearchConflict(string message, MagazineArticleHead? head)
+        => new(StatusCodes.Status409Conflict, "magazine-research-conflict", message, head?.Revision);
+
+    private (MagazineArticle Article, bool Created) WriteRevision(MagazineScope scope, string slug,
+        MagazineArticleHead? head, ValidatedRequest validated, MagazineUpsertRequest request, string principal,
+        int? expectedRevision, MagazinePublication? publication = null, string? originId = null)
+    {
+        if (head is null && expectedRevision is > 0)
+            throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
+                $"The article does not exist, so revision {expectedRevision} is stale.", 0);
+        if (head is not null && expectedRevision is null)
+            throw new MagazineException(StatusCodes.Status428PreconditionRequired, "if-match-required",
+                $"The article exists; send If-Match with its current revision {head.Revision}.", head.Revision);
+        if (head is not null && expectedRevision != head.Revision)
+            throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
+                $"Revision {expectedRevision} is stale; the current revision is {head.Revision}.", head.Revision);
+
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var author = new MagazineAuthor(principal, validated.Persona,
+            request.PersonaId?.Trim(), request.RoleId?.Trim());
+        var content = new MagazineRevision
+        {
+            Revision = (head?.Revision ?? 0) + 1,
+            At = now,
+            Author = author,
+            Title = validated.Title,
+            Summary = validated.Summary,
+            Kind = validated.Kind,
+            Body = validated.Body,
+            Sources = validated.Sources,
+            Items = validated.Items,
+            Publication = publication,
+        };
+        var next = new MagazineArticleHead
+        {
+            Scope = scope.ToString(),
+            Slug = slug,
+            Revision = content.Revision,
+            CreatedAt = head?.CreatedAt ?? now,
+            UpdatedAt = now,
+            Title = content.Title,
+            Summary = content.Summary,
+            Kind = content.Kind,
+            Authors = head is null || head.Authors.Contains(author) ? head?.Authors ?? [author] : [.. head.Authors, author],
+            Sources = content.Sources,
+            BodyBytes = validated.BodyBytes,
+            LeadImportance = content.Items.FirstOrDefault()?.Importance,
+            Pinned = head?.Pinned ?? false,
+            ArchivedAt = head?.ArchivedAt,
+            ResearchOwner = originId ?? head?.ResearchOwner,
+            ResearchDeliveries = publication is null
+                ? head?.ResearchDeliveries ?? new Dictionary<string, MagazinePublication>()
+                : AddDelivery(head, publication),
+        };
+        _writer.WriteJson(RevisionPath(scope, slug, content.Revision), content, Json);
+        _writer.WriteJson(HeadPath(scope, slug), next, Json);
+        return (View(next, content), head is null);
     }
 
     /// <summary>Sets or clears <c>pinned</c>; a flag change appends no revision.</summary>
@@ -256,6 +370,7 @@ public sealed class MagazineStore
         head.ArchivedAt, content.Body)
     {
         Items = content.Items,
+        Publication = content.Publication,
     };
 
     private MagazineArticleHead? ReadHead(MagazineScope scope, string slug)

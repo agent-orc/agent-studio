@@ -94,7 +94,9 @@ public sealed record WorkPermitAcceptRequest(
     long ReportSequence,
     long PolicyVersion,
     string IdempotencyKey,
-    int RequestedTtlSeconds = 120);
+    int RequestedTtlSeconds = 120,
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record PostStepPlanDto(
     string StepExecutionId,
@@ -126,7 +128,9 @@ public sealed record WorkPermitAcceptanceDto(
     // the recorded base reason and the ordered rework prompt.
     string? ContinuationBaseReason = null,
     FollowUpDeliveryDto? FollowUp = null,
-    int? StatusCommandIntervalSeconds = null);
+    PhysicalHostGrant? PhysicalGrant = null,
+    int? StatusCommandIntervalSeconds = null,
+    SelectionResult? ModelSelection = null);
 
 public sealed record RunReconcileRequest(
     string SchemaVersion,

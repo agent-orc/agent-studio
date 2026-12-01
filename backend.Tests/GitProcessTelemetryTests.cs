@@ -118,6 +118,46 @@ public class GitProcessTelemetryTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunEvidence_retains_the_native_failure_from_a_nested_git_command(bool timeoutFirst)
+    {
+        using var index = GitProcessTelemetry.BeginRequest("test/index", NullLogger.Instance, includeNested: true);
+        using (GitProcessTelemetry.BeginRequest("test/nested-read", NullLogger.Instance))
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git") { CreateNoWindow = true };
+            start.ArgumentList.Add("rev-list");
+            if (timeoutFirst)
+            {
+                var timedOut = await AgentStudio.Git.GitProcessBoundary.RunAsync(
+                    start, null, TimeSpan.FromSeconds(5), CancellationToken.None,
+                    _ => throw new OperationCanceledException());
+                Assert.Equal(AgentStudio.Git.GitProcessFailureKind.TimedOut, timedOut.FailureKind);
+            }
+
+            var result = await AgentStudio.Git.GitProcessBoundary.RunAsync(
+                start, null, TimeSpan.FromSeconds(5), CancellationToken.None,
+                _ => throw new System.ComponentModel.Win32Exception(24, "Too many open files"));
+            Assert.Equal(AgentStudio.Git.GitProcessFailureKind.ResourceExhaustion, result.FailureKind);
+        }
+
+        var (spawns, commands, failure) = GitProcessTelemetry.CurrentRunEvidence();
+        Assert.Equal(timeoutFirst ? 2 : 1, spawns);
+        Assert.StartsWith($"rev-listx{spawns}=", commands);
+        Assert.Equal(timeoutFirst ? 1 : 0, GitProcessTelemetry.CurrentTimeouts());
+        const string nativeFailure = "rev-list: ResourceExhaustion (exit -1): git process resource exhaustion: Too many open files";
+        if (timeoutFirst)
+        {
+            Assert.Contains(nativeFailure, failure);
+            Assert.Contains("rev-list: TimedOut (exit -1): git operation timed out", failure);
+        }
+        else
+        {
+            Assert.Equal(nativeFailure, failure);
+        }
+    }
+
     [Fact]
     public void CurrentSlowestCommand_ReturnsTheHighestWallTimeCommand()
     {

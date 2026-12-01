@@ -6,6 +6,7 @@ using AgentStudio.Host;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace AgentStudio.Operator;
 
@@ -50,7 +51,7 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
 
         var path = $"{OperatorCaseEndpoints.TaskServerPrefix}/{Uri.EscapeDataString(project)}/{OperatorCaseEndpoints.Segment}";
         if (request.CaseId is { } id) path += $"/{id:D}";
-        if (request.Operation is "export" or "revisions" or "reviews" or "hold") path += "/" + request.Operation;
+        if (request.Operation is "export" or "revisions" or "reviews" or "hold" or "family-issuance") path += "/" + request.Operation;
         if (request.Family is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "family", request.Family);
         if (request.Provenance is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "provenance", request.Provenance);
         using var outbound = new HttpRequestMessage(request.IsWrite ? HttpMethod.Post : HttpMethod.Get, path);
@@ -70,6 +71,20 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             return Results.Json(new { error = "task-server-unavailable" }, statusCode: StatusCodes.Status502BadGateway);
         }
     }
+
+    internal async Task<T> ExecuteCaseAsync<T>(OperatorCaseRequest request, string workspace,
+        string actor, CancellationToken ct, bool owner = false)
+    {
+        var result = await DispatchCaseAsync(request, workspace, request.Project, actor, owner, ct);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 400 } failed)
+            throw new OperatorCaseException(failed.StatusCode.Value, "operator-case-unavailable");
+        if (result is IValueHttpResult { Value: T value }) return value;
+        if (result is ContentHttpResult { ResponseContent: { } body } &&
+            JsonSerializer.Deserialize<T>(body, CaseJson) is { } remote) return remote;
+        throw new IOException("The case authority returned an empty result.");
+    }
+
+    private static readonly JsonSerializerOptions CaseJson = new(JsonSerializerDefaults.Web);
 
     private void ProjectOperatorCase(OperatorCaseSummary summary, OperatorCaseReceipt receipt)
     {

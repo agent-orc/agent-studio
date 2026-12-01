@@ -17,7 +17,8 @@ public sealed partial class TaskServerStore
         string hostId,
         EnrolHostRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? studioSessionToken = null)
     {
         RequireWritable();
         ArgumentNullException.ThrowIfNull(request);
@@ -36,22 +37,25 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(
                     "host-enrolment-generation-mismatch",
                     $"Host '{hostId}' enrolment is at generation {generation}, not {request.ExpectedGeneration}.");
+            var coding = roles.SingleOrDefault(role => role.Role == HostRoles.Coding);
+            var addsCoding = coding is not null && (current?.Status != HostEnrolmentStatuses.Enrolled
+                || !current.Roles.Contains(coding));
+            string? installationId = null;
+            if (addsCoding)
+            {
+                actorId = await AuthorizeCodingRoleAsync(connection, transaction, studioSessionToken, ct);
+                installationId = await ReadMetaAsync(connection, transaction, InstallationIdKey, ct);
+                if (await ScalarAsync(connection, "SELECT role FROM principals WHERE runner_id = $runner;",
+                        ct, transaction, ("$runner", coding!.PrincipalId)) is RunnerCredentialRoles.Review or RunnerCredentialRoles.Gate)
+                    throw new TaskServerConflictException("runner-role-conflict", "Use a distinct runner identity for the coding role.");
+            }
             foreach (var role in roles)
             {
-                var owner = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT host_id FROM host_enrolment_principals WHERE principal_id = $principal;
-                    """, ct, transaction, ("$principal", role.PrincipalId)), CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(owner) && !string.Equals(owner, hostId, StringComparison.Ordinal))
+                var owner = await AssignedRunnerHostAsync(connection, transaction, role.PrincipalId, ct);
+                if (owner is not null && owner != hostId)
                     throw new TaskServerConflictException(
                         "principal-enrolled-elsewhere",
                         $"Principal '{role.PrincipalId}' is already enrolled on host '{owner}'; enrol a distinct principal.");
-                var runnerHost = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT host_id FROM runners WHERE id = $principal;
-                    """, ct, transaction, ("$principal", role.PrincipalId)), CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(runnerHost) && !string.Equals(runnerHost, hostId, StringComparison.Ordinal))
-                    throw new TaskServerConflictException(
-                        "principal-enrolled-elsewhere",
-                        $"Principal '{role.PrincipalId}' is registered from host '{runnerHost}'.");
             }
             var now = Iso(UtcNow);
             await ExecuteAsync(connection, """
@@ -99,10 +103,12 @@ public sealed partial class TaskServerStore
                 JsonSerializer.Serialize(new
                 {
                     hostClass,
+                    installationId,
+                    hostId,
                     generation = generation + 1,
                     roles,
                     request.Envelope,
-                    request.Reason,
+                    reason = addsCoding ? null : request.Reason,
                 }),
                 ct);
         }, ct);
@@ -168,38 +174,6 @@ public sealed partial class TaskServerStore
         foreach (var host in hosts)
             result.Add((await ReadHostEnrolmentAsync(connection, null, host, ct))!);
         return result;
-    }
-
-    private async Task<HostEnvelopeAdmission> EvaluateHostEnvelopeAsync(
-        SqliteConnection connection,
-        SqliteTransaction transaction,
-        string hostId,
-        string role,
-        string principalId,
-        CancellationToken ct)
-    {
-        var enrolment = await ReadHostEnrolmentAsync(connection, transaction, hostId, ct);
-        if (enrolment is null)
-        {
-            // A principal enrolled for another host must not claim from an
-            // unenrolled one: that is the copied-secret case.
-            var owner = Convert.ToString(await ScalarAsync(connection, """
-                SELECT host_id FROM host_enrolment_principals WHERE principal_id = $principal;
-                """, ct, transaction, ("$principal", principalId)), CultureInfo.InvariantCulture);
-            return string.IsNullOrEmpty(owner)
-                ? HostEnvelopeAdmission.Open
-                : HostEnvelopeAdmission.Refused(
-                    HostAdmissionReasons.PrincipalNotEnrolled,
-                    $"Principal '{principalId}' is enrolled on host '{owner}', not '{hostId}'.");
-        }
-        var occupiedCoding = await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct);
-        var occupiedReview = Convert.ToInt32(await ScalarAsync(connection, """
-            SELECT COUNT(*) FROM review_attempts
-             WHERE host_id = $host
-               AND (status = 'process-unknown' OR (status = 'leased' AND expires_at > $now));
-            """, ct, transaction, ("$host", hostId), ("$now", Iso(UtcNow))) ?? 0,
-            CultureInfo.InvariantCulture);
-        return HostEnrolmentPolicy.Decide(enrolment, role, principalId, occupiedCoding, occupiedReview);
     }
 
     private static async Task<HostEnrolmentDto?> ReadHostEnrolmentAsync(

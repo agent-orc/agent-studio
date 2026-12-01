@@ -1,8 +1,11 @@
+using AgentStudio.Magazine;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
+using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using StatusCommandSummary = AgentStudio.TaskServer.Contracts.StatusCommandSummary;
 
 namespace AgentStudio.Tasks;
@@ -46,8 +49,7 @@ public class TaskMutationService
     private readonly Dictionary<string, int> _lastCreateOrder = new(FileSystemPathComparer.Instance);
 
     /// <summary>
-    /// Atomic-write boundary for task-key, decision-content, commit-chain,
-    /// receipt and tag writes. Tests inject failures at the durable boundary.
+    /// Injectable durability boundary for task metadata writes.
     /// </summary>
     private readonly IAtomicJsonFileWriter? _keyFileWriter;
     private readonly bool _guardedDelivery;
@@ -114,7 +116,15 @@ public class TaskMutationService
         return true;
     }
 
-    public bool SetJobModel(string jobId, string? model, string? watchPath = null, string pinMode = "preference")
+    public bool ApplyProjectModelMigration(string jobId, ModelMigrationEntry migration, string watchPath)
+        => WriteJobModel(jobId, migration.To, watchPath, "preference", migration.ThinkingLevel, migration);
+
+    public bool SetJobModel(string jobId, string? model, string? watchPath = null, string pinMode = "preference",
+        string? thinkingLevel = null)
+        => WriteJobModel(jobId, model, watchPath, pinMode, thinkingLevel, null);
+
+    private bool WriteJobModel(string jobId, string? model, string? watchPath, string pinMode,
+        string? thinkingLevel, ModelMigrationEntry? migration)
     {
         TaskInfo? info;
         using (TaskSwitchTrace.Span("mutation.lookup")) info = _scanner.FindJob(jobId, watchPath);
@@ -123,16 +133,26 @@ public class TaskMutationService
         {
             info = ReadCurrentRoutingCard(info);
             if (info is null) return false;
+            if (migration is not null)
+            {
+                if (!ModelMigrationPolicy.AppliesToCardOnProjectAcceptance(
+                        migration, info.State, info.ModelExplicit, info.Model)) return false;
+                pinMode = info.PinMode;
+            }
             var previousModel = ModelMetadataRegistry.NormalizeForCli(info.CliType, info.Model);
             var normalizedModel = ModelMetadataRegistry.NormalizeForCli(info.CliType, model);
+            var explicitEffort = !string.IsNullOrWhiteSpace(thinkingLevel);
+            var fields = new Dictionary<string, object>
+            {
+                ["model"] = normalizedModel ?? "",
+                ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
+                ["pinMode"] = pinMode,
+                ["thinkingLevel"] = ModelMetadataRegistry.ResolveThinkingLevel(
+                    info.CliType, normalizedModel, explicitEffort ? thinkingLevel : info.ThinkingLevel) ?? "",
+            };
+            if (explicitEffort) fields["thinkingLevelExplicit"] = true;
             using (TaskSwitchTrace.Span("mutation.write"))
-                if (!TaskJsonFile.UpdateFields(info.FolderPath, new Dictionary<string, object>
-                    {
-                        ["model"] = normalizedModel ?? "",
-                        ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
-                        ["pinMode"] = pinMode,
-                        ["thinkingLevel"] = ModelMetadataRegistry.ResolveThinkingLevel(info.CliType, normalizedModel, info.ThinkingLevel) ?? "",
-                    }, _logger, _keyFileWriter)) return false;
+                if (!TaskJsonFile.UpdateFields(info.FolderPath, fields, _logger, _keyFileWriter)) return false;
             AppendModelChangeMarker(info, previousModel, normalizedModel);
             return RoutingUpdated(info);
         }
@@ -273,8 +293,8 @@ public class TaskMutationService
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
-        TaskJsonFile.UpdateField(info.FolderPath, "useOwnSession", useOwn, _logger);
-        return Updated(info);
+        return TaskJsonFile.UpdateField(info.FolderPath, "useOwnSession", useOwn, _logger, _keyFileWriter)
+            && Updated(info);
     }
 
     public bool SetJobCommit(string jobId, TaskCommitInfo commit, string? watchPath = null)
@@ -436,11 +456,13 @@ public class TaskMutationService
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info is null) return false;
-        TaskJsonFile.UpdateField(info.FolderPath, "preferenceModel", model, _logger);
-        TaskJsonFile.UpdateField(info.FolderPath, "preferenceThinkingLevel", thinkingLevel, _logger);
-        TaskJsonFile.UpdateField(info.FolderPath, "preferencePinMode", "preference", _logger);
-        TaskJsonFile.UpdateField(info.FolderPath, "preferenceExpiresAt", expiresAt, _logger);
-        return Updated(info);
+        return TaskJsonFile.UpdateFields(info.FolderPath, new Dictionary<string, object>
+        {
+            ["preferenceModel"] = model,
+            ["preferenceThinkingLevel"] = thinkingLevel!,
+            ["preferencePinMode"] = "preference",
+            ["preferenceExpiresAt"] = expiresAt,
+        }, _logger, _keyFileWriter) && Updated(info);
     }
 
     public bool SetJobDossier(string jobId, TaskDossier? dossier, string? watchPath = null)
@@ -467,7 +489,8 @@ public class TaskMutationService
         string runnerId,
         string resultSha,
         IReadOnlyList<TaskCommitInfo> attributed,
-        bool replaceUnscopedLegacyAttribution = false)
+        bool replaceUnscopedLegacyAttribution = false,
+        ReviewSubjectRecord? restoreEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath, attributed);
         lock (TaskJsonFile.SyncRoot(folderPath))
@@ -482,6 +505,10 @@ public class TaskMutationService
 
             var persisted = ReadPersistedCommitChain(folderPath);
             if (persisted is null) return false;
+            if (restoreEmptyChainFor is not null
+                && (persisted.Count != 0 || attributed.Count == 0
+                    || ReviewSubjectStore.Read(folderPath) != restoreEmptyChainFor))
+                return false;
             var generationNumber = persisted.FirstOrDefault(commit =>
                 string.Equals(commit.DeliveryAttemptId, runAttemptId, StringComparison.OrdinalIgnoreCase))?.DeliveryGeneration
                 ?? (persisted.Select(commit => commit.DeliveryGeneration ?? 0).DefaultIfEmpty().Max() + 1);
@@ -500,6 +527,7 @@ public class TaskMutationService
                         DeliveryGeneration = generationNumber,
                         DeliveryAttemptId = runAttemptId,
                         DeliveryRef = commit.Branch,
+                        RecoveredAttribution = restoreEmptyChainFor is not null || replay && previous!.RecoveredAttribution,
                         Attribution = commit.Attribution ?? previous?.Attribution,
                         Confidence = commit.Confidence ?? previous?.Confidence,
                         IntegrationRule = replay ? previous?.IntegrationRule : null,
@@ -593,6 +621,51 @@ public class TaskMutationService
             attemptSummary.Entries ?? [],
             statusCommands is { IsValid: true } ? runAttemptId : null,
             statusCommands);
+    }
+
+    /// <summary>
+    /// Records an explicit unpriced marker for a remote attempt that ended
+    /// without priceable usage (AGT-4660). Usage rows already saved for the
+    /// attempt win: a replay that finds no frames, for example after the log
+    /// rotated, never replaces them, and only the status counters are updated.
+    /// </summary>
+    public bool SetRemoteUnpricedMarkerOnFolder(
+        string folderPath,
+        string runAttemptId,
+        TaskTokenCall marker,
+        StatusCommandSummary? statusCommands = null)
+    {
+        if (string.IsNullOrWhiteSpace(runAttemptId) || string.IsNullOrWhiteSpace(marker.UnpricedReason)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath)) return false;
+            var participant = $"{TokenUsageHost.RemoteRunnerParticipantPrefix}{runAttemptId}";
+            bool hasUsage;
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
+                var persisted = document.RootElement.TryGetProperty("tokenSummary", out var tokenSummary)
+                                && tokenSummary.ValueKind == JsonValueKind.Object
+                    ? tokenSummary.Deserialize<TaskTokenSummary>(TaskJsonFile.ReadOpts)
+                    : null;
+                // Usage rows win, and a marker with the same reason is kept as
+                // written, so a replay does not move its timestamp.
+                hasUsage = (persisted?.Entries ?? []).Any(entry =>
+                    (entry.UnpricedReason is null || entry.UnpricedReason == marker.UnpricedReason)
+                    && (string.Equals(entry.ParticipantId, participant, StringComparison.Ordinal)
+                        || (entry.ParticipantId?.StartsWith(participant + ":usage:", StringComparison.Ordinal) ?? false)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _logger.LogError(ex, "Failed to read the token receipt in {Folder}", folderPath);
+                return false;
+            }
+            if (!hasUsage)
+                return SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId,
+                    new TaskTokenSummary { Entries = [marker with { ParticipantId = participant }] }, statusCommands);
+            return statusCommands is not { IsValid: true }
+                   || SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
+        }
     }
 
     /// <summary>
@@ -1049,8 +1122,8 @@ public class TaskMutationService
         if (!Directory.Exists(folderPath)) return false;
         var normalized = TaskIntegrationBranch.NormalizeRef(integrationBranch);
         if (normalized is null) return false;
-        TaskJsonFile.UpdateField(folderPath, "integrationBranch", normalized, _logger);
-        return Updated(folderPath);
+        return TaskJsonFile.UpdateField(folderPath, "integrationBranch", normalized, _logger, _keyFileWriter)
+            && Updated(folderPath);
     }
 
     /// <summary>
@@ -1063,9 +1136,9 @@ public class TaskMutationService
     public bool SetContextModeOnFolder(string folderPath, string contextMode)
     {
         if (!Directory.Exists(folderPath) || !CliContextModes.IsValid(contextMode)) return false;
-        TaskJsonFile.UpdateField(
-            folderPath, "contextMode", CliContextModes.Normalize(contextMode), _logger);
-        return Updated(folderPath);
+        return TaskJsonFile.UpdateField(
+            folderPath, "contextMode", CliContextModes.Normalize(contextMode), _logger, _keyFileWriter)
+            && Updated(folderPath);
     }
 
     /// <summary>
@@ -1076,13 +1149,10 @@ public class TaskMutationService
     public bool RestoreContextModeOnFolder(string folderPath, string? contextMode)
     {
         if (!Directory.Exists(folderPath)) return false;
-        if (contextMode is null)
-        {
-            TaskJsonFile.RemoveField(folderPath, "contextMode", _logger);
-            return Updated(folderPath);
-        }
-
-        return SetContextModeOnFolder(folderPath, contextMode);
+        return contextMode is null
+            ? TaskJsonFile.ClearField(folderPath, "contextMode", _logger, _keyFileWriter) == TaskJsonWriteStatus.Persisted
+                && Updated(folderPath)
+            : SetContextModeOnFolder(folderPath, contextMode);
     }
 
     /// <summary>
@@ -1129,7 +1199,9 @@ public class TaskMutationService
                 }
             }
 
-            if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal))
+            var fencedEvidence = record.IsSupersedingRepair
+                || record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal);
+            if (fencedEvidence)
             {
                 var subject = ReviewSubjectStore.Read(folderPath);
                 if (!string.Equals(subject?.ResultSha, record.SourceSha, StringComparison.OrdinalIgnoreCase)
@@ -1141,8 +1213,7 @@ public class TaskMutationService
                 item.Id, record.Id, StringComparison.OrdinalIgnoreCase));
             if (existing is not null)
             {
-                if (record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
-                    && !OperatorCandidateEvidenceMatches(existing, record))
+                if (fencedEvidence && !IntegrationEvidenceMatches(existing, record))
                     return new IntegrationRecordWriteResult(false, false, true);
                 return new IntegrationRecordWriteResult(true, false, PersistedRecord: existing);
             }
@@ -1159,7 +1230,7 @@ public class TaskMutationService
         }
     }
 
-    private static bool OperatorCandidateEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
+    private static bool IntegrationEvidenceMatches(TaskIntegrationRecord existing, TaskIntegrationRecord proposed)
         => existing.Classification == proposed.Classification
            && existing.Version == proposed.Version
            && existing.IntegrationBranch == proposed.IntegrationBranch
@@ -1172,6 +1243,8 @@ public class TaskMutationService
            && existing.VerificationStartedAtUtc == proposed.VerificationStartedAtUtc
            && existing.VerificationEndedAtUtc == proposed.VerificationEndedAtUtc
            && existing.Evidence == proposed.Evidence
+           && (!proposed.IsSupersedingRepair || existing.CommitShas.SequenceEqual(proposed.CommitShas)
+               && existing.FenceRefs.SequenceEqual(proposed.FenceRefs))
            && existing.VerificationSuites.SequenceEqual(proposed.VerificationSuites);
 
     /// <summary>Removes evidence staged for an operator move that was refused.</summary>
@@ -1308,23 +1381,17 @@ public class TaskMutationService
     public bool SetJobLastProgressAt(string folderPath, DateTime utcNow)
     {
         if (!Directory.Exists(folderPath)) return false;
-        TaskJsonFile.UpdateField(folderPath, "lastProgressAt",
-            utcNow.ToString("o", System.Globalization.CultureInfo.InvariantCulture), _logger);
-        // Intentionally NOT calling Updated(): this is the per-CLI-flush
-        // heartbeat (called every few seconds during an active run), and
-        // lastProgressAt does not surface in TaskInfo (the kanban card
-        // reads LastActivity from disk mtime via GetLastActivityTime).
-        // Invalidating here would force a full rescan on every CLI line.
-        return true;
+        // Heartbeats write on every CLI flush. The card reads activity from disk mtime.
+        return TaskJsonFile.UpdateField(folderPath, "lastProgressAt",
+            utcNow.ToString("o", CultureInfo.InvariantCulture), _logger, _keyFileWriter);
     }
 
+    // Compatibility for callers of the typed task-access field "taskType".
     public bool SetJobTaskType(string jobId, string taskType, string? watchPath = null)
-    {
-        var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return false;
-        TaskJsonFile.UpdateField(info.FolderPath, "taskType", TaskTypes.Normalize(taskType), _logger);
-        return Updated(info);
-    }
+        => WriteJobTaskType(jobId, taskType, watchPath).Status == TaskJsonWriteStatus.Persisted;
+
+    internal TaskTextMutationResult WriteJobTaskType(string jobId, string taskType, string? watchPath)
+        => WriteTaskText(jobId, watchPath, "taskType", TaskTypes.Normalize(taskType));
 
     /// <summary>
     /// AGT-2795: replace-all write of the structured <c>decision</c> object on a
@@ -1593,14 +1660,19 @@ public class TaskMutationService
     }
 
     public bool SetJobRequiresIntegration(string jobId, bool? requiresIntegration, string? watchPath = null)
+        => WriteJobRequiresIntegration(jobId, requiresIntegration, watchPath) == TaskJsonWriteStatus.Persisted;
+
+    internal TaskJsonWriteStatus WriteJobRequiresIntegration(string jobId, bool? requiresIntegration, string? watchPath)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info is null) return false;
-        if (requiresIntegration.HasValue)
-            TaskJsonFile.UpdateField(info.FolderPath, "requiresIntegration", requiresIntegration.Value, _logger);
-        else
-            TaskJsonFile.RemoveField(info.FolderPath, "requiresIntegration", _logger);
-        return Updated(info);
+        if (info is null) return TaskJsonWriteStatus.Missing;
+        var status = requiresIntegration.HasValue
+            ? TaskJsonFile.UpdateFieldWithStatus(info.FolderPath, "requiresIntegration",
+                requiresIntegration.Value, _logger, _keyFileWriter)
+            : TaskJsonFile.ClearField(info.FolderPath, "requiresIntegration", _logger, _keyFileWriter);
+        if (status == TaskJsonWriteStatus.Persisted) Updated(info);
+        else InvalidateUnconfirmedWrite(info, status);
+        return status;
     }
 
     /// <summary>Applies one audited incremental waits-on edit without replacing unrelated references.</summary>
@@ -1611,9 +1683,14 @@ public class TaskMutationService
         string reason,
         string actor,
         string? watchPath = null)
+        => WriteTaskWaitsOn(jobId, add, remove, reason, actor, watchPath) == TaskJsonWriteStatus.Persisted;
+
+    internal TaskJsonWriteStatus WriteTaskWaitsOn(
+        string jobId, IReadOnlyList<TaskDependencyReference> add, IReadOnlyCollection<string> remove,
+        string reason, string actor, string? watchPath)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return false;
+        if (info == null) return TaskJsonWriteStatus.Missing;
         var removed = remove.Where(key => !string.IsNullOrWhiteSpace(key))
             .Select(key => key.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var dependencies = (info.References?.DependsOn ?? [])
@@ -1625,7 +1702,12 @@ public class TaskMutationService
             DependsOn = dependencies,
         });
         references = AuthorizeDependencyChanges(info, references);
-        TaskJsonFile.UpdateField(info.FolderPath, "references", references, _logger);
+        var status = TaskJsonFile.UpdateFieldWithStatus(info.FolderPath, "references", references, _logger, _keyFileWriter);
+        if (status != TaskJsonWriteStatus.Persisted)
+        {
+            InvalidateUnconfirmedWrite(info, status);
+            return status;
+        }
         _timeline?.Append(info.FolderPath, new TimelineEvent
         {
             Ts = DateTime.UtcNow,
@@ -1642,7 +1724,8 @@ public class TaskMutationService
         _logger.LogInformation(
             "task-waits-on-edited job={JobId} actor={Actor} added={Added} removed={Removed} reason={Reason}",
             jobId, actor, add.Count, removed.Count, reason.Trim());
-        return Updated(info);
+        Updated(info);
+        return status;
     }
 
     /// <summary>
@@ -1667,41 +1750,67 @@ public class TaskMutationService
         return collapsed;
     }
 
+    // Compatibility for the boolean mutation service and typed task-access callers.
     public bool SetJobTitle(string jobId, string title, string? watchPath = null)
+        => !string.IsNullOrWhiteSpace(title)
+            && WriteJobTitle(jobId, title, watchPath).Status == TaskJsonWriteStatus.Persisted;
+
+    internal TaskTextMutationResult WriteJobTitle(string jobId, string title, string? watchPath)
     {
-        if (string.IsNullOrWhiteSpace(title)) return false;
+        using var work = _scanner.BeginIndexWork("one-card-edit");
+        return WriteTaskText(jobId, watchPath, "title", title.Trim());
+    }
+
+    private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string value)
+    {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return false;
-        var trimmed = title.Trim();
-        // Only record a history entry when the value actually changes.
-        // A no-op rename (re-submitting the same string from a stale UI)
-        // would otherwise bloat the audit trail with identical rows.
-        var previous = info.Title ?? "";
-        if (!string.Equals(previous, trimmed, StringComparison.Ordinal))
+        if (info is null) return new(TaskJsonWriteStatus.Missing);
+
+        // Hold the lane and file locks through history and publication. Read the previous
+        // title from the same snapshot that the writer replaces.
+        using var lane = _laneMutex.Acquire(info.WatchPath);
+        lock (TaskJsonFile.SyncRoot(info.FolderPath))
         {
-            TitleHistoryLog.Append(info.FolderPath, new TaskTitleHistoryEntry
+            var receipt = TaskJsonFile.UpdateFieldWithReceipt(info.FolderPath, field, value, _logger, _keyFileWriter);
+            if (receipt.Status != TaskJsonWriteStatus.Persisted)
             {
-                At = DateTime.UtcNow,
-                OldTitle = previous,
-                NewTitle = trimmed,
-                Source = "api"
-            }, _logger);
-            _logger.LogInformation(
-                "title-changed jobId={JobId} old={Old} new={New}",
-                jobId, previous, trimmed);
+                InvalidateUnconfirmedWrite(info, receipt.Status);
+                return new(receipt.Status);
+            }
+
+            if (field == "title")
+            {
+                var previous = receipt.PreviousValue.ValueKind == JsonValueKind.String
+                    ? receipt.PreviousValue.GetString() ?? "" : "";
+                if (!string.Equals(previous, value, StringComparison.Ordinal))
+                {
+                    TitleHistoryLog.Append(info.FolderPath, new TaskTitleHistoryEntry
+                    {
+                        At = DateTime.UtcNow,
+                        OldTitle = previous,
+                        NewTitle = value,
+                        Source = "api",
+                    }, _logger);
+                    _logger.LogInformation("title-changed jobId={JobId} old={Old} new={New}", jobId, previous, value);
+                }
+            }
+            Updated(info);
+            return new(receipt.Status, value, receipt.Revision);
         }
-        TaskJsonFile.UpdateField(info.FolderPath, "title", trimmed, _logger);
-        return Updated(info);
+    }
+
+    private void InvalidateUnconfirmedWrite(TaskInfo info, TaskJsonWriteStatus status)
+    {
+        if (status is TaskJsonWriteStatus.Uncertain or TaskJsonWriteStatus.Missing)
+            _scanner.InvalidateCache(changedPath: Path.Combine(info.FolderPath, "task.json"));
     }
 
     public bool UpdateContextUsage(string jobId, ContextUsageSnapshot snapshot, string? watchPath = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
-        TaskJsonFile.UpdateField(info.FolderPath, "contextUsage", snapshot, _logger);
-        // Skip Updated(): contextUsage is not surfaced on the kanban card and
-        // updates fire on every CLI activity flush during an active run.
-        return true;
+        // Context usage is refreshed on every CLI flush and is read from disk on demand.
+        return TaskJsonFile.UpdateField(info.FolderPath, "contextUsage", snapshot, _logger, _keyFileWriter);
     }
 
     /// <summary>
@@ -1713,24 +1822,57 @@ public class TaskMutationService
     /// string clears the field. Validation against the state happens at the
     /// scanner so a corrupt write is rendered inert rather than fatal.
     /// </summary>
+    /// <summary>Persists the intake's size estimate on task.json (AGT-4659).</summary>
+    public bool SetJobEstimatedSize(string folderPath, string estimatedSize)
+    {
+        if (!Directory.Exists(folderPath)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (TaskJsonFile.TryReadStringField(folderPath, "estimatedSize", _logger, out var current)
+                && string.Equals(current, estimatedSize, StringComparison.Ordinal))
+                return true;
+            if (!TaskJsonFile.UpdateFields(
+                folderPath,
+                new Dictionary<string, object> { ["estimatedSize"] = estimatedSize },
+                _logger, _keyFileWriter)) return false;
+        }
+        return Updated(folderPath);
+    }
+
     public bool SetJobPhase(string folderPath, string? phase)
     {
         if (!Directory.Exists(folderPath)) return false;
         var normalizedPhase = phase ?? "";
-        if (TaskJsonFile.TryReadStringField(folderPath, "phase", _logger, out var currentPhase)
-            && string.Equals(currentPhase ?? "", normalizedPhase, StringComparison.Ordinal))
-            return true;
-
-        TaskJsonFile.UpdateFields(
-            folderPath,
-            new Dictionary<string, object>
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (TaskJsonFile.TryReadStringField(folderPath, "phase", _logger, out var currentPhase)
+                && string.Equals(currentPhase ?? "", normalizedPhase, StringComparison.Ordinal))
             {
-                ["phase"] = normalizedPhase,
-                ["phaseEnteredAt"] = string.IsNullOrWhiteSpace(phase)
-                    ? ""
-                    : DateTime.UtcNow.ToString("o"),
-            },
-            _logger);
+                // A previous rename can be visible before its directory flush succeeds.
+                // Confirm that rename without rewriting the phase or its entry timestamp.
+                try
+                {
+                    AtomicJsonFileWriter.FlushDirectory(Path.Combine(folderPath, "task.json"));
+                    return true;
+                }
+                catch (DirectoryDurabilityException ex)
+                {
+                    _logger.LogError(ex, "Could not confirm task phase durability at {Dir}", folderPath);
+                    return false;
+                }
+            }
+
+            if (!TaskJsonFile.UpdateFields(
+                folderPath,
+                new Dictionary<string, object>
+                {
+                    ["phase"] = normalizedPhase,
+                    ["phaseEnteredAt"] = string.IsNullOrWhiteSpace(phase)
+                        ? ""
+                        : DateTime.UtcNow.ToString("o"),
+                },
+                _logger, _keyFileWriter)) return false;
+        }
         return Updated(folderPath);
     }
 
@@ -1797,7 +1939,7 @@ public class TaskMutationService
         }
     }
 
-    private static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
+    internal static List<TaskCommitInfo>? ReadPersistedCommitChain(string folderPath)
     {
         try
         {
@@ -2161,8 +2303,8 @@ public class TaskMutationService
     public bool SetProvenanceOnFolder(string folderPath, TaskProvenance provenance)
     {
         if (!Directory.Exists(folderPath)) return false;
-        TaskJsonFile.UpdateField(folderPath, "provenance", provenance, _logger);
-        return Updated(folderPath);
+        return TaskJsonFile.UpdateField(folderPath, "provenance", provenance, _logger, _keyFileWriter)
+            && Updated(folderPath);
     }
 
     /// <summary>
@@ -2176,8 +2318,8 @@ public class TaskMutationService
     public bool SetExternalCompletionOnFolder(string folderPath, ExternalCompletionInfo externalCompletion)
     {
         if (!Directory.Exists(folderPath)) return false;
-        TaskJsonFile.UpdateField(folderPath, "externalCompletion", externalCompletion, _logger);
-        return Updated(folderPath);
+        return TaskJsonFile.UpdateField(folderPath, "externalCompletion", externalCompletion, _logger, _keyFileWriter)
+            && Updated(folderPath);
     }
 
     /// <summary>Creates a review follow-up with its scheduling edge in the first published snapshot.</summary>
@@ -2219,6 +2361,96 @@ public class TaskMutationService
 
     public string? CreateJob(CreateTaskRequest req) => CreateJob(req, initialReferences: null);
 
+    private static readonly JsonSerializerOptions MagazineJson = new(JsonSerializerDefaults.Web);
+
+    internal IResult AttachMagazineDeliverable(TaskInfo expected, AttachMagazineDeliverableRequest request,
+        string scope, string actor, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher, bool previewOnly)
+    {
+        var acceptedVersion = request.AcceptedResultVersion?.Trim().ToLowerInvariant();
+        using var laneLock = _laneMutex.TryAcquireStrict(expected.WatchPath);
+        if (laneLock is null)
+            return Results.Conflict(new { error = "The card is moving. Retry the Magazine attachment." });
+
+        MagazineDeliverableDeclaration declaration;
+        lock (TaskJsonFile.SyncRoot(expected.FolderPath))
+        {
+            var task = ReadCurrentRoutingCard(expected);
+            if (task is null || task.State != expected.State)
+                return Results.Conflict(new { error = "The card changed while checking the declaration." });
+            if (!MagazineDeliverableContract.IsResearch(task.Mode, task.Kind))
+                return Results.BadRequest(new { error = "Only research cards can declare a Magazine destination." });
+            var completed = task.State is TaskStates.Completed or TaskStates.Archive;
+            if (completed != (acceptedVersion is not null))
+                return Results.Conflict(new { error = "An accepted card requires an exact accepted result version." });
+
+            var key = task.Key ?? task.Id;
+            try
+            {
+                declaration = MagazineDeliverableContract.Declare(request.MagazineDeliverable, scope, key,
+                    actor, DateTimeOffset.UtcNow, acceptedVersion);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+
+            var preview = MagazineDeliverableContract.Preview(key, declaration);
+            if (completed && !previewOnly && request.Confirmation != preview.Confirmation)
+                return Results.Conflict(new { error = "Preview and confirm the exact audience and accepted result version." });
+            var existing = task.MagazineDeliverable;
+            var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
+            if (existing is not null && !sameDeclaration
+                && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
+                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.ReportingWindow != declaration.ReportingWindow
+                    || completed && existing.Publication is { Status: "pending" or "published" }))
+                return Results.Conflict(new { error = "This card already has a Magazine declaration." });
+
+            MagazinePublication? publication = existing?.Publication;
+            if (completed && !(sameDeclaration && publication is { Status: "pending" or "published" }))
+            {
+                var files = history.ReadMagazineResult(task, acceptedVersion);
+                if (files is null)
+                    return Results.Conflict(new { error = $"{key}: The requested version is not a known accepted Magazine bundle for this card." });
+                if (!previewOnly)
+                {
+                    try { publication = publisher.StageAttachment(task, declaration, files); }
+                    catch (MagazineException ex) { return Results.Conflict(new { error = $"{key}: {ex.Message}" }); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                    {
+                        _logger.LogWarning(ex, "Could not stage Magazine attachment for {TaskKey}", key);
+                        return Results.Conflict(new { error = $"{key}: Magazine publication could not be staged." });
+                    }
+                }
+            }
+            if (previewOnly) return Results.Ok(preview);
+            if (sameDeclaration && (!completed || publication == existing?.Publication))
+                declaration = existing!;
+            else
+            {
+                var fields = new Dictionary<string, object>
+                {
+                    [ResearchMagazineDeliverable.Field] =
+                        JsonSerializer.SerializeToElement(declaration, MagazineJson),
+                };
+                if (completed && publication is not null)
+                    fields[AcceptedResearchArticlePublisher.PublicationField] =
+                        JsonSerializer.SerializeToElement(publication, MagazineJson);
+                if (!TaskJsonFile.UpdateFields(task.FolderPath, fields, _logger, _keyFileWriter))
+                    return Results.Conflict(new { error = "The card changed before the declaration was saved." });
+                declaration = declaration with { Publication = publication };
+            }
+        }
+
+        Updated(expected);
+        if (declaration.Publication is { Status: "pending" } staged)
+            declaration = declaration with { Publication = publisher.Complete(staged) ?? staged };
+        return Results.Ok(declaration);
+    }
+
+    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration)
+        => CreateJob(request, initialReferences: null, declaration: declaration);
+
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
 
@@ -2230,7 +2462,8 @@ public class TaskMutationService
         }, initialReferences: null,
             authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences, bool authenticatedPersona = false)
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2401,6 +2634,12 @@ public class TaskMutationService
                     TaskStorageLayout.TryParseKeyNumber(storageId, out storageNumber);
                     jobDir = TaskStorageLayout.JobDir(entry.Path, storageNumber, storageId);
                 }
+                if (declaration is { Slug.Length: 0 })
+                {
+                    var slug = storageId.ToLowerInvariant();
+                    if (!MagazineDeliverableContract.SlugPattern().IsMatch(slug)) return null;
+                    declaration = declaration with { Slug = slug };
+                }
                 Directory.CreateDirectory(jobDir);
                 var orderKey = entry.Path + "::" + targetState;
                 var residentMax = jobs
@@ -2515,24 +2754,28 @@ public class TaskMutationService
         }
 
         jobJson["key"] = storageId;
+        if (declaration is not null)
+            jobJson[ResearchMagazineDeliverable.Field] = JsonSerializer.SerializeToElement(declaration, MagazineJson);
 
         using (TaskSwitchTrace.Span("mutation.write"))
         {
             var metadataPath = Path.Combine(jobDir, "task.json");
             var metadata = JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true });
             var promptPath = Path.Combine(jobDir, "prompt.md");
-            if (authenticatedPersona)
+            var prompt = declaration is null ? req.PromptMarkdown
+                : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
+            if (authenticatedPersona || declaration is not null)
             {
                 // The scanner only recognizes a card once its metadata is
-                // visible. Make that the commit point for a complete draft.
-                File.WriteAllText(promptPath, req.PromptMarkdown!);
+                // visible. Publish it after the required prompt is written.
+                File.WriteAllText(promptPath, prompt!);
                 (_keyFileWriter ?? new AtomicJsonFileWriter()).Write(metadataPath, metadata);
             }
             else
             {
                 File.WriteAllText(metadataPath, metadata);
-                if (!string.IsNullOrWhiteSpace(req.PromptMarkdown))
-                    File.WriteAllText(promptPath, req.PromptMarkdown);
+                if (!string.IsNullOrWhiteSpace(prompt))
+                    File.WriteAllText(promptPath, prompt);
             }
         }
 
@@ -3265,15 +3508,15 @@ public class TaskMutationService
 
             if (cliType == null && model == null && thinkingLevel == null) continue;
 
+            var fields = new Dictionary<string, object>();
             if (cliType != null)
             {
-                TaskJsonFile.UpdateField(job.FolderPath, "cliType", cliType, _logger);
-                TaskJsonFile.UpdateField(job.FolderPath, "agent", cliType, _logger);
+                fields["cliType"] = cliType;
+                fields["agent"] = cliType;
             }
-            if (model != null)
-                TaskJsonFile.UpdateField(job.FolderPath, "model", model, _logger);
-            if (thinkingLevel != null)
-                TaskJsonFile.UpdateField(job.FolderPath, "thinkingLevel", thinkingLevel, _logger);
+            if (model != null) fields["model"] = model;
+            if (thinkingLevel != null) fields["thinkingLevel"] = thinkingLevel;
+            if (!TaskJsonFile.UpdateFields(job.FolderPath, fields, _logger, _keyFileWriter)) continue;
 
             count++;
             _scanner.PublishCoreFromKnownFolder(job.FolderPath);
@@ -3305,6 +3548,18 @@ public class TaskMutationService
             var resolved = ModelMetadataRegistry.DefaultThinkingLevelForCli(job.CliType, job.Model);
             if (string.IsNullOrWhiteSpace(resolved)) continue;
 
+            if (apply)
+            {
+                if (!TaskJsonFile.UpdateFields(job.FolderPath, new Dictionary<string, object>
+                    {
+                        ["thinkingLevel"] = resolved,
+                        ["thinkingLevelExplicit"] = false,
+                    }, _logger, _keyFileWriter))
+                    continue;
+                touched++;
+                _scanner.PublishCoreFromKnownFolder(job.FolderPath);
+            }
+
             results.Add(new BackfillThinkingLevelEntry
             {
                 JobId = job.Id,
@@ -3312,14 +3567,6 @@ public class TaskMutationService
                 Model = job.Model,
                 ResolvedThinkingLevel = resolved,
             });
-
-            if (apply)
-            {
-                TaskJsonFile.UpdateField(job.FolderPath, "thinkingLevel", resolved, _logger);
-                TaskJsonFile.UpdateField(job.FolderPath, "thinkingLevelExplicit", false, _logger);
-                touched++;
-                _scanner.PublishCoreFromKnownFolder(job.FolderPath);
-            }
         }
         if (touched > 0) _scanner.InvalidateCache();
         return results;
@@ -3557,6 +3804,9 @@ public sealed record CommitMetadataBackfillResult(
     int RepairedTasks,
     int RepairedCommits,
     int UnresolvedTasks);
+
+internal readonly record struct TaskTextMutationResult(
+    TaskJsonWriteStatus Status, string? Value = null, string? Revision = null);
 
 public sealed record BackfillThinkingLevelEntry
 {
