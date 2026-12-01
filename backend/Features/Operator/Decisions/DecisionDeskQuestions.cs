@@ -1,6 +1,7 @@
 using System.Globalization;
 using AgentStudio.Docs;
 using AgentStudio.Security;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Operator;
 
@@ -43,6 +44,20 @@ internal sealed partial class DecisionDeskReadModel
             : historical?.OptionId is { } prior
                 ? new DeskChoice([prior], Text(historical.Rationale), historical.Actor, historical.At)
                 : null;
+        if (!pending && choice is not null && historical is { } recorded)
+        {
+            var apply = recorded.ApplyOutcome is null ? null
+                : DecisionDeskBrief.ReadOptional(() => timeline.ReadAll(card.FolderPath))?
+                    .AsEnumerable().Reverse().TakeWhile(row => row.Kind != TimelineEventKinds.DecisionDecided)
+                    .FirstOrDefault(row => row.Kind == TimelineEventKinds.DecisionApplied
+                        && row.Details?.GetValueOrDefault("outcome") == recorded.ApplyOutcome);
+            choice = choice with
+            {
+                Effect = recorded.ApplyOutcome,
+                EffectReason = apply?.Details?.GetValueOrDefault("notes"),
+                AffectedCards = VisibleWaits(context, project, recorded.AppliedTaskKeys),
+            };
+        }
         var due = decision.DueDate is { } dueDate
             ? new DateTimeOffset(DateTime.SpecifyKind(dueDate, DateTimeKind.Utc)) : (DateTimeOffset?)null;
         var overdue = due < clock.GetUtcNow();
@@ -53,11 +68,13 @@ internal sealed partial class DecisionDeskReadModel
             pending ? DeskEvidence<string>.Known("The choice and any blocked work remain pending.")
                 : DeskEvidence<string>.Inapplicable(),
             DeskEvidence<DateTimeOffset?>.Inapplicable(), options, recommendation, actions,
-            DeskEvidence<string>.Unavailable(), [owner], Available(choice))
+            DeskEvidence<string>.Unavailable(), [owner, new("Decision timeline", TaskUrl(project, card, "timeline"))], Available(choice))
         {
             DueAt = due,
             DueState = !pending ? "decided" : due is null ? "unscheduled" : overdue ? "overdue" : "scheduled",
             DecisionKind = "single",
+            RequiredDecider = decision.Decider,
+            CardRevision = revision,
         };
     }
 
@@ -74,7 +91,9 @@ internal sealed partial class DecisionDeskReadModel
         var point = points.FirstOrDefault(candidate => candidate.Id == query.DecisionId);
         if (query.DecisionId is null && open is [var only]) point = only;
         var decisionId = point?.Id ?? query.DecisionId;
-        var response = workbench.RecordedResponses.LastOrDefault(response => response.DecisionId == decisionId);
+        var receipt = workbench.Decision;
+        var response = receipt?.Responses.LastOrDefault(response => response.DecisionId == decisionId)
+            ?? workbench.RecordedResponses.LastOrDefault(response => response.DecisionId == decisionId);
         if (query.DecisionId is not null && point is null && response is null
             || query.DecisionId is null && workbench.OpenDecisionCount == 0)
             return null;
@@ -91,12 +110,15 @@ internal sealed partial class DecisionDeskReadModel
             ? DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(FirstText(
                 element?.QuerySelector("[data-recommendation-reason], .consequence")?.TextContent, advised.Consequences)), owner))
             : DeskEvidence<DeskRecommendation>.Unavailable();
-        var receipt = workbench.Decision;
-        var choice = response is not null
+        var choice = response is not null && (receipt?.State == "succeeded" || point?.Decided == true)
             ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy,
-                ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt)) : null;
+                ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt))
+            {
+                Effect = receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
+                EffectReason = receipt?.Failure,
+            } : null;
         var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
-        IReadOnlyList<DeskAction> actions = pending && Allows(context, project.Id, IamPermissions.ProjectDocsWrite)
+        IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(context, project.Id, IamPermissions.ProjectDocsWrite)
             ? [new("decide-in-dossier", owner)] : [];
         var waits = VisibleWaits(context, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
             .Concat(workbench.ImplementationTaskKeys));
@@ -109,6 +131,9 @@ internal sealed partial class DecisionDeskReadModel
         {
             DecisionId = decisionId,
             DecisionKind = point?.Kind ?? response?.Kind,
+            DossierRevision = document.Revision,
+            DossierFingerprint = document.Fingerprint,
+            DossierResponses = actions.Count > 0 ? workbench.RecordedResponses : null,
             DueState = !pending ? "decided" : workbench.ReviewDue ? "review-due" : "pending",
             DecisionPoints = point is null && open.Length > 0
                 ? open.Select(candidate => new DeskDecisionPoint(candidate.Id,
