@@ -115,6 +115,7 @@ describe('ExecutionAssignmentCardComponent', () => {
         projectId: 'PROJ-001', projectName: 'Agent Studio', targetBranch: 'main', status: 'ready', detail: 'ok',
       }] } as unknown as RemoteHost,
       linux('stale-host', false),
+      { ...linux('no-health'), capabilityHealth: [] } as unknown as RemoteHost,
       { ...linux('review-only'), serviceRole: 'review' } as RemoteHost,
     ]);
     fixture.detectChanges();
@@ -142,8 +143,17 @@ describe('ExecutionAssignmentCardComponent', () => {
     const probe = fixture.componentInstance.runProbe();
     const probeRequest = http.expectOne('/api/projects/Agent%20Studio/execution-readiness-probe');
     expect(probeRequest.request.body).toEqual({ hostId: 'kori' });
-    probeRequest.flush([]);
+    const passed = ['code', 'branch', 'toolchain', 'noop'].map(key => ({ key, label: key, detail: 'ok', passed: true }));
+    probeRequest.flush(passed);
     await probe;
+    expect(fixture.componentInstance.probePassed()).toBe(true);
+
+    // kori drops out: the fallback host must not inherit kori's result.
+    const hosts = TestBed.inject(RemoteHostsService).hosts;
+    hosts.set(hosts().filter(host => host.id !== 'kori'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.probeHost()?.id).toBe('run-host-a');
+    expect(fixture.componentInstance.probePassed()).toBe(false);
 
     fixture.componentInstance.assign('run-host-a');
     const back = http.expectOne('/api/projects/Agent%20Studio/execution-runner');

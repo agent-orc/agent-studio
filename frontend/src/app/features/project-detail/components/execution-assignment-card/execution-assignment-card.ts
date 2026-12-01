@@ -83,7 +83,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   readonly saveError = signal<string | null>(null);
   readonly saveConfirmation = signal<string | null>(null);
   readonly probing = signal(false);
-  readonly checks = signal<ProbeCheck[]>(initialChecks());
+  private readonly probeRun = signal<{ hostId: string | null; checks: ProbeCheck[] }>({ hostId: null, checks: initialChecks() });
   private probeGeneration = 0;
 
   readonly assignableHosts = computed(() =>
@@ -111,6 +111,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
     if (!this.selectedClass()) return this.selectedHost();
     const hosts = this.qualifyingHosts();
     return hosts.find(host => host.id === this.classProbeHostId()) ?? hosts[0] ?? null;
+  });
+  /** Probe results stay bound to the host that was probed; another host shows a fresh probe. */
+  readonly checks = computed(() => {
+    const run = this.probeRun();
+    return run.hostId === null || run.hostId === this.probeHost()?.id ? run.checks : initialChecks();
   });
   readonly preflightFor = (host: RemoteHost | null) =>
     (host?.projectPreflights ?? []).find(preflight =>
@@ -229,23 +234,23 @@ export class ExecutionAssignmentCardComponent implements OnInit {
     const generation = ++this.probeGeneration;
     this.probing.set(true);
     this.saveError.set(null);
-    this.checks.set(initialChecks());
+    this.probeRun.set({ hostId: host.id, checks: initialChecks() });
     this.log('probe-started', { hostId: host.id });
 
-    this.checks.update(checks => checks.map(check => ({ ...check, state: 'running' as ProbeState, detail: 'Checking…' })));
+    this.updateChecks(checks => checks.map(check => ({ ...check, state: 'running' as ProbeState, detail: 'Checking…' })));
     try {
       const results = await firstValueFrom(this.http.post<ProbeResult[]>(
         `/api/projects/${encodeURIComponent(this.projectName())}/execution-readiness-probe`,
         { hostId: host.id },
       ));
       if (generation !== this.probeGeneration) return;
-      this.checks.set(results.map(result => ({
+      this.probeRun.set({ hostId: host.id, checks: results.map(result => ({
         key: result.key, label: result.label, detail: result.detail,
         state: (result.passed ? 'passed' : 'failed') as ProbeState,
-      })));
+      })) });
     } catch {
       if (generation !== this.probeGeneration) return;
-      this.checks.update(checks => checks.map(check => ({
+      this.updateChecks(checks => checks.map(check => ({
         ...check, state: 'failed' as ProbeState, detail: 'Readiness probe could not reach the server.',
       })));
     }
@@ -257,7 +262,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   private resetProbe(): void {
     this.probeGeneration += 1;
     this.probing.set(false);
-    this.checks.set(initialChecks());
+    this.probeRun.set({ hostId: null, checks: initialChecks() });
+  }
+
+  private updateChecks(update: (checks: ProbeCheck[]) => ProbeCheck[]): void {
+    this.probeRun.update(run => ({ ...run, checks: update(run.checks) }));
   }
 
   private log(event: string, detail: Record<string, unknown>): void {

@@ -29,7 +29,5 @@ export function isHostClassLocation(location: string | null | undefined): boolea
 export function qualifiesForHostClass(host: RemoteHost, location: string): boolean {
   if (host.role !== 'remote' || codingLocationUnavailableReason(host, false)) return false;
   const capability = `platform:${location.slice('class:'.length).toLowerCase()}`;
-  if (host.capabilityHealth?.length)
-    return host.capabilityHealth.some(entry => entry.key === capability && entry.isFresh);
-  return host.capabilities.some(entry => entry === capability || entry.startsWith(capability + ' '));
+  return (host.capabilityHealth ?? []).some(entry => entry.key === capability && entry.isFresh);
 }
