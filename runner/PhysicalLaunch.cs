@@ -83,9 +83,9 @@ internal static class PhysicalLaunch
             var command = PostWorkContainerCommand.Run(lease, step, settings.Image!, settings.Network,
                 work.FullName, localImageOnly: true);
             var output = runProbe(settings.ContainerRuntime, command);
+            runProbe(settings.ContainerRuntime, ["rm", "-f", PostWorkContainerCommand.Name(lease, step)]);
             if (!MatchesPostCeilings(output, grant))
             {
-                runProbe(settings.ContainerRuntime, ["rm", "-f", PostWorkContainerCommand.Name(lease, step)]);
                 throw new PhysicalLaunchException(grant,
                     "The post container runtime did not apply the pinned launch limits.");
             }

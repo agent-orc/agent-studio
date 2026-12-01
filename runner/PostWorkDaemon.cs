@@ -370,7 +370,9 @@ public static class PostWorkContainerCommand
         var tasks = lease.PhysicalGrant?.Limits?.TasksMax.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "256";
         return
         [
-            "run", "--rm", "--name", Name(lease, step),
+            // No --rm: the executor inspects the container after exit to tell a
+            // runtime launch refusal from a command that started and returned 125.
+            "run", "--name", Name(lease, step),
             .. (localImageOnly ? ["--pull=never"] : Array.Empty<string>()),
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
@@ -386,6 +388,21 @@ public static class PostWorkContainerCommand
             "--workdir", "/work",
             image, step.FileName, .. step.Arguments,
         ];
+    }
+
+    public static IReadOnlyList<string> StartedAt(PostWorkLease lease, PostWorkStep step)
+        => ["inspect", "--format", "{{.State.StartedAt}}", Name(lease, step)];
+
+    /// <summary>
+    /// Exit 125 is a launch refusal only when the runtime reports that the
+    /// container never started; a started command may return 125 itself.
+    /// </summary>
+    public static bool IsLaunchRefusal(int? exitCode, int inspectExitCode, string startedAt)
+    {
+        if (exitCode != 125) return false;
+        if (inspectExitCode != 0) return true;
+        var value = startedAt.Trim();
+        return value.Length == 0 || value.StartsWith("0001-01-01", StringComparison.Ordinal);
     }
 
     /// <summary>Removes every container of this attempt, including orphans of a crashed run.</summary>
@@ -409,7 +426,12 @@ public sealed class ContainerPostWorkStepExecutor(PostWorkHostOptions options, A
             PostWorkContainerCommand.Run(lease, step, options.Image!, options.Network, workDirectory),
             workDirectory, TimeSpan.FromSeconds(step.TimeoutSeconds), ct,
             onTimeout: () => PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["kill", name]));
-        if (lease.PhysicalGrant is { } grant && result.ExitCode == 125)
+        var started = await PostWorkProcess.RunAsync(options.ContainerRuntime,
+            PostWorkContainerCommand.StartedAt(lease, step), Path.GetTempPath(), TimeSpan.FromSeconds(30),
+            CancellationToken.None);
+        await PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["rm", "-f", name]);
+        if (lease.PhysicalGrant is { } grant
+            && PostWorkContainerCommand.IsLaunchRefusal(result.ExitCode, started.ExitCode ?? -1, started.Output))
             throw new PhysicalLaunchException(grant, "The post container runtime refused to launch the bounded step.");
         return result.ToEvidence(step.StepId);
     }

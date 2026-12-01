@@ -37,7 +37,7 @@ public sealed class PostWorkDaemonTests : IDisposable
             "registry/post@sha256:abc", "none", "/state/post-work/pwa_1-3");
 
         Assert.Equal("run", argv[0]);
-        Assert.Contains("--rm", argv);
+        Assert.DoesNotContain("--rm", argv);
         Assert.Contains("--read-only", argv);
         Assert.Equal("1.0", argv[argv.ToList().IndexOf("--cpus") + 1]);
         Assert.Equal("2g", argv[argv.ToList().IndexOf("--memory") + 1]);
@@ -70,8 +70,7 @@ public sealed class PostWorkDaemonTests : IDisposable
         else Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(
             () => PhysicalLaunch.VerifyPostContainer(grant, settings, Probe)).Grant);
 
-        Assert.Equal(ready ? new[] { "info", "run" } : new[] { "info", "run", "rm" },
-            calls.Select(args => args[0]));
+        Assert.Equal(new[] { "info", "run", "rm" }, calls.Select(args => args[0]));
         var command = calls[1].ToList();
         Assert.Contains("--pull=never", command);
         Assert.Equal("1.5", command[command.IndexOf("--cpus") + 1]);
@@ -79,8 +78,19 @@ public sealed class PostWorkDaemonTests : IDisposable
         Assert.Equal("134217728", command[command.IndexOf("--memory-swap") + 1]);
         Assert.Equal("180", command[command.IndexOf("--pids-limit") + 1]);
         Assert.Equal(settings.Image, command[^4]);
-        if (!ready) Assert.Equal(["rm", "-f", command[command.IndexOf("--name") + 1]], calls[2]);
+        Assert.Equal(["rm", "-f", command[command.IndexOf("--name") + 1]], calls[2]);
     }
+
+    [Theory]
+    [InlineData(125, 0, "2026-11-30T18:00:00.123Z", false)] // clock-independent: inspect output is parsed, never compared with now
+    [InlineData(125, 0, "0001-01-01T00:00:00Z", true)]
+    [InlineData(125, 0, "", true)]
+    [InlineData(125, 1, "", true)]
+    [InlineData(1, 1, "", false)]
+    [InlineData(0, 0, "0001-01-01T00:00:00Z", false)]
+    public void Only_a_container_that_never_started_counts_as_a_launch_refusal(
+        int exitCode, int inspectExitCode, string startedAt, bool refused)
+        => Assert.Equal(refused, PostWorkContainerCommand.IsLaunchRefusal(exitCode, inspectExitCode, startedAt));
 
     [Theory]
     [InlineData(new[] { "passed", "passed" }, 2, "decided", "steps-passed")]

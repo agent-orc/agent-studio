@@ -163,6 +163,8 @@ internal sealed class DurableAgentProcess
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
         var attachmentReceipt = physicalGrant is null ? null
             : Path.Combine(workerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
+        var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
+        if (physicalGrant is not null) cgroup?.VerifyEffective(physicalGrant);
         var launch = WorkerCgroup.LaunchDetached(
             managedHost ? "dotnet" : executable,
             managedHost
@@ -170,7 +172,7 @@ internal sealed class DurableAgentProcess
                 : ["--detached-worker", specPath],
             // AGT-2866: the worker joins its own cgroup and then execs, so this
             // pid is still the worker's pid and every reattachment proof holds.
-            preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant),
+            cgroup,
             attachmentReceipt);
         var start = new ProcessStartInfo
         {

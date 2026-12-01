@@ -128,8 +128,8 @@ public static class PhysicalHostReservationPolicy
             if (occupied.UnboundedAttempts != 0)
                 return Refuse("physical-launch-drain-required", "Earlier work without launch limits must settle first.");
             limits = new(charge * resources.MemoryBytesPerHalfCore, charge * resources.TasksPerHalfCore);
-            var memoryReserve = mergeReserve * resources.MemoryBytesPerHalfCore + resources.BridgeGateMemoryBytes;
-            var tasksReserve = mergeReserve * (long)resources.TasksPerHalfCore + resources.BridgeGateTasksMax;
+            var memoryReserve = protectedReserve * resources.MemoryBytesPerHalfCore + resources.BridgeGateMemoryBytes;
+            var tasksReserve = protectedReserve * (long)resources.TasksPerHalfCore + resources.BridgeGateTasksMax;
             if (occupied.MemoryBytes + limits.MemoryBytes + memoryReserve > resources.MemoryBytes
                 || occupied.TasksMax + limits.TasksMax + tasksReserve > resources.TasksMax)
                 return Refuse("host-grant-full", $"Physical host '{capacity.HostId}' has insufficient memory or tasks.");

@@ -213,6 +213,32 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "attempt", WorkerCgroup.MarkerFileName)));
     }
 
+    [Theory]
+    [InlineData("cpu.max", "210000 150000")]
+    [InlineData("memory.max", "67108864")]
+    [InlineData("pids.max", "359")]
+    public void Prepared_physical_worker_rechecks_ancestor_ceilings_at_launch(string knob, string value)
+    {
+        var role = Path.Combine(_root, "slice", "service");
+        Directory.CreateDirectory(role);
+        var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+        var grant = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 4, 3, limits);
+        var prepared = WorkerCgroup.TryCreate(role, Path.Combine(_root, "attempt"), "attempt",
+            envelope, Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var file in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, file), "max");
+            });
+        Assert.NotNull(prepared);
+        prepared.VerifyEffective(grant);
+
+        File.WriteAllText(Path.Combine(_root, "slice", knob), value);
+
+        Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(() => prepared.VerifyEffective(grant)).Grant);
+    }
+
     [Fact]
     public void Caps_written_to_the_cgroup_follow_the_slot_counts()
     {

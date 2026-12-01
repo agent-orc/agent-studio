@@ -392,9 +392,7 @@ internal sealed class WorkerCgroup
             if (required && (File.ReadAllText(cpuMax).Trim() != envelope.CpuMax
                              || ReadCounter(pidsMax) != envelope.TasksMax))
                 throw new IOException("The kernel did not apply the CPU or task ceiling.");
-            if (required && (ObservePhysical(directory) is not { } actual
-                             || actual.CpuMax != envelope.CpuMax || actual.TasksMax != envelope.TasksMax
-                             || (limits is not null && actual.MemoryMaxBytes != PageAlignedMemory(limits.MemoryBytes))))
+            if (required && !EffectiveCeilingsMatch(directory, envelope, limits))
                 throw new IOException("The effective cgroup ceilings do not match the launch grant.");
             Directory.CreateDirectory(workerDirectory);
             File.WriteAllText(Path.Combine(workerDirectory, MarkerFileName), directory);
@@ -558,6 +556,24 @@ internal sealed class WorkerCgroup
         log($"physical-launch host={grant.HostId} version={grant.AllocationVersion} "
             + $"worker={NameFor(workerDirectory)} halfCores={grant.HalfCores} "
             + $"limits={System.Text.Json.JsonSerializer.Serialize(observed)}");
+    }
+
+    private static bool EffectiveCeilingsMatch(string directory, WorkerResourceEnvelope envelope,
+        PhysicalLaunchLimits? limits)
+        => ObservePhysical(directory) is { } actual
+           && actual.CpuMax == envelope.CpuMax && actual.TasksMax == envelope.TasksMax
+           && (limits is null || actual.MemoryMaxBytes == PageAlignedMemory(limits.MemoryBytes));
+
+    /// <summary>
+    /// Rechecks the effective ceilings, ancestors included, right before a launch
+    /// into a cgroup prepared earlier, so an ancestor lowered in between cannot
+    /// start the worker below the grant the authority charged.
+    /// </summary>
+    internal void VerifyEffective(PhysicalHostGrant grant)
+    {
+        if (!EffectiveCeilingsMatch(CgroupDirectory, Envelope, grant.Limits))
+            throw new PhysicalLaunchException(grant,
+                "The effective cgroup ceilings no longer match the launch grant.");
     }
 
     internal static PhysicalCgroupObservation? ObservePhysical(string directory)
