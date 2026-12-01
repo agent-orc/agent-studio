@@ -142,18 +142,32 @@ public static class IntegrationLaneHours
             stages[Merge] = SumOrUnknown(merges, row => Stage(row, Merge) ?? row.DurationMs);
 
         // A reused verdict (per-task verdict, train compile) records zero
-        // attempts: no gate ran, so it adds no token wait or gate run.
-        var gates = rows.Where(row => row.Kind == "gate-finished" && row.GateAttempts != 0).ToArray();
-        if (gates.Length > 0)
+        // attempts: no gate ran, so it adds no token wait or gate run. Every
+        // gate request must be closed by a finish row; a request left open
+        // (finish row missing or predating the lane fields) makes the gate
+        // stages unknown even when another attempt finished.
+        var gates = new List<IntegrationLaneEvent>();
+        var gateRequested = false;
+        var gateOpen = false;
+        var gateIncomplete = false;
+        foreach (var row in rows)
         {
-            stages[GateTokenWait] = SumOrUnknown(gates, row => row.QueueWaitMs);
-            stages[GateRun] = SumOrUnknown(gates, row => row.DurationMs);
+            if (row.Kind == "gate-requested")
+            {
+                if (gateOpen) gateIncomplete = true;
+                gateRequested = gateOpen = true;
+            }
+            else if (row.Kind == "gate-finished")
+            {
+                gateOpen = false;
+                if (row.GateAttempts != 0) gates.Add(row);
+            }
         }
-        else if (rows.Any(row => row.Kind == "gate-requested"))
+        if (gateOpen) gateIncomplete = true;
+        if (gates.Count > 0 || gateRequested)
         {
-            // A gate was requested but its finish row predates the lane fields.
-            stages[GateTokenWait] = null;
-            stages[GateRun] = null;
+            stages[GateTokenWait] = gateIncomplete ? null : SumOrUnknown(gates, row => row.QueueWaitMs);
+            stages[GateRun] = gateIncomplete ? null : SumOrUnknown(gates, row => row.DurationMs);
         }
 
         var published = terminal.Kind == "published";

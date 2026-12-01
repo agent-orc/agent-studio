@@ -101,6 +101,33 @@ public sealed class IntegrationLaneHoursTests : IDisposable
     }
 
     [Fact]
+    public void Gate_request_without_a_finish_row_makes_gate_timings_unknown_even_after_a_finished_attempt()
+    {
+        var folder = Folder("open-gate");
+        void Add(string kind, DateTimeOffset at, long? queueWaitMs = null, long? durationMs = null, int? gateAttempts = null)
+            => IntegrationLaneEvents.Append(folder, "Alpha", "G-1", kind, sequence: 3, atUtc: at,
+                queueWaitMs: queueWaitMs, durationMs: durationMs, outcome: kind == "gate-finished" ? "Ok" : null,
+                gateAttempts: gateAttempts);
+        Add("enqueued", At(9, 0));
+        Add("dequeued", At(9, 1));
+        Add("gate-requested", At(9, 2));
+        Add("gate-finished", At(9, 10), queueWaitMs: 30_000, durationMs: 400_000, gateAttempts: 1);
+        // A second gate request whose finish row is missing (crash or legacy writer).
+        Add("gate-requested", At(9, 11));
+        Add("published", At(9, 40));
+
+        var row = Assert.Single(GateEconomicsProjection.LaneHours(
+            [("Alpha", folder)], ["Alpha"], "Alpha", hours: 24, now: Now).Rows);
+
+        foreach (var stage in new[] { IntegrationLaneHours.GateTokenWait, IntegrationLaneHours.GateRun })
+        {
+            Assert.Equal([Ref("G-1", 3)], Stage(row, stage).Unknown);
+            Assert.Empty(Stage(row, stage).Samples);
+            Assert.Null(Stage(row, stage).MedianMs);
+        }
+    }
+
+    [Fact]
     public void Scoped_caller_sees_only_member_projects()
     {
         var registry = new ProjectRegistry(new ConfigurationBuilder().Build(), NullLogger<ProjectRegistry>.Instance);
