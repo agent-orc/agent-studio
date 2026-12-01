@@ -118,6 +118,37 @@ public sealed class ServingGenerationTests : IDisposable
     }
 
     [Fact]
+    public void Candidate_judges_the_last_duplicate_schema_version_like_the_serializer()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(AttemptPath)!);
+        File.WriteAllText(AttemptPath, """{"schemaVersion":6,"authorityEpoch":1}""");
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        using (candidate.Acquire(1, () => StateRoot)) { }
+
+        File.WriteAllText(AttemptPath,
+            """{"schemaVersion":6,"schemaVersion":8,"authorityEpoch":"epoch-object","runAttempts":{}}""");
+        File.WriteAllText(AttemptPath + ".bak", """{"schemaVersion":6,"authorityEpoch":1}""");
+        var files = SnapshotFiles();
+        Assert.Contains("schema 8", (Record.Exception(() => candidate.Acquire(2, () => StateRoot))
+            ?? throw new InvalidOperationException("Activation accepted an incompatible schema.")).ToString(),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(files, SnapshotFiles());
+    }
+
+    [Fact]
+    public void Candidate_treats_a_fractional_schema_version_as_corruption_and_recovers_from_backup()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(AttemptPath)!);
+        File.WriteAllText(AttemptPath, """{"schemaVersion":6,"authorityEpoch":1}""");
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        using (candidate.Acquire(1, () => StateRoot)) { }
+
+        File.WriteAllText(AttemptPath, """{"schemaVersion":6.5,"authorityEpoch":1}""");
+        File.WriteAllText(AttemptPath + ".bak", """{"schemaVersion":6,"authorityEpoch":1}""");
+        Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
+    }
+
+    [Fact]
     public void Transfer_accepts_a_replayable_primary_with_an_unreadable_backup()
     {
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;

@@ -3159,15 +3159,20 @@ public sealed partial class AttemptAuthorityService
         {
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            // The serializer binds the last duplicate property, so the probe must judge the same one.
+            JsonElement? declared = null;
             foreach (var property in document.RootElement.EnumerateObject())
             {
-                if (!string.Equals(property.Name, "schemaVersion", StringComparison.OrdinalIgnoreCase)) continue;
-                if (property.Value.ValueKind != JsonValueKind.Number) return null;
-                return property.Value.TryGetInt64(out var value)
-                    ? (int)Math.Clamp(value, int.MinValue, int.MaxValue)
-                    : int.MaxValue;
+                if (string.Equals(property.Name, "schemaVersion", StringComparison.OrdinalIgnoreCase))
+                    declared = property.Value;
             }
-            return null;
+            if (declared is not { ValueKind: JsonValueKind.Number } number) return null;
+            if (number.TryGetInt64(out var value)) return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
+            // Only an integer literal beyond Int64 is a (future) schema; fractions and exponents are corruption.
+            var raw = number.GetRawText();
+            return raw.TrimStart('-').All(char.IsAsciiDigit)
+                ? (raw.StartsWith('-') ? int.MinValue : int.MaxValue)
+                : null;
         }
         catch (JsonException)
         {
