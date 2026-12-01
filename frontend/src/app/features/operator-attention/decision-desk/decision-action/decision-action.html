@@ -3,9 +3,6 @@
     <app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" (refreshRequested)="receiptUpdated()" />
   </div>
 }
-@if (proof() && !currentReceipt()?.receipt?.uncoveredPublication) {
-  <app-decision-proof-step [sha]="proof()!" [route]="proofRoute()" />
-}
 @if (mode(); as kind) {
   <div class="decision-action" data-testid="decision-action">
     <h3 #actionHeading tabindex="-1">Record a decision</h3>

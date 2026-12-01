@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Registry;
+using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.Shared;
@@ -413,7 +414,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
             ResolvedAtUtc = clock.GetUtcNow(),
             UncoveredPublication = uncovered,
             ProofRoute = uncovered is null ? null
-                : "/api/projects/" + Uri.EscapeDataString(receipt.Intent.Project) + "/external-verifications",
+                : OperatorCandidateVerificationEndpoints.RecordPath(receipt.Intent.Project),
         });
     }
 

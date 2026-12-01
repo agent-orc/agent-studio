@@ -71,4 +71,5 @@ internal sealed record DecisionDeskDetail(
     public DateTimeOffset? DueAt { get; init; }
     public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }
     public DeskDelivery? Delivery { get; init; }
+    public DeskPersonStep? PersonStep { get; init; }
 }

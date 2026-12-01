@@ -22,10 +22,21 @@ internal sealed partial class DecisionDeskReadModel(
     ReviewProjectionService reviews,
     TimelineLog timeline,
     BatchIsolationGuard isolation,
+    OperatorDecisionLog decisionLog,
+    DecisionDeskPersonSteps personSteps,
     TimeProvider clock)
 {
     public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
     {
+        if (personSteps.UsesStandalone)
+        {
+            if (query.Project is not null || query.SubjectKind != "attention" || query.SubjectKey != query.OccurrenceId)
+                return null;
+            var host = personSteps.StandaloneAttention(context).Items.FirstOrDefault(item => item.Id == query.OccurrenceId);
+            var step = host is null ? null : await personSteps.ReadStandaloneHost(context, host.Id, ct);
+            return step is null ? null : ReadAttention(host!, null, context, step);
+        }
+
         var project = ResolveProject(query.Project);
         if (query.Project is not null && (project is null || !Allows(context, project.Id, IamPermissions.ProjectRead)))
             return null;
@@ -67,13 +78,16 @@ internal sealed partial class DecisionDeskReadModel(
         if (item.Type is not (OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
             or OperatorDecisionTypes.PushBlocked))
             return ReadAttention(item, project, context) with { SubjectKind = "card", SubjectKey = item.CardKey };
-        var detail = ReadDelivery(context, item, project, card, revision, ct);
+        var configuredStep = item.Type == OperatorDecisionTypes.EscalationOpened
+            && Allows(context, null, IamPermissions.WorkspaceRead)
+            ? await personSteps.Card(context, project, item.CardKey, ct) : null;
+        var detail = ReadDelivery(context, item, project, card, revision, configuredStep, ct);
         return DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath)) == revision
             ? detail : null;
     }
 
     private DecisionDeskDetail ReadDelivery(HttpContext context, OperatorAttentionItem item, ProjectRecord project,
-        TaskInfo card, string cardRevision, CancellationToken ct)
+        TaskInfo card, string cardRevision, DeskPersonStep? configuredStep, CancellationToken ct)
     {
         string Url(string path) => TaskUrl(project, card, path);
         var owner = new OperatorEvidenceLink("Task", Url(""));
@@ -84,7 +98,7 @@ internal sealed partial class DecisionDeskReadModel(
         var content = admission?.Content ?? DecisionDeskBrief.ReadOptional(() => CompletionContentEvidence.Read(card, attempts));
         var publication = integrationRequired
             ? DecisionDeskBrief.ReadOptional(() => integration.ReadForAcceptance(card)) : null;
-        var proof = publication?.Verification;
+        var proof = admission?.Verification ?? publication?.Verification;
         var projected = reviews.Read(card);
         var authority = attempts.GetTaskProjection(TaskIdentity.AuthorityKey(card));
         var run = authority.CurrentRunAttempt;
@@ -152,7 +166,16 @@ internal sealed partial class DecisionDeskReadModel(
         }
 
         var linkedDecision = park?.Decision?.DecisionCardKey;
-        var waits = VisibleWaits(context, project, projectCardKeys: [OperatorDecisionFacts.CardKey(card)]);
+        var cardKey = OperatorDecisionFacts.CardKey(card);
+        var waits = VisibleWaits(context, project, projectCardKeys: [cardKey]);
+        var personStep = configuredStep;
+        if (!isolated && ready?.Readiness == AcceptanceReadinessClasses.IntegratedUnverified
+            && admission is { Stage: CompletionAdmissionStages.IntegrationUnverified,
+                Verification.UncoveredPublication: { } uncovered })
+        {
+            waits = VisibleWaits(context, project, PublicationCards(project, cardKey, uncovered, ct));
+            personStep = PublicationStep(context, project, admission.Verification, uncovered, waits, publication?.IntegrationBranch);
+        }
         if (ResolveTaskLink(context, project, linkedDecision) is { } decisionLink)
             actions.Add(new("open-decision", decisionLink));
         var outcome = card.State switch
@@ -183,7 +206,7 @@ internal sealed partial class DecisionDeskReadModel(
             attempts.AuthorityEpoch, run?.AttemptId, run?.State,
             currentReview, projected.Attempts, content, proof, stop,
             resultFiles, followUps, events, park?.Reason, park?.RecallStatus, park?.Decision,
-            publication?.Status, ready?.Readiness, ready?.Stage);
+            publication?.Status, ready?.Readiness, ready?.Stage, personStep);
         return new(item.Id, "card", item.CardKey!, project.Id, revision, card.Title, owner, park?.Decision?.Question,
             Text(card.CreatedBy), stop?.Reason ?? ready?.Reason ?? item.Reason, item.ObservedAt,
             DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits), Text(outcome),
@@ -191,7 +214,57 @@ internal sealed partial class DecisionDeskReadModel(
             evidence, ReadRecordedDeliveryChoice(card, events))
         {
             Delivery = delivery,
+            PersonStep = personStep,
         };
+    }
+
+    private IEnumerable<string> PublicationCards(ProjectRecord project, string selected, string sha, CancellationToken ct)
+    {
+        yield return selected;
+        // The candidate observer supplies peers. Recheck each one before naming
+        // it in an attestation, since another receipt or lane move may have cleared it.
+        foreach (var ((projectId, key), candidate) in decisionLog.ReadOpenAcceptanceCandidates())
+        {
+            if (projectId != project.Id || string.Equals(key, selected, StringComparison.OrdinalIgnoreCase)
+                || candidate.Verification?.UncoveredPublication != sha
+                || scanner.FindJob(candidate.JobId, project.StorageLocation) is not { Fixture: false, State: TaskStates.HumanReview } card
+                || isolation.Find(card) is not null)
+                continue;
+            var ready = readiness.Evaluate(card, out var admission, ct);
+            if (ready.Readiness == AcceptanceReadinessClasses.IntegratedUnverified
+                && admission is { Stage: CompletionAdmissionStages.IntegrationUnverified,
+                    Verification.UncoveredPublication: { } current } && current == sha)
+                yield return OperatorDecisionFacts.CardKey(card);
+        }
+    }
+
+    private DeskPersonStep PublicationStep(HttpContext context, ProjectRecord project, TaskIntegrationVerification proof,
+        string sha, IReadOnlyList<DeskWait> cards, string? branch)
+    {
+        var route = OperatorCandidateVerificationEndpoints.RecordPath(project.Id);
+        var resolution = AcceptanceReadinessService.CandidateVerificationRequest(sha);
+        var evidence = new List<DeskStepFact>
+        {
+            new("Affected cards", string.Join(", ", cards.Select(card => card.Key))),
+            new("Resolution", resolution.Request),
+        };
+        if (branch is not null) evidence.Add(new("Integration branch", branch));
+        var active = proof.CoveringPostMergeRun;
+        if (active is not null)
+        {
+            evidence.Add(new("Post-merge check", $"{active.Id} · {active.Status} · {active.TipSha}"));
+            evidence.Add(new("Check started (UTC)", active.StartedAtUtc.ToString("u")));
+        }
+        var canAct = OperatorCandidateVerificationPolicy.HasOperatorAuthority(context)
+            && OperatorCandidateVerificationPolicy.HasWorkspaceScope(context)
+            && context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
+            && ProjectAccessAuthorization.Allows(human.User, project.Id, projects);
+        return new("publication-proof", active is null ? "required" : "running", "Record passing publication verification",
+            sha, "Signed-in Owner or Operator with project access and workspace operation scope", canAct,
+            "If you have real passing verification for this candidate, submit candidateSha and cards as shown. Include verificationHost, suites with command and passed, failed and skipped counts, UTC startedAtUtc and endedAtUtc, and the SHA-256 logHash.",
+            active is null ? null : new("Open post-merge runs", $"/api/projects/{Uri.EscapeDataString(project.Id)}/post-merge-runs"),
+            $"POST {route}", evidence, "Look for recorded: true for each card. A covering post-merge pass can also clear the proof requirement.",
+            "Studio re-reads acceptance readiness and covering proof for the affected deliveries.");
     }
 
     private static DeskStop? Stop(OperatorAttentionItem item, TaskInfo card, CompletionAdmissionPreview? admission,
@@ -244,7 +317,8 @@ internal sealed partial class DecisionDeskReadModel(
                 decision.Actor, decision.Ts)) : DeskEvidence<DeskChoice>.Unavailable();
     }
 
-    private DecisionDeskDetail ReadAttention(OperatorAttentionItem item, ProjectRecord? project, HttpContext context)
+    private DecisionDeskDetail ReadAttention(OperatorAttentionItem item, ProjectRecord? project, HttpContext context,
+        DeskPersonStep? configuredStep = null)
     {
         var owner = item.Evidence.FirstOrDefault() ?? new OperatorEvidenceLink("Operator attention", "/api/operator/attention");
         var options = item.OwnerOptions?.Select(option => new DeskOption(option.Id, option.Label)).ToArray() ?? [];
@@ -253,13 +327,14 @@ internal sealed partial class DecisionDeskReadModel(
             : DeskEvidence<DeskRecommendation>.Known(new(advised.Id, DeskEvidence<string>.Unavailable(), owner));
         var waits = project is null ? [] : VisibleWaits(context, project, item.Cards);
         var actions = new List<DeskAction> { new("inspect", owner) };
-        if (item.CanDismiss && Allows(context, project?.Id, IamPermissions.ProjectRunsOperate))
+        var step = configuredStep ?? personSteps.Approval(context, item);
+        if (step is null && item.CanDismiss && Allows(context, project?.Id, IamPermissions.ProjectRunsOperate))
             actions.Add(new("dismiss", new("Operator attention", "/api/operator/attention/dismiss"), true));
-        return new(item.Id, "attention", item.Id, project?.Id, Revision(item.Id, item.Reason, options, item.Evidence),
+        return new(item.Id, "attention", item.Id, project?.Id, Revision(item.Id, item.Reason, options, item.Evidence, step),
             item.Title ?? item.Type, owner, null, DeskEvidence<string>.Unavailable(), item.Reason, item.ObservedAt,
             DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits), DeskEvidence<string>.Unavailable(),
             DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions,
-            DeskEvidence<string>.Unavailable(), item.Evidence, DeskEvidence<DeskChoice>.Unavailable());
+            DeskEvidence<string>.Unavailable(), item.Evidence, DeskEvidence<DeskChoice>.Unavailable()) { PersonStep = step };
     }
 
     private ProjectRecord? ResolveProject(string? handle) => string.IsNullOrWhiteSpace(handle) ? null

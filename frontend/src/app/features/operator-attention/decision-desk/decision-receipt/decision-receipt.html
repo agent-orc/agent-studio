@@ -19,12 +19,12 @@
     @if (receipt().approvedBy; as approver) {
       <p>Approved by {{ approver }}. The original request is awaiting submission.</p>
     } @else {
-      <p>The owner must approve this exact request before it can take effect.</p>
+      <p>An Owner can verify by verification code or passkey and decide this exact request in Access.</p>
     }
     <a [href]="'#/workspace/settings/access?approval=' + receipt().approvalId" target="_blank" rel="noopener">Open approval</a>
   }
-  @if (receipt().uncoveredPublication && receipt().proofRoute) {
-    <app-decision-proof-step [sha]="receipt().uncoveredPublication!" [route]="receipt().proofRoute!" />
+  @if (receipt().uncoveredPublication; as sha) {
+    <p>Uncovered publication <code>{{ sha }}</code>. Check the review card for current readiness.</p>
   }
   <div class="receipt-links">
     <a [href]="reopenUrl()" target="_blank" rel="noopener">Reopen receipt</a>
