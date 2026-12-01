@@ -544,6 +544,12 @@ public static class MonolithTransitionAdapter
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
 
+    internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
+        => OperatorAdmissionPolicy.Decide(facts);
+
+    internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
+        => OperatorAdmissionPolicy.Review(cases, now);
+
     /// <summary>A measured loop boundary, without selecting a terminal action.</summary>
     public static LoopExhaustionSignalV1? LoopSignal(string id, int count, int limit,
         string window, string attempt, IReadOnlyList<string> candidates)
