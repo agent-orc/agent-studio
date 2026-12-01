@@ -2610,3 +2610,9 @@ is a completed empty guard selection, even when the delivery adds test files.
 It records no passing tests. Silent commands, nonzero exits and empty ordinary
 or acceptance test selections still require a completed-test report. Guard
 failures retain the existing failure-name comparison against the baseline.
+
+## Decision Desk gap transfer
+
+On an eligible Human Review delivery, **Accept and move gap** previews the finding and its reviewed result, the same-project destination, the remaining work, the acceptance criterion and the reason for accepting now. An operator can create a task in Preparation or select a queued card. An exact settlement link is reused when available. The destination shows the source obligation in Evidence, and a new card also includes it in its prompt.
+
+The Decision Desk records both task links before it revalidates the delivery and asks DD-03 to complete it. A requirement-fit or concept-fit exception requires authorized override. A delivery that needs integration must have covering publication verification. If completion is held, the receipt links to the follow-up and Refresh and retry gap transfer reloads the same obligation.

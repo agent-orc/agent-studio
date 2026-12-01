@@ -22,6 +22,7 @@ internal sealed partial class DecisionDeskReadModel(
     ReviewProjectionService reviews,
     TimelineLog timeline,
     BatchIsolationGuard isolation,
+    DecisionDeskGapTransfer gaps,
     TimeProvider clock)
 {
     public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
@@ -103,7 +104,8 @@ internal sealed partial class DecisionDeskReadModel(
         var brief = DecisionDeskBrief.Read(card, content, Url);
         var resultFiles = DecisionDeskDelivery.Results(card, Url, context);
         var commitFiles = DecisionDeskDelivery.Commits(card, integrationRequired, Url);
-        var followUps = ReadFollowUps(context, project, card);
+        var reviewEvidence = ReviewEvidenceLog.ReadLatestPerId(card.FolderPath);
+        var followUps = ReadFollowUps(context, project, reviewEvidence);
         var actions = new List<DeskAction>();
         var recommendation = DeskEvidence<DeskRecommendation>.Unavailable();
         var safe = DeskEvidence<string>.Unavailable();
@@ -143,6 +145,16 @@ internal sealed partial class DecisionDeskReadModel(
                 actions.Add(new("accept-with-reason", new("Task move", Url("move")), RequiresReason: true));
         }
 
+        var gap = ready is not null && !isolated && canReview && Allows(context, project.Id, IamPermissions.ProjectCardsWrite)
+            ? gaps.Describe(card, project, currentReview.Value, content,
+                subject?.ResultSha ?? publication?.Sha ?? card.Commit?.Sha, currentReport, reviewEvidence, Url,
+                ProjectAccessAuthorization.HoldsCardOverride(context, project.Id) || OperatorActorScope.Current is not null)
+            : null;
+        if (gap?.Findings.Any(finding => !finding.RequiresOverride) == true)
+            actions.Add(new(DecisionDeskActionEndpoints.MoveGap, owner, RequiresReason: true));
+        if (gap?.Findings.Any(finding => finding.RequiresOverride) == true)
+            actions.Add(new(DecisionDeskActionEndpoints.OverrideGap, owner, RequiresReason: true));
+
         var park = card.ParkedBlocker;
         var options = park?.Decision?.Options.Select(option => new DeskOption(option.Id, option.Label, option.Consequences))
             .ToArray() ?? [];
@@ -178,11 +190,14 @@ internal sealed partial class DecisionDeskReadModel(
                 : DeskEvidence<TaskDeliveryClaimAnswer>.Inapplicable(),
             integrationRequired ? Available(publication) : DeskEvidence<TaskIntegrationStatus>.Inapplicable(),
             integrationRequired ? Available(proof) : DeskEvidence<TaskIntegrationVerification>.Inapplicable(),
-            currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps);
+            currentReview, projected, content, ready, stop, park, Available<IReadOnlyList<TimelineEvent>>(events), followUps)
+        { GapTransfer = gap };
         var revision = Revision(cardRevision, item.Id, brief, subject?.RunAttemptId, subject?.ResultSha,
             attempts.AuthorityEpoch, run?.AttemptId, run?.State,
             currentReview, projected.Attempts, content, proof, stop,
-            resultFiles, followUps, events, park?.Reason, park?.RecallStatus, park?.Decision,
+            resultFiles.State, resultFiles.Value?.Where(file => file.Path != TaskPaths.ReviewEvidenceFileName),
+            reviewEvidence.Where(row => !row.Id.StartsWith(DecisionDeskGapTransfer.EvidencePrefix, StringComparison.Ordinal)),
+            events, park?.Reason, park?.RecallStatus, park?.Decision,
             publication?.Status, ready?.Readiness, ready?.Stage);
         return new(item.Id, "card", item.CardKey!, project.Id, revision, card.Title, owner, park?.Decision?.Question,
             Text(card.CreatedBy), stop?.Reason ?? ready?.Reason ?? item.Reason, item.ObservedAt,
@@ -221,9 +236,9 @@ internal sealed partial class DecisionDeskReadModel(
             content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication);
     }
 
-    private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project, TaskInfo card)
+    private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project,
+        IReadOnlyList<ReviewEvidenceEntry> findings)
     {
-        var findings = ReviewEvidenceLog.ReadLatestPerId(card.FolderPath);
         var links = new List<DeskFollowUp>();
         foreach (var finding in findings)
         {
