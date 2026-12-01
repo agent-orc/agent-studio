@@ -13,6 +13,7 @@ internal static class ReviewBaseChecks
     internal const string InventoryPath = RuntimeAssetContracts.ReviewPath;
     internal const string Scope = "review-base";
     internal const int ReaderVersion = 2;
+    private const string SuiteFailure = "review-base:suite";
 
     internal sealed record Warning(string Message, bool Unreadable);
 
@@ -63,7 +64,7 @@ internal static class ReviewBaseChecks
             && suite.Category == ProjectTestSuiteCategories.Routine && definition.Commands.Test.Contains(suite.Command));
         if (suite is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(suite.Command)
             || ProjectArgument.Matches(ExistingFilter.Replace(suite.Command, string.Empty)).Count != 1)
-            throw new InvalidRoutineSuiteException($"Invalid routine suite '{check.Suite}'.");
+            throw new InvalidDataException($"Invalid routine suite '{check.Suite}'.") { Data = { [SuiteFailure] = true } };
         return suite;
     }
 
@@ -113,7 +114,7 @@ internal static class ReviewBaseChecks
             // never a warning that drops the check from a green plan.
             if (inventory is not null && (heldInventory is not null || DeclaresRequiredClasses(inventory)))
                 throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
-                    ex is InvalidRoutineSuiteException ? "review-base:suite" : "review-base:requiredclasses");
+                    ex.Data.Contains(SuiteFailure) ? "review-base:suite" : "review-base:requiredclasses");
             selection = PruneClassSelections(repositoryPath, selection);
             warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
         }
@@ -309,22 +310,15 @@ internal static class ReviewBaseChecks
         if (rows.ValueKind == JsonValueKind.Object
             && (!rows.TryGetProperty("checks", out rows) || rows.ValueKind != JsonValueKind.Array))
             return;
-        if (rows.ValueKind != JsonValueKind.Array)
-            throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision, "review-base:inventory");
-        foreach (var check in rows.EnumerateArray())
+        // Other shapes and additive members are Parse's to warn about. A failure
+        // there still holds when the inventory declares required classes.
+        if (rows.ValueKind != JsonValueKind.Array) return;
+        foreach (var check in rows.EnumerateArray().Where(check => check.ValueKind == JsonValueKind.Object))
         {
-            if (check.ValueKind != JsonValueKind.Object)
-                throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision, "review-base:check");
             foreach (var member in check.EnumerateObject())
             {
                 var name = member.Name.ToLowerInvariant();
-                var minimumVersion = name switch
-                {
-                    "suite" or "paths" or "category" or "classes" => 1,
-                    "requiredclasses" => 2,
-                    _ => int.MaxValue,
-                };
-                if (minimumVersion == int.MaxValue || minimumVersion > readerVersion || !SupportsMemberShape(name, member.Value))
+                if (name == "requiredclasses" && (readerVersion < 2 || !SupportsMemberShape(name, member.Value)))
                     throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
                         $"review-base:{name}");
             }
@@ -460,10 +454,6 @@ internal sealed class ReviewPlanReaderIncompatibleException(
 
     internal AgentStudio.OrchestrationDecisions.ReviewPlanReaderHold ToHold(DateTime now)
         => new(readerVersion, inputRevision, requiredCapability, now);
-}
-
-internal sealed class InvalidRoutineSuiteException(string message) : InvalidDataException(message)
-{
 }
 
 internal sealed class ReviewPlanInputUnconfirmedException()
