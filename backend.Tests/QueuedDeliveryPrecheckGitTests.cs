@@ -36,6 +36,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void ConflictingLinearDelivery_ReturnsTheLaneReceiptAndChangesNoRefOrCheckout()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -62,6 +63,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DisjointDelivery_IsClean()
     {
         var delivery = Branch("delivery", "other.txt", "delivery\n");
@@ -74,6 +76,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DeliveryWithMergeCommits_UsesTheNetChangeReplay()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -94,6 +97,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void RecordedRerereResolution_LeavesTheDecisionToTheLane()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -113,6 +117,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void UnrelatedRerereResolution_StillReportsTheConflict()
     {
         Git(_repo, "checkout", "-q", "-b", "elsewhere", _base);
@@ -131,6 +136,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void RegisteredAppendOnlyFile_LeavesTheDecisionToTheLane()
     {
         Directory.CreateDirectory(Path.Combine(_repo, ".agent-studio", "append-only-registries"));
@@ -149,6 +155,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DeliveryTheRebaseFallbackResolves_IsClean()
     {
         // As one merge the delivery conflicts with the lane; replayed commit by
@@ -167,6 +174,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void MissingDeliveryObject_IsUndecided()
     {
         var tip = Commit("shared.txt", "one\nlane\nthree\n", "lane moved");
@@ -174,18 +182,6 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
         var check = Service().PrecheckQueuedDelivery(_repo, "develop", tip, new string('a', 40));
 
         Assert.Equal(QueuedDeliveryPrecheckVerdict.Undecided, check.Verdict);
-    }
-
-    [Fact]
-    public void RerereConflictId_MatchesGitForNestedAndAncestorSections()
-    {
-        const string text = "a\n<<<<<<< ours\nz\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";
-        // Sides are sorted, the base is dropped: SHA-1 of "y\n\0z\n\0".
-        var expected = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
-            System.Text.Encoding.UTF8.GetBytes("y\n\0z\n\0"))).ToLowerInvariant();
-        Assert.Equal(expected, GitService.RerereConflictId(text));
-        Assert.Null(GitService.RerereConflictId("no conflict\n"));
-        Assert.Null(GitService.RerereConflictId("<<<<<<< ours\nunterminated\n"));
     }
 
     private string Branch(string name, string path, string content)
@@ -237,5 +233,20 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
         if (process.ExitCode != 0 && !allowFailure)
             throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {error}");
         return output.Result.Trim();
+    }
+}
+
+public sealed class QueuedDeliveryRerereTests
+{
+    [Fact]
+    public void RerereConflictId_MatchesGitForNestedAndAncestorSections()
+    {
+        const string text = "a\n<<<<<<< ours\nz\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";
+        // Sides are sorted and the base is dropped before hashing "y\n\0z\n\0".
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
+            System.Text.Encoding.UTF8.GetBytes("y\n\0z\n\0"))).ToLowerInvariant();
+        Assert.Equal(expected, GitService.RerereConflictId(text));
+        Assert.Null(GitService.RerereConflictId("no conflict\n"));
+        Assert.Null(GitService.RerereConflictId("<<<<<<< ours\nunterminated\n"));
     }
 }
