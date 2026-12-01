@@ -33,6 +33,7 @@ export const STUDIO_HEADER_NAV_ITEMS: readonly CockpitNavItem[] = [
   { id: 'theme', label: 'Switch theme', inlineFrom: 'desktop' },
   { id: 'environment', label: 'Environment', inlineFrom: 'tablet' },
   { id: 'settings', label: 'Orchestrator configuration', inlineFrom: null },
+  { id: 'team', label: 'Team', inlineFrom: 'desktop' },
   { id: 'magazine', label: 'Magazine', inlineFrom: 'desktop' },
 ];
 
@@ -47,6 +48,7 @@ export interface StudioHeaderHost {
   readonly productWithoutProject: Signal<boolean>;
   readonly chatToggle: OutputEmitterRef<void>;
   readonly openOrchSettings: OutputEmitterRef<void>;
+  openTeam(): void;
   openInstallationMagazine(): void;
   toggleTheme(): void;
   openFeed(): void;
@@ -127,6 +129,7 @@ export class StudioHeaderCockpit {
       case 'theme': host.toggleTheme(); return;
       case 'environment': host.environmentOpen.set(true); return;
       case 'settings': host.openOrchSettings.emit(); return;
+      case 'team': host.openTeam(); return;
       case 'magazine': host.openInstallationMagazine(); return;
     }
   }

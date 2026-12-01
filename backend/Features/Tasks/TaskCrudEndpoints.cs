@@ -1424,7 +1424,7 @@ public static class TaskCrudEndpoints
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode);
+            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode, req.ThinkingLevel);
             return success ? Results.Ok() : Results.NotFound();
         });
 

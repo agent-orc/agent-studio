@@ -46,7 +46,8 @@ public static class ProcessRunner
         Action<int>? onStarted = null,
         CancellationToken ct = default,
         TimeSpan? terminationBudget = null,
-        Action<Task>? onTerminationPending = null)
+        Action<Task>? onTerminationPending = null,
+        Stream? stdoutDestination = null)
     {
         ct.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo
@@ -93,12 +94,16 @@ public static class ProcessRunner
             onStdErr?.Invoke(e.Data);
         };
 
+        Task? copyStdout = null;
         try
         {
             if (!process.Start())
                 throw new InvalidOperationException($"Failed to start process '{fileName}'.");
 
-            process.BeginOutputReadLine();
+            if (stdoutDestination is null)
+                process.BeginOutputReadLine();
+            else
+                copyStdout = process.StandardOutput.BaseStream.CopyToAsync(stdoutDestination, ct);
             process.BeginErrorReadLine();
             // Handed out before the first await so a caller-owned watchdog can watch
             // the whole tree from the moment it exists.
@@ -119,6 +124,7 @@ public static class ProcessRunner
             }
 
             await process.WaitForExitAsync(ct);
+            if (copyStdout is not null) await copyStdout;
             return new ProcessResult(process.ExitCode, outBuf.ToString(), errBuf.ToString());
         }
         catch (OperationCanceledException)
@@ -137,7 +143,7 @@ public static class ProcessRunner
             {
                 // Keep the process handle alive for exit observation. Pipe EOF
                 // can lag exit and must never extend the caller's wait budget.
-                process.CancelOutputRead();
+                if (copyStdout is null) process.CancelOutputRead();
                 process.CancelErrorRead();
                 disposeOnReturn = false;
                 _ = Task.Run(() => DisposeAfterStopAsync(process, stopped));

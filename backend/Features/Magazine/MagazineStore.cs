@@ -68,6 +68,31 @@ public sealed class MagazineStore
             .ToList();
     }
 
+    /// <summary>
+    /// Every unarchived head of a scope with all its readable revisions, oldest
+    /// first, read under the store gate so an issue sees one consistent state.
+    /// </summary>
+    public IReadOnlyList<(MagazineArticleHead Head, IReadOnlyList<MagazineRevision> Revisions)> Snapshot(MagazineScope scope)
+    {
+        var folder = ScopeFolder(scope);
+        var result = new List<(MagazineArticleHead, IReadOnlyList<MagazineRevision>)>();
+        lock (_gate)
+        {
+            if (!Directory.Exists(folder)) return result;
+            foreach (var articleFolder in Directory.EnumerateDirectories(folder))
+            {
+                var slug = Path.GetFileName(articleFolder);
+                if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
+                if (ReadHead(scope, slug) is not { ArchivedAt: null } head) continue;
+                var revisions = new List<MagazineRevision>(head.Revision);
+                for (var number = 1; number <= head.Revision; number++)
+                    if (ReadRevision(scope, slug, number) is { } content) revisions.Add(content);
+                result.Add((head, revisions));
+            }
+        }
+        return result.OrderBy(entry => entry.Item1.Slug, StringComparer.Ordinal).ToArray();
+    }
+
     /// <summary>The article at its current revision, or at <paramref name="revision"/>; null when either is absent.</summary>
     public MagazineArticle? Get(MagazineScope scope, string slug, int? revision = null)
     {
