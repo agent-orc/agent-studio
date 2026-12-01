@@ -1,0 +1,120 @@
+using AgentStudio.Operator;
+using AgentStudio.Personas;
+
+namespace AgentStudio.Security;
+
+internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, PersonaActivationStore personas)
+{
+    internal void RequireOwner(HumanPrincipal owner) => security.RequirePersonaOwner(owner);
+
+    internal void ConfirmIssue(HumanPrincipal owner) => security.ConsumePersonaActivationStepUp(owner);
+
+    internal StandingGrant? CurrentGrant(OperatorFamilyScope scope, OperatorFamilyDefinition family, string? host, string? pinnedGrant = null,
+        string? issuer = null)
+    {
+        var activation = FleetActivation(scope);
+        if (activation is not { State: PersonaStates.Active } ||
+            !PersonaGroundsPolicy.AllowsProject(activation, scope.Project, scope.Project) ||
+            !PersonaGroundsPolicy.AllowsArea(activation, family.CaseFamily) ||
+            host is not null && !PersonaGroundsPolicy.AllowsHost(activation, host)) return null;
+        return security.CurrentFleetFamilyGrant(scope, pinnedGrant, issuer);
+    }
+
+    internal Task<T> CommitAsync<T>(Func<T?> refusal, Func<Task<T>> commit, T changed, CancellationToken ct)
+        where T : class => security.CommitUnderAuthorityAsync(refusal, commit, changed, ct);
+
+    internal bool CanRequestHost(OperatorFamilyScope scope, string host)
+        => FleetActivation(scope) is { } activation && PersonaGroundsPolicy.AllowsHost(activation, host);
+
+    private PersonaActivationV1? FleetActivation(OperatorFamilyScope scope) =>
+        personas.List(scope.Workspace).Personas.SingleOrDefault(row => row.Id == FleetOperatorPolicy.RoleId)?.Activation;
+
+    internal bool CanRequest(OperatorFamilyScope scope, string familyId, ServiceAccountPrincipal actor)
+    {
+        if (actor is not { Origin: ServiceAccountOrigins.Persona, PersonaId: FleetOperatorPolicy.RoleId }
+            || actor.PersonaWorkspaceId != scope.Workspace || actor.OccurrenceId is null
+            || !security.PersonaProjectsCover(actor.AccountId, [scope.Project], StringComparer.Ordinal.Equals)) return false;
+        var activation = FleetActivation(scope);
+        return activation is not null && FleetOperatorPolicy.Observes(activation)
+            && (OperatorFamilyCatalog.Find(familyId) is not { } family
+                || PersonaGroundsPolicy.AllowsArea(activation, family.CaseFamily));
+    }
+}
+
+public sealed partial class AccessSecurityStore
+{
+    // Every saved IAM or persona change, revocation included, passes this
+    // fence. An admitted operator effect holds it from its final authority
+    // check until the keyed receiver has committed, so a revocation either
+    // lands before that check or waits until the effect is settled.
+    private readonly SemaphoreSlim _authorityFence = new(1, 1);
+    private long _authorityEpoch;
+
+    internal IDisposable BeginAuthorityChange()
+    {
+        _authorityFence.Wait();
+        return new AuthorityChange(this);
+    }
+
+    private sealed class AuthorityChange(AccessSecurityStore store) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) != 0) return;
+            Interlocked.Increment(ref store._authorityEpoch);
+            store._authorityFence.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="refusal"/> (the authority check, which may take
+    /// the IAM and persona locks) and then <paramref name="commit"/> while no
+    /// authority change can be saved. The check runs outside the fence so a
+    /// change waiting on the fence while holding a store lock cannot deadlock;
+    /// an epoch change between check and fence repeats the check.
+    /// </summary>
+    internal async Task<T> CommitUnderAuthorityAsync<T>(Func<T?> refusal, Func<Task<T>> commit, T changed,
+        CancellationToken ct) where T : class
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var epoch = Interlocked.Read(ref _authorityEpoch);
+            if (refusal() is { } refused) return refused;
+            await _authorityFence.WaitAsync(ct);
+            try
+            {
+                if (Interlocked.Read(ref _authorityEpoch) == epoch && !OperatorKillRequested) return await commit();
+            }
+            finally { _authorityFence.Release(); }
+        }
+        return changed;
+    }
+
+    // The existing publication grant is an activation/revocation fence. It
+    // confers no effect authority. Only a separately issued family can do so.
+    internal StandingGrant? CurrentFleetFamilyGrant(OperatorFamilyScope scope, string? pinnedGrant, string? issuer)
+    {
+        if (OperatorKillRequested) return null;
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var account = state.ServiceAccounts.SingleOrDefault(candidate =>
+                candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
+                && candidate.PersonaWorkspaceId == scope.Workspace && candidate.PersonaId == FleetOperatorPolicy.RoleId);
+            if (account is null || account.PersonaProjects is not { } projects
+                || !(projects.Contains("*") || projects.Contains(scope.Project))) return null;
+            var owners = ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups);
+            if (!owners.Contains(account.CreatedBy!) || issuer is not null && !owners.Contains(issuer)) return null;
+
+            var now = Now;
+            var target = new OperatorGrantTarget(Project: scope.Project);
+            return state.StandingGrants.FirstOrDefault(grant =>
+                grant.PrincipalId == account.Id && (pinnedGrant is null || grant.Id == pinnedGrant)
+                && grant.Tier == OperatorTier.T1 && OperatorPolicy.IsLive(grant, now) && OperatorPolicy.InWindow(grant.Window, now)
+                && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
+                && OperatorPolicy.Covers(grant.Scope, target, StringComparer.Ordinal.Equals));
+        }
+    }
+}

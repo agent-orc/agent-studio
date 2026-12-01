@@ -327,6 +327,27 @@ public sealed class RunnerCredentialBindingTests
     }
 
     [Fact]
+    public async Task A_coding_enrolment_of_a_roleless_runner_without_the_claim_scope_can_claim_coding_work()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        var alphaTask = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        await server.Store.CreatePrincipalAsync(new CreatePrincipalRequest("runner:coder", TaskServerPrincipalKinds.Runner,
+            [TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead], "coder"), "owner", default);
+
+        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+
+        Assert.Equal(RunnerCredentialRoles.Coding, coder.Principal.Role);
+        Assert.Contains(TaskServerScopes.RunsClaim, coder.Principal.Scopes);
+        Assert.Contains(TaskServerScopes.RunsWrite, coder.Principal.Scopes);
+        using var runner = server.Client(coder.Credential);
+        await RegisterAsync(runner, Coding("coder", "host-a"));
+        Assert.Equal(alphaTask.TaskId, (await ClaimAsync(runner, "coder")).Task!.TaskId);
+    }
+
+    [Fact]
     public async Task A_copied_credential_cannot_register_from_another_host()
     {
         using var temp = new TempDirectory();

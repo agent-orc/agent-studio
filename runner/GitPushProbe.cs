@@ -107,8 +107,10 @@ public static class GitPushProbe
             var workflowProbeRef = pendingProbe.Reference;
             var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"],
                 probePath, ct, onTerminationPending: pendingProbe.RecordTermination);
-            // Only an answered push proves the remote will not create the ref later.
-            pendingProbe.RecordPublishAnswered();
+            // Only an answered push proves the remote will not create the ref later;
+            // a dropped connection can leave receive-pack still applying the update.
+            if (workflowPush.Success || IsRemoteAnswer(workflowPush))
+                pendingProbe.RecordPublishAnswered();
             if (!workflowPush.Success)
             {
                 if (IsWorkflowScopeFailure(workflowPush))
@@ -203,6 +205,10 @@ public static class GitPushProbe
         }
     }
 
+    private static bool IsRemoteAnswer(ProcessResult result)
+        => IsWorkflowScopeFailure(result)
+            || result.StdErr.Contains("rejected]", StringComparison.OrdinalIgnoreCase);
+
     private static GitPushProbeResult Failed(string stage, ProcessResult result)
         => new(ReadOnly, $"{stage} failed ({result.ExitCode}): {OneLine(result.StdErr)}");
 
@@ -278,8 +284,10 @@ internal sealed class PendingGitProbeCleanup(
             try { file = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) { continue; } // Owned by a live probe or already removed.
             // A record without an answered publish only proves absence once the
-            // remote has had a full network deadline since the publisher stopped.
-            var settled = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
+            // remote has had a full network deadline since absence was first observed
+            // after the publisher stopped. The creation time predates the push itself.
+            var settled = file.Length > 0
+                && DateTime.UtcNow - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
             using var lease = new ProbeLease(refPrefix + id, marker, file, settled);
             var repair = await DeleteAsync(lease, cleanup.Token, ct);
             if (!repair.Success && settled) return repair;
@@ -350,7 +358,16 @@ internal sealed class PendingGitProbeCleanup(
         public bool PublishSettled { get; private set; } = publishSettled;
         public void RecordTermination(Task stopped) => _stopped = stopped;
         public void RecordPublishAnswered() => PublishSettled = true;
-        public void Touch() => File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
+        public void Touch()
+        {
+            // A nonempty record means absence was observed after the publisher stopped.
+            if (file.Length == 0)
+            {
+                file.WriteByte(1);
+                file.Flush(flushToDisk: true);
+            }
+            File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
+        }
 
         public void Complete()
         {

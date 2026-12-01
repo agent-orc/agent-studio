@@ -109,6 +109,12 @@ internal sealed class AuthorCheckWorker(
                     && !AuthorCheckPlanEvidence.IsConsistent(completedPlan, status, exit, steps))
                     throw new InvalidDataException("The named check finished without complete step evidence.");
             }
+            catch (PhysicalLaunchException exception)
+            {
+                client.HoldPhysicalLaunch(exception.Grant.AllocationVersion, exception.Message);
+                output.Add("The container runtime refused the bounded author-check launch."u8);
+                status = "unavailable";
+            }
             catch (OperationCanceledException) when (lost.IsCancellationRequested)
             {
                 await RecoverAsync(lease, directory, CancellationToken.None);
@@ -378,6 +384,10 @@ internal sealed class AuthorCheckWorker(
             !(AuthorCheckProtocol.IsTarget(step.Target, ".sln") || AuthorCheckProtocol.IsTarget(step.Target, ".csproj"))
             || !File.Exists(Path.Combine(path, step.Target)))))
             throw new InvalidDataException("An approved check target is absent from the snapshot or invalid.");
+        var limits = lease.PhysicalGrant?.Limits;
+        var memory = limits is null ? profile.MemoryMiB + "m"
+            : Math.Min((long)profile.MemoryMiB << 20, limits.MemoryBytes).ToString(CultureInfo.InvariantCulture);
+        var tasks = Math.Min(256, limits?.TasksMax ?? 256);
         var start = new ProcessStartInfo(options.ContainerRuntime)
         {
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
@@ -388,9 +398,9 @@ internal sealed class AuthorCheckWorker(
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
             "--network=none", "--read-only", "--user=65532:65532", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges", "--pids-limit=256", "--log-driver=none",
+            "--security-opt=no-new-privileges", "--pids-limit=" + tasks.ToString(CultureInfo.InvariantCulture), "--log-driver=none",
             "--cpus", (profile.HalfCores / 2.0).ToString("0.0", CultureInfo.InvariantCulture),
-            "--memory", profile.MemoryMiB + "m", "--memory-swap", profile.MemoryMiB + "m",
+            "--memory", memory, "--memory-swap", memory,
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=4g", "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp",
             "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env", "DOTNET_CLI_USE_MSBUILD_SERVER=0",
             "--env", "MSBUILDDISABLENODEREUSE=1", "--env", "NUGET_PACKAGES=/tmp/packages",
@@ -441,6 +451,8 @@ internal sealed class AuthorCheckWorker(
             : CopyAsync(process.StandardOutput.BaseStream);
         await Task.WhenAll(stdout, CopyAsync(process.StandardError.BaseStream),
             process.WaitForExitAsync(ct));
+        if (process.ExitCode == 125 && steps.Count == 0 && lease.PhysicalGrant is { } grant)
+            throw new PhysicalLaunchException(grant, "The author-check container runtime refused the launch.");
         return process.ExitCode;
 
         async Task CopyAsync(Stream stream)

@@ -1,0 +1,131 @@
+@if (owner()) {
+  <section class="assignments" aria-label="Installation assignments">
+    @if (!open()) {
+      <button type="button" (click)="show()">Assignments</button>
+    } @else {
+      <header>
+        <h2>Installation assignments</h2>
+        <button type="button" (click)="show()" [disabled]="busy()">Refresh</button>
+        <button type="button" (click)="open.set(false)">Close</button>
+      </header>
+      <p>Assignment cards accept externally produced evidence through standard review. Automated execution is unavailable.</p>
+      @if (busy()) { <p role="status">Working on assignments…</p> }
+      @if (error()) { <p role="alert">{{ error() }}</p> }
+      @if (history(); as data) {
+        @if (preview(); as pending) {
+          <section aria-label="Assignment preview" data-testid="assignment-preview">
+            <h3>Confirm assignment</h3>
+            <dl>
+              <dt>Persona</dt><dd>{{ pending.draft.persona }}</dd>
+              <dt>Action</dt><dd>{{ pending.draft.actionClass }}</dd>
+              <dt>Scope</dt><dd>{{ pending.draft.scope }}</dd>
+              <dt>Deliverable</dt><dd>{{ pending.draft.deliverable }}</dd>
+              <dt>Finish condition</dt><dd>{{ pending.draft.finishCondition }}</dd>
+              <dt>Cost cap</dt><dd>USD {{ pending.draft.costCapUsd }}</dd>
+              <dt>Budget estimate route</dt><dd>{{ data.model }} · {{ data.thinking }}</dd>
+              <dt>Earliest</dt><dd>{{ pending.draft.earliestAtUtc | date:'medium' }}</dd>
+              <dt>First due</dt><dd>{{ pending.draft.dueAtUtc | date:'medium' }}</dd>
+              <dt>Cadence</dt><dd>{{ pending.draft.cadence }}</dd>
+              @if (pending.draft.count) { <dt>Count limit</dt><dd>{{ pending.draft.count }}</dd> }
+              @if (pending.draft.endsAtUtc) { <dt>Ends</dt><dd>{{ pending.draft.endsAtUtc | date:'medium' }}</dd> }
+            </dl>
+            <button type="button" class="primary" (click)="confirm(pending)" [disabled]="busy()">Confirm assignment</button>
+            <button type="button" (click)="preview.set(null)" [disabled]="busy()">Edit draft</button>
+          </section>
+        } @else {
+          <form (ngSubmit)="previewDraft()">
+            <h3>{{ editing() ? 'Edit future occurrences' : 'Assign research' }}</h3>
+            <fieldset [disabled]="busy()">
+              <label>Persona
+                <select name="persona" [ngModel]="persona()" (ngModelChange)="persona.set($event); scope.set('')" required>
+                  <option value="">Choose a persona</option>
+                  @for (role of data.roles; track role.id) { <option [value]="role.id">{{ role.title }} · {{ role.state }}</option> }
+                </select>
+              </label>
+              <label>Fact scope
+                <select name="scope" [ngModel]="scope()" (ngModelChange)="scope.set($event)" required>
+                  <option value="">Choose a fact area</option>
+                  @for (area of areas(); track area) { <option [value]="area">{{ area }}</option> }
+                </select>
+              </label>
+              <label>Deliverable <textarea name="deliverable" [ngModel]="deliverable()" (ngModelChange)="deliverable.set($event)" maxlength="1800" required></textarea></label>
+              <label>Finish condition <textarea name="finish" [ngModel]="finish()" (ngModelChange)="finish.set($event)" maxlength="1800" required></textarea></label>
+              <label>First due (local time) <input type="datetime-local" name="due" [ngModel]="due()" (ngModelChange)="due.set($event)" required /></label>
+              <label>Earliest admission (optional) <input type="datetime-local" name="earliest" [ngModel]="earliest()" (ngModelChange)="earliest.set($event)" /></label>
+              <label>Cost cap in USD (optional) <input type="number" name="cap" min="0.01" max="1" step="0.01" [ngModel]="cap()" (ngModelChange)="cap.set($event)" /></label>
+              <label>Cadence
+                <select name="cadence" [ngModel]="cadence()" (ngModelChange)="cadence.set($event)">
+                  <option value="once">One-off</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
+                </select>
+              </label>
+              @if (cadence() !== 'once') {
+                <label>Occurrence count <input type="number" name="count" min="1" max="365" [ngModel]="count()" (ngModelChange)="count.set($event)" /></label>
+                <label>End date <input type="datetime-local" name="end" [ngModel]="end()" (ngModelChange)="end.set($event)" /></label>
+              }
+              <button type="submit" class="primary">Preview assignment</button>
+            </fieldset>
+          </form>
+        }
+        <h3>History</h3>
+        @for (row of data.assignments; track row.id) {
+          <details>
+            <summary>{{ latest(row).draft.deliverable }} · {{ row.state }}</summary>
+            <p>{{ latest(row).draft.persona }} · {{ latest(row).draft.cadence }}
+              @if (row.nextDueUtc) { · Next due {{ row.nextDueUtc | date:'medium' }} }
+            </p>
+            <div class="controls">
+              @if (row.state === 'active') {
+                <button type="button" (click)="control(row, 'pause')" [disabled]="busy()">Pause</button>
+                @if (row.nextDueUtc) { <button type="button" (click)="control(row, 'run-next')" [disabled]="busy()">Admit next early</button> }
+              }
+              @if (row.state === 'paused') { <button type="button" (click)="control(row, 'resume')" [disabled]="busy()">Resume</button> }
+              @if (row.state === 'active' || row.state === 'paused') {
+                @if (row.nextDueUtc && latest(row).draft.cadence !== 'once') {
+                  <button type="button" (click)="edit(row)" [disabled]="busy()">Edit future work</button>
+                }
+                <button type="button" (click)="control(row, 'cancel')" [disabled]="busy()">Cancel assignment</button>
+              }
+            </div>
+            @for (revision of row.revisions; track revision.preview.revision) {
+              <p>Revision {{ revision.preview.revision }} · {{ revision.confirmedAtUtc | date:'medium' }} · {{ revision.requester }}</p>
+              <p>{{ revision.preview.draft.finishCondition }}</p>
+            }
+            @for (item of row.occurrences; track item.key) {
+              <article>
+                <p>{{ item.dueAtUtc | date:'medium' }} · Revision {{ item.revision }}
+                  <app-status-indicator [tone]="tone(item.state)" [label]="item.state.replaceAll('-', ' ')" [compact]="true" />
+                </p>
+                @if (item.reason === 'bounded-card-execution-unavailable') {
+                  <p>Submit external evidence on the linked card, then record its accepted result here.</p>
+                } @else if (item.reason) { <p>{{ item.reason }}</p> }
+                @if (item.reservation?.card; as card) {
+                  <button type="button" (click)="openCard(card)">Open assignment card</button>
+                }
+                @if (row.state === 'active' && item.state === 'held') {
+                  <button type="button" (click)="control(row, 'retry', item.key)" [disabled]="busy()">Retry admission</button>
+                }
+                @if (item.state === 'awaiting-evidence') {
+                  @if (evidenceKey() === item.key) {
+                    <form (ngSubmit)="accept(row, item)">
+                      <label>Accepted result version <input name="version" [ngModel]="version()" (ngModelChange)="version.set($event)" required /></label>
+                      <label>Finish-condition evidence <textarea name="evidence" [ngModel]="evidence()" (ngModelChange)="evidence.set($event)" maxlength="1800" required></textarea></label>
+                      <button type="submit" class="primary" [disabled]="busy()">Accept finish receipt</button>
+                    </form>
+                  } @else {
+                    <button type="button" (click)="evidenceKey.set(item.key)">Record accepted result</button>
+                  }
+                }
+                @if (item.finish; as receipt) {
+                  <p>{{ receipt.resultVersion }} · {{ receipt.acceptedBy }} · {{ receipt.acceptedAtUtc | date:'medium' }}</p>
+                  <p>{{ receipt.evidence }}</p>
+                }
+              </article>
+            }
+          </details>
+        } @empty {
+          <p>No confirmed assignments.</p>
+        }
+      }
+    }
+  </section>
+}

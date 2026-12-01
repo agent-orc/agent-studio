@@ -566,9 +566,13 @@ public sealed partial class TaskServerStore
                     "UPDATE principal_credentials SET revoked_at = $now WHERE principal_id = $id AND revoked_at IS NULL;",
                     ct, transaction, ("$now", Iso(now)), ("$id", principalId));
                 await InsertCredentialAsync(connection, transaction, principalId, credential, now, ct, credentialExpiresAt);
-                // Enrolling a host again states its role anew; its other scopes stay as they are.
+                // Enrolling a host again states its role anew; its other scopes stay as they are,
+                // except that an owner-authorized coding role always carries the coding claim scope.
                 var updated = existing!.Scopes.Where(scope => scope != TaskServerScopes.RepositoriesWrite).ToList();
                 if (repositoryWrite) updated.Add(TaskServerScopes.RepositoriesWrite);
+                if ((hostId is not null || role == RunnerCredentialRoles.Coding)
+                    && !updated.Contains(TaskServerScopes.RunsClaim))
+                    updated.Add(TaskServerScopes.RunsClaim);
                 await ExecuteAsync(connection,
                     """
                     UPDATE principals SET scopes_json = $scopes, role = COALESCE($role, role),
@@ -748,7 +752,7 @@ public sealed partial class TaskServerStore
     /// admitted; the fallback never stands in for the project's repository.
     /// </summary>
     public async Task<ProjectRepositoryProbeDto> RecordProjectRepositoryProbeAsync(
-        string projectId, string runnerId, ProjectRepositoryProbeRequest probe, CancellationToken ct)
+        string projectId, string runnerId, ProjectRepositoryProbeRequest probe, CancellationToken ct, bool readOnly = false)
     {
         RequireWritable();
         var runner = RequireIdentifier(runnerId, "Runner id");
@@ -762,7 +766,7 @@ public sealed partial class TaskServerStore
             // transaction, so a concurrently deleted project cannot leave a receipt behind.
             var registration = await ReadProjectRepositoryAsync(connection, transaction, projectId, ct)
                                ?? throw new KeyNotFoundException("Project has no registered repository.");
-            verdict = ProjectRepositoryPolicy.DecideProbe(registration.RepositoryUrl, probe);
+            verdict = ProjectRepositoryPolicy.DecideProbe(registration.RepositoryUrl, probe, readOnly);
             await ExecuteAsync(connection, """
                 INSERT INTO project_repository_probes(project_id, runner_id, admitted, verdict, detail, observed_at)
                 VALUES ($project, $runner, $admitted, $verdict, $detail, $now)
@@ -771,13 +775,13 @@ public sealed partial class TaskServerStore
                     detail = excluded.detail, observed_at = excluded.observed_at;
                 """, ct, transaction,
                 ("$project", projectId), ("$runner", runner),
-                ("$admitted", verdict == ProjectRepositoryProbeVerdicts.Admitted ? 1 : 0),
+                ("$admitted", ProjectRepositoryProbeVerdicts.IsAdmitted(verdict) ? 1 : 0),
                 ("$verdict", verdict), ("$detail", detail), ("$now", Iso(now)));
             await AuditAsync(connection, transaction, $"runner:{runner}", "project.repository-probed", "project", projectId,
                 JsonSerializer.Serialize(new { runner, verdict }), ct);
         }, ct);
         return new ProjectRepositoryProbeDto(
-            projectId, runner, verdict == ProjectRepositoryProbeVerdicts.Admitted, verdict, detail, now);
+            projectId, runner, ProjectRepositoryProbeVerdicts.IsAdmitted(verdict), verdict, detail, now);
     }
 
     public async Task<IReadOnlyList<ProjectRepositoryProbeDto>> ListProjectRepositoryProbesAsync(

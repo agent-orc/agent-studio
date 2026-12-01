@@ -32,7 +32,9 @@ future Dossier selection role.
 | `resolution`, `resolutionAtUtc` | Latest handling route and its timestamp: `pending`, `union`, `mechanical`, `agent-round`, `parked`, or `deferred`. Handling routes do not prove successful publication. An agent round is a queued recovery route, not proof of successful final integration. Union preserves both additions; mechanical denotes other automatic recovery. Deferred denotes a sibling collision waiting for another batch. |
 
 Capture covers the individual integration runner, batch assembly, formation
-admission and per-task fallback candidate probes. The agent-round service updates
+admission, per-task fallback candidate probes and the queued-delivery conflict
+precheck at each publication (AGT-4657; it reads the hunks from the
+`git merge-tree` result and records only a conflict verdict). The agent-round service updates
 the record after queueing or parking. Every resolution update must name the exact
 integration tip as well as the delivery and target. Missing tips leave the record
 unchanged; updates never select the latest collision as a substitute. Batch sibling

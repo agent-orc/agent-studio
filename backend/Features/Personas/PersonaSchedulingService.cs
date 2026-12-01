@@ -75,7 +75,25 @@ public sealed class PersonaSchedulingService
     public const string ManualRunTrigger = "manual.run";
 
     private sealed record State(long? PoolOverride, int MaxOpenPerWorkspace,
-        IReadOnlyList<PersonaOccurrenceReceipt> Receipts);
+        IReadOnlyList<PersonaOccurrenceReceipt> Receipts)
+    {
+        public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
+        public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
+    }
+
+    internal T AssignmentLedger<T>(Func<AssignmentLedgerState, (AssignmentLedgerState Next, T Result)> operation)
+    {
+        lock (_gate)
+        {
+            const string scope = InstallationModelWatch.ScopeId;
+            var state = Load(scope);
+            var current = new AssignmentLedgerState(state.Assignments, state.AssignmentDrafts);
+            var (next, result) = operation(current);
+            if (next != current)
+                Save(scope, state with { Assignments = next.Assignments, AssignmentDrafts = next.Drafts });
+            return result;
+        }
+    }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
