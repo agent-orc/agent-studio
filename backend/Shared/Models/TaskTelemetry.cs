@@ -97,6 +97,25 @@ public record TaskTokenCall
     public string? PinnedModel { get; init; }
     /// <summary>True when <see cref="Model"/> differs from <see cref="PinnedModel"/>.</summary>
     public bool ModelMismatch { get; init; }
+    /// <summary>
+    /// Set only on an explicit unpriced marker (AGT-4660): a remote run that
+    /// ended without any usage the receipt could price. The row carries no
+    /// tokens and <see cref="ModelPriced"/> is false. Values come from
+    /// <see cref="TokenUsageUnpricedReasons"/>. Null on every usage row and
+    /// on rows written before markers existed.
+    /// </summary>
+    public string? UnpricedReason { get; init; }
+}
+
+/// <summary>Closed vocabulary of <see cref="TaskTokenCall.UnpricedReason"/>.</summary>
+public static class TokenUsageUnpricedReasons
+{
+    /// <summary>The run log holds no provider usage frame for the attempt, for example a run stopped before its first turn ended.</summary>
+    public const string NoUsageReported = "no-usage-reported";
+    /// <summary>No usage parser is registered for the run's CLI.</summary>
+    public const string NoUsageParser = "no-usage-parser";
+    /// <summary>Usage frames were found but could not be summarized.</summary>
+    public const string UsageNotSummarized = "usage-not-summarized";
 }
 
 /// <summary>

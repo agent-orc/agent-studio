@@ -425,6 +425,21 @@ token statistics and are omitted from USD samples. The project overview and
 usage cockpit show the same read-only tiles and link each tile to the matching
 review rows. Miss-rate feedback awaits AGT-3269.
 
+### Delivery size per settled review (AGT-4660)
+
+The runner fills `report.workspace.changedPaths` as diagnosis scope, mostly
+when a semantic aspect blocks; a passing report usually leaves it empty. The
+server therefore records `changeSize` on every settlement journal entry,
+whatever the outcome: `changedPathCount` and `changedLineCount` (added plus
+deleted lines) from `git diff base...result` in the project repository. The
+base is the reviewed merge base, else the plan's integration ref. A result
+already contained in its target keeps only the runner's delivery path count
+(`source: report-paths`); a delivery that cannot be measured is stored as
+`source: unavailable` with its `reason`. The member is derived evidence
+outside every journal hash. Entries written before it load unchanged, and
+`RemoteReviewSettlementReconciler` measures a completed entry without it
+once on replay.
+
 ## Deep review selection (AGT-3268)
 
 `RemoteReviewPlanBuilder` freezes a `deepReviewDecision` receipt on each coding

@@ -107,6 +107,44 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
             RemoteDeliverySettlementStore.Read(card.FolderPath), card.ReviewAttemptId));
     }
 
+    // ---- AGT-4660: every settled review records its delivery size ----------
+
+    [Fact]
+    public void Replaying_a_settled_pass_review_written_before_change_sizes_yields_its_size()
+    {
+        var stack = Build(measureChangeSize: true);
+        var card = SeedPassedDelivery(stack, "agt-4660-size", lane: TaskStates.Completed);
+        var mergeBase = Git(_repo, "merge-base", "develop", card.DeliverySha);
+        var entry = JournalEntry(card, stack);
+        RemoteReviewSettlementJournal.Write(card.FolderPath, entry with
+        {
+            Report = entry.Report with { Workspace = entry.Report.Workspace with { MergeBaseSha = mergeBase } },
+            EvidenceComplete = true,
+        });
+        File.WriteAllText(Path.Combine(card.FolderPath,
+            RemoteReviewReportEvidence.EvidenceFileName(card.ReviewAttemptId)), "# Review evidence\n");
+        // Strip the member the way a release before AGT-4660 wrote the journal.
+        var path = RemoteReviewSettlementJournal.PathFor(card.FolderPath, card.ReviewAttemptId);
+        var stored = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        stored.Remove("changeSize");
+        File.WriteAllText(path, stored.ToJsonString());
+        var legacy = RemoteReviewSettlementJournal.Read(card.FolderPath, card.ReviewAttemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, legacy.Status);
+        Assert.Null(legacy.Entry!.ChangeSize);
+
+        Assert.Equal(RemoteReviewSettlementReconcileStatus.Complete,
+            stack.Reconciler.Reconcile(stack.Scanner.FindJob(card.Id, _watchPath)!));
+
+        var replayed = RemoteReviewSettlementJournal.Read(card.FolderPath, card.ReviewAttemptId);
+        Assert.Equal(RemoteReviewSettlementReadStatus.Ready, replayed.Status);
+        var size = replayed.Entry!.ChangeSize!;
+        Assert.Equal(RemoteReviewChangeSize.GitMergeBaseSource, size.Source);
+        Assert.Equal(1, size.ChangedPathCount);
+        Assert.Equal(1, size.ChangedLineCount);
+        Assert.Equal(mergeBase, size.BaseRef);
+        Assert.Equal(card.DeliverySha, size.ResultSha);
+    }
+
     // ---- 2. Only the reviewed RunAttempt may integrate ---------------------
 
     [Theory]
@@ -596,7 +634,8 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
 
     private Stack Build(
         Func<RemoteDeliveryIntegrationRequest, Task<MergeIntoIntegrationResult>>? integrate = null,
-        ILogger<AutoReviewDeliveryResumeService>? resumeLogger = null)
+        ILogger<AutoReviewDeliveryResumeService>? resumeLogger = null,
+        bool measureChangeSize = false)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -667,7 +706,10 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
             time: _time);
         var reconciler = new RemoteReviewSettlementReconciler(
             scanner, authority, new RemoteReviewEvidenceProjectionQueue(), resume,
-            NullLogger<RemoteReviewSettlementReconciler>.Instance);
+            NullLogger<RemoteReviewSettlementReconciler>.Instance,
+            changeSizes: measureChangeSize
+                ? new RemoteReviewChangeSizeMeter(git, _ => _repo, NullLogger<RemoteReviewChangeSizeMeter>.Instance)
+                : null);
 
         return new Stack(scanner, authority, pipeline, coordinator, resume, reconciler, counters);
     }

@@ -2102,6 +2102,9 @@ public static class LeaseEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                     title: "Status command receipt persistence failed",
                     detail: $"Run {attemptId} settled, but its card counters could not be saved. Retry completion.");
+            // Earlier attempts closed as superseded or lost never reached this
+            // endpoint; record their usage or an unpriced marker now (AGT-4660).
+            tokenReceipts.PersistMissingAttemptReceipts(task, attemptId);
             if (req.SessionContinuation is { } completedSession)
             {
                 AgentStudio.Runner.SessionContinuationLedgerStore.Append(

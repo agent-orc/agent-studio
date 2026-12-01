@@ -606,6 +606,51 @@ public class TaskMutationService
     }
 
     /// <summary>
+    /// Records an explicit unpriced marker for a remote attempt that ended
+    /// without priceable usage (AGT-4660). Usage rows already saved for the
+    /// attempt win: a replay that finds no frames, for example after the log
+    /// rotated, never replaces them, and only the status counters are updated.
+    /// </summary>
+    public bool SetRemoteUnpricedMarkerOnFolder(
+        string folderPath,
+        string runAttemptId,
+        TaskTokenCall marker,
+        StatusCommandSummary? statusCommands = null)
+    {
+        if (string.IsNullOrWhiteSpace(runAttemptId) || string.IsNullOrWhiteSpace(marker.UnpricedReason)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath)) return false;
+            var participant = $"{TokenUsageHost.RemoteRunnerParticipantPrefix}{runAttemptId}";
+            bool hasUsage;
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
+                var persisted = document.RootElement.TryGetProperty("tokenSummary", out var tokenSummary)
+                                && tokenSummary.ValueKind == JsonValueKind.Object
+                    ? tokenSummary.Deserialize<TaskTokenSummary>(TaskJsonFile.ReadOpts)
+                    : null;
+                // Usage rows win, and a marker with the same reason is kept as
+                // written, so a replay does not move its timestamp.
+                hasUsage = (persisted?.Entries ?? []).Any(entry =>
+                    (entry.UnpricedReason is null || entry.UnpricedReason == marker.UnpricedReason)
+                    && (string.Equals(entry.ParticipantId, participant, StringComparison.Ordinal)
+                        || (entry.ParticipantId?.StartsWith(participant + ":usage:", StringComparison.Ordinal) ?? false)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _logger.LogError(ex, "Failed to read the token receipt in {Folder}", folderPath);
+                return false;
+            }
+            if (!hasUsage)
+                return SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId,
+                    new TaskTokenSummary { Entries = [marker with { ParticipantId = participant }] }, statusCommands);
+            return statusCommands is not { IsValid: true }
+                   || SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
+        }
+    }
+
+    /// <summary>
     /// Replace every receipt row owned by <paramref name="participantId"/> in
     /// <c>task.json.tokenSummary</c> with <paramref name="entries"/> and
     /// rebuild the totals. One participant id per attempt keeps completion

@@ -1064,6 +1064,7 @@ public static class V1ReviewPlaneEndpoints
             TimeProvider time,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
+            RemoteReviewChangeSizeMeter changeSizes,
             CancellationToken ct) =>
         {
             var reportStopwatch = Stopwatch.StartNew();
@@ -1307,6 +1308,7 @@ public static class V1ReviewPlaneEndpoints
                                 SubmittedReportSha256 = submittedReportHash,
                                 Report = request,
                                 ReceivedAtUtc = DateTime.UtcNow,
+                                ChangeSize = changeSizes.Measure(reviewTask, request, currentReview),
                             },
                             () => authority.GetReview(attemptId)?.Reports
                                 .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
@@ -1625,6 +1627,7 @@ public static class V1ReviewPlaneEndpoints
                                 ? cardBudget : null,
                             Continuation = continuation,
                             ReceivedAtUtc = DateTime.UtcNow,
+                            ChangeSize = changeSizes.Measure(preparedTask, request, currentReview),
                         },
                         () => authority.GetReview(attemptId)?.Reports
                             .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
