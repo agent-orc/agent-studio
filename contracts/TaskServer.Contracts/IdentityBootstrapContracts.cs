@@ -54,7 +54,8 @@ public sealed record CreateEnrolmentRequest(
     string? RunnerId = null,
     int? TimeToLiveSeconds = null,
     bool RepositoryWrite = false,
-    string? Role = null);
+    string? Role = null,
+    string? HostId = null);
 
 /// <summary>
 /// The enrolment code is short-lived and single-use. Transfer it over the
@@ -68,7 +69,8 @@ public sealed record IssuedEnrolment(
     string? RunnerId,
     string InstallationId,
     string EnrolmentCode,
-    DateTime ExpiresAt);
+    DateTime ExpiresAt,
+    string? HostId = null);
 
 public sealed record EnrolmentDto(
     string EnrolmentId,

@@ -83,6 +83,8 @@ internal static class AuthorCheckPlanResolver
                     var definition = ProjectDefinitionReader.Parse(new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF'));
                     if (definition.Definition is { } approved)
                         return approved;
+                    throw new TaskServerConflictException("author-check-plan-unavailable",
+                        ProjectDefinitionIssueText.InvalidReason(definition.Issues));
                 }
             }
         }

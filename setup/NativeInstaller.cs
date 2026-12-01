@@ -25,7 +25,8 @@ internal sealed record HostConfiguration(
     string? GitRemote,
     string? GitPushRemote,
     int MaxParallelism,
-    string? GitSshKeyFile = null);
+    string? GitSshKeyFile = null,
+    string? HostId = null);
 
 internal sealed class NativeInstaller(
     InstallPaths paths,
@@ -602,6 +603,8 @@ internal sealed class NativeInstaller(
             // rejects the removed RUNNER_CLI_BIN / RUNNER_CLI_ARGS at startup.
             $"RUNNER_CLI_TYPE={EnvironmentValue(configuration.CliType)}",
         };
+        if (configuration.HostId is not null)
+            lines.Add($"RUNNER_HOSTNAME={EnvironmentValue(configuration.HostId)}");
         if (configuration.ClaudePath is not null)
             lines.Add($"RUNNER_CLAUDE_CLI_BIN={EnvironmentValue(configuration.ClaudePath)}");
         if (configuration.CodexPath is not null)

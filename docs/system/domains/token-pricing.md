@@ -5,7 +5,7 @@
 > (GPT-5.5, GPT-5.5 Pro, the GPT-5.5 Cyber preview), and the Claude 5 /
 > Sonnet 4.6 family. Dated Fable 5.2 and GPT-6.2 seeds supplement this
 > version until Token Economy TE-82 is available in the pinned package.
-> Studio contains no model rates. Haiku 5.5 aliases resolve through the
+> Haiku 5.5 aliases resolve through the
 > shared model registry; the catalog owns its historical prices and
 > prompt-size tiers.
 
@@ -17,14 +17,15 @@ The package-specific implementation in
 [`TokenEconomyPriceProvider.cs`](../../../task-server/Pricing/TokenEconomyPriceProvider.cs) adapts
 `TokenEconomy.ModelPriceCatalog.Default` and its historical pricing API.
 
-Fable 5.2 uses the published catalogue entry when present. With 0.3.7,
-`TokenEconomyPriceProvider` adds one local listing effective 2026-11-09,
+Fable 5.2 uses the published catalogue entry when present. With the current
+pin, `TokenEconomyPriceProvider` adds one local listing effective 2026-11-09,
 verified 2026-11-17: USD 8 input, 0.20 cache read, 40 output, and 10 for
 5-minute cache writes per million tokens. It carries the provider source URL
 and retains `NoPriceForDate` before release. The provider publishes fast mode
 at USD 16 input / 80 output per million tokens; Studio's existing ledger is a
 Standard API list-price estimate and does not infer fast mode from a model ID.
-Fable 5.2 has a 1M context window and 128K maximum output.
+Fable 5.2 has a 1M context window and 128K maximum output. See the
+[Claude effort defaults](model-routing-policy.md#claude-55-defaults-since-29-november-2026).
 [Provider pricing](https://platform.claude.com/docs/en/about-claude/pricing).
 
 The Studio owner selected GPT-6.2 Sol at medium as the standard Codex route

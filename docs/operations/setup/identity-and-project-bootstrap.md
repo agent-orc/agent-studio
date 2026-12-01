@@ -144,13 +144,20 @@ Choose the coding role to let the host read and push repositories. Choose the
 review role to grant read access. The GitHub App supplies short-lived repository
 tokens automatically.
 
-Owner session required (`403 owner-role-required` for operators and viewers;
-`401` for the edge bearer without a session):
+An owner session is required. Operators and viewers receive
+`403 owner-role-required`. An edge bearer without a session receives `401`.
 
-```bash
-# From the owner's administration client, through the edge.
+Coding enrolment requires a passkey or authenticator step-up on the same
+Task Server session within five minutes. Use `POST /api/v1/studio/auth/step-up`
+and then issue the code. Each successful coding grant consumes that proof.
+This applies to coding join issuance, direct grants of coding scopes and
+additions or replacements of coding assignments in the host ledger.
+
+For terminal issuance, follow the [join-token CLI authentication prerequisites](./multi-machine.md#join-token-cli-authentication).
+
+```http
 POST /api/v1/management/enrolments
-{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","timeToLiveSeconds":900}
+{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","hostId":"build-02","role":"coding","timeToLiveSeconds":900}
 ```
 
 Copy only `enrolmentCode` into a mode-600 file on the target host over SSH.
@@ -179,12 +186,22 @@ Denials are one generic `401 enrolment-denied`; the audit log records the
 precise reason (unknown, consumed, revoked, expired, installation mismatch,
 principal exists). A consumed code therefore exposes a stolen replay.
 Issuing a new code for the same principal withdraws the earlier unused one.
-To give an existing coding runner write access, issue an enrollment for the
-same active runner principal and runner ID with `"repositoryWrite": true`.
-Redeem it into a new owner-only credential file. Redemption revokes the old
-credential, so install the new file and restart the runner service before it
-resumes work. An enrollment for a revoked principal or one with a mismatched
-identity is rejected with `409 principal-exists`.
+A coding code carries the installation, runner and host binding server-side.
+Run on the host whose configured Task Server registration host ID matches
+`hostId`. The host ID is a logical name. Transfer the file through the owner's
+trusted administration channel.
+
+After a fresh step-up, the owner can reissue a code for the same runner, host
+and role to resume an interrupted install. To give an existing coding runner
+write access, follow the same process with `"repositoryWrite": true` for the
+same active runner principal and runner ID. Redeem the replacement code into a
+new owner-only credential file. Redemption revokes the previous credential, so
+install the new file and restart the runner service before it resumes work.
+An enrolment for a revoked principal or one with a mismatched identity is
+rejected with `409 principal-exists`.
+
+Routine same-scope rotation uses `/management/principals/{id}/rotate`.
+Pending coding codes minted before this step-up requirement must be reissued.
 
 ## Loss of a host
 

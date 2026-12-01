@@ -59,7 +59,14 @@ public static class ModelSelectionPlanner
         if (continuation is not null)
             facts = facts with { ShortStepReservePoints = 0, OperatorSwitch = null, ActiveSwitch = null };
         var result = ApplyCostGuard(facts, ApplyFloor(request, facts, PlanQuota(request, pins, facts)));
-        return pins.Mode == SelectionPinMode.Hard ? HoldPinnedRoute(result, "hard pin") : result;
+        if (pins.Mode == SelectionPinMode.Hard)
+            result = HoldPinnedRoute(result, "hard pin");
+        else if (continuation is not null && request.AccountBindings is not null)
+            result = HoldPinnedRoute(result, "same-session continuation");
+        if (!result.ShouldLaunch && facts.AccountQuotaUnavailable(result.Primary.CliType) is { } accountWait)
+            result = result with { Outcome = SelectionOutcome.Wait, Rule = SelectionRules.AccountQuota,
+                Route = result.Primary, Reason = accountWait, RetryAt = null, Fallback = null, Equivalence = null };
+        return result;
     }
 
     /// <summary>
@@ -303,7 +310,9 @@ public static class ModelSelectionPlanner
     {
         if (modelSelection is { ShouldLaunch: true })
             return new(modelSelection.Route.CliType, modelSelection.Route.Model, modelSelection.Route.ThinkingLevel,
-                CleanContext: modelSelection.IsFallback, HasRoute: true);
+                CleanContext: modelSelection.IsFallback || modelSelection.RequiresCleanContext || mechanicalRoute is not null
+                    || (continuationIntent?.Receipt.ExplicitSelection != true && providerFallback is not null),
+                HasRoute: true);
         if (mechanicalRoute is not null)
             return new(mechanicalRoute.CliType, mechanicalRoute.Model, mechanicalRoute.ThinkingLevel,
                 CleanContext: true, HasRoute: true);
@@ -397,9 +406,10 @@ public static class ModelSelectionPlanner
         // equal-strength provider immediately instead of sitting in the queue
         // until the reset, even inside the configured wait threshold.
         var hostUnavailable = facts.HostAccepts?.Invoke(cli, requestedModel) == false;
-        var unavailable = facts.ProviderUnavailable(cli) ?? primarySnapshot?.Error
+        var unavailable = facts.ProviderUnavailable(cli) ?? facts.AccountQuotaUnavailable(cli) ?? primarySnapshot?.Error
             ?? (hostUnavailable && !Strict(cli).Blocked ? "host authentication or model acceptance unavailable" : null);
         bool ProviderAllowed(string provider) => facts.ProviderUnavailable(provider) is null
+            && facts.AccountQuotaUnavailable(provider) is null
             && facts.SnapshotFor(provider)?.Error is null
             && facts.FallbackProviderAllowed?.Invoke(provider) != false;
         var strictPrimaryEarly = Strict(cli);
@@ -505,7 +515,7 @@ public static class ModelSelectionPlanner
                 $"Host capability missing on {request.Host?.HostId ?? "claiming host"}: "
                 + $"model-acceptance:{rejectedTarget.CliType}:{rejectedTarget.Model}.", null, Worst(primarySnapshot));
         if (unavailable is not null && route?.IsFallback != true && hostUnavailable
-            && facts.ProviderUnavailable(cli) is null && primarySnapshot?.Error is null)
+            && facts.ProviderUnavailable(cli) is null && facts.AccountQuotaUnavailable(cli) is null && primarySnapshot?.Error is null)
         {
             var key = string.IsNullOrWhiteSpace(requestedModel) ? $"provider-auth:{cli}"
                 : $"model-acceptance:{cli}:{requestedModel}";
@@ -698,7 +708,11 @@ public static class ModelSelectionPlanner
     private static SelectionResult HoldPinnedRoute(SelectionResult result, string why)
     {
         if (result.Outcome != SelectionOutcome.Fallback)
-            return result.ShouldLaunch ? result : result with { Outcome = SelectionOutcome.Wait, Rule = SelectionRules.Pin, Reason = $"waiting: {why}; {result.Reason}" };
+            return result.ShouldLaunch ? result : result with
+            {
+                Outcome = SelectionOutcome.Wait, Route = result.Primary, Rule = SelectionRules.Pin,
+                Reason = $"waiting: {why}; {result.Reason}", Fallback = null, Equivalence = null
+            };
         return result with
         {
             Outcome = SelectionOutcome.Wait,
@@ -736,15 +750,16 @@ public static class ModelSelectionPlanner
         var route = tier.VendorOverrides.Values
             .Append(new ModelRoutingVendorOverride { Model = tier.Model, ThinkingLevel = tier.ThinkingLevel });
         return route.Any(candidate =>
-            string.Equals(FamilyEquivalent(normalizeModelId(candidate.Model)), FamilyEquivalent(model), StringComparison.OrdinalIgnoreCase)
+            string.Equals(NormalizeModelForFloor(normalizeModelId(candidate.Model)), NormalizeModelForFloor(model), StringComparison.OrdinalIgnoreCase)
             && ThinkingAtLeast(thinkingLevel, candidate.ThinkingLevel));
     }
 
     /// <summary>Older generations count as their current family for the floor check.</summary>
-    private static string FamilyEquivalent(string? value) => value switch
+    public static string NormalizeModelForFloor(string? value) => value switch
     {
-        "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => "claude-opus-5",
-        "claude-sonnet-4-6" or "claude-sonnet-4-5" => "claude-sonnet-5",
+        "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
+        "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,
+        "claude-haiku-4-5" => ClaudeCliRelease.Haiku55,
         "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",
         _ => value ?? string.Empty,

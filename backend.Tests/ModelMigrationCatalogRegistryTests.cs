@@ -23,45 +23,26 @@ public sealed class ModelMigrationCatalogRegistryTests
         Assert.NotEmpty(registry.Catalog.Migrations);
     }
 
-    [Fact]
-    public void FindMigration_ClaudeHaiku45_HasNoEntry()
-    {
-        // 2026-09-06 fact check: no newer Haiku generation exists, so a card
-        // pinned to claude-haiku-4-5 must show no "update available" - this is
-        // the whole reason the card was scoped down from the operator's
-        // original "haiku is outdated" assumption.
-        var registry = BuildEmbedded();
-        Assert.Null(registry.FindMigration(ModelIds.ClaudeHaiku45));
-    }
-
     [Theory]
-    [InlineData(ModelIds.ClaudeOpus48)]
-    [InlineData(ModelIds.ClaudeOpus47)]
-    [InlineData(ModelIds.ClaudeOpus46)]
-    [InlineData(ModelIds.ClaudeOpus45)]
-    public void FindMigration_SupersededOpusGenerations_ProposeOpus5_SafeAuto(string supersededOpus)
+    [InlineData(ModelIds.ClaudeOpus45, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus55, ModelFamilies.ClaudeOpus, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet45, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData(ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet55, ModelFamilies.ClaudeSonnet, "medium")]
+    [InlineData("claude-haiku-4-5-20251001", ModelIds.ClaudeHaiku55, ModelFamilies.ClaudeHaiku, "low")]
+    public void Claude_migrations_offer_a_direct_family_upgrade_with_effort(
+        string from, string to, string family, string effort)
     {
         var registry = BuildEmbedded();
-        var migration = registry.FindMigration(supersededOpus);
-
-        Assert.NotNull(migration);
-        Assert.Equal(ModelIds.ClaudeOpus5, migration!.To);
-        Assert.Equal(ModelFamilies.ClaudeOpus, migration.Family);
-        Assert.True(migration.SafeAuto);
-    }
-
-    [Theory]
-    [InlineData(ModelIds.ClaudeSonnet46)]
-    [InlineData(ModelIds.ClaudeSonnet45)]
-    public void FindMigration_SupersededSonnetGenerations_ProposeSonnet5_SafeAuto(string supersededSonnet)
-    {
-        var registry = BuildEmbedded();
-        var migration = registry.FindMigration(supersededSonnet);
-
-        Assert.NotNull(migration);
-        Assert.Equal(ModelIds.ClaudeSonnet5, migration!.To);
-        Assert.Equal(ModelFamilies.ClaudeSonnet, migration.Family);
-        Assert.True(migration.SafeAuto);
+        var migration = Assert.IsType<ModelMigrationEntry>(registry.FindMigration(from));
+        Assert.Equal(to, migration.To);
+        Assert.Equal(family, migration.Family);
+        Assert.Equal(effort, migration.ThinkingLevel);
+        Assert.False(migration.SafeAuto);
+        Assert.Null(ModelMigrationPolicy.DecideAutoMigration(false, from, true, registry));
     }
 
     [Fact]
@@ -74,7 +55,6 @@ public sealed class ModelMigrationCatalogRegistryTests
     }
 
     [Theory]
-    [InlineData(ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus55)]
     [InlineData(ModelIds.Gpt56Sol, ModelIds.Gpt62Sol)]
     [InlineData(ModelIds.Gpt56Luna, ModelIds.Gpt62Sol)]
     public void New_generations_are_proposed_but_never_auto_applied(string oldId, string newId)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -52,17 +52,21 @@ describe('ProjectDetailComponent (smoke)', () => {
     expect(host.querySelector('[data-testid="project-detail-review-round-limit"]')).toBeTruthy();
     expect(host.querySelector('[data-testid="project-detail-review-reissue-limit"]')).toBeTruthy();
 
-    fixture.componentInstance.maxDeliveredReviewRoundsDraft = 5;
-    fixture.componentInstance.maxAutoReissueAttemptsDraft = 2;
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/demo/snapshot').flush({ settings: { maxDeliveredReviewRounds: 5 } });
+    await fixture.whenStable();
     const reissues = host.querySelector('[data-testid="project-detail-review-reissue-limit"]') as HTMLInputElement;
     reissues.value = '3';
-    const change = new Event('change');
-    Object.defineProperty(change, 'target', { value: reissues });
-    fixture.componentInstance.onReviewRoundBudgetsChange('reissues', change);
-    const http = TestBed.inject(HttpTestingController);
+    reissues.dispatchEvent(new Event('input'));
+    reissues.dispatchEvent(new Event('change'));
     const write = http.expectOne('/api/projects/demo/review-round-budgets');
     expect(write.request.body).toEqual({ maxDeliveredReviewRounds: 5, maxAutoReissueAttempts: 3 });
     write.flush({ maxDeliveredReviewRounds: 5, maxAutoReissueAttempts: 3 });
+    http.expectOne('/api/projects/demo/snapshot').flush({
+      settings: { maxDeliveredReviewRounds: 5, maxAutoReissueAttempts: 3 },
+    });
+    await fixture.whenStable();
+    expect(reissues.value).toBe('3');
   });
 
   it('compiles + instantiates without throwing', async () => {
@@ -142,7 +146,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     ]);
     // ngModel writes the select value asynchronously; the draft is the state
     // the control binds to and is the honest assertion at this point.
-    expect(fixture.componentInstance.integrationGateReuseDraft).toBe('inherit');
+    expect(fixture.componentInstance.integrationGateReuseDraft()).toBe('inherit');
     expect(host.textContent ?? '').toContain('Integration gate');
   });
 
@@ -215,7 +219,7 @@ describe('ProjectDetailComponent (smoke)', () => {
       settings: { testingStrategies: strategies, postMergeCoverage: missing },
     });
     await fixture.whenStable();
-    expect(fixture.componentInstance.testingStrategyDraft()).toBe('fast');
+    expect(fixture.componentInstance.displayedSettings().testingStrategy).toBe('fast');
     const section = host.querySelector('[data-testid="project-detail-testing-strategy"]')!;
     for (const option of strategies)
       expect(section.querySelector(`[data-testid="project-detail-testing-strategy-sentence-${option.id}"]`)?.textContent)
@@ -236,14 +240,14 @@ describe('ProjectDetailComponent (smoke)', () => {
       },
     });
     await fixture.whenStable();
-    expect(fixture.componentInstance.testingStrategyDraft()).toBe('strict');
+    expect(fixture.componentInstance.displayedSettings().testingStrategy).toBe('strict');
     expect(warning()).toBeNull();
 
     // A refused write keeps the stored strategy and names why.
     fixture.componentInstance.setTestingStrategy('balanced');
     http.expectOne('/api/projects/demo/testing').flush({ error: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
     await fixture.whenStable();
-    expect(fixture.componentInstance.testingStrategyDraft()).toBe('strict');
+    expect(fixture.componentInstance.displayedSettings().testingStrategy).toBe('strict');
     expect(host.querySelector('[data-testid="project-detail-testing-strategy-error"]')?.textContent)
       .toContain('Only the Owner or an Admin of this project can change the testing strategy.');
     fixture.destroy();
@@ -272,6 +276,197 @@ describe('ProjectDetailComponent (smoke)', () => {
     expect(text).not.toContain('Repository');
     expect(text).not.toContain('Onboarding status');
     expect(host.querySelector('[data-testid="project-cli-onboarding-status"]')).toBeNull();
+  });
+});
+
+describe('ProjectDetailComponent settings refresh', () => {
+  const demoSnapshot = '/api/projects/demo/snapshot';
+  const snapshot = (rounds = 4, delta = 20) => ({
+    settings: {
+      autoCommit: true,
+      maxDeliveredReviewRounds: rounds,
+      maxAutoReissueAttempts: 2,
+      scopedReviewMaximumDeltaFiles: delta,
+    },
+  });
+
+  async function open() {
+    await TestBed.configureTestingModule({
+      imports: [ProjectDetailComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ProjectDetailComponent);
+    fixture.componentRef.setInput('projectName', 'demo');
+    fixture.componentRef.setInput('view', 'settings');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const control = (name: string) => host.querySelector<HTMLInputElement>(`[data-testid="project-detail-${name}"]`)!;
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(demoSnapshot).flush(snapshot());
+    await fixture.whenStable();
+    return { fixture, host, control, http };
+  }
+
+  function edit(input: HTMLInputElement, value: string): void {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('keeps both numeric edits through two actual poll ticks and saves only the submitted field', async () => {
+    const { fixture, control, http } = await open();
+    const rounds = control('review-round-limit');
+    const delta = control('scoped-review-delta');
+    edit(rounds, '9');
+    edit(delta, '38');
+
+    for (const confirmed of [5, 6]) {
+      vi.advanceTimersByTime(5_000);
+      http.expectOne(demoSnapshot).flush(snapshot(confirmed, 21));
+      await fixture.whenStable();
+      expect(rounds.value).toBe('9');
+      expect(delta.value).toBe('38');
+    }
+
+    delta.dispatchEvent(new Event('change'));
+    const followUp = http.expectOne('/api/projects/demo/review-follow-up');
+    expect(followUp.request.body).toEqual({
+      maxConcernRounds: 1, scopedReviewAfterFinding: true, scopedReviewMaximumDeltaFiles: 38,
+    });
+    followUp.flush({});
+    http.expectOne(demoSnapshot).flush(snapshot(6, 38));
+    await fixture.whenStable();
+    expect(rounds.value).toBe('9');
+    expect(delta.value).toBe('38');
+    fixture.destroy();
+  });
+
+  it.each([
+    ['review-round-limit', '4', '9'],
+    ['scoped-review-delta', '20', '38'],
+  ])('keeps editing %s when an intermediate value matches the confirmed value', async (name, confirmed, edited) => {
+    const { fixture, control, http } = await open();
+    const input = control(name);
+    edit(input, edited);
+    edit(input, confirmed);
+
+    for (const [rounds, delta] of [[5, 21], [6, 22]]) {
+      vi.advanceTimersByTime(5_000);
+      http.expectOne(demoSnapshot).flush(snapshot(rounds, delta));
+      await fixture.whenStable();
+      expect(input.value).toBe(confirmed);
+    }
+
+    // Browsers can end an unchanged edit with or without a change event.
+    if (name === 'review-round-limit') input.dispatchEvent(new Event('change'));
+    input.dispatchEvent(new Event('blur'));
+    await fixture.whenStable();
+    expect(input.value).toBe(name === 'review-round-limit' ? '6' : '22');
+    http.expectNone('/api/projects/demo/review-round-budgets');
+    http.expectNone('/api/projects/demo/review-follow-up');
+    fixture.destroy();
+  });
+
+  it('coalesces ticks with a pending read and write, then cancels obsolete reads on write, switch and destroy', async () => {
+    const { fixture, host, control, http } = await open();
+    vi.advanceTimersByTime(5_000);
+    const preSave = http.expectOne(demoSnapshot);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(demoSnapshot);
+
+    const rounds = control('review-round-limit');
+    edit(rounds, '8');
+    rounds.dispatchEvent(new Event('change'));
+    const write = http.expectOne('/api/projects/demo/review-round-budgets');
+    expect(preSave.cancelled).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(demoSnapshot);
+    control('auto-commit').click();
+    const concurrentWrite = http.expectOne('/api/projects/demo/auto-commit');
+    write.flush({});
+    http.expectNone(demoSnapshot);
+    concurrentWrite.flush({});
+    const postSave = http.expectOne(demoSnapshot);
+    await fixture.whenStable();
+    expect(rounds.value).toBe('8');
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(demoSnapshot);
+    postSave.flush(snapshot(8));
+    expect(() => preSave.flush(snapshot(4))).toThrow(/cancelled/i);
+    await fixture.whenStable();
+    expect(rounds.value).toBe('8');
+
+    vi.advanceTimersByTime(5_000);
+    const oldProjectRead = http.expectOne(demoSnapshot);
+    edit(rounds, '12');
+    fixture.componentRef.setInput('projectName', 'other');
+    fixture.detectChanges();
+    const otherSnapshot = '/api/projects/other/snapshot';
+    http.expectOne(otherSnapshot).flush({ ...snapshot(9), project: 'demo' });
+    await fixture.whenStable();
+    expect(rounds.value).toBe('4');
+
+    vi.advanceTimersByTime(5_000);
+    http.expectOne(otherSnapshot).flush({ ...snapshot(11), project: 'other' });
+    expect(oldProjectRead.cancelled).toBe(true);
+    expect(() => oldProjectRead.flush(snapshot(8))).toThrow(/cancelled/i);
+    await fixture.whenStable();
+    expect(rounds.value).toBe('11');
+
+    fixture.componentRef.setInput('view', 'jobs');
+    fixture.detectChanges();
+    const mode = (name: string) => host.querySelector<HTMLButtonElement>(`[data-testid="project-detail-mode-${name}"]`)!;
+    mode('auto-continuous').click();
+    http.expectOne('/api/runner/other/mode').flush({ applied: false, mode: 'manual', pendingMode: 'auto-continuous' });
+    const finalRead = http.expectOne(otherSnapshot);
+    await fixture.whenStable();
+    expect(mode('manual').getAttribute('aria-pressed')).toBe('true');
+    fixture.destroy();
+    expect(finalRead.cancelled).toBe(true);
+    vi.advanceTimersByTime(5_000);
+    http.expectNone(otherSnapshot);
+  });
+
+  it('restores rejected immediate controls and preserves an unsubmitted follow-up draft', async () => {
+    const { fixture, host, control, http } = await open();
+    const delta = control('scoped-review-delta');
+    edit(delta, '38');
+    const scopedReview = control('scoped-review');
+    scopedReview.click();
+    const followUp = http.expectOne('/api/projects/demo/review-follow-up');
+    expect(followUp.request.body).toEqual({
+      maxConcernRounds: 1, scopedReviewAfterFinding: false, scopedReviewMaximumDeltaFiles: 20,
+    });
+    followUp.flush({ error: 'Write denied.' }, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(scopedReview.checked).toBe(true);
+    expect(delta.value).toBe('38');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Write denied.');
+    http.expectOne(demoSnapshot).flush(snapshot());
+    await fixture.whenStable();
+
+    const autoCommit = control('auto-commit');
+    autoCommit.click();
+    const commitWrite = http.expectOne('/api/projects/demo/auto-commit');
+    await fixture.whenStable();
+    expect(autoCommit.checked).toBe(false);
+    commitWrite.flush(null, { status: 500, statusText: 'Server error' });
+    await fixture.whenStable();
+    expect(autoCommit.checked).toBe(true);
+    expect(host.textContent).toContain('Auto-commit could not be saved.');
+    http.expectOne(demoSnapshot).flush(snapshot());
+    await fixture.whenStable();
+    expect(delta.value).toBe('38');
+    fixture.destroy();
   });
 });
 

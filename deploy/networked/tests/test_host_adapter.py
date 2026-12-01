@@ -27,6 +27,108 @@ deploy = module("deploy")
 
 
 class HostAdapterTests(unittest.TestCase):
+    def test_serving_candidate_runs_with_read_only_mounts_and_reports_next_generation(self):
+        revision = "a" * 40
+        responses = [
+            json.dumps({"formatVersion": 1, "currentGeneration": 4, "nextGeneration": 5,
+                        "releaseSha": revision}),
+            revision,
+        ]
+        with patch.object(remote, "run", side_effect=responses) as docker:
+            self.assertEqual(5, remote.verify_serving_candidate("pinned-image", Path("/w"), Path("/h")))
+        argv = docker.call_args_list[0].args[0]
+        self.assertIn("--read-only", argv)
+        self.assertEqual("none", argv[argv.index("--network") + 1])
+        self.assertIn("type=bind,src=/w,dst=/data/workspace,readonly", argv)
+        self.assertIn("type=bind,src=/h,dst=/data/home,readonly", argv)
+
+    def test_managed_switch_keeps_owner_running_when_candidate_is_incompatible(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            # A durable marker still forces verification after the env key is lost.
+            (Path(folder) / "workspace" / ".serving-authority").mkdir(parents=True)
+            env.write_text(f"STUDIO_DATA_DIR={folder}\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            with patch.object(remote, "verify_serving_candidate", side_effect=RuntimeError("incompatible")), \
+                    patch.object(remote, "run") as docker:
+                with self.assertRaisesRegex(RuntimeError, "incompatible"):
+                    remote.switch_server(host, "old-image", {"STUDIO_API_DIGEST": "replacement"})
+                docker.assert_not_called()
+            self.assertEqual(f"STUDIO_DATA_DIR={folder}\n", env.read_text())
+
+    def test_managed_rollback_stops_the_owner_and_installs_the_verified_generation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            original = f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n"
+            env.write_text(original)
+            host = {"envFile": str(env), "composeDir": folder}
+
+            def compose_command(argv, cwd):
+                if argv[4] == "config":
+                    self.assertEqual(original, env.read_text())
+                    candidate = remote.env_read(argv[3])
+                    self.assertEqual("previous-digest", candidate["STUDIO_API_DIGEST"])
+                    return json.dumps({"services": {"api": {"environment": {
+                        "ServingGeneration__Requested": candidate["STUDIO_SERVING_GENERATION"],
+                    }}}})
+                self.assertEqual(str(env), argv[3])
+                self.assertEqual("5", remote.env_read(env)["STUDIO_SERVING_GENERATION"])
+                return ""
+
+            with patch.object(remote, "verify_serving_candidate", return_value=5) as verify, \
+                    patch.object(remote, "run", side_effect=compose_command) as docker:
+                remote.switch_server(host, "previous-release", {"STUDIO_API_DIGEST": "previous-digest"})
+            verify.assert_called_once_with("previous-release", Path(folder) / "workspace", Path(folder) / "home")
+            self.assertEqual(["stop", "api"], docker.call_args_list[1].args[0][-2:])
+            self.assertEqual(["--wait", "--wait-timeout", "180", "api", "frontend"],
+                             docker.call_args_list[2].args[0][-5:])
+
+    def test_wrong_rendered_generation_leaves_owner_and_environment_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            original = f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n"
+            env.write_text(original)
+            host = {"envFile": str(env), "composeDir": folder}
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "4"}}}}
+            with patch.object(remote, "verify_serving_candidate", return_value=5), \
+                    patch.object(remote, "run", return_value=json.dumps(rendered)) as docker:
+                with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
+                    remote.switch_server(host, "incoming", {"STUDIO_API_DIGEST": "incoming-digest"})
+                docker.assert_called_once()
+                self.assertEqual("config", docker.call_args.args[0][4])
+            self.assertEqual(original, env.read_text())
+            self.assertEqual([], list(Path(folder).glob(".networked-env-*")))
+
+    def test_overlapping_switch_is_refused_through_successor_activation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(f"STUDIO_DATA_DIR={folder}\nSTUDIO_SERVING_GENERATION=4\n")
+            host = {"envFile": str(env), "composeDir": folder}
+            rendered = {"services": {"api": {"environment": {"ServingGeneration__Requested": "5"}}}}
+
+            def try_overlapping_switch():
+                with self.assertRaisesRegex(RuntimeError, "another server switch is in progress"):
+                    remote.switch_server(host, "contender", {"STUDIO_API_DIGEST": "contender-digest"})
+
+            def verify_candidate(image, workspace, home):
+                if image == "successor":
+                    try_overlapping_switch()
+                return 5
+
+            def compose_command(argv, cwd):
+                if argv[4] == "config":
+                    return json.dumps(rendered)
+                if argv[4] == "up" and remote.env_read(env)["STUDIO_API_DIGEST"] == "successor-digest":
+                    try_overlapping_switch()
+                return ""
+
+            with patch.object(remote, "verify_serving_candidate", side_effect=verify_candidate) as verify, \
+                    patch.object(remote, "run", side_effect=compose_command) as docker:
+                remote.switch_server(host, "successor", {"STUDIO_API_DIGEST": "successor-digest"})
+            verify.assert_called_once()
+            self.assertEqual(["config", "stop", "up"], [call.args[0][4] for call in docker.call_args_list])
+            self.assertEqual("successor-digest", remote.env_read(env)["STUDIO_API_DIGEST"])
+
     def test_example_requires_running_compose_project_labels(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         hosts = {host["role"]: host for host in example["hosts"]}
@@ -118,6 +220,97 @@ class HostAdapterTests(unittest.TestCase):
                 command.assert_called_once()
             self.assertEqual((incoming / "agent-host").read_bytes(), b"release contents")
             self.assertFalse((incoming / "partial").exists())
+
+    def coding_host(self, root, services=None):
+        current = root / "releases" / "new"
+        (current / "agent-host").mkdir(parents=True)
+        (current / "COMMIT").write_text("a" * 40 + "\n")
+        (root / "releases" / "old").mkdir()
+        link = root / "current"
+        link.symlink_to(current)
+        host = {"id": "kori", "role": "coding", "runnerCurrent": str(link),
+                "runnerReleaseRoot": str(root / "releases"), "runnerIncoming": str(root / "incoming")}
+        if services is not None:
+            host["services"] = services
+        return host
+
+    def run_coding(self, host, action, fields, installed="a" * 40):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            if argv[:2] == ["systemctl", "is-active"] and argv[-1] not in host.get(
+                    "services", list(remote.CODING_SERVICES)):
+                raise subprocess.CalledProcessError(3, argv)
+            return ""
+        with patch.object(remote, "run", side_effect=fake), \
+                patch.object(remote, "installed_commit", return_value=installed):
+            result = remote.main({"action": action, "host": host, "settings": {}, "fields": fields})
+        return result, calls
+
+    def test_two_coding_hosts_check_exactly_their_declared_services(self):
+        commit = "a" * 40
+        for services, expected, promote in (
+                (None, ["agent-runner.service", "agent-runner-review.service"], ["--restart-review-drain"]),
+                (["agent-runner.service"], ["agent-runner.service"], [])):
+            with self.subTest(services=services), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                host = self.coding_host(root, services)
+                archive = root / "release.tar.gz"
+                checksum = self.release_archive(archive)
+                result, calls = self.run_coding(host, "coding_install", [str(archive), "o", checksum, commit])
+                self.assertTrue(result["installed"])
+                self.assertEqual([["sudo", "/usr/local/sbin/agent-runner-deploy", *promote]], calls)
+                result, calls = self.run_coding(host, "coding_health", [commit])
+                self.assertEqual({"healthy": True, "commit": commit}, result)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected], calls)
+                previous = json.dumps({"agentHostRelease": str(root / "releases" / "old")})
+                result, calls = self.run_coding(host, "rollback_coding", [previous])
+                self.assertTrue(result["restored"])
+                restart_review = ["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"]
+                self.assertEqual(services is None, restart_review in calls)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected],
+                                 [c for c in calls if c[:2] == ["systemctl", "is-active"]])
+
+    def test_coding_install_rejects_bad_services_before_touching_incoming(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            host = self.coding_host(root, ["agent-runner-review.service"])
+            archive = root / "release.tar.gz"
+            checksum = self.release_archive(archive)
+            incoming = Path(host["runnerIncoming"])
+            before = sorted(incoming.rglob("*")) if incoming.exists() else None
+            with patch.object(remote, "run") as command, self.assertRaisesRegex(RuntimeError, "services"):
+                remote.main({"action": "coding_install", "host": host, "settings": {},
+                             "fields": [str(archive), "o", checksum, "a" * 40]})
+            command.assert_not_called()
+            self.assertEqual(before, sorted(incoming.rglob("*")) if incoming.exists() else None)
+
+    def test_coding_health_failure_names_the_declared_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = self.coding_host(Path(folder), ["agent-runner.service"])
+            with patch.object(remote, "installed_commit", return_value="a" * 40), \
+                    patch.object(remote, "run", side_effect=subprocess.CalledProcessError(3, ["x"])) as command:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    remote.main({"action": "coding_health", "host": host, "settings": {}, "fields": ["a" * 40]})
+            command.assert_called_once_with(["systemctl", "is-active", "--quiet", "agent-runner.service"])
+
+    def test_coding_services_must_include_the_runner_and_only_known_units(self):
+        manifest = json.loads((ROOT / "manifest.example.json").read_text())
+        deploy.validate(manifest)
+        second = dict(next(h for h in manifest["hosts"] if h["role"] == "coding"),
+                      id="kori", services=["agent-runner.service"])
+        manifest["hosts"].append(second)
+        deploy.validate(manifest)
+        self.assertEqual(["coding", "kori"], [h["id"] for h in deploy.host_of(manifest, "coding")])
+        for bad in (["agent-runner-review.service"], ["agent-runner.service", "ssh.service"], "agent-runner.service",
+                    ["agent-runner.service", ["agent-runner-review.service"]],
+                    ["agent-runner.service", {"unit": "x"}]):
+            second["services"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(deploy.DeployError, "services"):
+                deploy.validate(manifest)
+            with self.subTest(remote=bad), self.assertRaisesRegex(RuntimeError, "services"):
+                remote.coding_services(second)
 
     def test_example_manifest_uses_repository_adapter_for_every_host_action(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())

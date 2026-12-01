@@ -13,9 +13,9 @@ self-contained.
 ```mermaid
 flowchart LR
     Browser["Operator browser"] -->|"HTTPS or local HTTP"| CP["Control Plane machine<br/>Studio + Task Server + Engine"]
-    CP -->|"issues protected join file"| Operator["Operator"]
-    Operator -->|"secure transfer"| Setup1["agent-studio-setup<br/>Agent Host 1"]
-    Operator -->|"secure transfer"| Setup2["agent-studio-setup<br/>Agent Host 2"]
+    CP -->|"issues protected join file"| Owner["Installation owner"]
+    Owner -->|"secure transfer"| Setup1["agent-studio-setup<br/>Agent Host 1"]
+    Owner -->|"secure transfer"| Setup2["agent-studio-setup<br/>Agent Host 2"]
     Setup1 --> Host1["agent-host<br/>Codex or Claude + Git"]
     Setup2 --> Host2["agent-host<br/>Codex or Claude + Git"]
     Host1 -->|"outbound HTTPS<br/>register, claim, lease, results"| CP
@@ -136,13 +136,9 @@ run the one-line command shown in Studio. The installer exchanges the code
 for a bound runner credential before starting the host. An expired or spent
 code requires a fresh file.
 
-After creating the owner in Studio, the control-plane console can also issue
-an owner-only join file for each Linux host. It uses a single-use `aosj2.*`
-enrolment code:
-
-Legacy `aosj1.*` join files contain the Task Server URL, release version, and
-current Task Server bearer credential. They are base64url encoded, not encrypted.
-The checksum detects copy errors; it is not an authentication signature.
+The owner can also issue an `aosj2.*` join file from the Control Plane console.
+For the default coding role, complete the [CLI authentication prerequisites](#join-token-cli-authentication)
+and run the command from an interactive terminal on the Linux Control Plane.
 
 ```sh
 sudo ./agent-studio-setup join-token --runner-name agent-host-01 \
@@ -150,8 +146,7 @@ sudo ./agent-studio-setup join-token --runner-name agent-host-01 \
   --join-token-file /root/agent-studio.join
 ```
 
-The command reads the local protected Studio management token and prompts for
-the owner login. Transfer the file over a protected channel.
+Transfer the file over a protected channel.
 
 ### Windows native Task Server and join token
 
@@ -160,10 +155,8 @@ Install native services on Windows with
 on Windows loopback at port 5071; the bundled Studio browser opens at
 `http://127.0.0.1:5031/`. The native installer writes an owner bootstrap code
 to `%ProgramData%\AgentOrchestrator\owner-bootstrap.code`. Use it once in
-Studio to create the owner account. The Studio management bearer stays in the
-protected `%ProgramData%\AgentOrchestrator\studio.token` file. The join-token
-command reads it locally and prompts for the owner's Studio login. Issue one
-token per Linux host from an elevated terminal:
+Studio to create the owner account. Complete the [CLI authentication prerequisites](#join-token-cli-authentication).
+Issue one token per Linux host from an elevated interactive terminal.
 
 ```powershell
 .\agent-studio-setup.exe join-token --runner-name agent-host-01 `
@@ -187,12 +180,41 @@ certificate trusted by the Linux host. The host installer probes the selected
 route before it installs packages.
 
 The `aosj2.*` file contains the selected URL, release version, installation
-identity, Runner id, expiry, and Task Server enrolment code. The code expires
+identity, Runner id, expiry, and Task Server enrolment code. The file is
+base64url encoded, and its checksum detects copy errors. The code expires
 after ten minutes and exchanges exactly once for a Runner credential generated
 by the Task Server. The credential stays on the Linux host. Transfer the file
 over a protected channel, then remove it after use. Legacy `aosj1.*` tokens
 are rejected because they contain reusable management credentials. Do not
 paste tokens into shell history, tickets, chat, or source control.
+
+### Join-token CLI authentication
+
+Run `agent-studio-setup join-token` as the installation owner on the native
+Task Server machine. The CLI uses the private Task Server listener
+(`http://127.0.0.1:5071` by default) and reads the protected management bearer
+from `studio.token`. The default file is `/etc/agent-orchestrator/studio.token`
+on Linux and `%ProgramData%\AgentOrchestrator\studio.token` on Windows. Use
+`--token-file PATH` for a different protected file. The command also requires
+an authenticated Studio owner session.
+
+For interactive issuance, finish owner setup and register an authenticator
+(TOTP) in Studio first. At the terminal, enter the Studio owner username,
+password, and sign-in authenticator code. The default role is `coding`. When
+the CLI prompts for a new authenticator code for coding enrolment, wait for
+the next 30-second code and enter it. The Task Server accepts each time step
+once. A passkey-only owner can issue the coding join file in the Studio
+first-run checklist using **Use passkey and issue token**.
+
+To use an existing session, pass `--owner-session-file PATH`. The file must
+contain the raw `sessionToken` from direct Task Server authentication for the
+same installation. Keep it mode 0600 on Linux or protect it with an owner-only
+ACL on Windows. In this mode the CLI reads the session and proceeds directly
+to issuance. For coding, complete a passkey or authenticator step-up on that
+exact session before invoking the command. The proof is valid for five minutes
+and is consumed by one successful coding grant. If it expires or has already
+been consumed, verify again on that session. The session and management
+bearer stay on the Control Plane. Transfer only the resulting join file.
 
 ## 2. Prepare each Agent Host
 

@@ -147,6 +147,7 @@ public sealed class RemoteRunnerDaemon
             "detached workers",
             _log);
         var handoffRecovery = new DurableHandoffRecovery(_options, _client, _log);
+        var resultPushOutbox = new MonolithResultPushOutbox(_options, _client, _log);
 
         var inventory = new RunnerProcessInventoryTracker();
         var active = new List<ActiveSlot>();
@@ -262,6 +263,7 @@ public sealed class RemoteRunnerDaemon
         }
         var nextPermitRecovery = DateTime.UtcNow.AddMinutes(1);
         await handoffRecovery.RecoverAllAsync(shutdown);
+        await resultPushOutbox.ReplayAsync(shutdown);
 
         // Recover heartbeats before the potentially slow fallback-remote probe.
         // This startup result is host diagnostics only. Delivery admission is
@@ -503,6 +505,7 @@ public sealed class RemoteRunnerDaemon
             try
             {
                 await handoffRecovery.RecoverAllAsync(shutdown);
+                await resultPushOutbox.ReplayAsync(shutdown);
                 // AGT-2869: re-drive a finalization the Task Server was too busy
                 // restarting to accept. This runs before the claim path so a
                 // stranded delivery is always ahead of new work.

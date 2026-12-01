@@ -15,6 +15,7 @@ public static class AcceptedIntegrationFailureCodes
     public const string DeliveryGateFailed = "delivery-gate-failed";
     public const string BuildGateFailed = "build-gate-failed";
     public const string SourceNeedsRebase = "source-needs-rebase";
+    public const string ReviewedAttributionPending = "reviewed-attribution-pending";
     public const string DeliveryAttributionAmbiguous = "delivery-attribution-ambiguous";
     public const string ReviewSubjectTaskKeyUnavailable = "review-subject-task-key-unavailable";
     public const string ReviewSubjectInvalid = "review-subject-invalid";
@@ -243,6 +244,10 @@ public static class AcceptedIntegrationFailurePolicy
                 "Rebase required",
                 "The reviewed delivery is behind the current integration branch and must be rebased before acceptance.",
                 RebaseRecoveryAvailable: true),
+            AcceptedIntegrationFailureCodes.ReviewedAttributionPending => new(
+                code, "Reviewed attribution pending",
+                FirstNonBlank(reason, verdictSummary, "The reviewed delivery needs attributable source or publication evidence."),
+                RebaseRecoveryAvailable: false),
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => new(
                 code,
                 "Merge conflict",
@@ -487,6 +492,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => AcceptedIntegrationFailureCodes.DeliveryGateFailed,
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
+            AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous,
             AcceptedIntegrationFailureCodes.ReviewSubjectTaskKeyUnavailable => AcceptedIntegrationFailureCodes.ReviewSubjectTaskKeyUnavailable,
             AcceptedIntegrationFailureCodes.ReviewSubjectInvalid => AcceptedIntegrationFailureCodes.ReviewSubjectInvalid,

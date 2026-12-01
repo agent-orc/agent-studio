@@ -77,6 +77,7 @@ public static class EnrolmentExchangePolicy
         Expired,
         InstallationMismatch,
         PrincipalExists,
+        HostMismatch,
     }
 
     /// <summary>
@@ -90,13 +91,15 @@ public static class EnrolmentExchangePolicy
         DateTime expiresAt,
         DateTime now,
         bool installationMatches,
-        bool principalExists)
+        bool principalExists,
+        bool hostMatches = true)
     {
         if (!found) return Decision.Unknown;
         if (consumed) return Decision.AlreadyConsumed;
         if (revoked) return Decision.Revoked;
         if (expiresAt <= now) return Decision.Expired;
         if (!installationMatches) return Decision.InstallationMismatch;
+        if (!hostMatches) return Decision.HostMismatch;
         if (principalExists) return Decision.PrincipalExists;
         return Decision.Issue;
     }

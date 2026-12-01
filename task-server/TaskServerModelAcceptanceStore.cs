@@ -70,6 +70,10 @@ public sealed partial class TaskServerStore
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
         string provider, string model, bool requireProof, CancellationToken ct)
     {
+        var gatedClaude = provider == "claude" && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (gatedClaude && !ClaudeCliRelease.Offers(model,
+                await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct)))
+            return false;
         if (await ModelCapacityActiveAsync(connection, transaction, runnerId,
                 provider, model, UtcNow, ct)) return false;
         var key = CapabilityProtocol.ModelAcceptance(provider, model);
@@ -88,7 +92,7 @@ public sealed partial class TaskServerStore
                AND capability.advertised_instance_id = runner.instance_id
                AND capability.capability_key LIKE 'model-acceptance:%';
             """, ct, transaction, ("$runner", runnerId)), CultureInfo.InvariantCulture) > 0;
-        if (!protocol) return !requireProof;
+        if (!protocol) return !requireProof && !gatedClaude;
         var status = Convert.ToString(await ScalarAsync(connection, """
             SELECT capability.advertised_status FROM runner_capabilities capability JOIN runners runner
               ON runner.id = capability.runner_id
@@ -100,6 +104,24 @@ public sealed partial class TaskServerStore
             ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture);
         return string.Equals(status, "ready", StringComparison.OrdinalIgnoreCase);
     }
+
+    private async Task<string?> ReadReadyClaudeVersionAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId, CancellationToken ct)
+        => await ScalarAsync(connection, """
+            SELECT c.version FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+             WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
+               AND c.capability_key = $key AND c.fresh_until > $now
+               AND c.advertised_status IN ('ready', 'degraded')
+               AND c.health_state NOT IN ('draining', 'blocked', 'held');
+            """, ct, transaction, ("$runner", runnerId), ("$key", CapabilityProtocol.CliExecution("claude")),
+            ("$now", Iso(UtcNow))) as string;
+
+    private async Task<bool> MeetsClaudeVersionFloorAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId,
+        string provider, string model, CancellationToken ct)
+        => provider != "claude" || ClaudeCliRelease.MinimumVersionForModel(model) is not { } minimum
+            || InstalledCliVersionPolicy.IsAtLeast(
+                await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct), minimum);
 
     private async Task<bool> ProviderUnauthorizedOnHostAsync(
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
@@ -189,12 +211,13 @@ public sealed partial class TaskServerStore
         SqliteTransaction transaction,
         string runnerId,
         Action<string> onRefusal,
+        Action<SelectionResult> onRouteWait,
         [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var task in tasks.WithCancellation(ct))
         {
             var refusal = await ModelAcceptanceRefusalAsync(
-                connection, transaction, task.TaskId, runnerId, ct);
+                connection, transaction, task.TaskId, runnerId, ct, onRouteWait);
             if (refusal is null)
                 yield return task;
             else onRefusal(refusal);
@@ -211,14 +234,35 @@ public sealed partial class TaskServerStore
         SqliteTransaction transaction,
         string taskId,
         string runnerId,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<SelectionResult>? onRouteWait = null,
+        Action<SelectionResult>? onRouteSelected = null)
     {
-        var (provider, model, isPrimary) = await ReadEffectiveModelRouteAsync(
+        var (provider, model, isPrimary, thinking, fixedRoute, cleanContext) = await ReadEffectiveModelRouteAsync(
             connection, transaction, taskId, runnerId, ct);
-        var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model, null, ct);
-        if (selected is { ShouldLaunch: false }) return selected.Reason;
-        if (selected is not null) { provider = selected.Route.CliType; model = selected.Route.Model; isPrimary = !selected.IsFallback; }
+        var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model,
+            thinking, ct, fixedRoute: fixedRoute);
+        if (selected is { ShouldLaunch: false })
+        {
+            onRouteWait?.Invoke(selected);
+            return selected.Reason;
+        }
+        if (selected is not null)
+        {
+            provider = selected.Route.CliType;
+            model = selected.Route.Model;
+            isPrimary = !selected.IsFallback;
+            onRouteSelected?.Invoke(selected with { RequiresCleanContext = cleanContext });
+        }
         if (string.IsNullOrWhiteSpace(model)) return null;
+        var claudeMinimum = provider == "claude" ? ClaudeCliRelease.MinimumVersionForModel(model) : null;
+        if (claudeMinimum is not null)
+        {
+            var installed = await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct);
+            if (!InstalledCliVersionPolicy.IsAtLeast(installed, claudeMinimum))
+                return $"This CLI version does not offer {model}: Claude Code {installed ?? "unknown"} " +
+                       $"requires {claudeMinimum} or newer.";
+        }
         if (provider == "codex" && CodexCliRelease.MinimumVersionForModel(model) is { } minimum)
         {
             var installed = Convert.ToString(await ScalarAsync(connection, """
@@ -226,8 +270,9 @@ public sealed partial class TaskServerStore
                   ON runner.id = capability.runner_id
                  WHERE capability.runner_id = $runner
                    AND capability.advertised_instance_id = runner.instance_id
-                   AND capability.capability_key = 'cli-execution:codex';
-                """, ct, transaction, ("$runner", runnerId)), CultureInfo.InvariantCulture);
+                   AND capability.capability_key = $cli;
+                """, ct, transaction, ("$runner", runnerId), ("$cli", CapabilityProtocol.CliExecution(provider))),
+                CultureInfo.InvariantCulture);
             if (!string.IsNullOrWhiteSpace(installed)
                 && InstalledCliVersionPolicy.IsBelow(installed, minimum))
                 return $"This CLI version does not offer {model}: codex-cli {installed} " +
@@ -273,7 +318,7 @@ public sealed partial class TaskServerStore
               JOIN runners target ON target.host_id = marked.host_id
              WHERE target.id = $runner AND rejection.capability_key = $key;
             """, ct, transaction, ("$runner", runnerId), ("$key", key)), CultureInfo.InvariantCulture) > 0;
-        var decision = ModelAcceptanceAdmissionPolicy.Evaluate(model, protocolAdvertised,
+        var decision = ModelAcceptanceAdmissionPolicy.Evaluate(model, claudeMinimum is not null || protocolAdvertised,
             status, freshUntil, rejected, startedAt, now);
         if (decision == ModelAcceptanceAdmission.Legacy && !isPrimary)
             decision = ModelAcceptanceAdmission.Refused;
@@ -286,7 +331,10 @@ public sealed partial class TaskServerStore
     /// fresh route, an explicitly selected continuation, a provider-rejection
     /// fallback, then the card's primary fields.
     /// </summary>
-    private async Task<(string Provider, string? Model, bool IsPrimary)> ReadEffectiveModelRouteAsync(
+    private sealed record EffectiveClaimRoute(string Provider, string? Model, bool IsPrimary,
+        string? Thinking, bool FixedRoute, bool CleanContext);
+
+    private async Task<EffectiveClaimRoute> ReadEffectiveModelRouteAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string taskId,
@@ -305,40 +353,18 @@ public sealed partial class TaskServerStore
             primaryCli = found ? reader.GetString(0) : "claude";
             primaryModel = found && !reader.IsDBNull(1) ? reader.GetString(1) : null;
         }
-        (string Provider, string? Model, bool IsPrimary) Route(string provider, string? model)
-            => (provider, model,
-                string.Equals(provider, primaryCli, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(model, primaryModel, StringComparison.OrdinalIgnoreCase));
-
         var delta = await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct);
-        var previousJson = Convert.ToString(await ScalarAsync(connection, """
-            SELECT payload_json FROM events
-             WHERE task_id = $task AND kind = 'session.continuation'
-             ORDER BY rowid DESC LIMIT 1;
-            """, ct, transaction, ("$task", taskId)), CultureInfo.InvariantCulture);
-        SessionContinuationLedgerEntry? previous = null;
-        if (!string.IsNullOrWhiteSpace(previousJson))
-        {
-            try { previous = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(previousJson); }
-            catch (JsonException) { /* Corrupt evidence never selects a route. */ }
-        }
-        if (await ReadMechanicalFreshRouteAsync(connection, transaction, taskId, delta, previous, ct)
-            is { } mechanical)
-            return Route(mechanical.CliType, mechanical.Model);
-
-        if (await ReadNextContinuationAsync(connection, transaction, taskId, ct)
-            is { Receipt.ExplicitSelection: true } intent)
-        {
-            var selection = intent.Selection;
-            var cli = selection is null || selection.CliType || selection.Model || selection.ThinkingLevel
-                ? intent.CliType : null;
-            var model = selection is null || selection.Model ? intent.Model : null;
-            return Route(string.IsNullOrWhiteSpace(cli) ? primaryCli : cli.Trim().ToLowerInvariant(), model);
-        }
-
-        if (await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) is { } continuation)
-            return Route(continuation.Fallback.CliType, continuation.Fallback.To);
-        return Route(primaryCli, primaryModel);
+        var previous = await ReadPreviousSessionAsync(connection, transaction, taskId, ct);
+        var mechanical = await ReadMechanicalFreshRouteAsync(connection, transaction, taskId, delta, previous, ct);
+        var intent = mechanical is null ? await ReadNextContinuationAsync(connection, transaction, taskId, ct) : null;
+        var fallback = mechanical is null && intent?.Receipt.ExplicitSelection != true
+            ? await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) : null;
+        var route = ModelSelectionPlanner.ClaimRoute(mechanical, intent, fallback?.Fallback);
+        if (!route.HasRoute) return new(primaryCli, primaryModel, true, null, false, false);
+        var provider = string.IsNullOrWhiteSpace(route.CliType) ? primaryCli : route.CliType.Trim().ToLowerInvariant();
+        return new(provider, route.Model, provider == primaryCli
+            && string.Equals(route.Model, primaryModel, StringComparison.OrdinalIgnoreCase),
+            route.ThinkingLevel, true, route.CleanContext);
     }
 
     /// <summary>
