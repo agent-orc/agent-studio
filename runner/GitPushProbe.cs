@@ -43,7 +43,8 @@ public static class GitPushProbe
         var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
         var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
             $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
-            deadlines, (args, token) => deadlines.RunAsync(args, probePath, token));
+            deadlines, (args, token, onTerminationPending) =>
+                deadlines.RunAsync(args, probePath, token, onTerminationPending: onTerminationPending));
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
         CancellationTokenSource? cleanup = null;
@@ -105,10 +106,7 @@ public static class GitPushProbe
 
             pendingProbe = probes.Track();
             var workflowProbeRef = pendingProbe.Reference;
-            var workflowPush = await deadlines.RunAsync(["push", "origin", $"HEAD:{workflowProbeRef}"],
-                probePath, ct, onTerminationPending: pendingProbe.RecordTermination);
-            // Only an answered push proves the remote will not create the ref later.
-            pendingProbe.RecordPublishAnswered();
+            var workflowPush = await probes.PublishAsync(pendingProbe, "HEAD", ct);
             if (!workflowPush.Success)
             {
                 if (IsWorkflowScopeFailure(workflowPush))
@@ -249,7 +247,7 @@ public sealed record GitPushProbeResult(string Status, string Detail)
 /// <summary>Records a probe ref before publication so an interrupted push can be cleaned up later.</summary>
 internal sealed class PendingGitProbeCleanup(
     string directory, string pushRemote, string refPrefix, RunnerGitDeadlines deadlines,
-    Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> git)
+    Func<IReadOnlyList<string>, CancellationToken, Action<Task>?, Task<ProcessResult>> git)
 {
     private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
@@ -261,6 +259,18 @@ internal sealed class PendingGitProbeCleanup(
         var marker = Path.Combine(_pending, reference[refPrefix.Length..] + ".pending");
         var file = File.Open(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         return new ProbeLease(reference, marker, file);
+    }
+
+    public async Task<ProcessResult> PublishAsync(ProbeLease lease, string sourceRef, CancellationToken ct)
+    {
+        var result = await git(["push", "origin", "--porcelain", $"{sourceRef}:{lease.Reference}"], ct,
+            lease.RecordTermination);
+        // A transport failure can return a nonzero exit code without a remote reply.
+        if (result.Success ||
+            GitSalvageRefStore.ParsePushStatuses(result.StdOut).TryGetValue(lease.Reference, out var status) &&
+            status?.StartsWith("[remote rejected]", StringComparison.Ordinal) == true)
+            lease.RecordPublishSettled();
+        return result;
     }
 
     public async Task<ProcessResult?> RepairAsync(CancellationToken ct)
@@ -277,12 +287,9 @@ internal sealed class PendingGitProbeCleanup(
             FileStream file;
             try { file = File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) { continue; } // Owned by a live probe or already removed.
-            // A record without an answered publish only proves absence once the
-            // remote has had a full network deadline since the publisher stopped.
-            var settled = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
-            using var lease = new ProbeLease(refPrefix + id, marker, file, settled);
-            var repair = await DeleteAsync(lease, cleanup.Token, ct);
-            if (!repair.Success && settled) return repair;
+            using var lease = new ProbeLease(refPrefix + id, marker, file);
+            var repair = await DeleteCoreAsync(lease, cleanup.Token, ct);
+            if (repair is { Success: false }) return repair;
         }
         return null;
     }
@@ -293,27 +300,35 @@ internal sealed class PendingGitProbeCleanup(
         return await DeleteAsync(lease, cleanup.Token);
     }
 
-    public async Task<ProcessResult> DeleteAsync(ProbeLease lease, CancellationToken token,
-        CancellationToken caller = default)
+    public async Task<ProcessResult> DeleteAsync(ProbeLease lease, CancellationToken token)
+        => await DeleteCoreAsync(lease, token, CancellationToken.None)
+            ?? new(1, "", "probe ref absent but its publication was never answered");
+
+    // A null result leaves an unconfirmed publish pending without blocking a new probe.
+    private async Task<ProcessResult?> DeleteCoreAsync(ProbeLease lease, CancellationToken token,
+        CancellationToken caller)
     {
         try
         {
             if (!lease.PublisherStopped)
                 return new(1, "", "probe publisher has not exited");
 
-            var result = await git(["push", "origin", $":{lease.Reference}"], token);
+            if (!lease.PublishSettled)
+            {
+                // Git can report a successful deletion of an already absent ref.
+                // Verify this one-shot publication landed before trying to delete it.
+                var check = await FindRefAsync(lease, token);
+                if (check.ExitCode == 2) return null;
+                if (!check.Success) return check;
+                lease.RecordPublishSettled();
+            }
+
+            var result = await git(["push", "origin", $":{lease.Reference}"], token, null);
             if (!result.Success)
             {
-                // A killed or rejected publish may have left no ref to delete.
-                var check = await git(["ls-remote", "--exit-code", "--refs", pushRemote, lease.Reference], token);
+                // A rejected publish or a previous cleanup may have left no ref to delete.
+                var check = await FindRefAsync(lease, token);
                 if (check.ExitCode != 2) return result;
-                if (!lease.PublishSettled)
-                {
-                    // A timed-out push may still be applied by the remote. Keep the
-                    // record and restart its settle period from this observation.
-                    lease.Touch();
-                    return new(1, result.StdOut, "probe ref absent but its publication was never answered");
-                }
             }
             lease.Complete();
             return new(0, result.StdOut, result.StdErr);
@@ -323,6 +338,9 @@ internal sealed class PendingGitProbeCleanup(
             throw deadlines.CleanupTimeout("delete probe ref", ex);
         }
     }
+
+    private Task<ProcessResult> FindRefAsync(ProbeLease lease, CancellationToken token)
+        => git(["ls-remote", "--exit-code", "--refs", pushRemote, lease.Reference], token, null);
 
     public async Task DeleteAfterFailureAsync(ProbeLease lease, Action<string> log, CancellationToken? token = null)
     {
@@ -340,17 +358,31 @@ internal sealed class PendingGitProbeCleanup(
         }
     }
 
-    internal sealed class ProbeLease(string reference, string marker, FileStream file, bool publishSettled = false)
+    internal sealed class ProbeLease(string reference, string marker, FileStream file)
         : IDisposable
     {
+        private const byte SettledMarker = 1;
         private Task _stopped = Task.CompletedTask;
 
         public string Reference { get; } = reference;
         public bool PublisherStopped => _stopped.IsCompletedSuccessfully;
-        public bool PublishSettled { get; private set; } = publishSettled;
+        public bool PublishSettled
+        {
+            get
+            {
+                file.Position = 0;
+                return file.ReadByte() == SettledMarker;
+            }
+        }
+
         public void RecordTermination(Task stopped) => _stopped = stopped;
-        public void RecordPublishAnswered() => PublishSettled = true;
-        public void Touch() => File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
+
+        public void RecordPublishSettled()
+        {
+            file.Position = 0;
+            file.WriteByte(SettledMarker);
+            file.Flush(flushToDisk: true);
+        }
 
         public void Complete()
         {

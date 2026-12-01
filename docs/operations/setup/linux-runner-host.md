@@ -2358,8 +2358,12 @@ it can check the remote and enforce the attempt fence.
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The
   startup probe stores them under `$RUNNER_WORKDIR/`. The next matching
   probe skips records held by an active publisher and retries abandoned
-  records using the same runner identity and remote. It clears a record after
-  the delete succeeds or Git confirms the ref is absent.
+  records using the same runner identity and remote. A record with an
+  unconfirmed publish remains pending while the ref is absent, regardless of
+  its age. A successful publish, explicit remote rejection, or observation of
+  the ref confirms the publish outcome. The runner records that confirmation
+  before cleanup so it can clear the record after deletion or confirmed absence,
+  even if cleanup has to resume after a restart.
 - **Disposable startup clones.** A sibling
   `.git-push-probe-<id>.clone-pending` file under `$RUNNER_WORKDIR/`
   tracks each clone from creation through deletion. Startup retries
