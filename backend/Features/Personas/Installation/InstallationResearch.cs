@@ -96,17 +96,21 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
                 .Where(action => action.Status is "reserved" or "drafted")
                 .Select(action => (row.RoleId, row.InstallationDuty!.Duty, row.Key, Action: action)))
             .DistinctBy(row => row.Action.Id).ToArray();
-        var model = rows.Where(row => row.ModelWatch is not null && row.CreatedAtUtc >= now.AddDays(-7)).ToArray();
+        var cutoff = now.AddDays(-7);
+        var model = rows.Where(row => row.ModelWatch is not null && row.CreatedAtUtc >= cutoff).ToArray();
         if (duties.Any(row => IsUnreconciled(row.Action)) || model.Any(row => row.Tokens > 0 && row.CostUsd is null))
             return [];
 
         var assignments = scheduling.AssignmentLedger(state => (state, state.Assignments
             .SelectMany(row => row.Occurrences
-                .Where(item => item.Reservation?.Status is "reserved" or "drafted")
+                // Cancelled assignments can only recover already-written cards. Count their
+                // envelopes within the original window even while a card awaits reconciliation.
+                .Where(item => item.Reservation is { Status: "reserved" or "drafted" } action
+                    && (action.AtUtc >= cutoff || row.State != "cancelled" && action.Status == "reserved"))
                 .Select(item => (RoleId: row.Revisions[item.Revision - 1].Preview.Draft.Persona,
                     Duty: "assignment", Key: item.Key, Action: item.Reservation!))).ToArray()));
-        var week = duties.Concat(assignments).Where(row => row.Action.AtUtc >= now.AddDays(-7)
-            || row.Action.Status == "reserved").ToArray();
+        var week = duties.Where(row => row.Action.AtUtc >= cutoff || row.Action.Status == "reserved")
+            .Concat(assignments).ToArray();
         var persona = week.Where(row => row.RoleId == role).ToArray();
         var costRole = role == InstallationMeasurements.CostRole;
         var limits = InstallationAssignments.Limits(role);

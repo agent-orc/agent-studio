@@ -193,6 +193,28 @@ Operations shows them in the **Studio API responsiveness** panel: quiet while
 nothing is recorded, **Slow** for a late tick of one second or more, and
 **Stalled** for a delay of five seconds or more within the last hour.
 
+## Memory footprint census (AGT-4651)
+
+`GET /api/diagnostics/memory-footprint[?fresh=true]` (every security profile)
+returns a `MemoryFootprintReport`:
+
+| Field | Meaning |
+|---|---|
+| `takenAt` | When the census ran. |
+| `gen2HeapBytes`, `totalHeapBytes`, `totalAllocatedBytes` | GC heap figures at that time. |
+| `ownersScanned` | Static fields and resolved singletons walked. |
+| `singletonsAvailable` | `false` when the service container could not be read; only static fields were walked. |
+| `duration` | How long the walk took. |
+| `largest` | Top 10 entries, largest first: `owner`, `field`, `collectionType`, `items`, `estimatedBytes`. |
+
+The response is cached: `MemoryFootprintCensusService` runs a census every
+five minutes, logs it as one `memory-footprint ...` line and serves that last
+report. Before the first pass, or with `fresh=true`, the request runs a new
+census synchronously (and replaces the cached one). `items` is the exact
+count; `estimatedBytes` is an estimate from a sample of at most eight items per
+collection level, extrapolated to the count, so use it to rank owners, not as
+an exact retained size.
+
 ## Open points
 
 - **The 6.5 GB heap and the 1500 threads did not reproduce.** The synthetic

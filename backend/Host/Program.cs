@@ -905,6 +905,11 @@ builder.Services.AddSingleton<TaskWatcherService>();
 // SetIndexCache so existing ScanAllJobs callers transparently benefit.
 builder.Services.AddSingleton<TaskIndexCache>();
 builder.Services.AddHostedService<TaskIndexCacheDiagnosticsService>();
+// AGT-4651: periodic census of the largest long-lived collections per owner,
+// so slow heap growth names its owner in the backend log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensus>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
 // generation to board-summaries.db, and a cold board read answers from them
@@ -1046,6 +1051,8 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ReviewInfrastructureRetryScheduler>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CauseBreakerHostedService>());
+    // AGT-4660: receipts of remote coding attempts that ended without a completion.
+    builder.Services.AddHostedService<RemoteAttemptReceiptSweep>();
 }
 builder.Services.AddSingleton(sp => new RunLeaseService(
     sp.GetRequiredService<ILogger<RunLeaseService>>(),
@@ -1399,6 +1406,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.TaskSpawnerPostStepRunner>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.FailureInterventionService>();
 builder.Services.AddSingleton<AspectRunnerService>();
 builder.Services.AddSingleton<RemoteReviewPlanBuilder>();
+builder.Services.AddSingleton<RemoteReviewChangeSizeMeter>();
 builder.Services.AddSingleton<IntegrationBranchGateReporter>();
 builder.Services.AddSingleton<RemotePipelineReviewEvidenceProjector>();
 builder.Services.AddSingleton<AgentStudio.Review.CodeReviewStepService>();
