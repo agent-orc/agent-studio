@@ -3836,6 +3836,13 @@
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
+        <tr id="case-agt-4655-review-failure-stage">
+          <td>2026-12-01</td>
+          <td><code>AGT-4655</code><br><span class="small">review-failure-stage</span></td>
+          <td>No CLI started. Review found that two preparation failures followed by one hand-out failure held the attempt and reported three hand-out failures.</td>
+          <td>Changing the recorded stage carried forward the previous stage's retry count.</td>
+          <td>The counter starts again at a stage change. The third hand-out failure holds the attempt, and the card reaches <code>Escalated</code> with the hand-out cause.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

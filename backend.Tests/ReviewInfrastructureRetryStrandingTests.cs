@@ -519,14 +519,24 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     /// is held with a typed cause. The fourth poll claims nothing and names the
     /// hold, and the scheduler parks the card with that cause.
     /// </summary>
-    [Fact]
-    public async Task Fourth_identical_handout_failure_holds_the_attempt_with_a_visible_cause()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Fourth_poll_reports_the_handout_hold_with_only_handout_failures_counted(int preparationFailures)
     {
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
         using var factory = BuildFactory();
         var attempt = SeedReviewAttempt(factory.Services);
         OversizeBrief();
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var failure = 0; failure < preparationFailures; failure++)
+        {
+            var recorded = authority.RecordPlanFailure(attempt, "plan preparation failed")!;
+            Assert.Equal(ReviewPlanFailure.PreparationStage, recorded.Stage);
+            Assert.Equal(failure + 1, recorded.Count);
+            _time.Advance(TimeSpan.FromMinutes(10));
+        }
+
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
@@ -547,8 +557,10 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Equal(3, timeline.Count(item => item.Kind == TimelineEventKinds.ReviewAttemptClaimed && item.RunId == attempt));
         var held = authority.PlanFailure(attempt)!;
         Assert.Null(held.RetryAtUtc);
+        Assert.Equal(3, held.Count);
         Assert.Equal(ReviewPlanFailure.HandOutStage, held.Stage);
         Assert.Equal("review-plan-unavailable", responses[3].Reason);
+        Assert.Contains("failed 3 times", responses[3].Message);
         Assert.Contains(ReviewPlanFailure.HandOutStage, responses[3].Message);
         Assert.Contains("prompt.md", responses[3].Message);
         Assert.Null(authority.GetReview(attempt)!.Lease);
