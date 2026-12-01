@@ -56,9 +56,12 @@ public sealed partial class TaskServerStore
                     ct, transaction, ("$project", repositoryId)) is not null;
                 if (hasRegisteredRepository && await ScalarAsync(connection, """
                     SELECT 1 FROM project_repository_probes
-                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1;
+                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1
+                       AND (verdict = $write OR $reviewOnly = 1) AND observed_at > $fresh;
                     """, ct, transaction, ("$project", repositoryId),
-                    ("$runner", request.RunnerId)) is null)
+                    ("$runner", request.RunnerId), ("$write", ProjectRepositoryProbeVerdicts.Admitted),
+                    ("$reviewOnly", request.Roles.All(role => role == HostRoles.Review) ? 1 : 0),
+                    ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))) is null)
                     throw new TaskServerConflictException("repository-proof-required",
                         "Registered repository access requires an admitted runner probe.");
             }

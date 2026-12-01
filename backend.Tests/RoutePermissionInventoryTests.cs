@@ -29,6 +29,23 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Task_server_cpu_reads_the_installation_snapshot_with_operator_permission()
+    {
+        const string path = "/api/operator/task-server-cpu";
+        using var factory = Factory(SecurityProfiles.Local, null);
+        var endpoint = Assert.Single(Routes(factory.Services).Where(route => route.RoutePattern.RawText == path));
+        Assert.Equal(IamPermissions.WorkspaceOperate, RoutePermissionCatalog.Resolve(endpoint, "GET")?.Permission);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(path);
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        using var json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("task-server", json.RootElement.GetProperty("service").GetString());
+        Assert.True(json.RootElement.TryGetProperty("sampleState", out _));
+    }
+
+    [Fact]
     public void ModelSelectionIngestionIsRunnerScoped()
     {
         Assert.Equal(IamPermissions.RunnerService,
@@ -198,6 +215,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("POST", "/api/runner/{projectName}/orchestrator-chat", IamPermissions.ProjectChatWrite)]
     [InlineData("POST", "/api/runner/claim", IamPermissions.RunnerService)]
     [InlineData("GET", "/api/develop-states", IamPermissions.WorkspaceRead)]
+    [InlineData("GET", "/api/gate-economics/lane-hours", IamPermissions.WorkspaceRead)]
     [InlineData("GET", "/api/runner/post-merge/projects", IamPermissions.RunnerService)]
     [InlineData("POST", "/api/runner/post-merge/projects/{project}/window", IamPermissions.RunnerService)]
     [InlineData("POST", "/api/runner/post-merge/projects/{project}/escalation-check", IamPermissions.RunnerService)]

@@ -1101,7 +1101,9 @@ export class TaskService {
     return forkJoin({ paths: this.getWatchPaths(), projects: this.getRegistryProjects() }).pipe(
       map(({ paths, projects }) => {
         const knownNames = new Set(paths.map(path => path.name));
-        return [...paths, ...projects.filter(project => !project.archived && !knownNames.has(project.displayName))
+        // A standalone Task Server registration has no local watch path.
+        return [...paths, ...projects.filter(project => project.storageLocation && project.displayName
+          && !project.archived && !knownNames.has(project.displayName))
           .map(project => ({ name: project.displayName, path: project.storageLocation,
             rootPath: project.rootPath ?? project.repositoryPath ?? '' }))];
       }),

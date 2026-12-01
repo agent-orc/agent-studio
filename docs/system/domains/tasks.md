@@ -1569,6 +1569,11 @@ A backend Product create carries no run controls. The handler clears `model`,
 defaults then choose the CLI, model, thinking level, mode, web access, and
 integration.
 
+Task Server task creation at `POST /api/v1/projects/{projectId}/tasks` accepts an
+optional `cliType` to pin the coding provider. Use the policy key `codex` or
+`claude`. An unsupported value returns HTTP 400. Omit the field or send
+`null` to create the task without a provider pin.
+
 Product sessions are also denied every task route segment that exposes run
 internals: `session-events`, `agent-work-detail`, `conversation`, `output`,
 `trace`, `logs`, and `raw-logs` in the backend, and `session-events`,

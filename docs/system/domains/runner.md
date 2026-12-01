@@ -210,7 +210,13 @@ persona item store, then the Agent Message Bus as `Persona` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
-persona instance id and role id remain separate in the lease,
+stub keeps its own report ID and rating when a later sweep admits the same
+occurrence. A valid completion records its usage on that occurrence and
+publishes a separate report with its own findings, sources and rating. Pending
+publication resumes on the Watcher sweep or a repeat delivery of the same
+lease. Team Reports shows both records. Only completed reports count toward
+punctuality, and the weekly issue keeps refusal notices in the colophon.
+The persona instance id and role id remain separate in the lease,
 receipt, item and bus participant.
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
@@ -1532,6 +1538,14 @@ unreported claim expires with its lease and is queued again.
   is evaluated first and always describes the already claimed run. Capability
   matching never rewrites the card's model or thinking selection; those remain
   governed by [the model-routing policy](model-routing-policy.md).
+- Task Server's `POST /api/v1/runners/{runnerId}/claims` includes the saved CLI,
+  model, and thinking level in `primaryRoute` when the card has a saved CLI
+  and the response has no `modelSelection`. The runner uses `primaryRoute`
+  after any mechanical fresh route, explicit continuation selection, or
+  provider-rejection fallback. For a CLI-only pin, the claim requires fresh,
+  ready CLI execution and provider authentication from the claiming runner
+  instance. A runner missing either capability skips the card before lease
+  acquisition. Named models follow the model acceptance rules.
 - Remote provider credentials use one protected host file,
   `/etc/agent-runner/provider-auth.env`, for every provider. It is installed as
   `root:agent` mode `640`, loaded by both Coding and Review units after their
