@@ -549,6 +549,8 @@ public sealed partial class TaskServerStore
     {
         RequireWritable();
         if (string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Task title is required.");
+        if (request.CliType is not null && !ModelRoutingPolicyDocument.Value.ExplicitPinModels.ContainsKey(request.CliType))
+            throw new ArgumentException("Unknown task CLI type.");
         var taskId = StableOrGeneratedId(request.TaskId, "tsk");
         TaskDto? created = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -570,6 +572,11 @@ public sealed partial class TaskServerStore
                 ("$id", taskId), ("$project", projectId), ("$key", taskKey), ("$title", request.Title.Trim()),
                 ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode),
                 ("$magazine", declaration is null ? null : JsonSerializer.Serialize(declaration, ExtrasJson)));
+            if (request.CliType is not null)
+                await ExecuteAsync(connection, """
+                    INSERT INTO task_studio_fields(task_id, cli_type, version, updated_at)
+                    VALUES ($task, $cli, 1, $now);
+                    """, ct, transaction, ("$task", taskId), ("$cli", request.CliType), ("$now", now));
             await ExecuteAsync(connection,
                 "UPDATE projects SET next_task_number = MAX(next_task_number, $next), updated_at = $now WHERE id = $id;",
                 ct, transaction, ("$next", next + 1), ("$now", now), ("$id", projectId));
@@ -1697,8 +1704,9 @@ public sealed partial class TaskServerStore
                 var probeVerdict = registered
                     ? Convert.ToString(await ScalarAsync(connection, """
                         SELECT verdict FROM project_repository_probes
-                         WHERE project_id = $project AND runner_id = $runner;
-                        """, ct, transaction, ("$project", projectId), ("$runner", request.RunnerId)))
+                         WHERE project_id = $project AND runner_id = $runner AND observed_at > $fresh;
+                        """, ct, transaction, ("$project", projectId), ("$runner", request.RunnerId),
+                        ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))))
                     : null;
                 var probeRefusal = ProjectRepositoryPolicy.ClaimRefusal(registered, probeVerdict);
                 if (probeRefusal is not null)
@@ -1981,6 +1989,8 @@ public sealed partial class TaskServerStore
             if (modelSelection is not null)
                 await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
                     capabilityRunner.HostId, modelSelection, ct);
+            var primaryFields = modelSelection is null
+                ? await ReadStudioFieldsAsync(connection, transaction, task.TaskId, ct) : null;
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");
@@ -2005,6 +2015,8 @@ public sealed partial class TaskServerStore
                 PlacementReason: placementReason,
                 ContinuationIntent: continuationIntent, ModelSelection: modelSelection,
                 PhysicalGrant: reservation.Grant,
+                PrimaryRoute: primaryFields?.CliType is { } cli
+                    ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null,
                 StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
         if (_selectionPoster is not null)

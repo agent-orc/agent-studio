@@ -3094,8 +3094,15 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
             new SetTaskCliTypeRequest("codex", 0), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution"),
+                new(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth"),
+            ]), "runner-a", default);
 
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal("claimed", claim.Status);
         await CompleteWithModelRefusalAsync(store, claim, "same-provider-refusal");
 
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskKey, default))!.State);
