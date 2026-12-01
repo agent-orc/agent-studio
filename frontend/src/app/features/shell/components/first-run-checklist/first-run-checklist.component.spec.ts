@@ -427,7 +427,7 @@ describe('FirstRunChecklistComponent probes', () => {
     [403, { code: 'owner-role-required', message: 'x' }, 'owner-role-required'],
     [409, { code: 'enrolment-conflict', message: 'x' }, 'enrolment-conflict'],
   ] as const) {
-    it(`shows the standalone Task Server error code for ${status}`, () => {
+    it(`shows the standalone Task Server error code for ${status}`, async () => {
       const fixture = TestBed.createComponent(FirstRunChecklistComponent);
       fixture.detectChanges();
       http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
@@ -439,22 +439,26 @@ describe('FirstRunChecklistComponent probes', () => {
       const component = fixture.componentInstance;
       component.joinServerUrl.set('https://studio.example.test');
       component.joinRunnerName.set('linux-a');
-      component.generateJoinToken();
+      component.joinRole.set('review');
+      const pending = component.generateJoinToken();
       http.expectOne('/api/v1/management/host-join-tokens').flush(body, { status, statusText: 'Error' });
+      await pending;
       expect(component.joinError()).toBe(`The join token could not be issued (${status}: ${code}).`);
       fixture.destroy();
     });
   }
 
-  it('keeps the generic join message when the server gives no code', () => {
+  it('keeps the generic join message when the server gives no code', async () => {
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
     http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
     http.expectOne('/api/v1/projects').flush([]);
     const component = fixture.componentInstance;
     component.joinServerUrl.set('https://studio.example.test');
-    component.generateJoinToken();
+    component.joinRole.set('review');
+    const pending = component.generateJoinToken();
     http.expectOne('/api/v1/management/host-join-tokens').flush(null, { status: 500, statusText: 'Error' });
+    await pending;
     expect(component.joinError()).toContain('Check the host name and owner session.');
     fixture.destroy();
   });

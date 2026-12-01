@@ -288,9 +288,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     const code = this.joinFactorCode();
     if (!this.joinValid() || this.joining() || (request.role === 'coding' && !usePasskey && !this.joinFactorValid())) return;
     this.joining.set(true);
-    this.joinToken.set(null);
-    this.joinError.set(null);
-    this.joinFactorCode.set('');
+    this.joinToken.set(null); this.joinError.set(null); this.joinFactorCode.set('');
     const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : code);
     this.joinToken.set(result.token);
     this.joinError.set(result.error);
