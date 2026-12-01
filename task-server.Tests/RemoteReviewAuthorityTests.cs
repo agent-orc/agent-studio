@@ -2361,6 +2361,47 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         }
     }
 
+    [Fact]
+    public async Task Report_admits_passing_candidate_retry_with_unreadable_baseline()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("verify-2", "build-tests", "dotnet", ["test"], CompareToBaseline: true)],
+            ["build-tests"], IntegrationRef: "refs/heads/develop");
+        await SeedReviewSubjectAsync(store, plan: plan);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
+        var request = PassingReport(claim);
+        var candidate = Assert.Single(request.Commands);
+        var baselineSha = new string('c', 40);
+        var baseline = candidate with
+        {
+            WorkspaceRole = "baseline-verify",
+            HeadBefore = baselineSha,
+            BaselineSha = baselineSha,
+            ExitCode = 1,
+        };
+        request = request with
+        {
+            Commands =
+            [
+                candidate with { WorkspaceRole = "candidate-report-first", ExitCode = 1 },
+                baseline,
+                baseline with { WorkspaceRole = "baseline-verify-report-retry", RetryPerformed = true },
+                candidate with { RetryPerformed = true },
+            ],
+            Verdicts = [new("build-tests", "pass", "BaselineUnavailableCandidatePassed",
+                "Baseline unavailable, candidate passed the full test selection on retry.", "command:verify-2")],
+        };
+
+        var report = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request, "review-a", default);
+        Assert.Equal("Pass", report.Outcome);
+        Assert.Null(report.FailureClassification);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

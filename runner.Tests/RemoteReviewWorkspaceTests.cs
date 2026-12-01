@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
@@ -3065,6 +3066,51 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal) && item.ExitCode == 1);
         Assert.Empty(Directory.EnumerateFiles(
             workspace.BaselineCacheRoot, "*.json", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Unreadable_baseline_with_completed_candidate_retry_continues_to_model_aspect()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (baselineSha, subjectSha) = await SeedSubjectBranchAsync();
+        var command = BaselineCommand(
+            "if ! grep -q subject product.txt; then " +
+            "printf '  Passed Product.Tests.Other [1 ms]\\n'; exit 1; fi; " +
+            "if [ -f ../candidate-ran ]; then printf 'Total tests: 1\\n'; exit 0; fi; " +
+            "touch ../candidate-ran; printf '  Failed Product.Tests.Example [1 ms]\\n'; exit 1",
+            reportPassingTest: false);
+        var fakeCodex = Path.Combine(_root, "fake-codex.sh");
+        await File.WriteAllTextAsync(fakeCodex, """
+            #!/bin/sh
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed the source.]]"}}'
+            """);
+        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var aspect = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+            TimeoutSeconds: 30, ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
+            CliType: CliSelection.CodexCli, Model: "gpt-5.4-mini", ThinkingLevel: "high");
+        var (workspace, subject) = Workspace(
+            "attempt-unreadable-baseline", subjectSha, [command, aspect], 26219,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
+            codexCliBin: fakeCodex, deliveryRange: new(baselineSha));
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        var verdict = Assert.Single(evidence.Verdicts, item => item.Aspect == command.Aspect);
+        Assert.Equal("BaselineUnavailableCandidatePassed", verdict.Classification);
+        Assert.Contains("Baseline unavailable, candidate passed", verdict.Summary, StringComparison.Ordinal);
+        var candidate = Assert.Single(evidence.Commands, item => item.StepId == command.StepId
+            && item is { Phase: "verification", WorkspaceRole: "candidate" });
+        Assert.Equal(0, candidate.ExitCode);
+        Assert.True(candidate.RetryPerformed);
+        Assert.Null(candidate.BaselineExitCode);
+        Assert.Contains(evidence.Commands, item => item is { WorkspaceRole: "candidate-report-first", ExitCode: 1 });
+        Assert.Equal(2, evidence.Commands.Count(item => item.StepId == command.StepId
+            && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal) && item.ExitCode == 1));
+        Assert.Contains(evidence.Verdicts, item => item.Aspect == aspect.Aspect && item.Status == "pass");
+        Assert.Equal("Pass", ReviewMeasurementPolicy.NormalizeReport(Report(evidence, workspace), subject.Plan).Outcome);
+        Assert.Empty(Directory.EnumerateFiles(workspace.BaselineCacheRoot, "*.json", SearchOption.AllDirectories));
     }
 
     [Fact]

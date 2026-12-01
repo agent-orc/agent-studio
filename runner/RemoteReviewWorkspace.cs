@@ -1014,12 +1014,50 @@ public sealed class RemoteReviewWorkspace
             }
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind) && !execution.Process.Success)
             {
-                comparison = await CompareToBaselineAsync(
+                var (measured, missingReport) = await CompareToBaselineAsync(
                     command,
                     execution.Process,
                     commands,
                     artifacts,
                     ct);
+                if (missingReport is not null)
+                {
+                    if (retryPerformed || execution.Signal is not null || execution.Process.ExitCode is <= 0 or >= 124)
+                        throw await InfrastructureFailureAsync(
+                            missingReport.Classification, missingReport.Message, commands, artifacts, ct);
+
+                    // Retry the full frozen selection on the candidate. A targeted
+                    // repeat could miss a failure hidden by the incomplete report.
+                    commands.Add(await AddCommandEvidenceAsync(
+                        command.StepId, command.Aspect, command.FileName, command.Arguments,
+                        headBefore, treeBefore, execution.Process, execution.StartedAt,
+                        execution.FinishedAt, execution.Signal, command.TimeoutSeconds,
+                        "verification", "candidate-report-first", null, null, false, false, null,
+                        artifacts, ct, command, envelope: execution.Envelope));
+                    RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
+                    await EnsureCandidateDependenciesAsync(command, ct);
+                    var repeat = await RunCommandAsync(command, RepositoryPath, ct);
+                    ThrowIfDiskFull(repeat.Process);
+                    RecordCandidateDependencyLoss(command.StepId);
+                    commands.Add(await AddCommandEvidenceAsync(
+                        command.StepId, command.Aspect, command.FileName, command.Arguments,
+                        headBefore, treeBefore, repeat.Process, repeat.StartedAt, repeat.FinishedAt,
+                        repeat.Signal, command.TimeoutSeconds, "verification", "candidate",
+                        null, null, true, false, null, artifacts, ct, command, envelope: repeat.Envelope));
+                    if (repeat.Signal is not null || !repeat.Process.Success
+                        || ReviewTestReportPolicy.Missing(command, repeat.Process)
+                        || !ReviewBaselineTestResultPolicy.HasResult([], repeat.Process.StdOut, repeat.Process.StdErr)
+                        || ReviewTestFailureAttribution.TestHostAborted(repeat.Process.StdOut + repeat.Process.StdErr))
+                        throw await InfrastructureFailureAsync(
+                            missingReport.Classification, missingReport.Message, commands, artifacts, ct);
+
+                    verdicts.Add(new(command.Aspect, "pass", "BaselineUnavailableCandidatePassed",
+                        $"Baseline unavailable, candidate passed the full test selection on retry. {missingReport.Message}",
+                        $"command:{command.StepId}", "none"));
+                    PurgeStepTemp(command.StepId);
+                    return;
+                }
+                comparison = RequireBaselineComparison(measured, command);
                 var baselinePassed = comparison is { BaselineExitCode: 0, BaselineHostAborted: false };
                 comparison = ApplyDeclaredQuarantine(comparison);
                 RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
@@ -2646,7 +2684,7 @@ public sealed class RemoteReviewWorkspace
         return candidate;
     }
 
-    private async Task<BaselineComparison> CompareToBaselineAsync(
+    private async Task<(BaselineComparison? Comparison, ReviewInfrastructureException? MissingReport)> CompareToBaselineAsync(
         ReviewCommandDto command,
         ProcessResult subjectResult,
         ICollection<ReviewCommandEvidenceDto> commands,
@@ -2671,14 +2709,14 @@ public sealed class RemoteReviewWorkspace
         var cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
         if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
-            return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit", artifacts, commands, ct);
+            return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit", artifacts, commands, ct), null);
 
         var lockPath = cachePath + ".lock";
         await using var cacheLock = await AcquireCacheLockAsync(lockPath, ct);
         cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
         if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
-            return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct);
+            return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct), null);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
         var worktree = await ProcessRunner.RunAsync(
@@ -2835,6 +2873,9 @@ public sealed class RemoteReviewWorkspace
                 $"; report path: {ReviewTestReportPolicy.MissingReportPath(execution.Process, Path.Combine(ArtifactPath, ArtifactName(workspaceRole + "-report-retry", command.StepId, "stdout")))}",
                 baselineSha,
                 command);
+            if (command.RequiredTests is null && execution.Signal is null
+                && execution.Process.ExitCode is >= 0 and < 124 && !MissingToolchain(execution.Process))
+                return (null, unavailable);
             throw await InfrastructureFailureAsync(
                 unavailable.Classification,
                 unavailable.Message,
@@ -2866,7 +2907,7 @@ public sealed class RemoteReviewWorkspace
             $"review baseline cache fill repository={_subject.RepositoryId} baseline={baselineSha} " +
             $"step={command.StepId} mode={command.BaselineMode} exit={execution.Process.ExitCode} " +
             $"failures={failures.Count}");
-        return BaselineComparison.Create(
+        return (BaselineComparison.Create(
             baselineSha,
             failures,
             SubjectFailures(command, subjectResult),
@@ -2874,7 +2915,7 @@ public sealed class RemoteReviewWorkspace
             execution.Process.ExitCode) with
         {
             BaselineHostAborted = ReviewTestFailureAttribution.TestHostAborted(execution.Process.StdOut + execution.Process.StdErr),
-        };
+        }, null);
     }
 
     private async Task<CommandExecution> RunCleanRepeatAsync(

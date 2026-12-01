@@ -1798,6 +1798,8 @@ public sealed partial class TaskServerStore
                    || (string.Equals(plannedCommand.Model, command.Model, StringComparison.Ordinal)
                        && string.Equals(plannedCommand.ThinkingLevel, command.ThinkingLevel, StringComparison.Ordinal)))
                && (command.WorkspaceRole == "candidate"
+                   || (command.WorkspaceRole == "candidate-report-first" && command.Phase == "verification"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole == "clean-repeat"
                    || (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole && command.Phase == "clean-repeat"
                        && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))

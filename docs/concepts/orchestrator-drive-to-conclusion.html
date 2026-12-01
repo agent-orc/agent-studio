@@ -3836,6 +3836,13 @@
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
+        <tr id="case-agt-4192-unreadable-baseline">
+          <td>2026-12-01</td>
+          <td><code>AGT-4192</code><br><span class="small">unreadable-runner-test-baseline</span></td>
+          <td>Review verify-9 on the merge base reportedly exited 1 after printing passing test cases without a completed result. The test process exit cause is unconfirmed.</td>
+          <td>The worker ended the attempt immediately after the baseline report retry, before it could obtain a completed retry of the full candidate selection.</td>
+          <td>The reported terminal was <code>ReviewInfra/BaselineUnavailable</code>. A completed passing candidate retry now lets the model aspects run and preserves the unavailable baseline in evidence.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
