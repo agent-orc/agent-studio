@@ -43,6 +43,7 @@ def retain_fixture(root, staged, release):
 
 def make_snapshot(_directory, _env, _retained, snapshot, _image):
     snapshot.mkdir(parents=True)
+    return "files"
 
 
 class HostAdapterTests(unittest.TestCase):
@@ -528,6 +529,81 @@ class HostAdapterTests(unittest.TestCase):
 
     def test_failed_api_switch_keeps_serving_mount_and_retry_uses_its_manifests(self):
         self.check_asset_switch(rejected="api timeout")
+
+    def test_rollback_restores_releases_pruned_by_failed_frontend_replacement(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            env = data / ".env"
+            retained = data / "web-assets"
+            live = retained / "snapshots" / ("a" * 32)
+            env.write_text(f"STUDIO_DATA_DIR={data}\n"
+                           f"{remote.WEB_ASSET_PATH}={live.relative_to(retained)}/files\n")
+            for name in "abc":
+                bundle = data / f"bundle-{name}"
+                bundle.mkdir()
+                (bundle / f"chunk-{name}.js").write_text(name)
+                retain_fixture(live, bundle, name * 64)
+            host = {"envFile": str(env), "composeDir": folder, "healthUrl": "http://fake/health"}
+            images = {"api": "repo/api", "web": "repo/web"}
+            mounted, web_release, api_release = live / "files", "c", "c"
+            fail_frontend = True
+
+            def fake_run(argv, cwd=None, timeout=None):
+                nonlocal mounted, web_release, api_release
+                if argv[:2] == ["docker", "inspect"]:
+                    if argv[3] == "{{json .Mounts}}":
+                        return json.dumps([{"Destination": "/srv/retained", "Source": str(mounted)}])
+                    return "sha256:" + (web_release if argv[-1] == "frontend" else api_release) * 64
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    return "sha256:" + argv[-1][-64:]
+                if argv[:2] == ["docker", "create"]:
+                    return argv[-1][-1]
+                if argv[:2] == ["docker", "cp"]:
+                    source = argv[2].split(":")[0]
+                    name = web_release if source == "frontend" else source
+                    (Path(argv[3]) / f"chunk-{name}.js").write_text(name)
+                    return ""
+                if argv[:2] == ["docker", "compose"]:
+                    if argv[4] == "config":
+                        return rendered_stack(argv[3])
+                    config = remote.env_read(argv[3])
+                    if argv[-1] == "api":
+                        api_release = config["STUDIO_API_DIGEST"][0]
+                    else:
+                        mounted = retained / config[remote.WEB_ASSET_PATH]
+                        web_release = config["STUDIO_WEB_DIGEST"][0]
+                        if fail_frontend:
+                            raise RuntimeError("frontend unhealthy")
+                    return ""
+                if argv[:2] == ["docker", "pull"] or argv[0] == "curl":
+                    return ""
+                raise AssertionError(argv)
+
+            request = {"action": "rollback_server", "host": host, "settings": {"images": images},
+                       "fields": [json.dumps({"apiDigest": "c" * 64, "webDigest": "c" * 64,
+                                              "apiImageId": "sha256:" + "c" * 64,
+                                              "webImageId": "sha256:" + "c" * 64,
+                                              "gateSshHost": None, "workerPath": None})]}
+            with patch.object(remote, "verify_edge_proxy"), \
+                    patch.object(remote, "compose_ps", side_effect=lambda *args, **kwargs: args[2]), \
+                    patch.object(remote, "run", side_effect=fake_run), \
+                    patch.object(remote.subprocess, "run"):
+                with self.assertRaisesRegex(RuntimeError, "frontend unhealthy"):
+                    remote.switch_server(host, "repo/api", "repo/web@sha256:" + "d" * 64,
+                                         {"STUDIO_API_DIGEST": "d" * 64, "STUDIO_WEB_DIGEST": "d" * 64})
+                self.assertFalse((mounted / "chunk-a.js").exists())
+                self.assertTrue((live / "files" / "chunk-a.js").is_file())
+                with self.assertRaisesRegex(RuntimeError, "frontend unhealthy"):
+                    remote.main(request)
+                self.assertEqual("a", (mounted / "chunk-a.js").read_text())
+                self.assertTrue((live / "files" / "chunk-a.js").is_file())
+                fail_frontend = False
+                self.assertTrue(remote.main(request)["restored"])
+                self.assertEqual("a", (mounted / "chunk-a.js").read_text())
+                self.assertEqual({"chunk-a.js", "chunk-b.js", "chunk-c.js"},
+                                 {path.name for path in mounted.iterdir()})
+                self.assertEqual([mounted.parent], list((retained / "snapshots").iterdir()))
+                self.assertNotIn(remote.WEB_ASSET_BASE_PATH, remote.env_read(env))
 
     def check_asset_switch(self, rejected=None):
         with tempfile.TemporaryDirectory() as folder:

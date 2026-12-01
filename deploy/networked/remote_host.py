@@ -158,6 +158,7 @@ API_STOP_SECONDS = 10
 API_WAIT_SECONDS = 60
 API_SWITCH_SECONDS = 75
 WEB_ASSET_PATH = "STUDIO_WEB_ASSET_PATH"
+WEB_ASSET_BASE_PATH = "STUDIO_WEB_ASSET_BASE_PATH"
 
 
 def has_edge_api_hold(config):
@@ -286,7 +287,7 @@ def seed_web_snapshot(previous, snapshot):
 def stage_switch_web_assets(directory, env_file, retained, snapshot, web_image):
     """Build the next mount without changing any file the current frontend can see."""
     running_web = compose_ps(directory, env_file, "frontend", include_stopped=True)
-    previous = retained
+    mounted = retained
     if running_web:
         mounts = json.loads(run(["docker", "inspect", "--format", "{{json .Mounts}}", running_web]))
         for mount in mounts:
@@ -295,15 +296,26 @@ def stage_switch_web_assets(directory, env_file, retained, snapshot, web_image):
                 if (files.name != "files" or
                         (files.parent != retained and files.parent.parent != snapshot.parent)):
                     fail("frontend has an unexpected retained assets mount")
-                previous = files.parent
+                mounted = files.parent
                 break
+    previous = mounted
+    base_path = env_read(env_file).get(WEB_ASSET_BASE_PATH)
+    if base_path is not None:
+        # A failed replacement can already own the Compose service and its mount.
+        if base_path != "files" and not re.fullmatch(r"snapshots/[0-9a-f]{32}/files", base_path):
+            fail("invalid retained web assets base path")
+        base_files = retained / base_path
+        if base_path != "files" and not base_files.is_dir():
+            fail("retained web assets base snapshot is missing")
+        previous = base_files.parent
     seed_web_snapshot(previous, snapshot)
     staged = []
-    if running_web:
+    if running_web and mounted == previous:
         running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
         staged.append(stage_web_assets(snapshot, running_web, running_image, from_image=False))
     staged.append(stage_web_assets(snapshot, web_image, image_identity(web_image), from_image=True))
     record_web_releases(snapshot, staged)
+    return (previous / "files").relative_to(retained).as_posix()
 
 
 def image_identity(reference):
@@ -355,7 +367,8 @@ def switch_server_locked(host, api_image, web_image, changes, env_file):
                        for volume in rendered["frontend"].get("volumes", [])):
                 fail("installed Compose file does not isolate the retained web assets")
             verify_edge_proxy(directory, staged)
-            stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
+            base_path = stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
+            env_set(staged, {WEB_ASSET_BASE_PATH: base_path})
             os.replace(staged, env_file)
             published = True
 
@@ -367,6 +380,7 @@ def switch_server_locked(host, api_image, web_image, changes, env_file):
              "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api"],
             cwd=directory, timeout=API_SWITCH_SECONDS)
         compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
+        env_set(env_file, {WEB_ASSET_BASE_PATH: None})
         for old in snapshots.iterdir():
             if old != snapshot and re.fullmatch(r"[0-9a-f]{32}", old.name):
                 shutil.rmtree(old)

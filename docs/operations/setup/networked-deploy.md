@@ -73,10 +73,13 @@ adapter reports the conflicting path for the operator to resolve.
 Only the replacement frontend mounts the new snapshot at `/srv/retained`.
 It can serve the static files for the newest three retained releases,
 including lazy chunks needed by open tabs. `index.html` comes from the
-serving image. A retry or rollback uses the frontend container's actual mount
-to recover the retained manifests. Obsolete snapshots are removed after the
-replacement frontend passes its health check. Legacy `web-assets/files` and
-`web-assets/releases` remain readable for the first switch.
+serving image. When the adapter publishes the candidate mount, it also records
+the prior mount in the server environment. A retry or rollback after a failed
+replacement seeds from that prior mount, even if the failed container already
+uses the candidate mount. The adapter clears the recorded path and removes
+obsolete snapshots after the replacement frontend passes its health check.
+Legacy `web-assets/files` and `web-assets/releases` remain readable for the
+first switch.
 
 To measure what clients saw, add an `availability_probe` command to the
 manifest `commands`: one argv that exits 0 when the public read path answers,
