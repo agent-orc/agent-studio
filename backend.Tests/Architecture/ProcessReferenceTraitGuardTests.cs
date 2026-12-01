@@ -164,8 +164,10 @@ public sealed class ProcessReferenceTraitGuardTests
                     namespace Proofs;
                     public sealed class ProofTests
                     {
+                        private ProcessFixture Fixture { get; } = new();
                         private Host Host { get; } = new();
-                        [Fact] public void UntaggedPropertyProcess() => Host.Fixture.Start();
+                        [Fact] public void UntaggedPropertyProcess() => Fixture.Start();
+                        [Fact] public void UntaggedNestedPropertyProcess() => Host.Fixture.Start();
                         [Fact] public void UntaggedGetterProcess() => _ = new Host().Output;
                         [Fact] public void UntaggedTargetTypedProcess()
                         {
@@ -178,6 +180,7 @@ public sealed class ProcessReferenceTraitGuardTests
             ]);
         Assert.Equal([
             "Proofs.ProofTests.UntaggedGetterProcess",
+            "Proofs.ProofTests.UntaggedNestedPropertyProcess",
             "Proofs.ProofTests.UntaggedPropertyProcess",
             "Proofs.ProofTests.UntaggedTargetTypedProcess",
         ], violations);
@@ -238,10 +241,27 @@ public sealed class ProcessReferenceTraitGuardTests
                     {
                         [Fact] public void UntaggedStaticImport() => Run("git");
                         [Fact] public void DeterministicOverload() => Run(1);
+                        [Fact] public void QualifiedDeterministicOverload() => Fixtures.Harness.Run(1);
+                    }
+
+                    public sealed class LocalProofTests
+                    {
+                        private static void Run(string program) => Fixtures.Harness.Run(program);
+
+                        [Fact] public void DeterministicLocalOverload()
+                        {
+                            Run(1);
+                            static void Run(int value) { }
+                        }
+
+                        [Fact] public void UntaggedLocalProof() => Run("git");
                     }
                     """),
             ]);
-        Assert.Equal(["Proofs.ProofTests.UntaggedStaticImport"], violations);
+        Assert.Equal([
+            "Proofs.LocalProofTests.UntaggedLocalProof",
+            "Proofs.ProofTests.UntaggedStaticImport",
+        ], violations);
     }
 
     [Fact]
