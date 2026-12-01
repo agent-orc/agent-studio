@@ -57,6 +57,8 @@ public sealed class PersonaEndpointsTests : IDisposable
         const string laterTitle = "Workspace quota tightened again";
         const string laterFinding = "The workspace reopened the quota investigation.";
         const long usedTokens = 150;
+        const int originalFloor = 65;
+        const int laterFloor = 95;
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         PersonaLeaseCompletion completion;
         string workspaceId;
@@ -156,12 +158,16 @@ public sealed class PersonaEndpointsTests : IDisposable
             source = $"quota:workspace:{quota.Snapshot(workspaceId).WeekStartUtc:yyyyMMdd}";
             Assert.Contains(source, lease.Prompt);
             var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding, title, finding, projectName,
-                [new PersonaEvidenceV1(source, true)], 4, 4, .7, "workspace-quota-recovered");
+                [new PersonaEvidenceV1(source, true)], 5, 5, .7, "workspace-quota-recovered");
             completion = new PersonaLeaseCompletion(runner.Runner.Id, workspaceId, lease.Key, lease.ClaimToken,
                 true, JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]), json),
                 100, 30, lease.Model, CacheReadTokens: 15, CacheWriteTokens: 5, UsageMetered: true);
             _clock.Advance(TimeSpan.FromMinutes(1));
             var now = _clock.GetUtcNow().UtcDateTime;
+            var itemStore = services.GetRequiredService<PersonaItemStore>();
+            // The occurrence inherits a floor that is higher than its own evidence floor.
+            itemStore.Upsert(workspaceId, personaId, lease.RoleId, "prior-occurrence",
+                draft with { Title = "Earlier quota finding" }, originalFloor, now.AddSeconds(-1));
             if (interruptReport)
             {
                 var file = Path.Combine(_workspace, ".metadata", "persona-reports", workspaceId + ".json");
@@ -202,14 +208,14 @@ public sealed class PersonaEndpointsTests : IDisposable
                 publishedId = Assert.Single(await ReadReportsAsync(renewedOwner, path), r => r.State == "published").Id;
             }
 
-            var itemStore = services.GetRequiredService<PersonaItemStore>();
             var original = Assert.Single(itemStore.List(workspaceId), i => i.Title == title);
+            Assert.Equal(originalFloor, original.Floor);
             originalImportance = original.Importance;
             if (interruptReport || interruptProjectBus)
             {
                 var updated = itemStore.Upsert(workspaceId, personaId, lease.RoleId, "later-occurrence",
-                    draft with { Title = laterTitle, Body = laterFinding, Impact = 5,
-                        Evidence = [new PersonaEvidenceV1("later-source", true)] }, 0, now.AddMinutes(1),
+                    draft with { Title = laterTitle, Body = laterFinding, Impact = 4,
+                        Evidence = [new PersonaEvidenceV1("later-source", true)] }, laterFloor, now.AddMinutes(1),
                     replaySafe: true);
                 Assert.Equal(original.Id, updated.Id);
                 Assert.NotEqual(originalImportance, updated.Importance);
@@ -277,10 +283,10 @@ public sealed class PersonaEndpointsTests : IDisposable
         var observation = Assert.Single(bus.Query(_workspace, projectName, query));
         Assert.Equal(("observation", title, receipt.SessionId), (observation.Kind, observation.Summary, observation.CliSessionId));
         var observedItem = observation.Payload!.Value.Deserialize<PersonaItemV1>(json)!;
-        Assert.Equal((reportItem.ItemId, title, finding, originalImportance),
-            (observedItem.Id, observedItem.Title, observedItem.Body, observedItem.Importance));
+        Assert.Equal((reportItem.ItemId, title, finding, originalImportance, originalFloor),
+            (observedItem.Id, observedItem.Title, observedItem.Body, observedItem.Importance, observedItem.Floor));
         Assert.Equal(new PersonaEvidenceV1(source, true), Assert.Single(observedItem.Evidence));
-        Assert.Equal(completion.Key, Assert.Single(observedItem.History).OccurrenceKey);
+        Assert.Equal(new[] { "prior-occurrence", completion.Key }, observedItem.History.Select(change => change.OccurrenceKey));
 
         var items = restartedServices.GetRequiredService<PersonaItemStore>().List(workspaceId);
         var current = Assert.Single(items, i => i.Id == reportItem.ItemId);
@@ -289,6 +295,7 @@ public sealed class PersonaEndpointsTests : IDisposable
         {
             Assert.Equal((laterTitle, laterFinding), (current.Title, current.Body));
             Assert.Equal("later-occurrence", current.History[^1].OccurrenceKey);
+            Assert.Equal(laterFloor, current.Floor);
         }
         var issueDate = DateOnly.FromDateTime(due).AddDays(6);
         var issue = WeeklyIssueComposer.Compose(workspaceId, issueDate, false,
@@ -796,13 +803,30 @@ public sealed class PersonaEndpointsTests : IDisposable
                 Reservation = retried.Reservation with { Status = "reserved", Card = null },
             })), true);
         });
-        File.Delete(Path.Combine(written.FolderPath, "prompt.md"));
+        var prompt = Path.Combine(written.FolderPath, "prompt.md");
+        var promptText = File.ReadAllText(prompt);
+        File.Delete(prompt);
         var cancelled = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control", new { action = "cancel", revision = 1 }));
         Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
         var occurrence = Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray());
         Assert.Equal("held", occurrence.GetProperty("state").GetString());
         Assert.Equal("card-reconciliation-required", occurrence.GetProperty("reason").GetString());
         Assert.Equal(JsonValueKind.Null, occurrence.GetProperty("reservation").GetProperty("card").ValueKind);
+
+        // Retrying the cancelled assignment rechecks the written card only; while it still fails, it stays held.
+        var rechecked = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control",
+            new { action = "retry", revision = 1, occurrence = admitted.Key }));
+        Assert.Equal("held", Assert.Single(rechecked.GetProperty("occurrences").EnumerateArray()).GetProperty("state").GetString());
+
+        // Once the card is repaired, the sweep links it under the cancelled assignment without a new admission.
+        File.WriteAllText(prompt, promptText);
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var repaired = ledger.AssignmentLedger(state => (state, state.Find(id)));
+        Assert.Equal("cancelled", repaired.State);
+        var linked = Assert.Single(repaired.Occurrences);
+        Assert.Equal("awaiting-evidence", linked.State);
+        Assert.Equal(retryCard, linked.Reservation!.Card);
+        Assert.Equal("drafted", linked.Reservation.Status);
     }
 
     [Fact]

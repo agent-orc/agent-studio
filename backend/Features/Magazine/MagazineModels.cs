@@ -146,6 +146,12 @@ public sealed record MagazineArticleHead
         = new Dictionary<string, MagazinePublication>();
     public bool Pinned { get; init; }
     public DateTime? ArchivedAt { get; init; }
+    /// <summary>
+    /// Owner-attention events derived at each revision boundary (ED-11). Null
+    /// on a head written before ED-11; the store rebuilds it from the
+    /// immutable revisions on first use.
+    /// </summary>
+    public MagazineOwnerAttentionState? OwnerAttention { get; init; }
 }
 
 /// <summary>An article's list metadata, including the current lead importance.</summary>
