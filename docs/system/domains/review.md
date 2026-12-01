@@ -89,8 +89,9 @@ card with the last failure reason.
 
 ## Review plan reader holds (AGT-4511)
 
-An unsupported member or value shape in the fixed-check inventory holds plan construction at
-the Task Server. The attempt authority records the reader version and the
+A `requiredClasses` member that this reader version or value shape cannot read holds plan
+construction at the Task Server. Additive members still produce a versioned warning and keep the
+known checks. The attempt authority records the reader version and the
 digest of the inventory that was rejected. It keeps the immutable review
 subject and any due infrastructure retry, and releases the reservation when
 the claim has yet to deliver the plan. An inventory that declares required

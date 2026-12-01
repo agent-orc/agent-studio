@@ -151,7 +151,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             if (run is not { State: AttemptLifecycleState.Completed, ResultSha: { Length: > 0 }, ResultEnvelope: not null })
                 continue;
 
-            var plan = ScheduledPlan(task, run.AttemptId, run.ResultSha);
+            var plan = ScheduledPlan(task, run.AttemptId, () => BuildPlan(task, run.ResultSha));
             if (plan is null) continue;
             var requirementsPath = Path.Combine(task.FolderPath, "prompt.md");
             var requirements = File.Exists(requirementsPath) ? File.ReadAllText(requirementsPath) : task.Id;
@@ -233,7 +233,7 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         Contract.ReviewPlanDto? plan;
         try
         {
-            plan = ScheduledPlan(review, task, item.AttemptId);
+            plan = ScheduledPlan(task, item.AttemptId, () => BuildPlan(review, task), holdable: true);
         }
         catch (ReviewPlanReaderIncompatibleException failure)
         {
@@ -340,7 +340,8 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         => SuccessorRequest(review, deliveryKey, linkTerminalReview,
             BuildPlan(review, task) ?? throw new ReviewPlanInputUnconfirmedException());
 
-    private Contract.ReviewPlanDto? ScheduledPlan(ReviewAttemptDto review, TaskInfo task, string attemptId)
+    private Contract.ReviewPlanDto? ScheduledPlan(TaskInfo task, string attemptId, Func<Contract.ReviewPlanDto?> build,
+        bool holdable = false)
     {
         if (_authority.DeferredPlanFailure(attemptId) is { } failure)
         {
@@ -349,9 +350,10 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
         }
         try
         {
-            return BuildPlan(review, task);
+            return build();
         }
-        catch (Exception ex) when (ex is not (ReviewPlanReaderIncompatibleException or ReviewPlanInputUnconfirmedException))
+        // Without an attempt there is no hold to record, so typed failures back off like any other.
+        catch (Exception ex) when (!holdable || ex is not (ReviewPlanReaderIncompatibleException or ReviewPlanInputUnconfirmedException))
         {
             _logger.LogWarning(ex, "review-plan-build-failed task={TaskKey} attempt={AttemptId}", task.Id, attemptId);
             FailedPlan(task, attemptId, ex.Message);
@@ -375,6 +377,17 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             .GetAwaiter().GetResult();
         if (parked.Status == MoveJobStatus.Success && _authority.HasScheduledReviewInfrastructureRetry(attemptId))
             _authority.ClearScheduledReviewInfrastructureRetry(attemptId);
+    }
+
+    /// <summary>Builds the plan for a delivery that has no review attempt yet.</summary>
+    private Contract.ReviewPlanDto BuildPlan(TaskInfo task, string resultSha)
+    {
+        var project = _projects.FindByStorageLocation(task.WatchPath)
+                      ?? _projects.FindByIdOrDisplayName(task.ProjectName);
+        var integrationRef = V1ReviewPlaneEndpoints.ResolveBaselineBranch(task, project, _settings).IntegrationRef;
+        var repositoryPath = _git.ResolveRepoRootForWatchPath(task.WatchPath) ?? project?.RepositoryPath;
+        return _remoteReviewPlans.Build(task, repositoryPath, _settings.Get(task.ProjectName), integrationRef, resultSha,
+            RemoteReviewPlanBuilder.DeliveryChangedFiles(_git, repositoryPath, integrationRef, resultSha));
     }
 
     /// <summary>Null while a plan reader hold has no new facts to build from.</summary>

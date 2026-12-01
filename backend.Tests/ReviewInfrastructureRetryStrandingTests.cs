@@ -263,7 +263,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         using var factory = BuildFactory(ReviewBaseChecks.ReaderVersion, readLog);
         ConfigureReviewRepository(factory.Services);
         var pending = SeedReviewAttempt(factory.Services);
-        WriteReviewInventory(futureMember: true);
+        WriteReviewInventory(structuredSelectors: true);
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
@@ -285,7 +285,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Fact]
-    public async Task Unknown_member_holds_until_the_inventory_revision_is_readable()
+    public async Task Additive_member_beside_required_classes_warns_and_claims_with_the_required_checks()
     {
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
         var readLog = new PlanReadLog();
@@ -298,19 +298,68 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
 
-        var held = await PollReviewAsync(http);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible, held.Reason);
-        Assert.Equal(["review-base:futureproof"], held.MissingCapabilities);
-        Assert.Equal(held.Reason, (await PollReviewAsync(http)).Reason);
-        File.Delete(Path.Combine(_watchPath, ReviewBaseChecks.InventoryPath));
-        Assert.Equal(held.Reason, (await PollReviewAsync(http)).Reason);
-        Assert.Equal(1, readLog.IncompatibleReads);
-
-        WriteReviewInventory();
         var claim = await PollReviewAsync(http);
         Assert.Equal(pending, claim.Attempt?.AttemptId);
         Assert.Single(claim.Subject!.Plan.Commands, step => step.RequiredTests is not null);
+        Assert.Equal(0, readLog.IncompatibleReads);
         Assert.Empty(PlanReaderSignals(factory));
+    }
+
+    [Fact]
+    public async Task Unresolved_routine_suite_holds_claim_and_due_retry_until_the_definition_resolves_it()
+    {
+        const string retryTask = "AGT-SUITE-RETRY";
+        foreach (var key in new[] { TaskKey, retryTask })
+            SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime, key);
+        var readLog = new PlanReadLog();
+        InitReviewRepository();
+        using var factory = BuildFactory(ReviewBaseChecks.ReaderVersion, readLog);
+        ConfigureReviewRepository(factory.Services);
+        var failed = await ReportExecutorRestartedAsync(factory, taskKey: retryTask);
+        var pending = SeedReviewAttempt(factory.Services);
+        WriteReviewInventory();
+        var definitionPath = Path.Combine(_watchPath, Contract.ProjectPreparationPaths.Definition);
+        var definition = File.ReadAllText(definitionPath);
+        File.WriteAllText(definitionPath, definition.Replace("id: backend-routine", "id: backend-renamed",
+            StringComparison.Ordinal));
+        Assert.True(Contract.ProjectDefinitionReader.ReadWorkspace(_watchPath).IsValid);
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+        var polls = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PollReviewAsync(http)));
+        Assert.All(polls, poll => Assert.Null(poll.Lease));
+        var held = Assert.Single(polls.Where(poll => poll.Reason == Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible)
+            .DistinctBy(poll => string.Join(",", poll.MissingCapabilities ?? [])));
+        Assert.Equal(["review-base:suite"], held.MissingCapabilities);
+
+        var scheduler = factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>();
+        Assert.Equal(0, scheduler.RunOnce());
+        Assert.False(scheduler.TickFailed);
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var reserved = authority.GetReview(pending)!;
+        Assert.Equal(AttemptLifecycleState.Pending, reserved.State);
+        Assert.Null(reserved.Lease);
+        Assert.Equal("review-base:suite", reserved.PlanReaderHold!.RequiredCapability);
+        Assert.True(authority.HasScheduledReviewInfrastructureRetry(failed));
+        Assert.Equal(2, readLog.IncompatibleReads);
+
+        // Unchanged facts: no further plan build on polls or due ticks.
+        Assert.Equal(held.Reason, (await PollReviewAsync(http)).Reason);
+        Assert.Equal(0, scheduler.RunOnce());
+        Assert.False(scheduler.TickFailed);
+        Assert.Equal(2, readLog.IncompatibleReads);
+        Assert.Equal(reserved.LastFence, authority.GetReview(pending)!.LastFence);
+
+        File.WriteAllText(definitionPath, definition);
+        Assert.Equal(1, scheduler.RunOnce());
+        Assert.False(authority.HasScheduledReviewInfrastructureRetry(failed));
+        Assert.Single(authority.GetTaskProjection(retryTask).CurrentReviewAttempt!.Subject.Plan!.Commands,
+            step => step.RequiredTests is not null);
+        var claim = await PollReviewAsync(http);
+        Assert.Equal(pending, claim.Attempt?.AttemptId);
+        Assert.Single(claim.Subject!.Plan.Commands, step => step.RequiredTests is not null);
     }
 
     private IReadOnlyList<WatcherSignalObservation> PlanReaderSignals(WebApplicationFactory<Program> factory)
