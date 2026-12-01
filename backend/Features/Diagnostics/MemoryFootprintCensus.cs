@@ -104,9 +104,12 @@ public sealed class MemoryFootprintCensus
         if (value is null || value is string || !seen.Add(value)) return;
         var count = CountOf(value);
         if (count is null or <= 0) return;
-        var perItem = EstimateItemBytes(value);
-        entries.Add(new MemoryFootprintEntry(
-            owner, field, Name(value.GetType()), count.Value, count.Value * (perItem + EntryOverheadBytes)));
+        // Arrays of primitives hold their elements inline: charge the element
+        // size plus one header instead of a sampled per-item entry.
+        var bytes = value is Array { } array && array.GetType().GetElementType() is { IsPrimitive: true } element
+            ? ObjectHeaderBytes + count.Value * System.Runtime.InteropServices.Marshal.SizeOf(element == typeof(char) ? typeof(short) : element == typeof(bool) ? typeof(byte) : element)
+            : count.Value * (EstimateItemBytes(value, ObjectDepth) + EntryOverheadBytes);
+        entries.Add(new MemoryFootprintEntry(owner, field, Name(value.GetType()), count.Value, bytes));
     }
 
     internal static long? CountOf(object value)
@@ -129,7 +132,7 @@ public sealed class MemoryFootprintCensus
     // Average estimated size of a sampled item. Enumeration of a collection that
     // another thread mutates may throw; the census then keeps the entry
     // overhead only instead of failing the pass.
-    private static long EstimateItemBytes(object collection)
+    private static long EstimateItemBytes(object collection, int depth)
     {
         if (collection is not IEnumerable enumerable) return 0;
         long total = 0;
@@ -138,7 +141,7 @@ public sealed class MemoryFootprintCensus
         {
             foreach (var item in enumerable)
             {
-                total += EstimateObjectBytes(Unwrap(item), ObjectDepth);
+                total += EstimateObjectBytes(Unwrap(item), depth);
                 if (++sampled >= SampleItems) break;
             }
         }
@@ -166,7 +169,9 @@ public sealed class MemoryFootprintCensus
             case string text: return ObjectHeaderBytes + 2L * text.Length;
             case byte[] bytes: return ObjectHeaderBytes + bytes.LongLength;
             case object?[] objects:
-                return ObjectHeaderBytes + objects.Sum(o => ReferenceBytes + EstimateObjectBytes(o, depth));
+                // Each level consumes depth so self-referencing arrays terminate.
+                if (depth <= 0) return ObjectHeaderBytes + objects.LongLength * ReferenceBytes;
+                return ObjectHeaderBytes + objects.Sum(o => ReferenceBytes + EstimateObjectBytes(o, depth - 1));
         }
         var type = value.GetType();
         if (type.IsPrimitive || type.IsEnum) return ReferenceBytes;
@@ -174,7 +179,7 @@ public sealed class MemoryFootprintCensus
             return ObjectHeaderBytes + array.LongLength * ReferenceBytes;
         if (depth <= 0) return ObjectHeaderBytes;
         if (value is IEnumerable && CountOf(value) is { } count)
-            return ObjectHeaderBytes + count * (EntryOverheadBytes + (depth > 1 ? EstimateItemBytes(value) : 0));
+            return ObjectHeaderBytes + count * (EntryOverheadBytes + (depth > 1 ? EstimateItemBytes(value, depth - 1) : 0));
         long size = ObjectHeaderBytes;
         foreach (var field in FieldsOf(type))
         {

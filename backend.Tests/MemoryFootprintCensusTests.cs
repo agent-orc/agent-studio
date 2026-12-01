@@ -70,6 +70,50 @@ public sealed class MemoryFootprintCensusTests
         Assert.False(report.SingletonsAvailable);
     }
 
+    [Fact]
+    public void Census_terminates_on_a_self_referencing_collection()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<CyclicOwner>();
+        using var provider = services.BuildServiceProvider();
+        var owner = provider.GetRequiredService<CyclicOwner>();
+        var inner = new List<object?>();
+        inner.Add(inner);
+        var array = new object?[1];
+        array[0] = array;
+        owner.Items.Add(inner);
+        owner.Items.Add(array);
+        owner.Items.Add(owner.Items);
+
+        var report = new MemoryFootprintCensus(provider).Take(10_000);
+
+        Assert.Contains(report.Largest, e => e.Owner == nameof(CyclicOwner) && e.Field == "Items");
+    }
+
+    [Fact]
+    public void Census_charges_byte_arrays_one_byte_per_element()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<BufferOwner>();
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<BufferOwner>();
+
+        var report = new MemoryFootprintCensus(provider).Take(50);
+
+        var entry = Assert.Single(report.Largest, e => e.Owner == nameof(BufferOwner) && e.Field == "Buffer");
+        Assert.InRange(entry.EstimatedBytes, 100_000, 110_000);
+    }
+
+    private sealed class CyclicOwner
+    {
+        public readonly List<object?> Items = new();
+    }
+
+    private sealed class BufferOwner
+    {
+        public readonly byte[] Buffer = new byte[100_000];
+    }
+
     private sealed class ForeignProvider : IServiceProvider
     {
         public object? GetService(Type serviceType) => null;
