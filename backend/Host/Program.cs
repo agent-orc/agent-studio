@@ -626,7 +626,14 @@ builder.Services.AddSingleton<AgentStudio.Registry.OrchestratorDefaultsProvider>
 // Project URLs: read-only repo scan for suggestions + minimal dev-server spawn.
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlDetectionService>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlPortInspector, AgentStudio.Registry.ProjectUrlPortInspector>();
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlProcessService>();
+builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
+builder.Services.AddSingleton(services => new AgentStudio.Registry.ProjectUrlProcessService(
+    services.GetRequiredService<ILogger<AgentStudio.Registry.ProjectUrlProcessService>>(),
+    services.GetRequiredService<IHttpClientFactory>(),
+    services.GetRequiredService<ProjectUrlDestinationConnector>(),
+    services.GetRequiredService<ProjectRegistry>().FindById,
+    services.GetRequiredService<AgentStudio.Registry.IProjectUrlPortInspector>(),
+    services.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStarter>(provider =>
     provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(provider =>
@@ -634,7 +641,6 @@ builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(pr
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlReadinessService>();
 // AGT-2180: bounded HTTP client shared by the readiness probe and the URL
 // diagnostics (an unconfigured named client would wait 100 s per probe).
-builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
 builder.Services.AddHttpClient("project-url-readiness", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(3);
@@ -1721,6 +1727,8 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<DecisionDeskReadModel>();
+builder.Services.AddSingleton<DecisionDeskPersonSteps>();
+builder.Services.AddSingleton<DecisionDeskGapTransfer>();
 builder.Services.AddSingleton<DecisionDeskReceiptStore>();
 builder.Services.AddSingleton<DecisionDeskJournal>();
 builder.Services.AddSingleton<DecisionDeskActions>();
@@ -2136,6 +2144,7 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorJournalRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorAdmissionRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.StandaloneDecisionDeskReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {

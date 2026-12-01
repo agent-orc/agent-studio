@@ -10,6 +10,7 @@ commands:
     - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
   test:
+    - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
@@ -35,6 +36,10 @@ testSuites:
     category: base
     expectedDurationSeconds: 300
     command: bash scripts/base-product-start.sh
+  - id: tools-contract
+    category: routine
+    expectedDurationSeconds: 30
+    command: node tools/studio-op/tools-contract.mjs
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440

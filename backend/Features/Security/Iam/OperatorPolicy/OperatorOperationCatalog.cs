@@ -227,6 +227,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.GateBypass),
         new("POST", "/api/operator/attention/{}/cards/{}/accept-with-reason", OperatorOperationIds.CardAcceptOverride),
+        new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap", OperatorOperationIds.GateBypass),
+        new("POST", "/api/operator/attention/{}/cards/{}/accept-and-move-gap-with-override", OperatorOperationIds.CardAcceptOverride),
         new("POST", "/api/operator/attention/{}/cards/{}/send-back", OperatorOperationIds.CardSteer),
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),

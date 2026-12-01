@@ -8,7 +8,6 @@
     </div>
   }
 </header>
-
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
@@ -100,7 +99,6 @@
           </label>
         }
       </aside>
-
       @if (selected(); as row) {
         @let data = detail();
         <article class="desk-sheet" aria-labelledby="desk-question">
@@ -118,87 +116,90 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
-
           @if (data) {
             <p class="question-context">{{ data.whyNow }}</p>
-            <section class="desk-recommendation" aria-labelledby="desk-recommendation">
-              <sui-studio-icon name="bot" [size]="18" />
-              <div>
-                <h3 id="desk-recommendation">Recommendation</h3>
-                @if (recommendation(); as advice) {
-                  <strong>{{ recommendedLabel() || advice.optionId }}</strong>
-                  <p>{{ value(advice.reason) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
-                } @else {
-                  <p>{{ data.recommendation.explanation || 'No recommendation recorded.' }}</p>
-                }
-              </div>
-            </section>
-
-            <section class="sheet-section" aria-labelledby="desk-waiting">
-              <h3 id="desk-waiting">{{ data.subjectKind === 'dossier' ? 'Linked work' : 'Affected work' }}</h3>
-              @if (verifiedWork(); as work) {
-                <ul class="evidence-links affected-links">
-                  @for (entry of work; track entry.key) {
-                    <li>@if (entry.link && href(entry.link)) {
-                      <ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: entry.link }" />
-                    } @else { {{ entry.key }} }</li>
-                  } @empty { <li>{{ data.subjectKind === 'dossier' ? 'No linked cards verified.' : 'No affected cards verified.' }}</li> }
-                </ul>
-              } @else {
-                <p>{{ data.whatWaits.explanation || 'Affected work unavailable.' }}</p>
-              }
-              <dl class="wait-facts">
-                <div><dt>If unanswered</dt><dd>{{ value(data.noAnswerOutcome) || data.noAnswerOutcome.explanation || 'Consequence unknown.' }}</dd></div>
-                <div><dt>Timing</dt><dd>
-                  @if (value(data.noAnswerAt); as at) { <time [attr.datetime]="at">{{ at | date:'medium' }}</time> }
-                  @else { {{ data.noAnswerAt.explanation || 'Delay unknown.' }} }
-                  @if (data.dueAt; as due) {
-                    {{ data.dueState === 'overdue' ? 'Overdue since' : 'Decision due' }}
-                    <time [attr.datetime]="due">{{ due | date:'medium' }}</time>.
-                  }
-                </dd></div>
-                <div><dt>Quota</dt><dd>Unknown</dd></div>
-              </dl>
-            </section>
-
-            <section class="sheet-section" aria-label="Decision choices">
-              @for (key of [actionKey()]; track key) {
-                <app-decision-action #decisionAction [detail]="data" [linkTemplate]="evidenceLink"
-                  (finished)="actionFinished($event)" (refreshRequested)="refresh()" />
-                @if (!decisionAction.mode()) {
-                  <h3 id="desk-choices">Available choices</h3>
-                  <ul class="choice-list" data-testid="decision-options">
-                    @for (option of options(); track option.id) {
-                      <li>
-                        <strong>{{ option.label }}</strong>
-                        @if (option.id === recommendation()?.optionId) { <span class="choice-tag">Recommended</span> }
-                        @if (option.id === value(data.safeChoice)) { <span class="choice-tag">Safe choice</span> }
-                        @if (option.consequences) { <p>{{ option.consequences }}</p> }
-                        @if (option.effort || option.risk) {
-                          <p class="muted">@if (option.effort) { Effort · {{ option.effort }} } @if (option.risk) { Risk · {{ option.risk }} }</p>
-                        }
-                      </li>
-                    } @empty {
-                      <li>{{ points().length ? 'Select a Dossier question to see its choices.' : 'No choices supplied by this source.' }}</li>
-                    }
-                  </ul>
-                }
-                <div class="sheet-actions">
-                  <button type="button" class="btn" [class.btn--primary]="!decisionAction.mode()" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button>
-                  <button type="button" class="btn" (click)="showEvidence()">View evidence</button>
-                  @for (action of data.permittedActions; track action.id) {
-                    @if (action.id === 'open-decision') {
-                      <ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: action.owner, label: 'Open linked decision' }" />
-                    }
+            @if (data.personStep; as step) {
+              <app-person-required-step [step]="step" (recheck)="refresh()" />
+            } @else {
+              <section class="desk-recommendation" aria-labelledby="desk-recommendation">
+                <sui-studio-icon name="bot" [size]="18" />
+                <div>
+                  <h3 id="desk-recommendation">Recommendation</h3>
+                  @if (recommendation(); as advice) {
+                    <strong>{{ recommendedLabel() || advice.optionId }}</strong>
+                    <p>{{ value(advice.reason) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
+                  } @else {
+                    <p>{{ data.recommendation.explanation || 'No recommendation recorded.' }}</p>
                   }
                 </div>
-              }
-            </section>
-
+              </section>
+            }
+            @if (!data.personStep || verifiedWork()?.length) {
+              <section class="sheet-section" aria-labelledby="desk-waiting">
+                <h3 id="desk-waiting">{{ data.subjectKind === 'dossier' ? 'Linked work' : 'Affected work' }}</h3>
+                @if (verifiedWork(); as work) {
+                  <ul class="evidence-links affected-links">
+                    @for (entry of work; track entry.key) {
+                      <li>@if (entry.link && href(entry.link)) {
+                        <ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: entry.link }" />
+                      } @else { {{ entry.key }} }</li>
+                    } @empty { <li>{{ data.subjectKind === 'dossier' ? 'No linked cards verified.' : 'No affected cards verified.' }}</li> }
+                  </ul>
+                } @else {
+                  <p>{{ data.whatWaits.explanation || 'Affected work unavailable.' }}</p>
+                }
+                <dl class="wait-facts" [hidden]="!!data.personStep">
+                  <div><dt>If unanswered</dt><dd>{{ value(data.noAnswerOutcome) || data.noAnswerOutcome.explanation || 'Consequence unknown.' }}</dd></div>
+                  <div><dt>Timing</dt><dd>
+                    @if (value(data.noAnswerAt); as at) { <time [attr.datetime]="at">{{ at | date:'medium' }}</time> }
+                    @else { {{ data.noAnswerAt.explanation || 'Delay unknown.' }} }
+                    @if (data.dueAt; as due) {
+                      {{ data.dueState === 'overdue' ? 'Overdue since' : 'Decision due' }}
+                      <time [attr.datetime]="due">{{ due | date:'medium' }}</time>.
+                    }
+                  </dd></div>
+                  <div><dt>Quota</dt><dd>Unknown</dd></div>
+                </dl>
+              </section>
+            }
+            @if (!data.personStep || data.personStep.kind === 'publication-proof' && data.permittedActions.length) {
+              <section class="sheet-section" aria-label="Decision choices">
+                @for (key of [actionKey()]; track key) {
+                  <app-decision-action #decisionAction [detail]="data" [linkTemplate]="evidenceLink"
+                    (finished)="actionFinished($event)" (refreshRequested)="refresh()" />
+                  @if (!decisionAction.mode()) {
+                    <h3 id="desk-choices">Available choices</h3>
+                    <ul class="choice-list" data-testid="decision-options">
+                      @for (option of options(); track option.id) {
+                        <li>
+                          <strong>{{ option.label }}</strong>
+                          @if (option.id === recommendation()?.optionId) { <span class="choice-tag">Recommended</span> }
+                          @if (option.id === value(data.safeChoice)) { <span class="choice-tag">Safe choice</span> }
+                          @if (option.consequences) { <p>{{ option.consequences }}</p> }
+                          @if (option.effort || option.risk) {
+                            <p class="muted">@if (option.effort) { Effort · {{ option.effort }} } @if (option.risk) { Risk · {{ option.risk }} }</p>
+                          }
+                        </li>
+                      } @empty {
+                        <li>{{ points().length ? 'Select a Dossier question to see its choices.' : 'No choices supplied by this source.' }}</li>
+                      }
+                    </ul>
+                  }
+                  <div class="sheet-actions">
+                    <button type="button" class="btn" [class.btn--primary]="!decisionAction.mode()" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button>
+                    <button type="button" class="btn" (click)="showEvidence()">View evidence</button>
+                    @for (action of data.permittedActions; track action.id) {
+                      @if (action.id === 'open-decision') {
+                        <ng-container *ngTemplateOutlet="evidenceLink; context: { $implicit: action.owner, label: 'Open linked decision' }" />
+                      }
+                    }
+                  </div>
+                }
+              </section>
+            }
             @if (data.delivery; as delivery) {
               <app-decision-detail [delivery]="delivery" [linkTemplate]="evidenceLink" />
             }
-
             <section class="sheet-section evidence-section">
               <button type="button" class="disclosure" [attr.aria-expanded]="evidenceOpen()" aria-controls="desk-evidence"
                       (click)="evidenceOpen.set(!evidenceOpen())"><app-disclosure-marker [open]="evidenceOpen()" /> Evidence links</button>

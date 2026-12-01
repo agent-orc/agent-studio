@@ -21,6 +21,7 @@ const HOLD_LABELS: Record<string, string> = {
   'execution-placement': 'Execution placement',
   'claim-load-gate': 'Host load',
   'host-capability-missing': 'Host capability',
+  'quota-wait': 'Quota wait',
 };
 
 interface RunnerReasonText {
@@ -102,6 +103,16 @@ export function hostCapabilityWait(reason: string | null | undefined): HostCapab
       ? `Held: the host has not accepted ${model}`
       : subject ? `Held: the host lacks ${subject}` : 'Held: the host lacks a required capability',
   };
+}
+
+/**
+ * AGT-4692: headline of a `quota-wait` hold. The backend reason opens with
+ * the subject, e.g. `Waiting for Codex quota (Weekly): runner ...`; the card
+ * shows that subject instead of a plain queue position.
+ */
+export function quotaWaitHeadline(reason: string | null | undefined): string {
+  const subject = /^(Waiting for [^:]+ quota(?: \([^)]*\))?)/.exec((reason ?? '').trim())?.[1];
+  return subject ?? 'Waiting for provider quota';
 }
 
 const KIND_ORDER: Record<ReadyWaitKind, number> = { hold: 0, runner: 1, queued: 2 };

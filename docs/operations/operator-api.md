@@ -61,6 +61,14 @@ as the model selection service answers that question now: `outcome`
 thinking level, the `reason`, and `nextResetAt` (when a wait asks again or a
 fallback may return). The forecast is a selection preview and writes no
 selection ledger entry. The usage detail's Capacity section renders this list.
+`reviewParallelism` (AGT-4653, workspace readers only) is the adaptive review
+advisor's last evaluation: the live `raiseQueueDepthThreshold` beside
+`defaultRaiseQueueDepthThreshold`, `baselineParallelism`, `raiseOnStagnation`,
+`gateReserveCores`, the shared `queueDepth` and `queueStagnant`, and `hosts[]`
+with one recommendation per review executor (`action`,
+`recommendedParallelism`, `reason`, `machineKey`, `gateColocated`,
+`planeCpuCores`, `loadPerCore`). The Capacity section shows it under Review
+parallelism and flags a threshold above the default.
 
 The route accepts an operator or viewer token with `project.read`. Card
 fallbacks, waits, and pins are limited to projects it can read. Installation
@@ -320,6 +328,38 @@ older clients that omit the header. A mismatched revision is refused before
 the choice is recorded. Dossier choices use the existing `record-only`
 prepare/confirm flow with the Dossier revision or fingerprint, preserving
 other responses in the document.
+
+### Protected steps in the Decision Desk
+
+The selected detail can include `personStep` with the current subject, the
+authority needed, an owning link or request route, non-secret evidence and
+the status Studio reads on refresh. Publication handoffs use the live
+acceptance explanation. If a covering check is running, the detail names its
+run and tested SHA. A signed-in Owner or Operator with project access and
+workspace operation scope can record independent passing proof at
+`POST /api/projects/{project}/operator-candidate-verifications`. The response
+reports whether proof was recorded for each named card. A covering pass
+restores the delivery to the normal acceptance authority.
+
+For a combined networked Studio, configure `DecisionDesk:PersonaActivations`
+with `Project` (the registered project ID), `Card` (the escalated card key)
+and `PersonaId` (the Team catalogue ID). Studio reads the persona in the
+card's workspace. Configure `DecisionDesk:CodingHosts` with `Project`,
+`Card`, `HostId`, and `Provider` (`claude` or `codex`). `RunnerId`
+optionally pins a known principal's public runner ID. Set
+`ProviderSignInPath` to `runner-polled` when the host uses First-run
+checklist for provider consent. The combined profile observes the issued
+principal and its host heartbeat.
+
+For a standalone Task Server, the host requests appear as installation
+rows for workspace operators. Set `HostId` and `Provider` on each
+`CodingHosts` entry. The default `RunnerId` is the host ID. Studio reads the
+configured Task Server's principal and enrolment records, then the named
+runner's provider capability. The enrolment instruction uses the current
+ledger generation when the coding binding is missing. Remove the configured
+request when the observed handoff has been reviewed. The standalone desk
+routes serve these installation rows and leave card storage and protected
+writes with their existing owners.
 
 ## Magazine
 

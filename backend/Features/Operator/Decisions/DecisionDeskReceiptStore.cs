@@ -6,7 +6,7 @@ using AgentStudio.Tasks;
 namespace AgentStudio.Operator;
 
 internal sealed record DecisionDeskActionRequest(string? OccurrenceId, string? Revision, string? Reason,
-    string? IdempotencyKey, string? Instruction = null);
+    string? IdempotencyKey, string? Instruction = null, DeskGapRequest? Gap = null);
 
 internal sealed record DecisionDeskIntent(string Project, string SubjectKey, string OccurrenceId,
     string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction);
@@ -18,6 +18,8 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public string Status { get; init; } = "recorded";
     public string? Subject { get; init; }
     public bool JournalProjected { get; init; }
+    public string? GapFindingId { get; init; }
+    public DeskGapReceipt? Gap { get; init; }
     public string? TargetLane { get; init; }
     public string? SourceLane { get; init; }
     public string? ApprovalId { get; init; }
