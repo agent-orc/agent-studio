@@ -275,7 +275,8 @@ public sealed record ReviewClaimRequest(
     int RequestedTtlSeconds = 120,
     int AvailableSlots = 1,
     IReadOnlyList<string>? RequiredCapabilities = null,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 /// <summary>
 /// An empty review claim always carries <see cref="Reason"/> (AGT-2987). When
@@ -297,7 +298,8 @@ public sealed record ReviewClaimResponse(
     string? AdmissionReason = null,
     // AGT-3840: capability keys the operator asked this executor to re-probe.
     IReadOnlyList<string>? ReprobeCapabilities = null,
-    PhysicalHostGrant? PhysicalGrant = null);
+    PhysicalHostGrant? PhysicalGrant = null,
+    RuntimeCapacitySettingsDto? RuntimeCapacity = null);
 
 /// <summary>Typed cause of an empty review claim (AGT-2987).</summary>
 public static class ReviewClaimEmptyReasons

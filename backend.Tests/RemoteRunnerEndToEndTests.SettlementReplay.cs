@@ -52,4 +52,40 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal((int)HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Equal("idempotency-conflict", conflict.ErrorCode);
     }
+
+    [Fact]
+    public async Task Settled_pass_review_records_its_change_size_and_a_replay_keeps_it()
+    {
+        // AGT-4660: the runner sends changed paths only when an aspect blocks,
+        // so the server measures the delivery size on every settled review.
+        const string reviewer = "change-size-reviewer";
+        const string instance = "change-size-host:4243";
+        SeedTask(TaskStates.AutoReview, TaskKey, "Change size on pass", "Build and verify.");
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        SeedReviewAttempt(factory.Services, includeResultEnvelope: true);
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+        var claim = await client.ClaimReviewAsync(
+            new Contract.ReviewClaimRequest(reviewer, instance, 120), CancellationToken.None);
+        Assert.Equal("claimed", claim.Status);
+        var report = PassingV1ReviewReport(claim, "change-size-pass");
+
+        await client.ReportReviewAsync(claim.Attempt!.AttemptId, report, CancellationToken.None);
+        var task = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId).Entry!;
+
+        Assert.Equal("Pass", settled.Report.Outcome);
+        var size = Assert.IsType<RemoteReviewChangeSize>(settled.ChangeSize);
+        Assert.Equal(claim.Subject!.ExpectedResultSha, size.ResultSha);
+        // The seeded result SHA exists in no repository: the size is recorded
+        // as unavailable with its reason instead of being left out.
+        Assert.Equal(RemoteReviewChangeSize.UnavailableSource, size.Source);
+        Assert.False(string.IsNullOrWhiteSpace(size.Reason));
+
+        await client.ReportReviewAsync(claim.Attempt.AttemptId, report, CancellationToken.None);
+        var replayed = RemoteReviewSettlementJournal.Read(task.FolderPath, claim.Attempt.AttemptId).Entry!;
+        Assert.Equal(size, replayed.ChangeSize);
+    }
+
 }

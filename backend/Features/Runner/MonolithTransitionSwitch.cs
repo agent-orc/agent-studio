@@ -19,7 +19,7 @@ public static class EngineDecisionWaitMarker
     public static string? Read(string folder)
     {
         var path = Path.Combine(folder, FileName);
-        return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+        return TaskIndexWork.Exists(path) ? TaskIndexWork.ReadText(path).Trim() : null;
     }
 
     public static void Write(string folder, string runId)

@@ -1,4 +1,6 @@
 using AgentStudio.OrchestrationDecisions;
+using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
+using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -2422,24 +2424,40 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
         {
             var now = _utcNow();
-            bool Holds(AttemptLeaseDto? lease)
-                => lease is not null && lease.ExpiresAt > now
-                   && string.Equals(lease.ExecutorId, executorId, StringComparison.OrdinalIgnoreCase);
-            return _state.RunAttempts
-                .Where(run => run.State == AttemptLifecycleState.Leased)
-                .Select(ToDto)
-                .Where(run => Holds(run.Lease))
-                .Select(run => new ExecutorActiveAttempt("coding", run.AttemptId, run.TaskKey, run.Lease!.AcquiredAt))
-                // A superseded review still runs on the host until it reports.
-                .Concat(_state.ReviewAttempts
-                    .Where(review => review.State == AttemptLifecycleState.Leased)
-                    .Select(ToDto)
-                    .Where(review => Holds(review.Lease))
-                    .Select(review => new ExecutorActiveAttempt(
-                        "review", review.AttemptId, review.TaskKey, review.Lease!.AcquiredAt)))
-                .OrderBy(attempt => attempt.AcquiredAt)
+            return ActiveExecutorLeases(now)
+                .Where(attempt => string.Equals(attempt.Lease.ExecutorId, executorId, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(attempt => attempt.Lease.AcquiredAt)
+                .Select(attempt => new ExecutorActiveAttempt(attempt.Kind, attempt.Id, attempt.Key, attempt.Lease.AcquiredAt))
                 .ToList();
         }
+    }
+
+    internal ExecutionLeaseObservation ReadExecutionLeases()
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            var attempts = ActiveExecutorLeases(now)
+                .OrderByDescending(attempt => attempt.Lease.AcquiredAt)
+                .ThenBy(attempt => attempt.Id, StringComparer.Ordinal)
+                .Take(ExecutionLeaseObservation.Limit + 1)
+                .Select(attempt => new ExecutionAttemptLease(attempt.Kind, attempt.Id, null, null, attempt.Key,
+                    attempt.Lease.ExecutorId, attempt.Lease.LeaseInstanceId, attempt.Lease.HostId,
+                    attempt.Lease.AcquiredAt, attempt.Lease.ExpiresAt)).ToArray();
+            return new(now, attempts.Take(ExecutionLeaseObservation.Limit).ToArray(),
+                attempts.Length > ExecutionLeaseObservation.Limit);
+        }
+    }
+
+    private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
+    {
+        foreach (var run in _state.RunAttempts)
+            if (run.State == AttemptLifecycleState.Leased && run.Lease is { } lease && lease.ExpiresAt > now)
+                yield return ("coding", run.AttemptId, run.TaskKey, lease);
+        // A superseded review can still run under its lease until it reports.
+        foreach (var review in _state.ReviewAttempts)
+            if (review.State == AttemptLifecycleState.Leased && review.Lease is { } lease && lease.ExpiresAt > now)
+                yield return ("review", review.AttemptId, review.TaskKey, lease);
     }
 
     internal IReadOnlyList<ReviewAttemptDto> ListReviewAttemptsOwnedByExecutorHost(
@@ -2795,6 +2813,25 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber);
         return builder.ToImmutable();
+    }
+
+    /// <summary>
+    /// Run attempts that ended at or after <paramref name="sinceUtc"/>: a
+    /// terminal state, or a lease that expired before
+    /// <paramref name="leaseExpiredBeforeUtc"/> without a renewal. Used to
+    /// write the usage receipt of attempts whose completion never arrived
+    /// (AGT-4660). Attempts already compacted into archives are not listed.
+    /// </summary>
+    public IReadOnlyList<(string TaskKey, string AttemptId)> EndedRunAttempts(
+        DateTime sinceUtc, DateTime leaseExpiredBeforeUtc)
+    {
+        lock (_gate)
+            return _state.RunAttempts
+                .Where(run => Terminal(run.State)
+                    ? (run.TerminalAt ?? run.CreatedAt) >= sinceUtc
+                    : run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc && lease.ExpiresAt >= sinceUtc)
+                .Select(run => (run.TaskKey, run.AttemptId))
+                .ToList();
     }
 
     /// <summary>One pass over the run records for a read of card quota waits.</summary>
@@ -3173,11 +3210,45 @@ public sealed partial class AttemptAuthorityService
 
     private static AuthorityState ReadSnapshot(string text)
     {
+        // Check the schema before binding the full snapshot: a newer schema may
+        // change field types, and that JSON failure must not look like corruption
+        // that backup recovery could paper over with an older snapshot.
+        var declaredSchema = ReadDeclaredSchemaVersion(text);
+        if (declaredSchema is { } schema && (schema < 0 || schema > CurrentSchemaVersion))
+            throw new UnsupportedAuthoritySchemaException(schema);
         var state = JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)
             ?? throw new InvalidDataException("Attempt authority snapshot contained null.");
         if (state.SchemaVersion < 0 || state.SchemaVersion > CurrentSchemaVersion)
             throw new UnsupportedAuthoritySchemaException(state.SchemaVersion);
         return state;
+    }
+
+    private static int? ReadDeclaredSchemaVersion(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            // The serializer binds the last duplicate property, so the probe must judge the same one.
+            JsonElement? declared = null;
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "schemaVersion", StringComparison.OrdinalIgnoreCase))
+                    declared = property.Value;
+            }
+            if (declared is not { ValueKind: JsonValueKind.Number } number) return null;
+            if (number.TryGetInt64(out var value)) return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
+            // Only an integer literal beyond Int64 is a (future) schema; fractions and exponents are corruption.
+            var raw = number.GetRawText();
+            return raw.TrimStart('-').All(char.IsAsciiDigit)
+                ? (raw.StartsWith('-') ? int.MinValue : int.MaxValue)
+                : null;
+        }
+        catch (JsonException)
+        {
+            // Malformed text: let full deserialization report the corruption.
+            return null;
+        }
     }
 
     private sealed class UnsupportedAuthoritySchemaException(int schemaVersion)
@@ -3256,10 +3327,12 @@ public sealed partial class AttemptAuthorityService
             {
                 _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
             }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException
+                or UnauthorizedAccessException)
             {
-                // The primary and journal replayed successfully. Keep rejecting
-                // recognizable unsupported schemas, but tolerate a malformed spare.
+                // The primary and journal replayed successfully, as normal startup
+                // would. Keep rejecting recognizable unsupported schemas, but
+                // tolerate a malformed or unreadable spare.
                 _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
             }
         }

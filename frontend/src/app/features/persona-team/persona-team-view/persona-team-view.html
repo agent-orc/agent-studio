@@ -41,6 +41,7 @@
   } @else if (personaId() === 'magazine') {
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" /> }
   } @else if (!personaId()) {
+    <app-assignment-panel />
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
     <section class="team-group"><h2>Dispatch review by project</h2><div class="team-actions">
       @for (workspace of selectedWorkspaces(); track workspace.id) { @for (project of workspace.projects; track project.id) {
@@ -99,9 +100,21 @@
         } @empty { <p class="team-message">No matching items.</p> }</div>
       }
       @case ('reports') { <div class="team-list">@for (report of personaReports(); track report.id) {
-        <article class="team-row"><div><h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2><p>{{ report.state }} · {{ report.reason }}</p><small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+        <article class="team-row" [attr.data-testid]="'persona-report-' + report.id"><div>
+          <h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2>
+          <app-status-indicator tone="neutral" [label]="report.state === 'stub' ? 'No model call' : report.state === 'shadow' ? 'Shadow report' : 'Published report'" />
+          @if (report.reason !== 'completed') { <p>{{ report.reason === 'workspace-quota-warning' ? 'Workspace quota warning' : report.reason }}</p> }
+          @if (report.state !== 'stub') { <p class="team-report-usage">{{ report.tokensUsed | number }} tokens
+            @if (report.sessionsUsed === 1) { · 1 session }
+          </p> }
+          <small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+          @if (report.openItems.length) {
+            <ul class="team-report-items">@for (item of report.openItems; track item.itemId) {
+              <li><strong>{{ item.title }}</strong>@if (item.body) { <p>{{ item.body }}</p> }</li>
+            }</ul>
+          }
           @if (ratingFor(report.id); as rating) { <p>Owner rating: {{ rating === 'useful' ? 'Useful' : 'Not useful' }}</p> }
-          @else if (person.activation?.state !== 'retired') { <div><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
+          @else if (person.activation?.state !== 'retired') { <div class="team-actions"><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
         </div></article>
       } @empty { <p class="team-message">No reports yet.</p> }</div> }
       @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {

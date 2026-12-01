@@ -51,6 +51,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private DateTime? _centralHostMaxParallelismAppliedAt;
     private int? _roleMaxParallelism;
     private long? _centralRuntimeCapacityVersion;
+    private Contract.RuntimeCapacitySettingsDto? _runtimeCapacity;
+    private readonly object _physicalLaunchGate = new();
+    private long? _verifiedPhysicalVersion;
+    private long? _failedPhysicalVersion;
+    private DateTime _retryPhysicalAfterUtc;
     private readonly RuntimeCapacityCache? _runtimeCapacityCache;
     private readonly Action<string> _capacityWarning;
     private bool _restoredCapacityFromCache;
@@ -404,7 +409,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal bool UsesStandaloneTaskServer { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
-        ? 0 : _centralRuntimeCapacityVersion ?? 0;
+        ? 0 : AppliedAllocationVersion() ?? 0;
 
     internal IWorkContainerCredentialSource CreateClaimGitCredentialSource(PersistedRunnerSlot slot)
     {
@@ -466,6 +471,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         await _hostProtocolGate.WaitAsync(ct);
         try
         {
+            if (_runtimeCapacity?.PhysicalReservation is not null)
+                await GetHostAllocationVersionAsync(options.Hostname, ct);
+            var applied = AppliedAllocationVersion();
             var acceptance = await SendJsonAsync<Contract.WorkPermitAcceptRequest, Contract.WorkPermitAcceptanceDto>(
                                      HttpMethod.Post,
                                      $"/api/v1/work-permits/{Uri.EscapeDataString(permit.PermitId)}/accept",
@@ -477,11 +485,17 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                                          reportSequence,
                                          policyVersion,
                                          $"host-permit:{options.RunnerId}:{permit.PermitId}",
-                                         options.TtlSeconds),
+                                         options.TtlSeconds,
+                                         applied, PhysicalLaunchReady(applied)),
                                      ct)
                                  ?? throw new TaskServerException(502, "Task Server returned an empty work permit acceptance.");
             AdoptWorkPermit(acceptance);
             return acceptance;
+        }
+        catch (TaskServerException exception) when (exception.ErrorCode is "allocation-version-mismatch" or "physical-launch-not-applied")
+        {
+            await GetHostAllocationVersionAsync(options.Hostname, ct);
+            throw;
         }
         finally
         {
@@ -556,7 +570,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
             ContinuationBaseSha: acceptance.ContinuationBaseSha,
-            ContinuationBaseReason: acceptance.ContinuationBaseReason);
+            ContinuationBaseReason: acceptance.ContinuationBaseReason, PhysicalGrant: acceptance.PhysicalGrant);
     }
 
     public async Task ReconcileHostRunAsync(
@@ -812,6 +826,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return legacy;
         }
 
+        var applied = AppliedAllocationVersion();
         var claim = await PostJsonAsync<Contract.ClaimRequest, Contract.ClaimResponse>(
             $"/api/v1/runners/{Uri.EscapeDataString(req.RunnerId)}/claims",
             new Contract.ClaimRequest(
@@ -822,7 +837,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ToContract(req.Inventory),
                 _options is null ? null : RunnerCapabilityProbe.CodingRequirements(_options),
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
-                _centralRuntimeCapacityVersion),
+                applied, PhysicalLaunchReady(applied)),
             ct);
         AdoptRuntimeCapacity(claim?.RuntimeCapacity);
         if (claim is null || !string.Equals(claim.Status, "claimed", StringComparison.OrdinalIgnoreCase)
@@ -831,7 +846,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 RunnerClaimStatus.Empty,
                 Message: claim?.Message ?? "No task available.",
                 ReconciliationActions: FromContract(claim?.ReconciliationActions),
-                ReprobeCapabilities: claim?.ReprobeCapabilities);
+                ReprobeCapabilities: claim?.ReprobeCapabilities,
+                AdmissionReason: claim?.PlacementReason);
 
         var legacyLease = new RunLeaseInfoDto(
             claim.Task.TaskKey,
@@ -851,7 +867,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         // selection, then a provider-refusal fallback) is the shared
         // model-selection planner's (MS-5).
         var route = ModelSelectionPlanner.ClaimRoute(
-            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection);
+            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection, claim.PrimaryRoute);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             claim.Task.TaskKey,
@@ -891,7 +907,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             MechanicalDelta: claim.MechanicalDelta,
             FreshRunReason: claim.MechanicalDelta is null
                 ? claim.MechanicalFreshRoute?.Reason : null,
-            RequiredCapabilities: claim.RequiredCapabilities);
+            RequiredCapabilities: claim.RequiredCapabilities, PhysicalGrant: claim.PhysicalGrant);
     }
 
     private void AdoptRuntimeCapacity(Contract.RuntimeCapacitySettingsDto? capacity)
@@ -925,9 +941,50 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var adoptedAt = DateTime.UtcNow;
         _centralHostMaxParallelism = capacity.MaxParallelism;
         _centralHostMaxParallelismAppliedAt = adoptedAt;
+        _runtimeCapacity = capacity;
         _centralRuntimeCapacityVersion = allocationVersion;
         _restoredCapacityFromCache = false;
         _runtimeCapacityCache?.Save(capacity, adoptedAt);
+    }
+
+    private long? AppliedAllocationVersion()
+    {
+        var capacity = _runtimeCapacity;
+        if (capacity?.PhysicalReservation is null) return _centralRuntimeCapacityVersion;
+        if (_restoredCapacityFromCache || _options is null) return null;
+        lock (_physicalLaunchGate)
+        {
+            if (_failedPhysicalVersion == capacity.AllocationVersion && DateTime.UtcNow < _retryPhysicalAfterUtc)
+                return null;
+            if (_verifiedPhysicalVersion == capacity.AllocationVersion) return capacity.AllocationVersion;
+            try
+            {
+                PhysicalLaunch.Verify(_options, capacity, _capacityWarning);
+                _verifiedPhysicalVersion = capacity.AllocationVersion;
+                _failedPhysicalVersion = null;
+                return capacity.AllocationVersion;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or System.ComponentModel.Win32Exception or ArgumentException)
+            {
+                HoldPhysicalLaunch(capacity.AllocationVersion, exception.Message);
+                return null;
+            }
+        }
+    }
+
+    private bool PhysicalLaunchReady(long? version)
+        => version is not null && _runtimeCapacity?.PhysicalReservation is not null && version == _verifiedPhysicalVersion;
+
+    internal void HoldPhysicalLaunch(long version, string reason)
+    {
+        lock (_physicalLaunchGate)
+        {
+            if (_verifiedPhysicalVersion == version) _verifiedPhysicalVersion = null;
+            _failedPhysicalVersion = version;
+            _retryPhysicalAfterUtc = DateTime.UtcNow.AddMinutes(1);
+            _capacityWarning($"physical-launch-not-applied version={version} reason={reason}");
+        }
     }
 
     private void WarnCapacityOnce(string message)
@@ -962,6 +1019,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var cached = _runtimeCapacityCache.Load(_options.Hostname, WarnCapacityOnce);
         if (cached is null) return;
         _restoredCapacityFromCache = true;
+        _runtimeCapacity = cached.Capacity;
         _centralHostMaxParallelism = cached.Capacity.MaxParallelism;
         _centralHostMaxParallelismAppliedAt = cached.AdoptedAt;
         _centralRuntimeCapacityVersion = cached.Capacity.AllocationVersion > 0
@@ -991,10 +1049,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     {
         if (!_useV1)
             throw new TaskServerException(409, "Remote review execution requires the versioned Task Server.");
-        return await PostJsonAsync<Contract.ReviewClaimRequest, Contract.ReviewClaimResponse>(
+        var applied = AppliedAllocationVersion();
+        var response = await PostJsonAsync<Contract.ReviewClaimRequest, Contract.ReviewClaimResponse>(
                    $"/api/v1/runners/{Uri.EscapeDataString(request.ExecutorId)}/review-claims",
                    request with
                    {
+                       RuntimeCapacityAppliedVersion = applied ?? (_runtimeCapacity?.PhysicalReservation is null
+                           ? request.RuntimeCapacityAppliedVersion : null),
+                       PhysicalLaunchReady = PhysicalLaunchReady(applied),
                        RequiredCapabilities = request.RequiredCapabilities
                            ?? (_options is null
                                ? null
@@ -1002,6 +1064,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                    },
                    ct)
                 ?? new Contract.ReviewClaimResponse("empty", Message: "Empty review claim response.");
+        AdoptRuntimeCapacity(response.RuntimeCapacity);
+        return response;
     }
 
     public async Task<Contract.IntegrationClaimResponse> ClaimIntegrationAsync(
@@ -1034,9 +1098,18 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
            ?? throw new TaskServerException(500, "Empty integration report response.");
 
     public async Task<Contract.GateClaimResponse> ClaimGateAsync(Contract.GateClaimRequest request, CancellationToken ct)
-        => await PostJsonAsync<Contract.GateClaimRequest, Contract.GateClaimResponse>(
-               "/api/v1/gates/claims", request, ct)
-           ?? throw new TaskServerException(500, "Empty gate claim response.");
+    {
+        var applied = AppliedAllocationVersion();
+        var response = await PostJsonAsync<Contract.GateClaimRequest, Contract.GateClaimResponse>(
+            "/api/v1/gates/claims", request with
+            {
+                RuntimeCapacityAppliedVersion = applied ?? (_runtimeCapacity?.PhysicalReservation is null
+                    ? request.RuntimeCapacityAppliedVersion : null),
+                PhysicalLaunchReady = PhysicalLaunchReady(applied),
+            }, ct) ?? throw new TaskServerException(500, "Empty gate claim response.");
+        AdoptRuntimeCapacity(response.RuntimeCapacity);
+        return response;
+    }
 
     public async Task<Contract.GateLease> RenewGateAsync(
         string attemptId, Contract.GateRenewRequest request, CancellationToken ct)
@@ -1065,7 +1138,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<Contract.PostWorkClaimResponse> ClaimPostWorkAsync(
         Contract.PostWorkClaimRequest request, CancellationToken ct)
         => await PostJsonAsync<Contract.PostWorkClaimRequest, Contract.PostWorkClaimResponse>(
-               "/api/v1/post-work/claims", request, ct)
+               "/api/v1/post-work/claims",
+               request with { PhysicalLaunchReady = PhysicalLaunchReady(request.RuntimeCapacityAppliedVersion) }, ct)
            ?? throw new TaskServerException(500, "Empty post-work claim response.");
 
     public async Task<Contract.PostWorkLease> RenewPostWorkAsync(
@@ -1073,6 +1147,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         => await PostJsonAsync<Contract.PostWorkRenewRequest, Contract.PostWorkLease>(
                $"/api/v1/post-work/attempts/{Uri.EscapeDataString(attemptId)}/renew", request, ct)
            ?? throw new TaskServerException(500, "Empty post-work renewal response.");
+
+    internal async Task ConfirmPostWorkContainmentAsync(
+        string attemptId, Contract.PostWorkContainmentRequest request, CancellationToken ct)
+    {
+        if (!await PostJsonAsync<Contract.PostWorkContainmentRequest, bool>(
+                $"/api/v1/post-work/attempts/{Uri.EscapeDataString(attemptId)}/containment", request, ct))
+            throw new InvalidDataException("The Task Server did not confirm post-work containment.");
+    }
 
     public async Task<Contract.PostWorkSubject> ReportPostWorkAsync(
         string attemptId, Contract.SubmitPostWorkReportRequest request, CancellationToken ct)
@@ -1090,6 +1172,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (!response.IsSuccessStatusCode)
             throw new TaskServerException((int)response.StatusCode, $"Runtime capacity read failed: {Trim(detail)}");
         var capacity = JsonSerializer.Deserialize<Contract.RuntimeCapacitySettingsDto>(detail, Json);
+        AdoptRuntimeCapacity(capacity);
+        if (capacity?.PhysicalReservation is not null)
+            return AppliedAllocationVersion() ?? 0;
         return capacity is null ? 0 : capacity.AllocationVersion > 0 ? capacity.AllocationVersion : capacity.Version;
     }
 
@@ -1426,7 +1511,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         try
         {
             return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
+                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
         {

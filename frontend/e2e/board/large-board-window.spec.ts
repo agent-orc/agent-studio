@@ -34,14 +34,14 @@ test('a generated 830-card lane retains totals, scrolling and offscreen reorder'
   await expect(lane.locator('app-job-card').first()).toBeVisible();
   expect(await lane.locator('app-job-card').count()).toBeLessThan(40);
 
-  await lane.getByTestId('task-card').first().focus();
+  await lane.getByTestId('task-card-open').first().focus();
   await page.keyboard.press('PageDown');
-  await expect.poll(() => lane.locator('[data-window-index] [data-testid="task-card"]:focus')
+  await expect.poll(() => lane.locator('[data-window-index] [data-testid="task-card-open"]:focus')
     .evaluate(element => Number(element.closest<HTMLElement>('[data-window-index]')?.dataset['windowIndex']))).toBeGreaterThan(1);
   await page.keyboard.press('End');
   await expect(lane.locator('app-job-card').filter({ hasText: 'Window target AGT-S00829' })).toBeVisible();
   await page.keyboard.press('Home');
-  await expect(lane.locator('[data-window-index="0"] [data-testid="task-card"]')).toBeFocused();
+  await expect(lane.locator('[data-window-index="0"] [data-testid="task-card-open"]')).toBeFocused();
 
   await scrollLaneToEnd(lane);
   await expect(lane.locator('app-job-card').filter({ hasText: 'Window target AGT-S00829' })).toBeVisible();
@@ -91,8 +91,8 @@ test('a generated 830-card lane retains totals, scrolling and offscreen reorder'
   });
   try {
     await lane.locator('app-job-card').filter({ hasText: 'Generated task AGT-S00000' }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Move to Accepted' }).click();
-    await expect.poll(() => moveRequests.some(request => request.targetState === '6-completed')).toBe(true);
+    await page.getByRole('menuitem', { name: 'Move to Preparation' }).click();
+    await expect.poll(() => moveRequests.some(request => request.targetState === '1-preparation')).toBe(true);
     await expect(page.getByTestId('lane-count-2-ready')).toContainText('829');
     expect(moveResponses).toBe(0);
     releaseMoves[0]();
