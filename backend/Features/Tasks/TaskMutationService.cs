@@ -2448,8 +2448,9 @@ public class TaskMutationService
         return Results.Ok(declaration);
     }
 
-    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration)
-        => CreateJob(request, initialReferences: null, declaration: declaration);
+    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration,
+        WatchPathEntry destination)
+        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
 
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
@@ -2462,8 +2463,7 @@ public class TaskMutationService
         }, initialReferences: null,
             authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null)
+    internal WatchPathEntry? ResolveCreationProject(CreateTaskRequest req)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2482,10 +2482,15 @@ public class TaskMutationService
         // slashes / a trailing separator / different drive-letter case matched
         // no entry and returned null → 409 "already exists or invalid input".
         // See WatchPathComparison (AGT-1940).
-        var entry = string.IsNullOrEmpty(requestedPath)
+        return string.IsNullOrEmpty(requestedPath)
             ? watchPaths.FirstOrDefault()
             : watchPaths.FirstOrDefault(w => WatchPathComparison.PathsEqual(w.Path, requestedPath));
+    }
 
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null)
+    {
+        var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
             || TimelineActors.IsPersona(req.CreatedBy))) return null;
