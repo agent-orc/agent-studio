@@ -116,7 +116,15 @@ public class TaskMutationService
         return true;
     }
 
-    public bool SetJobModel(string jobId, string? model, string? watchPath = null, string pinMode = "preference")
+    public bool ApplyProjectModelMigration(string jobId, ModelMigrationEntry migration, string watchPath)
+        => WriteJobModel(jobId, migration.To, watchPath, "preference", migration.ThinkingLevel, migration);
+
+    public bool SetJobModel(string jobId, string? model, string? watchPath = null, string pinMode = "preference",
+        string? thinkingLevel = null)
+        => WriteJobModel(jobId, model, watchPath, pinMode, thinkingLevel, null);
+
+    private bool WriteJobModel(string jobId, string? model, string? watchPath, string pinMode,
+        string? thinkingLevel, ModelMigrationEntry? migration)
     {
         TaskInfo? info;
         using (TaskSwitchTrace.Span("mutation.lookup")) info = _scanner.FindJob(jobId, watchPath);
@@ -125,16 +133,26 @@ public class TaskMutationService
         {
             info = ReadCurrentRoutingCard(info);
             if (info is null) return false;
+            if (migration is not null)
+            {
+                if (!ModelMigrationPolicy.AppliesToCardOnProjectAcceptance(
+                        migration, info.State, info.ModelExplicit, info.Model)) return false;
+                pinMode = info.PinMode;
+            }
             var previousModel = ModelMetadataRegistry.NormalizeForCli(info.CliType, info.Model);
             var normalizedModel = ModelMetadataRegistry.NormalizeForCli(info.CliType, model);
+            var explicitEffort = !string.IsNullOrWhiteSpace(thinkingLevel);
+            var fields = new Dictionary<string, object>
+            {
+                ["model"] = normalizedModel ?? "",
+                ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
+                ["pinMode"] = pinMode,
+                ["thinkingLevel"] = ModelMetadataRegistry.ResolveThinkingLevel(
+                    info.CliType, normalizedModel, explicitEffort ? thinkingLevel : info.ThinkingLevel) ?? "",
+            };
+            if (explicitEffort) fields["thinkingLevelExplicit"] = true;
             using (TaskSwitchTrace.Span("mutation.write"))
-                if (!TaskJsonFile.UpdateFields(info.FolderPath, new Dictionary<string, object>
-                    {
-                        ["model"] = normalizedModel ?? "",
-                        ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
-                        ["pinMode"] = pinMode,
-                        ["thinkingLevel"] = ModelMetadataRegistry.ResolveThinkingLevel(info.CliType, normalizedModel, info.ThinkingLevel) ?? "",
-                    }, _logger, _keyFileWriter)) return false;
+                if (!TaskJsonFile.UpdateFields(info.FolderPath, fields, _logger, _keyFileWriter)) return false;
             AppendModelChangeMarker(info, previousModel, normalizedModel);
             return RoutingUpdated(info);
         }

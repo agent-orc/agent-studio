@@ -91,18 +91,23 @@ internal static class ReviewBaseChecks
     {
         var touchesDotNet = changedFiles is null || DotNetWorkPackagePlanner.TouchesDotNet(changedFiles);
         if (heldInventory is null && !touchesDotNet) return selection;
-        if (declared.Source != VerifyPlan.SourceProjectDefinition)
+        if (heldInventory is not null && declared.Source != VerifyPlan.SourceProjectDefinition)
+            throw new ReviewPlanInputUnconfirmedException();
+        if (heldInventory is null && !File.Exists(Path.Combine(repositoryPath, InventoryPath)))
         {
-            if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
             return PruneClassSelections(repositoryPath, selection);
         }
         var warnings = new List<Warning>();
         void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
         InventorySnapshot? inventory = heldInventory;
+        var fallbackDefinition = false;
         try
         {
             inventory ??= ReadInventory(repositoryPath);
             if (inventory is null) return PruneClassSelections(repositoryPath, selection);
+            // A fallback definition cannot resolve suites; it warns rather than holds.
+            fallbackDefinition = declared.Source != VerifyPlan.SourceProjectDefinition;
+            if (fallbackDefinition) throw new InvalidDataException("Fixed checks require a valid project definition.");
             CheckReaderContract(inventory, readerVersion);
             var checks = Parse(inventory.Content, Warn);
             selection = Select(repositoryPath, declared, selection, changedFiles, checks, touchesDotNet, heldInventory);
@@ -112,7 +117,8 @@ internal static class ReviewBaseChecks
         {
             // A declared required check that this reader cannot resolve is a hold,
             // never a warning that drops the check from a green plan.
-            if (inventory is not null && (heldInventory is not null || DeclaresRequiredClasses(inventory)))
+            if (inventory is not null && !fallbackDefinition
+                && (heldInventory is not null || DeclaresRequiredClasses(inventory)))
                 throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
                     ex.Data.Contains(SuiteFailure) ? "review-base:suite" : "review-base:requiredclasses");
             selection = PruneClassSelections(repositoryPath, selection);

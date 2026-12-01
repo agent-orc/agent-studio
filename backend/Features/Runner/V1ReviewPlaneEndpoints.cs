@@ -5607,13 +5607,23 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 return Contract.ModelAcceptanceAdmission.Unavailable;
             _capabilityStates.TryGetValue(runnerId, out var state);
             var capabilities = state?.InstanceId == instanceId ? state.Capabilities : [];
+            var now = _time.GetUtcNow().UtcDateTime;
+            var gatedClaude = cliType == CliTypes.Claude
+                && Contract.ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+            if (gatedClaude)
+            {
+                var cli = capabilities.FirstOrDefault(item => item.Key == Contract.CapabilityProtocol.CliExecution(cliType));
+                if (cli is null || cli.FreshUntil <= now || !Claimable(cli.AdvertisedStatus)
+                    || !Contract.ClaudeCliRelease.Offers(model, cli.Version))
+                    return Contract.ModelAcceptanceAdmission.Unavailable;
+            }
             var entry = capabilities.FirstOrDefault(item => item.Key == key);
             return Contract.ModelAcceptanceAdmissionPolicy.Evaluate(model,
-                state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,
+                gatedClaude || state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,
                 entry?.AdvertisedStatus, entry?.FreshUntil,
                 _rejectedModels.ContainsKey($"{registration.HostId}|{key}"),
                 registration.InstanceStartedAt ?? registration.RegisteredAt,
-                _time.GetUtcNow().UtcDateTime);
+                now);
         }
     }
 

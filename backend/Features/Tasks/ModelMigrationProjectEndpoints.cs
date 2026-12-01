@@ -43,7 +43,7 @@ public static class ModelMigrationProjectEndpoints
                 if (!string.Equals(task.WatchPath, watchPath, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!ModelMigrationPolicy.AppliesToCardOnProjectAcceptance(
                         migration, task.State, task.ModelExplicit, task.Model)) continue;
-                (mutations.SetJobModel(task.Id, migration.To, task.WatchPath) ? updated : failed).Add(task.Id);
+                (mutations.ApplyProjectModelMigration(task.Id, migration, task.WatchPath) ? updated : failed).Add(task.Id);
             }
 
             return Results.Ok(new ApplyProjectModelMigrationResult(migration.From, migration.To, updated, failed));

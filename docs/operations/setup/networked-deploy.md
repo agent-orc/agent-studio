@@ -99,6 +99,14 @@ scripts:
   an output marker. Every command must succeed and emit its marker before
   admission resumes. Execute the probes under the account that owns that
   model's credential.
+- Coding `services` lists the native systemd units the host runs. It defaults
+  to `["agent-runner.service", "agent-runner-review.service"]`, so manifests
+  without the field keep today's behaviour. A coding-only host whose review
+  work runs in separate containers declares `["agent-runner.service"]`:
+  install then runs the helper's plain promotion instead of
+  `--restart-review-drain`, and health and rollback check and restart only the
+  declared units. `agent-runner.service` is always required. Multiple coding
+  hosts are installed, checked, and rolled back one by one.
 - Coding and review hosts list `drainClients`: every runner identity the host
   runs, as shown on the Execution Hosts page (for example the coding runner and
   each review container). The deploy drains them first and resumes each one
