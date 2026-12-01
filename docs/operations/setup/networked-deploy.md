@@ -37,7 +37,41 @@ the Docker host and confirm the container has exited before transferring
 custody. A stopped or partitioned owner that still holds the lock blocks the
 transfer. The per-attempt and repository fences remain in place. New owners
 replay pending work from the existing attempt journal, integration phase and
-push markers. This procedure still uses the current API and web traffic switch.
+push markers.
+
+## Traffic switch behind the stable edge
+
+The edge and frontend containers stay in front of the switch (AGT-4548). The
+frontend Caddy holds API requests for up to 90 seconds while the API container
+is stopped and its successor starts, and the edge holds requests the same way
+while the frontend container is replaced. Caddy retries only requests it could
+not dial, so a write that reached the old API settles there and is never sent
+twice. The hold stays below the 100 second Cloudflare origin timeout. SignalR
+streams of the old API close at stop and reconnect through the held path.
+Install the current `compose.yaml` and Caddyfiles of
+[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/)
+and recreate `edge` once outside a deploy; later switches leave it running.
+
+Before any container stops, the switch copies the static bundle of the running
+frontend and of the candidate web image into `<STUDIO_DATA_DIR>/web-assets/`.
+The frontend mounts `web-assets/files` read-only at `/srv/retained` and serves
+a requested file from there when its own release lacks it, so open tabs keep
+loading the lazy chunks of their release. `index.html` always comes from the
+serving release. The newest three release manifests under
+`web-assets/releases/` keep their files; older files are pruned at the next
+switch. Rollback stages the same way. On a managed workspace the candidate API
+passes the serving-generation probe before anything is staged or stopped, so a
+candidate or rollback image that cannot read the active durable format leaves
+the current release serving.
+
+To measure what clients saw, add an `availability_probe` command to the
+manifest `commands`: one argv that exits 0 when the public read path answers,
+for example a `curl -fsS` call with the operator's access credential. Set
+`availabilityIntervalSeconds` (0.2 to 30, default 1). The deploy runs it
+continuously across `server_switch` and `server_health`, and across the server
+rollback, and writes `externalAvailability` (samples, failures, longest
+failure) beside `hostConvergence` (switch start to confirmed health) into the
+journal. Report both on the [deploy record](../deploy-records.md).
 
 ## Private manifest
 

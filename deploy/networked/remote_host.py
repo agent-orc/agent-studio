@@ -149,7 +149,102 @@ def verify_serving_candidate(image, workspace, home):
     return probe["nextGeneration"]
 
 
-def switch_server(host, api_image, changes):
+RETAINED_WEB_RELEASES = 3
+
+
+def retain_web_assets(root, staged, release):
+    """Merge one release's static bundle into the retained set and prune old releases.
+
+    Files land atomically so the frontend never serves a partial asset. The
+    newest RETAINED_WEB_RELEASES manifests keep their files; index.html is
+    never retained because the shell must come from the serving release.
+    """
+    root, staged = Path(root), Path(staged)
+    files, releases = root / "files", root / "releases"
+    files.mkdir(parents=True, exist_ok=True)
+    releases.mkdir(parents=True, exist_ok=True)
+    if not re.fullmatch(r"[0-9a-f]{12,64}", release):
+        fail("retained web release needs a hex image identity")
+    names = []
+    for source in sorted(staged.rglob("*")):
+        relative = source.relative_to(staged)
+        if source.is_symlink():
+            fail(f"web bundle contains a symbolic link: {relative}")
+        if not source.is_file() or relative.as_posix() == "index.html":
+            continue
+        target = files / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(target.parent, 0o755)
+        descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as stream, source.open("rb") as content:
+                shutil.copyfileobj(content, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        names.append(relative.as_posix())
+
+    manifests = {}
+    for path in releases.glob("*.json"):
+        value = json.loads(path.read_text())
+        manifests[path.stem] = value
+    sequence = max((value["sequence"] for value in manifests.values()), default=0) + 1
+    manifests[release] = {"sequence": sequence, "files": names}
+    descriptor, temporary = tempfile.mkstemp(prefix=".release-", dir=releases)
+    with os.fdopen(descriptor, "w") as stream:
+        json.dump(manifests[release], stream)
+    os.replace(temporary, releases / f"{release}.json")
+
+    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-RETAINED_WEB_RELEASES:]
+    referenced = {name for key in kept for name in manifests[key]["files"]}
+    for key in set(manifests) - set(kept):
+        (releases / f"{key}.json").unlink()
+    for path in sorted(files.rglob("*"), reverse=True):
+        relative = path.relative_to(files).as_posix()
+        if path.is_file() and relative not in referenced:
+            path.unlink()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    return names
+
+
+def stage_web_assets(root, source, release, from_image):
+    """Copy /srv/studio out of a web image or running container into the retained set."""
+    created = run(["docker", "create", source]) if from_image else None
+    with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
+        try:
+            run(["docker", "cp", f"{created or source}:/srv/studio/.", staged], timeout=300)
+        finally:
+            if created:
+                subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
+        return retain_web_assets(root, staged, release)
+
+
+def stage_switch_web_assets(directory, env_file, data, web_image):
+    """Stage both bundles before any container stops (AGT-4548).
+
+    Open tabs of the serving release keep loading their lazy chunks after the
+    switch, and the candidate's files are in place before its shell is served.
+    """
+    if not data.is_absolute():
+        fail("server switch needs an absolute STUDIO_DATA_DIR")
+    retained = data / "web-assets"
+    running_web = compose_ps(directory, env_file, "frontend")
+    if running_web:
+        running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
+        stage_web_assets(retained, running_web, running_image, from_image=False)
+    stage_web_assets(retained, web_image, image_identity(web_image), from_image=True)
+
+
+def image_identity(reference):
+    return run(["docker", "image", "inspect", "--format", "{{.Id}}", reference]).removeprefix("sha256:")
+
+
+def switch_server(host, api_image, web_image, changes):
     env_file = Path(host["envFile"]).resolve()
     # Keep one lock inode across environment replacements and release changes.
     with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
@@ -157,10 +252,10 @@ def switch_server(host, api_image, changes):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("another server switch is in progress")
-        switch_server_locked(host, api_image, changes, str(env_file))
+        switch_server_locked(host, api_image, web_image, changes, str(env_file))
 
 
-def switch_server_locked(host, api_image, changes, env_file):
+def switch_server_locked(host, api_image, web_image, changes, env_file):
     directory = host["composeDir"]
     env = env_read(env_file)
     data = Path(env.get("STUDIO_DATA_DIR", ""))
@@ -173,6 +268,7 @@ def switch_server_locked(host, api_image, changes, env_file):
     managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
     if managed:
         generation = verify_serving_candidate(api_image, workspace, data / "home")
+        stage_switch_web_assets(directory, env_file, data, web_image)
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
         # Render the same environment that will be installed before stopping the owner.
         with staged_env(env_file, changes) as staged:
@@ -186,6 +282,7 @@ def switch_server_locked(host, api_image, changes, env_file):
         run([*args, "stop", "api"], cwd=directory)
         compose(directory, env_file, "--wait", "--wait-timeout", "180", "api", "frontend")
     else:
+        stage_switch_web_assets(directory, env_file, data, web_image)
         env_set(env_file, changes)
         compose(directory, env_file, "api", "frontend")
 
@@ -393,7 +490,7 @@ def main(request):
             fail("server switch needs a gate SSH host and absolute worker path")
         run(["docker", "pull", api])
         run(["docker", "pull", web])
-        switch_server(host, api, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
+        switch_server(host, api, web, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
                                   "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
                                   "STUDIO_GATE_WORKER_PATH": worker})
         return {"switched": True}
@@ -578,8 +675,9 @@ def main(request):
                 fail("server rollback snapshot has invalid image digests")
             api_image = f'{config["images"]["api"]}@sha256:{api}'
             run(["docker", "pull", api_image])
-            run(["docker", "pull", f'{config["images"]["web"]}@sha256:{web}'])
-            switch_server(host, api_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+            web_image = f'{config["images"]["web"]}@sha256:{web}'
+            run(["docker", "pull", web_image])
+            switch_server(host, api_image, web_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
                                            "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
                                            "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
             run(["curl", "-fsS", host["healthUrl"]])

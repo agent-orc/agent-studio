@@ -16,6 +16,14 @@
             header_up Host {$STUDIO_DOMAIN}
             header_down -X-Agent-Studio-Tag
             header_down -X-Agent-Studio-Commit
+            # Hold new requests while the API container is replaced (AGT-4548).
+            # Caddy retries only requests it could not dial, so a write that
+            # reached the API is never sent twice.
+            lb_try_duration 90s
+            lb_try_interval 250ms
+            transport http {
+                dial_timeout 2s
+            }
         }
     }
 
@@ -24,6 +32,16 @@
         reverse_proxy api:5031 {
             header_up X-Forwarded-Proto https
             header_up X-Forwarded-For {client_ip}
+            # Hold new requests while the API container is replaced (AGT-4548).
+            # Caddy retries only requests it could not dial, so a write that
+            # reached the API is never sent twice.
+            lb_try_duration 90s
+            lb_try_interval 250ms
+            transport http {
+                dial_timeout 2s
+            }
+            # Stream SignalR and server-sent responses without buffering.
+            flush_interval -1
         }
     }
 
@@ -39,8 +57,33 @@
             Referrer-Policy same-origin
             X-Content-Type-Options nosniff
         }
-        root * /srv/studio
-        try_files {path} /index.html
-        file_server
+        # Hashed bundles of earlier releases stay available to open tabs
+        # (AGT-4548). The deploy adapter stages them in the read-only
+        # retained directory; index.html always comes from this release.
+        @current file {
+            root /srv/studio
+            try_files {path}
+        }
+        @retained {
+            not path /index.html
+            file {
+                root /srv/retained
+                try_files {path}
+            }
+        }
+        route {
+            root * /srv/studio
+            handle @current {
+                file_server
+            }
+            handle @retained {
+                root * /srv/retained
+                file_server
+            }
+            handle {
+                rewrite * /index.html
+                file_server
+            }
+        }
     }
 }

@@ -80,7 +80,7 @@ case "${host_ca_dir%/}/" in "${data_dir%/}"/*) echo 'STUDIO_HOST_CA_DIR must lie
 case "$backup_key_dir" in /*) ;; *) echo 'STUDIO_BACKUP_KEY_DIR must be absolute' >&2; exit 2;; esac
 case "$backup_key_dir" in *[!0-9A-Za-z._/-]*) echo 'STUDIO_BACKUP_KEY_DIR contains unsupported characters' >&2; exit 2;; esac
 case "${backup_key_dir%/}/" in "${data_dir%/}"/*) echo 'STUDIO_BACKUP_KEY_DIR must lie outside the data directory' >&2; exit 2;; esac
-mkdir -p "$data_dir/workspace" "$data_dir/projects" "$data_dir/home/.local/share" "$data_dir/api-tmp" "$data_dir/host-certificates" "$data_dir/backups" "$data_dir/caddy-data" "$data_dir/caddy-config" "$data_dir/frontend-data" "$data_dir/frontend-config" "$data_dir/origin-pull" "$data_dir/operations-recovery"
+mkdir -p "$data_dir/workspace" "$data_dir/projects" "$data_dir/home/.local/share" "$data_dir/api-tmp" "$data_dir/host-certificates" "$data_dir/backups" "$data_dir/caddy-data" "$data_dir/caddy-config" "$data_dir/frontend-data" "$data_dir/frontend-config" "$data_dir/web-assets/files" "$data_dir/origin-pull" "$data_dir/operations-recovery"
 for operations_folder in data principals agent-secret client-secret agent-data; do mkdir -p "$data_dir/operations/$operations_folder"; done
 chmod 711 "$data_dir"
 chmod 700 "$data_dir/workspace" "$data_dir/projects" "$data_dir/home" "$data_dir/api-tmp" "$data_dir/host-certificates" "$data_dir/backups"

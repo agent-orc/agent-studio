@@ -13,6 +13,9 @@ export FAKE_LEGACY_SNAPSHOT=0
 # AGT-3647: how many host_status reads still report a running review.
 export FAKE_REVIEW_RUNNING_READS=0
 export FAKE_STATUS_COUNT="$scratch/status-count"
+# AGT-4548: while this file exists the public availability probe fails.
+export FAKE_EDGE_DOWN="$scratch/edge-down"
+export FAKE_SWITCH_GAP=0
 commit="$(printf 'a%.0s' {1..40})"
 
 cat >"$scratch/fake-host.sh" <<'FAKE'
@@ -60,7 +63,11 @@ case "$action" in
     fi ;;
   gate_publish) printf '{"commit":"%s","artifactRef":"/release/gate_worker-%s","workerPath":"/gate/releases/%s/OrchestratorApi.dll"}\n' "$1" "$1" "$1" ;;
   gate_verify|review_copy) printf '{"sha256":"%s"}\n' "$digest" ;;
-  server_switch) [[ "$3" == "/gate/releases/$1/OrchestratorApi.dll" ]]; printf '{"switched":true}\n' ;;
+  server_switch)
+    [[ "$3" == "/gate/releases/$1/OrchestratorApi.dll" ]]
+    if [[ "$FAKE_SWITCH_GAP" == 1 ]]; then : >"$FAKE_EDGE_DOWN"; sleep 1; fi
+    printf '{"switched":true}\n' ;;
+  availability_probe) [[ ! -e "$FAKE_EDGE_DOWN" ]] ;;
   drain) printf '{"drained":true}\n' ;;
   host_drain) printf '{"ok":true,"clientId":"%s","draining":true}\n' "$3" ;;
   host_resume) printf '{"ok":true,"clientId":"%s","admitting":true}\n' "$3" ;;
@@ -73,7 +80,8 @@ case "$action" in
       printf '{"ok":true,"clientId":"%s","draining":true,"drained":true,"running":[]}\n' "$3"
     fi ;;
   resume) printf '{"admitting":true}\n' ;;
-  server_health|engine_health|coding_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
+  server_health) rm -f "$FAKE_EDGE_DOWN"; printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
+  engine_health|coding_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   model_probe) printf '{"accepted":true}\n' ;;
   review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s"}\n' "$1" "$digest" "$digest" ;;
   review_idle)
@@ -85,6 +93,7 @@ case "$action" in
     else
       [[ "$2" == *'"apiImage":"old-api:tag"'* && "$2" == *'"workerPath":"old-worker"'* ]]
     fi
+    if [[ "$FAKE_SWITCH_GAP" == 1 ]]; then : >"$FAKE_EDGE_DOWN"; sleep 1; rm -f "$FAKE_EDGE_DOWN"; fi
     printf '{"restored":true}\n' ;;
   rollback:*) printf '{"restored":true}\n' ;;
   *) printf '{}\n' ;;
@@ -113,7 +122,8 @@ for action in ('host_drain', 'host_status', 'host_resume'):
 hosts = [{'id': role, 'role': role, 'target': role} for role in ('server', 'gate', 'engine', 'coding', 'review')]
 hosts[3]['drainClients'] = ['agent-runner-01']
 hosts[4]['drainClients'] = ['agent-runner-01-review', 'kori-review-2']
-manifest = {'schema': 1, 'hosts': hosts, 'commands': commands,
+commands['availability_probe'] = cmd('availability_probe')
+manifest = {'schema': 1, 'hosts': hosts, 'commands': commands, 'availabilityIntervalSeconds': 0.2,
             'quietPoint': {'deadlineSeconds': 2, 'pollSeconds': 0.1}}
 with open(os.environ['MANIFEST'], 'w') as file: json.dump(manifest, file)
 PY
@@ -179,7 +189,7 @@ grep -q 'review-running review/DEMO-1' "$scratch/running-review.err"
 : >"$FAKE_LOG"
 rm -f "$FAKE_STATUS_COUNT"
 # The running review ends while the deploy waits; the deploy then proceeds.
-export FAKE_REVIEW_RUNNING_READS=4
+export FAKE_REVIEW_RUNNING_READS=4 FAKE_SWITCH_GAP=1
 bash "$root/deploy.sh" deploy "$commit" --manifest "$MANIFEST" --journal "$scratch/deploy.json" >"$scratch/deploy.out"
 export FAKE_REVIEW_RUNNING_READS=0
 python3 - "$scratch/deploy.json" <<'PY'
@@ -201,6 +211,13 @@ assert names.index('model_probe:coding') < names.index('host_resume:coding:agent
 assert names.index('review_verify:review') < names.index('host_resume:review:agent-runner-01-review') \
     < names.index('host_resume:review:kori-review-2') < names.index('resume')
 assert record['quietPoint']['polls'] >= 2 and record['quietPoint']['blockers'] == []
+# AGT-4548: the public gap and the host convergence are separate measurements.
+[window] = record['externalAvailability']
+assert window['window'] == 'server_switch' and window['available'] is False
+assert window['failures'] >= 1 and window['samples'] > window['failures']
+assert 0 < window['longestFailureSeconds']
+[converged] = record['hostConvergence']
+assert converged['window'] == 'server_switch' and converged['seconds'] >= 1
 PY
 
 bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/deploy.json" --dry-run >"$scratch/rollback-plan.txt"
@@ -228,8 +245,11 @@ assert [step['step'] for step in record['steps'] if step['step'].startswith('rol
 assert [step['step'] for step in record['steps'] if step['step'].startswith('rollback_host_resume:')] == [
     'rollback_host_resume:coding:agent-runner-01', 'rollback_host_resume:review:agent-runner-01-review',
     'rollback_host_resume:review:kori-review-2']
+assert [w['window'] for w in record['externalAvailability']] == ['server_switch', 'server_rollback']
+assert record['externalAvailability'][1]['failures'] >= 1
+assert [w['window'] for w in record['hostConvergence']] == ['server_switch', 'server_rollback']
 PY
-export FAKE_LEGACY_SNAPSHOT=1
+export FAKE_SWITCH_GAP=0 FAKE_LEGACY_SNAPSHOT=1
 [[ ! -e "$scratch/legacy.json" ]]
 bash "$root/deploy.sh" deploy "$commit" --manifest "$MANIFEST" --journal "$scratch/legacy.json" >"$scratch/legacy.out"
 python3 - "$scratch/legacy.json" <<'PY'
@@ -238,6 +258,7 @@ record = json.load(open(sys.argv[1]))
 assert record['status'] == 'passed'
 assert record['previous']['server']['value']['gateSshHost'] is None
 assert record['previous']['server']['value']['workerPath'] is None
+assert record['externalAvailability'][0]['available'] is True
 PY
 bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/legacy.json" >"$scratch/legacy-rollback.out"
 echo 'networked deploy shell tests passed'
