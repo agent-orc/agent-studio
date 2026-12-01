@@ -221,6 +221,97 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual((incoming / "agent-host").read_bytes(), b"release contents")
             self.assertFalse((incoming / "partial").exists())
 
+    def coding_host(self, root, services=None):
+        current = root / "releases" / "new"
+        (current / "agent-host").mkdir(parents=True)
+        (current / "COMMIT").write_text("a" * 40 + "\n")
+        (root / "releases" / "old").mkdir()
+        link = root / "current"
+        link.symlink_to(current)
+        host = {"id": "kori", "role": "coding", "runnerCurrent": str(link),
+                "runnerReleaseRoot": str(root / "releases"), "runnerIncoming": str(root / "incoming")}
+        if services is not None:
+            host["services"] = services
+        return host
+
+    def run_coding(self, host, action, fields, installed="a" * 40):
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            if argv[:2] == ["systemctl", "is-active"] and argv[-1] not in host.get(
+                    "services", list(remote.CODING_SERVICES)):
+                raise subprocess.CalledProcessError(3, argv)
+            return ""
+        with patch.object(remote, "run", side_effect=fake), \
+                patch.object(remote, "installed_commit", return_value=installed):
+            result = remote.main({"action": action, "host": host, "settings": {}, "fields": fields})
+        return result, calls
+
+    def test_two_coding_hosts_check_exactly_their_declared_services(self):
+        commit = "a" * 40
+        for services, expected, promote in (
+                (None, ["agent-runner.service", "agent-runner-review.service"], ["--restart-review-drain"]),
+                (["agent-runner.service"], ["agent-runner.service"], [])):
+            with self.subTest(services=services), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                host = self.coding_host(root, services)
+                archive = root / "release.tar.gz"
+                checksum = self.release_archive(archive)
+                result, calls = self.run_coding(host, "coding_install", [str(archive), "o", checksum, commit])
+                self.assertTrue(result["installed"])
+                self.assertEqual([["sudo", "/usr/local/sbin/agent-runner-deploy", *promote]], calls)
+                result, calls = self.run_coding(host, "coding_health", [commit])
+                self.assertEqual({"healthy": True, "commit": commit}, result)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected], calls)
+                previous = json.dumps({"agentHostRelease": str(root / "releases" / "old")})
+                result, calls = self.run_coding(host, "rollback_coding", [previous])
+                self.assertTrue(result["restored"])
+                restart_review = ["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"]
+                self.assertEqual(services is None, restart_review in calls)
+                self.assertEqual([["systemctl", "is-active", "--quiet", s] for s in expected],
+                                 [c for c in calls if c[:2] == ["systemctl", "is-active"]])
+
+    def test_coding_install_rejects_bad_services_before_touching_incoming(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            host = self.coding_host(root, ["agent-runner-review.service"])
+            archive = root / "release.tar.gz"
+            checksum = self.release_archive(archive)
+            incoming = Path(host["runnerIncoming"])
+            before = sorted(incoming.rglob("*")) if incoming.exists() else None
+            with patch.object(remote, "run") as command, self.assertRaisesRegex(RuntimeError, "services"):
+                remote.main({"action": "coding_install", "host": host, "settings": {},
+                             "fields": [str(archive), "o", checksum, "a" * 40]})
+            command.assert_not_called()
+            self.assertEqual(before, sorted(incoming.rglob("*")) if incoming.exists() else None)
+
+    def test_coding_health_failure_names_the_declared_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            host = self.coding_host(Path(folder), ["agent-runner.service"])
+            with patch.object(remote, "installed_commit", return_value="a" * 40), \
+                    patch.object(remote, "run", side_effect=subprocess.CalledProcessError(3, ["x"])) as command:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    remote.main({"action": "coding_health", "host": host, "settings": {}, "fields": ["a" * 40]})
+            command.assert_called_once_with(["systemctl", "is-active", "--quiet", "agent-runner.service"])
+
+    def test_coding_services_must_include_the_runner_and_only_known_units(self):
+        manifest = json.loads((ROOT / "manifest.example.json").read_text())
+        deploy.validate(manifest)
+        second = dict(next(h for h in manifest["hosts"] if h["role"] == "coding"),
+                      id="kori", services=["agent-runner.service"])
+        manifest["hosts"].append(second)
+        deploy.validate(manifest)
+        self.assertEqual(["coding", "kori"], [h["id"] for h in deploy.host_of(manifest, "coding")])
+        for bad in (["agent-runner-review.service"], ["agent-runner.service", "ssh.service"], "agent-runner.service",
+                    ["agent-runner.service", ["agent-runner-review.service"]],
+                    ["agent-runner.service", {"unit": "x"}]):
+            second["services"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(deploy.DeployError, "services"):
+                deploy.validate(manifest)
+            with self.subTest(remote=bad), self.assertRaisesRegex(RuntimeError, "services"):
+                remote.coding_services(second)
+
     def test_example_manifest_uses_repository_adapter_for_every_host_action(self):
         example = json.loads((ROOT / "manifest.example.json").read_text())
         commands = example["commands"]
