@@ -14,8 +14,9 @@ The networked monolith can transfer writer custody between API releases on the
 same Docker host. Install the current Compose file and first stage releases
 that both support serving generations. To enroll an existing installation,
 set `STUDIO_SERVING_GENERATION=1` in its Compose environment before the next
-networked deploy. The switch verifies the candidate and stops the previous API
-container before starting the first managed owner. Enrollment is permanent
+networked deploy. The switch verifies the candidate and prepares its replacement container
+while the previous API serves. The first managed owner starts after the
+previous API exits. Enrollment is permanent
 for that workspace. Keep `workspace/.serving-authority/` and its lock file on
 the same local filesystem and bind them into every serving container through
 the existing workspace mount. Preserve them across restarts and replacement.
@@ -41,32 +42,41 @@ push markers.
 
 ## Traffic switch behind the stable edge
 
-The edge and frontend containers stay in front of the switch (AGT-4548). The
-frontend Caddy holds API requests for up to 90 seconds (longer than the 10 s stop grace plus
-70 s health wait; a candidate not healthy by then fails the switch) while the API container
-is stopped and its successor starts, and the edge holds requests the same way
-while the frontend container is replaced. Caddy retries only requests it could
-not dial, so a write that reached the old API settles there and is never sent
-twice. The hold stays below the 100 second Cloudflare origin timeout. SignalR
-streams of the old API close at stop and reconnect through the held path.
-Install the current `compose.yaml` and Caddyfiles of
-[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/)
-and recreate `edge` once outside a deploy; later switches leave it running.
+The stable edge routes API, hub, federation and health requests directly to
+the API. It routes the shell and static assets to the frontend. The Compose
+replacement creates the new API container before stopping the old writer.
+The adapter gives shutdown 10 seconds, waits up to 60 seconds for container
+health, and caps the entire API command at 75 seconds. The frontend stays up
+until the API passes that check. The edge retries failed dials for up to 85
+seconds on each route, independently, inside the 100 second Cloudflare origin
+deadline. Caddy retries a write only when it could not connect to the API.
+SignalR clients reconnect after the old API closes its streams.
 
-Before any container stops, the switch copies the static bundle of the running
-frontend and of the candidate web image into `<STUDIO_DATA_DIR>/web-assets/`.
-The frontend mounts `web-assets/files` read-only at `/srv/retained` and serves
-a requested file from there when its own release lacks it, so open tabs keep
-loading the lazy chunks of their release. `index.html` always comes from the
-serving release. The newest three release manifests under
-`web-assets/releases/` keep their files; releases are recorded and older files
-pruned only after a switch has cut over, so a rejected switch keeps every
-retained bundle. A retained file is never overwritten: when a later release has
-different bytes at the same path, the earlier bytes stay and the later release
-does not claim that path. Rollback stages the same way. On a managed workspace the candidate API
-passes the serving-generation probe before anything is staged or stopped, so a
-candidate or rollback image that cannot read the active durable format leaves
-the current release serving.
+A replacement that misses the health window fails the deploy. Requests can
+still fail if the API remains unavailable beyond the edge retry window.
+Install the current `compose.yaml` and Caddyfiles of
+[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
+Pin Caddy 2.11.2 or newer in `STUDIO_EDGE_DIGEST` and recreate `edge` once
+before using this switch. The adapter checks the running edge version and
+reads the active routing configuration over Caddy's loopback admin endpoint.
+Later switches leave the edge running.
+
+After the Compose configuration passes validation, the adapter prepares an
+isolated snapshot under `<STUDIO_DATA_DIR>/web-assets/snapshots/`. It seeds
+the snapshot from the current frontend's mounted manifests, then checks the
+running and candidate bundles. Shared asset URLs must have identical bytes
+across both bundles and the retained releases. A conflict rejects the switch
+before either container is replaced. Give changed static assets new names.
+If the running bundle already conflicts with a legacy retained manifest, the
+adapter reports the conflicting path for the operator to resolve.
+
+Only the replacement frontend mounts the new snapshot at `/srv/retained`.
+It can serve the static files for the newest three retained releases,
+including lazy chunks needed by open tabs. `index.html` comes from the
+serving image. A retry or rollback uses the frontend container's actual mount
+to recover the retained manifests. Obsolete snapshots are removed after the
+replacement frontend passes its health check. Legacy `web-assets/files` and
+`web-assets/releases` remain readable for the first switch.
 
 To measure what clients saw, add an `availability_probe` command to the
 manifest `commands`: one argv that exits 0 when the public read path answers,

@@ -116,8 +116,9 @@ def compose(directory, env_file, *args):
     run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build", "--no-deps", *args], cwd=directory)
 
 
-def compose_ps(directory, env_file, service):
-    return run(["docker", "compose", "--env-file", env_file, "ps", "-q", service], cwd=directory)
+def compose_ps(directory, env_file, service, *, include_stopped=False):
+    options = ["--all"] if include_stopped else []
+    return run(["docker", "compose", "--env-file", env_file, "ps", "-q", *options, service], cwd=directory)
 
 
 def verify_serving_candidate(image, workspace, home):
@@ -150,43 +151,48 @@ def verify_serving_candidate(image, workspace, home):
 
 
 RETAINED_WEB_RELEASES = 3
-# Edge hold (lb_try_duration in Caddyfile.frontend) must exceed stop + wait
-# and stay below the 100 s Cloudflare origin timeout, so a held request is
-# answered by the replacement before any outer proxy gives up. A candidate
-# that is not healthy inside the wait fails the switch.
-EDGE_HOLD_SECONDS = 90
+# The stable edge retries failed dials for 85 seconds. Bound Docker's complete
+# API replacement below that, allowing for the next dial and the public deadline.
+EDGE_HOLD_SECONDS = 85
 API_STOP_SECONDS = 10
-API_WAIT_SECONDS = 70
+API_WAIT_SECONDS = 60
+API_SWITCH_SECONDS = 75
+WEB_ASSET_PATH = "STUDIO_WEB_ASSET_PATH"
 
 
-def retain_web_assets(root, staged, release):
-    """Copy one release's bundle and record it as the newest retained release."""
-    names = copy_web_assets(root, staged, release)
-    record_web_releases(root, [(release, names)])
-    return names
+def has_edge_api_hold(config):
+    if isinstance(config, list):
+        return any(has_edge_api_hold(item) for item in config)
+    if not isinstance(config, dict):
+        return False
+    if config.get("handler") == "reverse_proxy" and any(
+            upstream.get("dial") == "api:5031" for upstream in config.get("upstreams", [])):
+        return config.get("load_balancing", {}).get("try_duration") == EDGE_HOLD_SECONDS * 1_000_000_000
+    return any(has_edge_api_hold(value) for value in config.values())
 
 
-def copy_web_assets(root, staged, release, claimed=(), strict=False):
-    """Copy one release's static files into the retained set without pruning.
+def verify_edge_proxy(directory, env_file):
+    edge = compose_ps(directory, env_file, "edge")
+    if not edge:
+        fail("networked switch needs a running edge container")
+    version = run(["docker", "exec", edge, "caddy", "version"], timeout=10)
+    parsed = re.match(r"v(\d+)\.(\d+)\.(\d+)(?:\s|$)", version)
+    # Earlier versions can close a streaming request body on a failed dial.
+    if not parsed or tuple(map(int, parsed.groups())) < (2, 11, 2):
+        fail("networked switch needs Caddy 2.11.2 or newer on the edge")
+    servers = run(["docker", "exec", edge, "wget", "-qO-",
+                   "http://127.0.0.1:2019/config/apps/http/servers/"], timeout=10)
+    if not has_edge_api_hold(json.loads(servers)):
+        fail("running edge needs the direct API retry configuration")
 
-    Files land atomically so the frontend never serves a partial asset.
-    index.html is never retained because the shell must come from the serving
-    release. A path claimed by a kept release (or by a release staged earlier
-    in the same switch, passed in `claimed`) is never overwritten with other
-    bytes. With `strict`, a release that brings different bytes for such a
-    path is refused, because the URL could then serve only one of them and a
-    retained client would receive foreign bytes. Without `strict` (the
-    serving release, whose bytes clients already receive) the path is left
-    unclaimed. Files no kept release claims are leftovers of a rejected
-    candidate and may be replaced.
-    Returns the paths this release claims.
-    """
+
+def copy_web_assets(root, staged, release):
+    """Claim the entire static bundle, using identical bytes at shared URLs."""
     root, staged = Path(root), Path(staged)
     files = root / "files"
     if not re.fullmatch(r"[0-9a-f]{12,64}", release):
         fail("retained web release needs a hex image identity")
     files.mkdir(parents=True, exist_ok=True)
-    claimed = set(claimed) | claimed_web_paths(root)
     names = []
     for source in sorted(staged.rglob("*")):
         relative = source.relative_to(staged)
@@ -199,13 +205,9 @@ def copy_web_assets(root, staged, release, claimed=(), strict=False):
             if digest(target) == digest(source):
                 names.append(relative.as_posix())
                 continue
-            if relative.as_posix() in claimed:
-                if strict:
-                    fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
-                         "give changed static files a new name")
-                continue
+            fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
+                 "give changed static files a new name")
         target.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(target.parent, 0o755)
         descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
         try:
             with os.fdopen(descriptor, "wb") as stream, source.open("rb") as content:
@@ -221,21 +223,8 @@ def copy_web_assets(root, staged, release, claimed=(), strict=False):
     return names
 
 
-def claimed_web_paths(root):
-    """Paths claimed by the kept releases' manifests."""
-    releases = Path(root) / "releases"
-    manifests = [json.loads(path.read_text()) for path in releases.glob("*.json")] if releases.is_dir() else []
-    return {name for manifest in manifests for name in manifest["files"]}
-
-
 def record_web_releases(root, staged_releases):
-    """Record releases as newest (in order) and prune files no kept release claims.
-
-    Called only after the switch has cut over, so a rejected candidate never
-    evicts a bundle that open tabs of the serving release still need. Files
-    copied for a rejected candidate stay unclaimed until the next recorded
-    switch prunes them; they are never served instead of a claimed file.
-    """
+    """Keep the newest releases and their files in a private snapshot."""
     root = Path(root)
     files, releases = root / "files", root / "releases"
     files.mkdir(parents=True, exist_ok=True)
@@ -253,15 +242,19 @@ def record_web_releases(root, staged_releases):
     referenced = {name for key in kept for name in manifests[key]["files"]}
     for key in set(manifests) - set(kept):
         (releases / f"{key}.json").unlink()
+    files.chmod(0o755)
     for path in sorted(files.rglob("*"), reverse=True):
         relative = path.relative_to(files).as_posix()
         if path.is_file() and relative not in referenced:
             path.unlink()
-        elif path.is_dir() and not any(path.iterdir()):
-            path.rmdir()
+        elif path.is_dir():
+            if any(path.iterdir()):
+                path.chmod(0o755)
+            else:
+                path.rmdir()
 
 
-def stage_web_assets(root, source, release, from_image, claimed=(), strict=False):
+def stage_web_assets(root, source, release, from_image):
     """Copy /srv/studio out of a web image or running container into the retained set."""
     created = run(["docker", "create", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
@@ -270,31 +263,47 @@ def stage_web_assets(root, source, release, from_image, claimed=(), strict=False
         finally:
             if created:
                 subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
-        return release, copy_web_assets(root, staged, release, claimed, strict)
+        return release, copy_web_assets(root, staged, release)
 
 
-def stage_switch_web_assets(directory, env_file, data, web_image):
-    """Stage both bundles before any container stops (AGT-4548).
+def seed_web_snapshot(previous, snapshot):
+    """Import only claimed files. Legacy staging could leave unclaimed files live."""
+    for manifest in sorted((previous / "releases").glob("*.json")):
+        for name in json.loads(manifest.read_text())["files"]:
+            source = previous / "files" / name
+            if (not source.resolve().is_relative_to((previous / "files").resolve())
+                    or not source.is_file() or source.is_symlink()):
+                fail(f"retained asset manifest references an invalid file: {name}")
+            target = snapshot / "files" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                os.link(source, target)
+        releases = snapshot / "releases"
+        releases.mkdir(exist_ok=True)
+        shutil.copyfile(manifest, releases / manifest.name)
 
-    Open tabs of the serving release keep loading their lazy chunks after the
-    switch, and the candidate's files are in place before its shell is served.
-    The running bundle is copied first; a candidate that changes the bytes
-    of a path the running or a kept release claims is refused.
-    Returns a commit callable that records both releases and prunes; call it
-    only after the cutover succeeded.
-    """
-    if not data.is_absolute():
-        fail("server switch needs an absolute STUDIO_DATA_DIR")
-    retained = data / "web-assets"
+
+def stage_switch_web_assets(directory, env_file, retained, snapshot, web_image):
+    """Build the next mount without changing any file the current frontend can see."""
+    running_web = compose_ps(directory, env_file, "frontend", include_stopped=True)
+    previous = retained
+    if running_web:
+        mounts = json.loads(run(["docker", "inspect", "--format", "{{json .Mounts}}", running_web]))
+        for mount in mounts:
+            if mount["Destination"] == "/srv/retained":
+                files = Path(mount["Source"])
+                if (files.name != "files" or
+                        (files.parent != retained and files.parent.parent != snapshot.parent)):
+                    fail("frontend has an unexpected retained assets mount")
+                previous = files.parent
+                break
+    seed_web_snapshot(previous, snapshot)
     staged = []
-    running_web = compose_ps(directory, env_file, "frontend")
     if running_web:
         running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
-        staged.append(stage_web_assets(retained, running_web, running_image, from_image=False))
-    claimed = {name for _, names in staged for name in names}
-    staged.append(stage_web_assets(retained, web_image, image_identity(web_image), from_image=True,
-                                   claimed=claimed, strict=True))
-    return lambda: record_web_releases(retained, staged)
+        staged.append(stage_web_assets(snapshot, running_web, running_image, from_image=False))
+    staged.append(stage_web_assets(snapshot, web_image, image_identity(web_image), from_image=True))
+    record_web_releases(snapshot, staged)
 
 
 def image_identity(reference):
@@ -323,30 +332,47 @@ def switch_server_locked(host, api_image, web_image, changes, env_file):
     except FileNotFoundError:
         managed = False
     managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
-    if managed:
-        generation = verify_serving_candidate(api_image, workspace, data / "home")
-        commit_web_assets = stage_switch_web_assets(directory, env_file, data, web_image)
+    if not data.is_absolute():
+        fail("server switch needs an absolute STUDIO_DATA_DIR")
+    generation = verify_serving_candidate(api_image, workspace, data / "home") if managed else None
+    if generation is not None:
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
-        # Render the same environment that will be installed before stopping the owner.
+
+    retained = data / "web-assets"
+    snapshots = retained / "snapshots"
+    snapshot = snapshots / uuid.uuid4().hex
+    files = snapshot / "files"
+    changes = {**changes, WEB_ASSET_PATH: files.relative_to(retained).as_posix()}
+    published = False
+    try:
         with staged_env(env_file, changes) as staged:
-            rendered = run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
-                           cwd=directory)
-            api_env = json.loads(rendered)["services"]["api"]["environment"]
-            if api_env.get("ServingGeneration__Requested") != str(generation):
+            rendered = json.loads(run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
+                                      cwd=directory))["services"]
+            if generation is not None and rendered["api"]["environment"].get("ServingGeneration__Requested") != str(generation):
                 fail("installed Compose file does not configure the verified serving generation")
+            if not any(volume.get("target") == "/srv/retained" and volume.get("source") == str(files)
+                       and volume.get("type") == "bind" and volume.get("read_only") is True
+                       for volume in rendered["frontend"].get("volumes", [])):
+                fail("installed Compose file does not isolate the retained web assets")
+            verify_edge_proxy(directory, staged)
+            stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
             os.replace(staged, env_file)
-        args = ["docker", "compose", "--env-file", env_file]
-        # The fenced writer handover needs the old owner gone before the new one
-        # starts. Stop grace plus the health wait must stay inside the edge's
-        # lb_try_duration (Caddyfile.frontend, EDGE_HOLD_SECONDS) so held
-        # requests reach the replacement instead of failing.
-        run([*args, "stop", "--timeout", str(API_STOP_SECONDS), "api"], cwd=directory)
-        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api", "frontend")
-    else:
-        commit_web_assets = stage_switch_web_assets(directory, env_file, data, web_image)
-        env_set(env_file, changes)
-        compose(directory, env_file, "api", "frontend")
-    commit_web_assets()
+            published = True
+
+        # Compose creates the replacement before stopping the old container.
+        # The writer lock still serializes API startup and shutdown. Keep the
+        # frontend available throughout the API replacement.
+        run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build",
+             "--no-deps", "--pull", "never", "--timeout", str(API_STOP_SECONDS),
+             "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api"],
+            cwd=directory, timeout=API_SWITCH_SECONDS)
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
+        for old in snapshots.iterdir():
+            if old != snapshot and re.fullmatch(r"[0-9a-f]{32}", old.name):
+                shutil.rmtree(old)
+    finally:
+        if not published and snapshot.exists():
+            shutil.rmtree(snapshot)
 
 
 def check_serving_generation(container, generation):
@@ -793,6 +819,6 @@ def main(request):
 if __name__ == "__main__":
     try:
         print(json.dumps(main(json.load(sys.stdin)), separators=(",", ":")))
-    except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError) as error:
+    except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"remote-host: {error}", file=sys.stderr)
         sys.exit(1)
