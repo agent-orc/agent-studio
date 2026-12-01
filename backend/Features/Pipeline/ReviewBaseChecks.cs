@@ -78,12 +78,14 @@ internal static class ReviewBaseChecks
     {
         if (changedFiles is not null && !DotNetWorkPackagePlanner.TouchesDotNet(changedFiles)) return selection;
         var path = Path.Combine(repositoryPath, InventoryPath);
-        if (!File.Exists(path) || declared.Source != VerifyPlan.SourceProjectDefinition)
+        if (!File.Exists(path))
             return PruneClassSelections(repositoryPath, selection);
         var warnings = new List<Warning>();
         void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
         try
         {
+            if (declared.Source != VerifyPlan.SourceProjectDefinition)
+                throw new InvalidDataException("Fixed checks require a valid project definition.");
             using var stream = File.OpenRead(path);
             if (stream.Length > 64_000) throw new InvalidDataException("Inventory exceeds 64000 bytes.");
             using var reader = new StreamReader(stream);

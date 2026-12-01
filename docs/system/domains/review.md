@@ -2210,6 +2210,34 @@ frameworks, and test discovery properties still disable deferral. Changes to
 or `backend/OrchestratorApi.csproj` also disable it. The frozen plan records
 the rule that disabled deferral, and the card's review tool gate cites it.
 
+## Operator full verification receipts
+
+From a clean candidate checkout on the Linux gate host, with the candidate's
+frontend dependencies installed, run this command.
+
+```bash
+scripts/operator/fastpath-verify-full.sh "$(git rev-parse HEAD)" /home/agent/fastpath/verification
+```
+
+The entry point runs the full operator step sequence, including the default
+frontend order and seeds 3641 and 1110. It writes a unique attempt directory
+containing `receipt.json`, the full `verify-full-<sha>.log`, raw test reports,
+and a review-format `timing.json` beside each readable TRX. Archive that entire
+directory. The receipt gives the candidate commit and tree, each command and
+filter, and separate first-failure and final-result timestamps. Frontend
+entries include the Angular test bundle and Vitest runner durations.
+
+Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
+interrupt uses the conventional signal exit code and records an incomplete
+receipt. An attempt that ends before finalization still has its last incomplete
+receipt checkpoint. An aborted test host, missing report, or empty selection
+is incomplete, even if a report contains some passing cases.
+
+Gate wall time comes from one monotonic interval. Child wall times and summed
+case times are available for attribution. Host snapshots include CPU affinity,
+readable cgroup v2 quota and throttling data, load, CPU pressure, and the largest
+reaped child's peak RSS.
+
 ## No-change results skip the tool gates (AGT-3079)
 
 A result that changes no path against its merge base with the integration ref

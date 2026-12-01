@@ -50,14 +50,21 @@ public static class WeeklyIssueHtml
                 foreach (var story in section.Stories) { html.Append("<article>"); Story(html, story, false); html.Append("</article>"); }
                 html.Append("</section>");
             }
-            if (issue.Articles.Count > 0)
+            foreach (var (heading, articles) in new[] { ("Articles", issue.Articles), ("Also in the magazine", issue.CitedArticles) })
             {
-                html.Append("<section><h2>Articles</h2>");
-                foreach (var article in issue.Articles)
+                if (articles.Count == 0) continue;
+                html.Append("<section><h2>").Append(heading).Append("</h2>");
+                foreach (var article in articles)
+                {
                     html.Append("<article><h3>").Append(H(article.Title)).Append("</h3><p class=\"byline\">By ")
                         .Append(H(article.Persona)).Append(" · ").Append(H(article.Role))
-                        .Append(" · revision ").Append(article.Revision).Append("</p><p>")
-                        .Append(H(article.Summary)).Append("</p></article>");
+                        .Append(" · revision ").Append(article.Revision);
+                    if (article.ReportingWindow is { } window)
+                        html.Append(" · reporting window ").Append(window.Start.ToString("yyyy-MM-dd"))
+                            .Append(" to ").Append(window.End.ToString("yyyy-MM-dd"));
+                    if (article.Late) html.Append(" · late report");
+                    html.Append("</p><p>").Append(H(article.Summary)).Append("</p></article>");
+                }
                 html.Append("</section>");
             }
             html.Append("<section><h2>Trends and numbers</h2><table><thead><tr><th>Week</th><th>Raised</th><th>Accepted</th><th>Tokens used</th><th>Pool use</th><th>Cards delivered</th><th>USD per accepted finding</th></tr></thead><tbody>");
