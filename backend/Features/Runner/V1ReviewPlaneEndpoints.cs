@@ -3400,9 +3400,22 @@ public static class V1ReviewPlaneEndpoints
                     .ToArray(),
                 CoveredByDependencyScopes: command.CoveredByDependencyScopes))
             .ToArray();
-        var commands = verify.Commands
-            .Select((command, index) =>
+        const string toolsContractCommand = "node tools/studio-op/tools-contract.mjs";
+        var toolsContract = declared.Commands.FirstOrDefault(command => command.Kind == VerifyCommandKind.Test
+            && command.Command == toolsContractCommand);
+        var reviewCommands = verify.Commands.Where(command => command.Command != toolsContractCommand)
+            .Select((command, index) => (Command: command, Index: index));
+        if (toolsContract is not null && (changedFiles is null || changedFiles.Select(path => path.Replace('\\', '/')).Any(path =>
+                Contract.ProjectTestSelectionPolicy.Matches(path, "tools/studio-op/")
+                || path is ".nvmrc" or ".agent-studio/project.yml"
+                    or "frontend/package.json" or "frontend/package-lock.json"
+                    or "contracts/TaskServer.Contracts/TaskStates.cs"
+                    or "scripts/release/promotion-full-gate.sh" or ".github/workflows/release.yml")))
+            reviewCommands = reviewCommands.Prepend((toolsContract, 0));
+        var commands = reviewCommands
+            .Select(entry =>
             {
+                var (command, index) = entry;
                 // AGT-2446 root cause: the contract default of 1800s starved
                 // dotnet build/test on the review host once several attempts ran
                 // in parallel - the killed process surfaced as
@@ -3418,7 +3431,8 @@ public static class V1ReviewPlaneEndpoints
                 // blocks the card.
                 // Branch-health observations use the step ID across deliveries.
                 // Required selections keep their identity when surrounding steps change.
-                var stepId = command.RequiredTests is null ? $"verify-{index + 1}"
+                var isToolsContract = command == toolsContract;
+                var stepId = isToolsContract ? "tools-contract" : command.RequiredTests is null ? $"verify-{index + 1}"
                     : "verify-required-" + HashId(command.WorkingSubdir + "\n" + command.Command);
                 return new Contract.ReviewCommandDto(
                     stepId,
@@ -3426,7 +3440,7 @@ public static class V1ReviewPlaneEndpoints
                     "sh",
                     ["-lc", command.Command],
                     TimeoutSeconds: 7200,
-                    CompareToBaseline: true,
+                    CompareToBaseline: !isToolsContract,
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
@@ -3454,7 +3468,7 @@ public static class V1ReviewPlaneEndpoints
         if (commands.Count == 0)
             commands.Add(CompletionOnlyCommand());
         var suiteAudit = shared?.Audit;
-        if (suiteAudit is not null && fixedChecks)
+        if (suiteAudit is not null && (fixedChecks || toolsContract is not null))
             suiteAudit = suiteAudit with
             {
                 SelectedSuites = suiteAudit.SuiteCommands.Where(suite => commands.Any(command => command.Arguments.Contains(suite.Value)))
@@ -3462,7 +3476,8 @@ public static class V1ReviewPlaneEndpoints
                 OmittedSuites = suiteAudit.SuiteCommands.Where(suite => !commands.Any(command => command.Arguments.Contains(suite.Value)))
                     .Select(suite => suite.Key).ToArray(),
                 Reasons = [.. suiteAudit.Reasons, .. dotNetReviewReasons ?? [],
-                    "Fast review runs fixed checks; narrowed checks do not complete routine suites."],
+                    .. (fixedChecks ? ["Fast review runs fixed checks; narrowed checks do not complete routine suites."]
+                        : Array.Empty<string>())],
             };
         else if (suiteAudit is not null && dotNetReviewReasons is { Count: > 0 })
             suiteAudit = suiteAudit with { Reasons = [.. suiteAudit.Reasons, .. dotNetReviewReasons] };
