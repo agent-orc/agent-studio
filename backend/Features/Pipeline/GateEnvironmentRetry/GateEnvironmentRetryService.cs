@@ -660,8 +660,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             // Keep the reserved destination first while it still passes the host eligibility checks.
             relocationSection = _configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
                 .OrderByDescending(section => section.Path == reservation?.RelocationSection
-                    && (reservation.RelocationHost is null || string.Equals(section["SshHost"]?.Trim(),
-                        reservation.RelocationHost, StringComparison.OrdinalIgnoreCase)))
+                    && reservation.RelocationHost is not null && string.Equals(section["SshHost"]?.Trim(),
+                        reservation.RelocationHost, StringComparison.OrdinalIgnoreCase))
                 .ThenBy(section => section.Key, StringComparer.Ordinal)
                 .FirstOrDefault(section => !string.IsNullOrWhiteSpace(section["SshHost"])
                     && !string.Equals(section["SshHost"]!.Trim(), host.Host, StringComparison.OrdinalIgnoreCase)
@@ -865,12 +865,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             ? evaluation.RelocationSection : null;
         // The reservation pins the destination host, not only its configuration
         // section: a section whose SshHost was replaced is a different host and
-        // must not run under the original reservation and budget charge.
+        // must not run under the original reservation and budget charge. A
+        // reservation saved before the pin names no host and cannot prove it.
         var relocationHost = relocationSection is null ? null : _configuration[relocationSection + ":SshHost"]?.Trim();
         if (relocationSection is not null && (relocationSection != evaluation.RelocationSection
             || string.IsNullOrEmpty(relocationHost)
-            || reservation is { RelocationHost: { } pinnedHost }
-                && !string.Equals(pinnedHost, relocationHost, StringComparison.OrdinalIgnoreCase)))
+            || reservation is not null && (reservation.RelocationHost is not { } pinnedHost
+                || !string.Equals(pinnedHost, relocationHost, StringComparison.OrdinalIgnoreCase))))
             return Refused(evaluation, GateEnvironmentRetryReasons.ReplayChanged);
         if (reservation is not null) source = reservation.Source;
         if (!GateEnvironmentRetrySources.RestartsLadder(source) && evaluation.ShutdownInterruption)
@@ -931,7 +932,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             deliveredAtUtc: deliveredAt, reason: "gate-environment-retry", atUtc: now);
         IntegrationLaneEvents.Append(job.FolderPath, job.ProjectName, job.Id, "dequeued", atUtc: now);
         using var relocation = relocationSection is null ? null
-            : new GateEnvironmentRelocationScope(relocationSection, job.ProjectName, job.Id);
+            : new GateEnvironmentRelocationScope(relocationSection, relocationHost!, job.ProjectName, job.Id);
         MergeIntoIntegrationResult result;
         try
         {
@@ -1238,7 +1239,7 @@ internal sealed record GateEnvironmentRetryEvaluation(
 
 internal sealed record GateEnvironmentReplayReservation(
     string Id, string SubjectKey, string Source, int Rung, bool Quarantined, string? RelocationSection,
-    // Null on reservations written before the host pin; those keep the section-only check.
+    // Null on reservations written before the host pin; such a relocation replay is refused.
     string? RelocationHost = null);
 
 /// <summary>Durable host/fingerprint budget. Product delivery identities only fence the single repair wake.</summary>
