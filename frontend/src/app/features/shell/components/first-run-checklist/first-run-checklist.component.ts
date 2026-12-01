@@ -12,7 +12,7 @@ import { ClaudeSignInDialogService, CodexSignInDialogService, DeviceLoginCodeEnt
 import { claudeSignInTarget, providerAuthTone, signInTarget, type ProviderAuthBadge } from '../../../remote-hosts/models/provider-auth.model';
 import { latestRepositoryProbes, normalizeProjectRegistryEntries } from '../../../remote-hosts/models/deployment-checkpoints';
 import type { InstallationIdentity, ProjectRegistryEntry, ProjectRegistryRead, RepositoryStatus } from '../../../remote-hosts/models/deployment-checkpoints';
-import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeReady, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
+import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeReady, providerBadgeWaitReason, savedProof, joinTokenErrorMessage, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { readInstallationIdentity } from './first-run-installation';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
@@ -209,6 +209,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     else this.workspaces.openProjectOnboard('');
   }
   openHosts(): void { this.overlays.select('remote-hosts'); }
+  openRunnerEnrollment(): void { this.overlays.select('access'); }
   startGitSetup(): void {
     if (!this.gitSetupValid() || this.gitStarting()) return;
     this.gitStarting.set(true);
@@ -289,10 +290,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
       role: this.joinRole(),
     }).subscribe({
       next: issued => { this.joinToken.set(issued); this.joining.set(false); },
-      error: () => {
-        this.joinError.set('The join token could not be issued. Check the host name and owner session.');
-        this.joining.set(false);
-      },
+      error: (failure: unknown) => { this.joinError.set(joinTokenErrorMessage(failure)); this.joining.set(false); },
     });
   }
   downloadJoinToken(): void {

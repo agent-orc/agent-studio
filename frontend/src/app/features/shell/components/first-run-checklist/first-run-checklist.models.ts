@@ -81,3 +81,15 @@ export function downloadTextFile(name: string, text: string): void {
   link.click();
   URL.revokeObjectURL(blobUrl);
 }
+
+/** Names the server's error code for the statuses the join-token route answers with a reason. */
+export function joinTokenErrorMessage(failure: unknown): string {
+  const status = (failure as { status?: number } | null)?.status;
+  const body = (failure as { error?: unknown } | null)?.error as { code?: unknown; error?: unknown } | null | undefined;
+  const raw = body && typeof body === 'object' ? (body.code ?? body.error) : null;
+  const code = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  if ((status === 400 || status === 403 || status === 409) && code) {
+    return `The join token could not be issued (${status}: ${code}).`;
+  }
+  return 'The join token could not be issued. Check the host name and owner session.';
+}
