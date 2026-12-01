@@ -12,6 +12,11 @@ internal static class CodingRoleAttachment
     internal const string ReceiptName = "coding-attachment.json";
     internal const string UnitName = "agent-host.service";
 
+    /// <summary>The Linux machine ID file; AGENT_SETUP_MACHINE_ID_FILE replaces it only in test fixtures.</summary>
+    internal static string MachineIdPath
+        => Environment.GetEnvironmentVariable("AGENT_SETUP_MACHINE_ID_FILE") is { Length: > 0 } fixture
+            ? fixture : "/etc/machine-id";
+
     internal static string MachineFingerprint(string machineId)
     {
         machineId = machineId.Trim();

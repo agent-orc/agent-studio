@@ -497,6 +497,35 @@ before using the replacement. If the operation was consumed and its local
 receipt or credential is lost, the Owner must recover the same principal
 through credential management. Preserve the existing review and gate data.
 
+#### Coding attachment API contract
+
+The installer and issuer above wrap these Task Server contracts
+(`contracts/TaskServer.Contracts/IdentityBootstrapContracts.cs`,
+`task-server/HostJoinTokenEndpoints.cs`):
+
+- `POST /api/v1/management/host-join-tokens` (authenticated Owner
+  session) accepts an optional `attachment`
+  `{"observedRunnerId": "<review-or-gate runner>", "machineFingerprint": "<64 lowercase hex>"}`.
+  It is valid only with `"role": "coding"`. The issued runner ID is
+  `<runnerName>-coding`, `runnerName` is the physical host ID, and the enrolment
+  never grants repository write. The response adds `enrolmentId`, which the
+  join token also carries for resume.
+- Issuance fails with `coding-attachment-host-mismatch` unless the observed
+  runner is an active review executor or gate principal on the same physical
+  host, the host has a CPU and memory reservation, and no other coding executor
+  or principal exists there. It fails with `coding-attachment-exists` when the
+  coding runner is already registered or an attachment enrolment for it is
+  still pending or consumed; resume that operation instead.
+- `POST /api/v1/enrolments/exchange` takes an optional `attachment` proof
+  `{"enrolmentId", "machineFingerprint", "resumeKey"}`. An attachment enrolment
+  requires it; a legacy enrolment rejects it. The proof must name the same
+  enrolment and fingerprint, and `resumeKey` is a 64-hex secret the installer
+  keeps locally. The credential is derived from the enrolment, code and resume
+  key, so repeating the exchange with the same proof after a lost response
+  returns the same credential instead of minting a second identity.
+- A successful attachment exchange adds the coding role to the parent's host
+  enrolment with one slot when it has none; other roles and caps are unchanged.
+
 #### Desired host record
 
 AGT-W63 I03 (Dossier decision D3, option A: one runner-host family) gives

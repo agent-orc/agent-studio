@@ -47,7 +47,10 @@ public sealed class CodingRoleAttachmentTests
         try
         {
             await authority.StartAsync(ct);
-            var fingerprint = CodingRoleAttachment.MachineFingerprint(File.ReadAllText("/etc/machine-id"));
+            // Hermetic machine ID: review sandboxes may lack or hide /etc/machine-id.
+            var machineId = Path.Combine(root, "machine-id");
+            File.WriteAllText(machineId, "0123456789abcdef0123456789abcdef\n");
+            var fingerprint = CodingRoleAttachment.MachineFingerprint(File.ReadAllText(machineId));
             var payload = new JoinPayload(2, authority.Urls.Single(), "enr_" + new string('a', 64), "1.2.3",
                 now, installation, runner, now.AddMinutes(15), HostId: "machine-b", EnrolmentId: operation,
                 Attachment: new CodingRoleAttachmentTarget("review-b", fingerprint));
@@ -108,6 +111,7 @@ public sealed class CodingRoleAttachmentTests
                     start.ArgumentList.Add(argument);
                 start.Environment["PATH"] = commands + ":" + Environment.GetEnvironmentVariable("PATH");
                 start.Environment["ATTACH_FIXTURE"] = root;
+                start.Environment["AGENT_SETUP_MACHINE_ID_FILE"] = machineId;
                 start.Environment["AGENT_SETUP_SKIP_ROOT_CHECK"] = "1";
                 start.Environment.Remove("AGENT_SETUP_SKIP_SYSTEMD");
                 start.Environment["AGENT_SETUP_SYSTEMCTL"] = manager;

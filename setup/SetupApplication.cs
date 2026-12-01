@@ -93,7 +93,7 @@ internal static class SetupApplication
         {
             var payload = ReadJoinPayload(options);
             var fingerprint = payload.Attachment is null ? null : CodingRoleAttachment.ValidateTarget(payload, options,
-                File.ReadAllText("/etc/machine-id"));
+                File.ReadAllText(CodingRoleAttachment.MachineIdPath));
             var route = await PreflightProbe.AuthorityAsync(new Uri(payload.ServerUrl), cancellationToken);
             if (route.Reachable != true || route.Trusted == false)
                 throw new InvalidOperationException("The selected Task Server route did not pass the reachability and TLS probe; no package was installed.");
