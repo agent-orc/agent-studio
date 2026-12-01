@@ -85,7 +85,7 @@ describe('FirstRunChecklistComponent probes', () => {
         getDetail: vi.fn(() => of({ info: { state: '2-ready' } })),
       } },
       { provide: WorkspaceManagerService, useValue: {} },
-      { provide: WorkspaceOverlaysService, useValue: {} },
+      { provide: WorkspaceOverlaysService, useValue: { select: vi.fn() } },
       { provide: RemoteHostsService, useValue: { hosts: host, reload: vi.fn() } },
       { provide: ProviderAuthStatusService, useValue: { statuses: badges, refresh: vi.fn(), ...deviceLogins } },
       { provide: CodexSignInDialogService, useValue: {} },
@@ -497,6 +497,77 @@ describe('FirstRunChecklistComponent probes', () => {
     request.flush({ joinToken: 'aosj2-example', runnerId: 'linux-a', expiresAt: 'soon' });
     await issuance;
     expect(component.joinCommand()).toContain('--join-token-file ./join.token');
+    fixture.destroy();
+  });
+
+  it('points the networked monolith to runner enrollment instead of the join form', () => {
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/installation').flush({}, { status: 404, statusText: 'Not Found' });
+    http.expectOne('/api/auth/status').flush(authStatus());
+    http.expectOne('/api/v1/projects').flush({}, { status: 404, statusText: 'Not Found' });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="first-run-join-host"]')).toBeNull();
+    const pointer = root.querySelector('[data-testid="first-run-join-monolith"]') as HTMLElement;
+    expect(pointer.textContent).toContain('New enrollment code');
+    (root.querySelector('[data-testid="first-run-open-runner-enrollment"]') as HTMLButtonElement).click();
+    expect(TestBed.inject(WorkspaceOverlaysService).select).toHaveBeenCalledWith('access');
+    http.expectNone('/api/v1/management/host-join-tokens');
+    fixture.destroy();
+  });
+
+  for (const [status, body, code] of [
+    [400, { error: 'invalid-host-join-request' }, 'invalid-host-join-request'],
+    [403, { code: 'owner-role-required', message: 'x' }, 'owner-role-required'],
+    [409, { code: 'enrolment-conflict', message: 'x' }, 'enrolment-conflict'],
+  ] as const) {
+    it(`shows the standalone Task Server error code for ${status}`, async () => {
+      const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+      fixture.detectChanges();
+      http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
+      http.expectOne('/api/v1/projects').flush([]);
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-testid="first-run-join-monolith"]')).toBeNull();
+      expect(root.querySelector('[data-testid="first-run-join-host"]')).not.toBeNull();
+      const component = fixture.componentInstance;
+      component.joinServerUrl.set('https://studio.example.test');
+      component.joinRunnerName.set('linux-a');
+      component.joinRole.set('review');
+      const issuance = component.generateJoinToken();
+      http.expectOne('/api/v1/management/host-join-tokens').flush(body, { status, statusText: 'Error' });
+      await issuance;
+      expect(component.joinError()).toBe(`The join token could not be issued (${status}: ${code}).`);
+      fixture.destroy();
+    });
+  }
+
+  it('keeps the generic join message when the server gives no code', async () => {
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
+    http.expectOne('/api/v1/projects').flush([]);
+    const component = fixture.componentInstance;
+    component.joinServerUrl.set('https://studio.example.test');
+    component.joinRunnerName.set('linux-a');
+    component.joinRole.set('review');
+    const issuance = component.generateJoinToken();
+    http.expectOne('/api/v1/management/host-join-tokens').flush(null, { status: 500, statusText: 'Error' });
+    await issuance;
+    expect(component.joinError()).toContain('Check the host name and owner session.');
+    fixture.destroy();
+  });
+
+  it('shows neither the join form nor the monolith pointer on the local profile', () => {
+    authStatus.set({ authenticated: true, profile: 'local', bootstrapRequired: false });
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/projects').flush([]);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-testid="first-run-join-host"]')).toBeNull();
+    expect(root.querySelector('[data-testid="first-run-join-monolith"]')).toBeNull();
     fixture.destroy();
   });
 
