@@ -100,6 +100,16 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
         lock (_gate) return View(LoadRequired(CasePath(projectId, id)), clock.GetUtcNow());
     }
 
+    /// <summary>Uses the current case under the same gate as case appends and retention changes.</summary>
+    public T WithCase<T>(string projectId, Guid id, Func<OperatorCaseView?, T> use)
+    {
+        lock (_gate)
+        {
+            var stored = Load(CasePath(projectId, id));
+            return use(stored is null ? null : View(stored, clock.GetUtcNow()));
+        }
+    }
+
     public IReadOnlyList<OperatorCaseSummary> List(string projectId, string? family, string? provenance)
     {
         lock (_gate)
