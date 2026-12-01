@@ -95,6 +95,9 @@ public sealed class PersonaSchedulingService
         }
     }
 
+    internal IDisposable? TryGuardAssignmentPublication(Func<IDisposable?> acquire)
+        => AssignmentPublicationGuard.TryEnter(_gate, acquire);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
     private readonly string? _root;

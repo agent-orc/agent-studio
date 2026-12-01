@@ -63,9 +63,11 @@ internal sealed class InstallationAssignmentRunner(InstallationAssignments assig
                     throw new InvalidOperationException("The assignment model is unpriced.");
 
                 var charged = claim.Execution.Spent.Add(claim.Execution.Unreconciled);
-                var output = MonolithTransitionAdapter.AssignmentOutputLimit(claim.TokenLimit - charged.Tokens,
-                    claim.UsdLimit - charged.Usd, inputTokens, estimate.InputUsd, basis.OutputPerMillion,
-                    InstallationResearchCards.MaximumAssignmentOutput);
+                int OutputAllowance(AssignmentUsage usage) =>
+                    MonolithTransitionAdapter.AssignmentOutputLimit(claim.TokenLimit - usage.Tokens,
+                        claim.UsdLimit - usage.Usd, inputTokens, estimate.InputUsd, basis.OutputPerMillion,
+                        InstallationResearchCards.MaximumAssignmentOutput);
+                var output = OutputAllowance(charged);
                 if (output < MinimumOutput)
                 {
                     assignments.FinishExecution(claim, "budget-exhausted", "budget-exhausted");
@@ -94,7 +96,7 @@ internal sealed class InstallationAssignmentRunner(InstallationAssignments assig
                 if (!assignments.CheckExecution(claim)) return;
                 if (report is null)
                 {
-                    if (!withinLimit || reply.OutputLimitReached)
+                    if (!withinLimit || reply.OutputLimitReached && OutputAllowance(charged.Add(spent)) < MinimumOutput)
                         assignments.FinishExecution(claim, "budget-exhausted", "budget-exhausted");
                     else
                         assignments.FinishExecution(claim, "interrupted", "execution-interrupted");
@@ -107,7 +109,7 @@ internal sealed class InstallationAssignmentRunner(InstallationAssignments assig
             var project = projects.FindById(claim.Project);
             if (project is null) return;
             var outcome = await completion.PublishAssignmentAsync(claim.Card, project.StorageLocation, report,
-                () => assignments.CheckExecution(claim), step.Token);
+                () => assignments.CheckExecution(claim), () => assignments.TryGuardPublication(claim), step.Token);
             if (outcome.Status != ExternalCompletionStatus.Success)
                 throw new IOException("Assignment evidence could not be published.");
             assignments.FinishExecution(claim, "published");

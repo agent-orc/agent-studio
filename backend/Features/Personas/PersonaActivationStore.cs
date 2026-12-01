@@ -198,6 +198,9 @@ public sealed partial class PersonaActivationStore
 
     public PersonaListResponse List(string workspaceId) => WithSnapshot(workspaceId, snapshot => snapshot);
 
+    internal IDisposable? TryGuardAssignmentPublication(Func<IDisposable?> acquire)
+        => AssignmentPublicationGuard.TryEnter(_gate, acquire);
+
     /// <summary>Keep activation mutations excluded until a short, synchronous dependent write completes.</summary>
     internal T WithSnapshot<T>(string workspaceId, Func<PersonaListResponse, T> use)
     {

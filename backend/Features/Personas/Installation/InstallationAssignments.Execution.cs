@@ -52,6 +52,10 @@ public sealed partial class InstallationAssignments
             (card.State == TaskStates.Backlog || item.Execution.PendingReport is not null &&
                 card.ExternalCompletion?.Source == InstallationAssignmentRunner.ResultSource)));
 
+    internal IDisposable? TryGuardPublication(AssignmentClaim claim) =>
+        installation.TryGuardAssignmentPublication(() => ledger.TryGuardAssignmentPublication(() =>
+            security.TryGuardAssignmentPublication(() => CheckExecution(claim))));
+
     internal bool ReserveExecutionCall(AssignmentClaim claim, AssignmentUsage maximum) =>
         WithClaimAuthority(claim, (state, row, item, card) =>
         {

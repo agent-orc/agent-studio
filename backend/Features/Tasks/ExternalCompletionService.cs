@@ -83,15 +83,15 @@ public sealed class ExternalCompletionService
             return new(ExternalCompletionStatus.InvalidRequest, "This evidence source is reserved for the assignment runner.");
         if (_scanner.FindJob(jobId, watchPath) is not { } card ||
             !AgentStudio.Runner.MonolithTransitionAdapter.IsInstallationAssignment(card.CreationSource))
-            return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, ct);
+            return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, null, ct);
 
         await _assignmentPublications.WaitAsync(ct);
-        try { return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, ct); }
+        try { return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, null, ct); }
         finally { _assignmentPublications.Release(); }
     }
 
     internal async Task<ExternalCompletionOutcome> PublishAssignmentAsync(string jobId, string watchPath,
-        string report, Func<bool> authorised, CancellationToken ct)
+        string report, Func<bool> authorised, Func<IDisposable?> acquirePublicationGuard, CancellationToken ct)
     {
         const string source = Personas.InstallationAssignmentRunner.ResultSource;
         await _assignmentPublications.WaitAsync(ct);
@@ -124,7 +124,7 @@ public sealed class ExternalCompletionService
                 Summary = "Installation assignment research report. The report includes the attempt's usage receipt.",
                 Source = source,
                 AssignmentReportHtml = report,
-            }, card.CreatedBy, authorised, ct);
+            }, card.CreatedBy, authorised, acquirePublicationGuard, ct);
         }
         finally { _assignmentPublications.Release(); }
     }
@@ -135,7 +135,7 @@ public sealed class ExternalCompletionService
 
     private async Task<ExternalCompletionOutcome> CompleteCoreAsync(
         string jobId, string? watchPath, ExternalCompletionRequest request, string actor,
-        Func<bool>? assignmentAuthority, CancellationToken ct)
+        Func<bool>? assignmentAuthority, Func<IDisposable?>? acquirePublicationGuard, CancellationToken ct)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.Summary))
             return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest, "summary is required.");
@@ -292,7 +292,12 @@ public sealed class ExternalCompletionService
             : await _transitions.MoveAsync(
                 jobId, targetState, watchPath, ct, cause: moveCause,
                 transitionCause: LaneChangeCauses.ExternalCompletion, transitionDetail: source,
-                expectedSourceState: assignmentAuthority is null ? null : TaskStates.Backlog);
+                expectedSourceState: assignmentAuthority is null ? null : TaskStates.Backlog,
+                acquireMoveGuard: acquirePublicationGuard is null ? null : _ =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return acquirePublicationGuard();
+                });
         var afterFolder = beforeFolder;
         switch (move.Status)
         {
@@ -312,6 +317,7 @@ public sealed class ExternalCompletionService
                     ExternalCompletionStatus.MoveFailed, "Task disappeared before the lane move.", jobId);
             case MoveJobStatus.TargetFolderExists:
             case MoveJobStatus.DirectoryLocked:
+            case MoveJobStatus.SourceStateMismatch when acquirePublicationGuard is not null:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, move.Message, jobId);
             default:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveFailed, move.Message, jobId);

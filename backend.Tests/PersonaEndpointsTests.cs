@@ -608,21 +608,52 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
-    public async Task Assignment_runner_retry_uses_the_durable_remaining_allowance_and_publishes_to_review()
+    public async Task Assignment_publication_refuses_a_lane_move_after_the_owner_withdraws_authority()
+    {
+        using var factory = BuildAssignmentFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var (assignments, claim, _) = await AdmitAssignmentAsync(factory, owner);
+        var card = AssignmentCard(factory, claim);
+        var checks = 0;
+        var outcome = await factory.Services.GetRequiredService<ExternalCompletionService>().PublishAssignmentAsync(
+            claim.Card, card.WatchPath, "<!doctype html><html><body>Assignment report</body></html>", () =>
+            {
+                var authorised = assignments.CheckExecution(claim);
+                if (++checks == 2)
+                    assignments.Control(claim.AssignmentId, "cancel", claim.Revision, null);
+                return authorised;
+            }, () => assignments.TryGuardPublication(claim), default);
+
+        Assert.True(File.Exists(ReportDeliverable.ResearchReportFile(card.FolderPath)));
+        Assert.Equal(ExternalCompletionStatus.MoveConflict, outcome.Status);
+        Assert.Equal(TaskStates.Backlog, AssignmentCard(factory, claim).State);
+        Assert.Equal("cancelled", AssignmentItem(factory, claim).Execution!.State);
+    }
+
+    [Theory]
+    [InlineData(6_000, 8_000, "other")]
+    [InlineData(4_000, InstallationResearchCards.MaximumAssignmentOutput, "max_output_tokens")]
+    public async Task Assignment_runner_retry_uses_the_durable_remaining_allowance_and_publishes_to_review(
+        int input, int spentOutput, string incomplete)
     {
         using var factory = BuildAssignmentFactory();
         using var owner = await OwnerClientAsync(factory);
         var (assignments, claim, path) = await AdmitAssignmentAsync(factory, owner);
-        const long input = 6_000;
-        var first = AssignmentRunner(factory, (request, _) => Task.FromResult(
-            request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal)
-                ? ProviderJson(new { input_tokens = input })
-                : AssignmentReply(claim, input, 8_000, "other")));
+        var first = AssignmentRunner(factory, async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return ProviderJson(new { input_tokens = input });
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            if (incomplete == "max_output_tokens")
+                Assert.Equal(spentOutput, json.RootElement.GetProperty("max_output_tokens").GetInt32());
+            return AssignmentReply(claim, input, spentOutput, incomplete);
+        });
         await first.RunAsync(claim, default);
         var reopened = new PersonaSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
         var held = reopened.AssignmentLedger(state => (state, Assert.Single(state.Find(claim.AssignmentId).Occurrences)));
         Assert.Equal("held", held.State);
-        Assert.Equal(14_000, held.Execution!.Spent.Tokens);
+        Assert.Equal("interrupted", held.Execution!.State);
+        Assert.Equal(input + spentOutput, held.Execution.Spent.Tokens);
         Assert.True(held.Execution.Spent.Usd > 0);
 
         await ReadOk(owner.PostAsJsonAsync(path + "/control",
@@ -646,12 +677,12 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.InRange(limit, 16, (int)(claim.TokenLimit - held.Execution.Spent.Tokens - input));
         var finished = AssignmentItem(factory, claim);
         Assert.Equal("published", finished.Execution!.State);
-        Assert.Equal(20_010, finished.Execution.Spent.Tokens);
+        Assert.Equal(held.Execution.Spent.Tokens + input + 10, finished.Execution.Spent.Tokens);
         Assert.InRange(finished.Execution.Spent.Usd, held.Execution.Spent.Usd, claim.UsdLimit);
         var reviewed = AssignmentCard(factory, claim);
         Assert.Equal(TaskStates.HumanReview, reviewed.State);
         var report = File.ReadAllText(ReportDeliverable.ResearchReportFile(reviewed.FolderPath));
-        Assert.Contains("20010 tokens", report);
+        Assert.Contains(FormattableString.Invariant($"{finished.Execution.Spent.Tokens} tokens"), report);
         Assert.Contains("&lt;script&gt;", report);
         Assert.Null(assignments.ClaimExecution());
     }

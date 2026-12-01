@@ -376,6 +376,9 @@
       interruption. The Owner can retry a held execution. A lost provider receipt
       keeps its maximum charge reserved, and a saved report resumes publication
       without another model call. See the <a href="../system/domains/runner.md#installation-assignment-execution">runner contract</a>.</p>
+    <p>A provider output limit holds the execution for retry when the remaining
+      envelope can fund another request. The runner rechecks authority under
+      the lane lock before moving the report to Human Review.</p>
   </section>
 
   <!-- ============================ 3. CASE LOG ============================ -->
@@ -4099,6 +4102,13 @@
           <td>Delivery <code>e9e8b731453b</code> stopped at <code>merge-into-develop</code> after the direct merge, mechanical merge, and rebase fallback encountered conflicts. No CLI crashed.</td>
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
+        </tr>
+        <tr id="case-agt-4649-assignment-output-limit">
+          <td>2026-12-01</td>
+          <td><code>AGT-4649</code><br><span class="small">assignment-output-limit</span></td>
+          <td>No CLI crashed. Remote Review found that a provider output limit could leave the card in Backlog with a terminal budget status despite available allowance.</td>
+          <td>The runner classified every provider output limit as budget exhaustion.</td>
+          <td>The execution now enters the held state when another request fits. The Owner can retry against the same allowance.</td>
         </tr>
       </tbody>
     </table>
