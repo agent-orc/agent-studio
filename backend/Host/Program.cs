@@ -205,6 +205,7 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -904,6 +905,11 @@ builder.Services.AddSingleton<TaskWatcherService>();
 // SetIndexCache so existing ScanAllJobs callers transparently benefit.
 builder.Services.AddSingleton<TaskIndexCache>();
 builder.Services.AddHostedService<TaskIndexCacheDiagnosticsService>();
+// AGT-4651: periodic census of the largest long-lived collections per owner,
+// so slow heap growth names its owner in the backend log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensus>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
 // generation to board-summaries.db, and a cold board read answers from them
@@ -1045,6 +1051,8 @@ if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CodingYieldAdvisor>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ReviewInfrastructureRetryScheduler>());
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CauseBreakerHostedService>());
+    // AGT-4660: receipts of remote coding attempts that ended without a completion.
+    builder.Services.AddHostedService<RemoteAttemptReceiptSweep>();
 }
 builder.Services.AddSingleton(sp => new RunLeaseService(
     sp.GetRequiredService<ILogger<RunLeaseService>>(),
@@ -1398,6 +1406,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.TaskSpawnerPostStepRunner>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.FailureInterventionService>();
 builder.Services.AddSingleton<AspectRunnerService>();
 builder.Services.AddSingleton<RemoteReviewPlanBuilder>();
+builder.Services.AddSingleton<RemoteReviewChangeSizeMeter>();
 builder.Services.AddSingleton<IntegrationBranchGateReporter>();
 builder.Services.AddSingleton<RemotePipelineReviewEvidenceProjector>();
 builder.Services.AddSingleton<AgentStudio.Review.CodeReviewStepService>();
@@ -1623,6 +1632,7 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
+builder.Services.AddOperatorAdmission();
 builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
     () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
@@ -2120,6 +2130,7 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorAdmissionRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {

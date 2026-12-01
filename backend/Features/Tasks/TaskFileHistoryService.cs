@@ -460,7 +460,18 @@ public sealed class TaskFileHistoryService
         return TaskFileLookupResult<IReadOnlyList<WorkspaceResultFileVersion>>.Ok(versions, TaskFileSources.Workspace);
     }
 
-    internal IReadOnlyDictionary<string, string>? ReadMagazineResult(TaskInfo task, string? acceptedVersion)
+    internal IReadOnlyDictionary<string, string>? ReadMagazineResult(TaskInfo task, string? acceptedVersion) =>
+        ReadReviewedResult(task, acceptedVersion, AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles,
+            AgentStudio.Magazine.AcceptedResearchArticlePublisher.FileLimit);
+
+    internal bool IsAcceptedAssignmentResult(TaskInfo task, string version) =>
+        ReadReviewedResult(task, version, ["results/deliverables.md", ReportDeliverable.ResearchReportPath],
+            _ => BoundedFileRead.EvidenceTextBytes) is { } result
+            && !string.IsNullOrWhiteSpace(result["results/deliverables.md"])
+            && ReportDeliverable.IsResearchReportHtml(result[ReportDeliverable.ResearchReportPath]);
+
+    private IReadOnlyDictionary<string, string>? ReadReviewedResult(TaskInfo task, string? acceptedVersion,
+        IReadOnlyList<string> files, Func<string, int> fileLimit)
     {
         var budget = new GitCallBudget(_gitCallBudget, clock: _clock);
         var root = ResolveGitRoot(budget, task.WatchPath);
@@ -523,11 +534,11 @@ public sealed class TaskFileHistoryService
             var prefix = metadata[..(metadata.LastIndexOf('/') + 1)];
             var acceptedPrefix = acceptedMetadata is null ? null : acceptedMetadata[..(acceptedMetadata.LastIndexOf('/') + 1)];
             var bundle = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var file in AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles)
+            foreach (var file in files)
             {
                 var blob = RegularBlob(commit, prefix + file);
                 if (blob is null || acceptedPrefix is not null && blob != RegularBlob(acceptedCommit!, acceptedPrefix + file)
-                    || ReadBlob(blob, AgentStudio.Magazine.AcceptedResearchArticlePublisher.FileLimit(file)) is not { } text)
+                    || ReadBlob(blob, fileLimit(file)) is not { } text)
                     return null;
                 bundle.Add(file, text);
             }

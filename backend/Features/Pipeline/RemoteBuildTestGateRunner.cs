@@ -86,7 +86,13 @@ public sealed class RemoteBuildTestGateRunner(
         var selectedTransport = relocation is null ? transport : RelocationTransportFactory?.Invoke(relocation.Section)
             ?? new RemoteGateTransport(configuration ?? throw new InvalidOperationException("Relocation requires gate configuration."),
                 (loggers ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).CreateLogger<RemoteGateTransport>(),
-                relocation.Section, new GateSlotUsageTracker(configuration));
+                relocation.Section, new GateSlotUsageTracker(configuration), pinnedHost: relocation.Host);
+        // The replay reserved and charged one destination host; a section that
+        // now names another host must not receive the gate under that charge.
+        if (relocation is not null && configuration is not null && !string.Equals(
+                configuration[relocation.Section + ":SshHost"]?.Trim(), relocation.Host, StringComparison.OrdinalIgnoreCase))
+            return Failure(request, BuildTestGateFailureKind.Environment,
+                $"The relocation destination {relocation.Section} no longer names the reserved host.");
         if (relocation is not null) request = request with { DisableVerdictCache = true };
         using var gateCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var registration = cancellationRegistry?.Register(request.Project, request.JobId, gateCancellation,
@@ -218,10 +224,13 @@ internal sealed class GateEnvironmentRelocationScope : IDisposable
     private readonly string _project;
     private readonly string _jobId;
     internal string Section { get; }
+    /// <summary>The destination host bound to the replay's reservation and budget charge.</summary>
+    internal string Host { get; }
 
-    internal GateEnvironmentRelocationScope(string section, string project, string jobId)
+    internal GateEnvironmentRelocationScope(string section, string host, string project, string jobId)
     {
         Section = section;
+        Host = host;
         _project = project;
         _jobId = jobId;
         _prior = Current.Value;

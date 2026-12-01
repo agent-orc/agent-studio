@@ -550,6 +550,7 @@ public sealed partial class BatchGatePilotService
 
     private async Task TickCoreAsync(CancellationToken ct, bool replanMovedBase)
     {
+        using var work = _scanner.BeginIndexWork("batch-tick");
         var baseMovedDuringPlanning = false;
         await _tick.WaitAsync(ct).ConfigureAwait(false);
         try

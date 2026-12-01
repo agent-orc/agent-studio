@@ -51,6 +51,21 @@ public sealed class IntegrationConflictRecovery
     private static string Sha(RemoteDeliveryIntegrationRequest request)
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
 
+    /// <summary>The delivery SHA the lane merges and the conflict receipt names.</summary>
+    internal static string DeliverySha(RemoteDeliveryIntegrationRequest request) => Sha(request);
+
+    /// <summary>
+    /// AGT-4657: true when this exact delivery already holds a conflict receipt
+    /// for its target, or the receipt cannot be read. Its round was started or
+    /// refused once; the lane head replays or retries it as before.
+    /// </summary>
+    internal static bool HoldsConflict(RemoteDeliveryIntegrationRequest request, string deliverySha)
+    {
+        var receipt = Read(request.JobFolderPath, out var unreadable);
+        return unreadable || receipt is not null && receipt.Target == request.IntegrationBranch
+            && string.Equals(receipt.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool SaveMechanicalFallbackBase(GitService git, string? repoRoot, string folder,
         ContinuationBaseRecord result, bool resolutionReported = false)
     {
