@@ -205,6 +205,7 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -1623,6 +1624,7 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
+builder.Services.AddOperatorAdmission();
 builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
     () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
@@ -2120,6 +2122,7 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorAdmissionRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {

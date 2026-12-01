@@ -1192,6 +1192,10 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` | none | `600` | Review output silence window in seconds. `0` selects the 600-second fallback. The window applies only when it is shorter than the effective command budget. See [Review command watchdogs](#review-command-watchdogs). |
 | `RUNNER_POLL_SECONDS` | `--poll-seconds` | `5` | Delay after an empty claim poll. |
 | `RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS` | `--server-request-timeout-seconds` | `60` | Hard deadline for every Task Server HTTP request, including capability advertisement and worker-loss release. |
+| `RUNNER_GIT_NETWORK_TIMEOUT_SECONDS` | none | `120` | Per-command deadline for runner-owned Git clone, fetch, remote ref lookup, and push. |
+| `RUNNER_GIT_LOCAL_TIMEOUT_SECONDS` | none | `45` | Deadline for each local Git command, stale-lock check, and shared-repository gate wait. |
+| `RUNNER_GIT_CLEANUP_TIMEOUT_SECONDS` | none | `60` | Independent budget for stopped-work salvage and probe cleanup, including their termination allowance. |
+| `RUNNER_GIT_TERMINATION_TIMEOUT_SECONDS` | none | `3` | Maximum wait to kill Git and drain its output, capped at one quarter of the cleanup budget. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
 | `RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES` | env only | `60` | Coding and review provider-auth caches release a limit with no reset time after this many minutes since the latest limit observation. Positive integers only; invalid values use the default. Recovery advertises `ready` with `unverified` health and logs `provider-auth recovered provider=... after=...`. Known reset times take precedence. |
 | `RUNNER_CLAIM_MAX_LOAD_PER_CORE` | `--claim-max-load-per-core` | `1.5` | Load-per-core ceiling for new work. Coding uses the sustained gate below; Review checks it immediately before each single-slot claim. |
@@ -2165,7 +2169,7 @@ archive time, so a late edit only extends retention. A Task Server that cannot
 answer leaves the card state unknown; only the per-card limit applies then. The
 integration branch is the branch the project's stable checkout
 (`$RUNNER_WORKDIR/<project>/repo`) was last prepared on. The sweep fetches that
-clone under the same Git metadata lock as task preparation. A ref is deleted
+clone under the same repository gate as task preparation. A ref is deleted
 with a lease-guarded push (`--force-with-lease=<ref>:<sha>`), so a ref that
 moved since it was read is rejected rather than deleted. The Git credential on
 the host therefore needs delete permission on
@@ -2326,6 +2330,43 @@ and both effective URLs.
 one-time startup write probe. They verify baseline host capability only. Every
 claimed project must have write credentials for its registry URL; the global
 probe URLs do not rewrite project clone remotes.
+
+#### Runner Git deadlines and recovery
+
+Set the Git deadline variables in the runner service environment. Each takes
+an integer from 1 through 86400 seconds. An unset or invalid value uses the
+documented default. Preparation, result handoff, project chat, attachment
+exclusions, and the salvage ref sweep share a gate per canonical Git common
+directory. Git commands in unrelated clones use independent gates.
+If the termination wait expires, the caller returns within its budget and
+the runner keeps the affected clone fenced until Git has stopped.
+
+Look for `runner-git-timeout` in the runner journal. The detail identifies
+the operation as `Network`, `Local`, or `Cleanup` and names the Git verb or
+gate. A timed-out Git command may have reached the remote before it was
+interrupted. Preserve these recovery records and rerun through the runner so
+it can check the remote and enforce the attempt fence.
+
+- **Worktree salvage.** The checkout and its lease can remain under
+  `$RUNNER_WORKDIR/<project>/worktrees/`. A salvage timeout records
+  `.leases/<card>.json.cleanup-pending.json` below that directory with the
+  worktree path, attempt, and fence. Legacy worktrees omit the project
+  directory. The runner retries from the retained checkout and removes the
+  marker when it clears the lease after successful teardown.
+- **Remote probe refs.** The runner writes a `*.pending` file under
+  `.git-probe-cleanup/<scope-hash>/` before pushing each probe ref. Project
+  preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The
+  startup probe stores them under `$RUNNER_WORKDIR/`. The next matching
+  probe skips records held by an active publisher and retries abandoned
+  records using the same runner identity and remote. It clears a record after
+  the delete succeeds or Git confirms the ref is absent.
+- **Disposable startup clones.** A sibling
+  `.git-push-probe-<id>.clone-pending` file under `$RUNNER_WORKDIR/`
+  tracks each clone from creation through deletion. Startup retries
+  abandoned records and skips those held by a live probe or its deletion
+  worker. If `runner-git-push-probe-cleanup-pending` persists, check host
+  disk and permissions. Older clones with no marker can be removed after
+  the runner is stopped and the directory is verified to be a startup probe.
 
 ### Push identity setup
 

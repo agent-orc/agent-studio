@@ -679,10 +679,16 @@ under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
 (`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
 Git metadata in nested repositories. For a linked worktree, both the per-worktree
-and common Git directories must be covered by the digest. Each symlink hop must
-target a covered path, including when the link is in Git metadata. Recovery
-settles as `inconclusive` when the covered inputs change or a link points into
-an excluded or external directory.
+and common Git directories must be covered by the digest. The digest includes
+the linked worktree's effective Git configuration, including active includes.
+The pinned checkout's digest covers Git configuration, refs, and the resolved
+values of HEAD and covered refs. The object store, reflogs, and dedicated
+post-merge observation ref are excluded from the walk. Observer fetches
+disable tag auto-follow, submodule recursion, and automatic maintenance.
+Each symlink hop must target a covered path outside the pinned checkout's
+Git directory. Recovery settles as
+`inconclusive` when the covered inputs change or a link points into an excluded
+or external directory.
 Accepted delivery removes both writable roots. Older journals retain their
 checkout-local temp path when resuming completed commands. Linux recovery reaps
 orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
@@ -1632,6 +1638,28 @@ is behind their current integration tip. They replay the final delivery tree's
 net change against the merge base as one commit on the tip. The gate and push
 use that exact commit, and the card maps each delivery commit absent from the
 tip to it. A tree conflict names its files and starts an agent round.
+
+Queued conflict precheck (AGT-4657). Every confirmed push of an integration
+branch (`MergeIntoDevelopRunner.Published`, inline or from the push worker)
+checks each delivery still waiting in `RemoteDeliveryIntegrationCoordinator`
+for that target against the pushed tip with `GitService.PrecheckQueuedDelivery`.
+The check is read-only: `git merge-tree` and the in-memory commit replay write
+unreferenced objects only, never a ref, an index or the developer checkout.
+It follows the lane stages: the net-change replay for a delivery with merge
+commits; otherwise the direct merge, then the mechanical merge, then the
+commit-by-commit replay. When a registered append-only rule or a recorded
+rerere resolution could still resolve every conflicted file, or a Git fact
+cannot be read, the verdict is undecided and the lane head decides as before.
+A conflict leaves the queue at once through the lane's own conclusion: the same
+`integration-conflict-recovery.json` receipt (its original delivery time is
+the re-entry position), the same budgeted round from `IntegrationAgentRoundService`,
+the same `ejected` lane row and conflict-ledger record. The pure
+`IntegrationConflictPolicy.Precheck` skips a delivery of another or a `main`
+target, a superseded review, a quarantined card, a delivery SHA that already
+holds a conflict receipt, and a delivery held behind an older conflict owner
+on its paths. Each check writes one `conflict-precheck` lane row with the tip
+(`receipt`) and `deliverySha`; a second push of the same tip, also after a
+restart, checks that delivery again only when no such row exists.
 When the per-task integration route creates a merge commit, its subject names
 the delivered card key and title. `MergeIntoDevelopRunner` supplies that identity
 to `GitService` for direct and mechanically recovered merges, so first-parent

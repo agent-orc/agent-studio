@@ -80,6 +80,7 @@ public sealed class EngineTaskServerClient : IDecisionReceiptPlane, IEngineArtif
             ?? throw new EngineTaskServerException((int)response.StatusCode, "Task Server returned an empty steering receipt.");
     }
 
+    /// <summary>Submit the decision. A monolith receipt can be in applying status.</summary>
     public Task<OrchestrationRunDto> CompleteStageAsync(
         string runId,
         CompleteOrchestrationStageRequest request,

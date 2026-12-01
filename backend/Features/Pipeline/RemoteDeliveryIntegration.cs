@@ -109,6 +109,12 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private readonly DeliveryIntegrationQueueBoard _board;
     private long _sequence;
     private readonly IntegrationConflictRecovery? _conflictRecovery;
+    private readonly Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? _precheck;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _precheckGates =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Lane row of one read-only conflict check of a queued delivery against a published tip (AGT-4657).</summary>
+    public const string ConflictPrecheckEvent = "conflict-precheck";
 
     /// <summary>Error prefix of a review-driven delivery refused at dequeue because its card was reissued (AGT-3091).</summary>
     public const string ReviewedDeliverySupersededError = "reviewed-delivery-superseded";
@@ -160,8 +166,29 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             configuration: null,
             planTrain: queue => PlanTrainAsync(runner, queue),
             queueBoard: queueBoard,
-            conflictRecovery: git is null ? null : new IntegrationConflictRecovery(git, scanner))
+            conflictRecovery: git is null ? null : new IntegrationConflictRecovery(git, scanner),
+            precheck: git is null ? null : (request, tip) => PrecheckDelivery(git, request, tip))
     {
+        runner.Published += SchedulePrecheck;
+    }
+
+    /// <summary>
+    /// AGT-4657: the read-only lane check of one queued delivery, inside the
+    /// same conflict-evidence scope the lane merge opens for its card.
+    /// </summary>
+    private static QueuedDeliveryPrecheck PrecheckDelivery(GitService git, RemoteDeliveryIntegrationRequest request, string tip)
+    {
+        var deliverySha = IntegrationConflictRecovery.DeliverySha(request);
+        var subject = ReviewSubjectStore.Read(request.JobFolderPath);
+        var review = ReviewVerificationStore.Read(request.JobFolderPath);
+        using var capture = IntegrationConflictCapture.Begin(request.Project, subject?.TaskKey ?? request.JobId,
+            request.IntegrationBranch, deliverySha, subject?.BaseSha,
+            reviewedAt: review is { Outcome: "Pass" } && review.VerifiedAtUtc != default
+                && string.Equals(review.ResultSha, deliverySha, StringComparison.OrdinalIgnoreCase)
+                ? review.VerifiedAtUtc : null);
+        return git.PrecheckQueuedDelivery(
+            git.ResolveRepoRootForWatchPath(request.WatchPath) ?? request.WatchPath ?? string.Empty,
+            request.IntegrationBranch, tip, deliverySha);
     }
 
     /// <summary>
@@ -222,9 +249,11 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         IConfiguration? configuration = null,
         Func<IReadOnlyList<RemoteDeliveryIntegrationRequest>, Task>? planTrain = null,
         DeliveryIntegrationQueueBoard? queueBoard = null,
-        IntegrationConflictRecovery? conflictRecovery = null)
+        IntegrationConflictRecovery? conflictRecovery = null,
+        Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? precheck = null)
     {
         _conflictRecovery = conflictRecovery;
+        _precheck = precheck;
         _planTrain = planTrain;
         _board = queueBoard ?? new DeliveryIntegrationQueueBoard();
         _integrate = integrate;
@@ -484,17 +513,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 {
                     var replay = _conflictRecovery?.Replay(delivery.Request);
                     result = replay ?? await _integrate(delivery.Request).ConfigureAwait(false);
-                    if (replay is null && _conflictRecovery?.Record(delivery.Request, result) is { } persistenceError)
-                    {
-                        _recordFailure(delivery.Request, AcceptedIntegrationFailureCodes.IntegrationError,
-                            "The integration conflict recovery receipt could not be saved.", persistenceError);
-                        result = result with
-                        {
-                            Outcome = MergeIntoIntegrationOutcome.Error,
-                            FailureCode = AcceptedIntegrationFailureCodes.IntegrationError,
-                            Error = persistenceError,
-                        };
-                    }
+                    if (replay is null) result = RecordConflictReceipt(delivery.Request, result);
                 }
                 if (MonolithTransitionAdapter.IntegrationResult(result.Outcome.ToString(), 0).Action
                     == AgentStudio.OrchestrationDecisions.IntegrationResultAction.Requeue)
@@ -514,71 +533,231 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     PublishBoard(project, projectQueue);
                     continue;
                 }
-                // The runner's publication fence already decided a merge; its
-                // result stays true. Only an unmerged delivery could still start
-                // a stale repair round, so recheck card and profile ownership.
-                if (result.Outcome is MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict
-                    && (!_isCurrentReview(delivery.Request) || !_isAdmissibleDelivery(delivery.Request)))
-                {
-                    _logger.LogInformation(
-                        "remote-delivery-integration continuation project={Project} job={JobId} started=False reason={Reason}",
-                        delivery.Request.Project,
-                        delivery.Request.JobId,
-                        MergeIntoDevelopRunner.SupersededReviewGenerationError);
-                }
-                else if (result.Outcome is MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict)
-                {
-                    var continuation = await _startAgentRound(
-                        delivery.Request,
-                        result).ConfigureAwait(false);
-                    if (continuation.BudgetExhausted)
-                    {
-                        result = result with
-                        {
-                            AutomaticRecoveryDetail = continuation.Reason,
-                            AutomaticRecoveryBudgetUsed = continuation.BudgetUsed,
-                            AutomaticRecoveryBudgetLimit = continuation.BudgetLimit,
-                        };
-                    }
-                    _logger.LogInformation(
-                        "remote-delivery-integration continuation project={Project} job={JobId} started={Started} reason={Reason}",
-                        delivery.Request.Project,
-                        delivery.Request.JobId,
-                        continuation.Started,
-                        continuation.Reason);
-                }
-                IntegrationLaneEvents.Append(delivery.Request.JobFolderPath,
-                    delivery.Request.Project, delivery.Request.JobId,
-                    result.Outcome.IsSuccessfulIntegration() ? "ready-to-publish" : "ejected",
-                    sequence: delivery.Sequence, outcome: result.Outcome.ToString(),
-                    reason: result.Error,
-                    receipt: result.Outcome.IsSuccessfulIntegration() ? result.MergedSha : null);
-                _board.RecordOutcome(project, delivery.Request.JobId,
-                    result.Outcome.IsSuccessfulIntegration() ? null : result.Error ?? result.Outcome.ToString());
-                CompleteDelivery(delivery, result);
-                if (result.Outcome.IsSuccessfulIntegration()) ReclaimAfterIntegration(delivery);
+                await ConcludeAsync(project, delivery, result).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(
-                    ex,
-                    "remote-delivery-integration failed project={Project} job={JobId} sequence={Sequence}",
-                    delivery.Request.Project,
-                    delivery.Request.JobId,
-                    delivery.Sequence);
-                _recordFailure(
-                    delivery.Request,
-                    AcceptedIntegrationFailureCodes.IntegrationError,
-                    "Immediate Remote delivery integration failed.",
-                    ex.Message);
-                _board.RecordOutcome(project, delivery.Request.JobId, ex.Message);
-                CompleteDelivery(delivery, MergeIntoIntegrationResult.Failed(
-                    AcceptedIntegrationFailureCodes.IntegrationError,
-                    ex.Message));
-                IntegrationLaneEvents.Append(delivery.Request.JobFolderPath,
-                    delivery.Request.Project, delivery.Request.JobId, "ejected",
-                    sequence: delivery.Sequence, outcome: "error", reason: ex.Message);
+                FailDelivery(project, delivery, ex);
             }
+        }
+    }
+
+    /// <summary>
+    /// Saves the conflict receipt of a merge result. A receipt that cannot be
+    /// saved turns the result into an integration error, so no round starts
+    /// without its retry guard.
+    /// </summary>
+    private MergeIntoIntegrationResult RecordConflictReceipt(
+        RemoteDeliveryIntegrationRequest request, MergeIntoIntegrationResult result)
+    {
+        if (_conflictRecovery?.Record(request, result) is not { } persistenceError) return result;
+        _recordFailure(request, AcceptedIntegrationFailureCodes.IntegrationError,
+            "The integration conflict recovery receipt could not be saved.", persistenceError);
+        return result with
+        {
+            Outcome = MergeIntoIntegrationOutcome.Error,
+            FailureCode = AcceptedIntegrationFailureCodes.IntegrationError,
+            Error = persistenceError,
+        };
+    }
+
+    /// <summary>
+    /// Ends a delivery that left the queue with a final result: starts the
+    /// automatic conflict round it owes, records the lane row and hands the
+    /// result to its caller. The lane head and the publication precheck
+    /// (AGT-4657) share this path, so both produce the same receipt and round.
+    /// </summary>
+    private async Task ConcludeAsync(string project, QueuedDelivery delivery, MergeIntoIntegrationResult result)
+    {
+        // The runner's publication fence already decided a merge; its
+        // result stays true. Only an unmerged delivery could still start
+        // a stale repair round, so recheck card and profile ownership.
+        if (result.Outcome is MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict
+            && (!_isCurrentReview(delivery.Request) || !_isAdmissibleDelivery(delivery.Request)))
+        {
+            _logger.LogInformation(
+                "remote-delivery-integration continuation project={Project} job={JobId} started=False reason={Reason}",
+                delivery.Request.Project,
+                delivery.Request.JobId,
+                MergeIntoDevelopRunner.SupersededReviewGenerationError);
+        }
+        else if (result.Outcome is MergeIntoIntegrationOutcome.AgentRoundRequired or MergeIntoIntegrationOutcome.Conflict)
+        {
+            var continuation = await _startAgentRound(
+                delivery.Request,
+                result).ConfigureAwait(false);
+            if (continuation.BudgetExhausted)
+            {
+                result = result with
+                {
+                    AutomaticRecoveryDetail = continuation.Reason,
+                    AutomaticRecoveryBudgetUsed = continuation.BudgetUsed,
+                    AutomaticRecoveryBudgetLimit = continuation.BudgetLimit,
+                };
+            }
+            _logger.LogInformation(
+                "remote-delivery-integration continuation project={Project} job={JobId} started={Started} reason={Reason}",
+                delivery.Request.Project,
+                delivery.Request.JobId,
+                continuation.Started,
+                continuation.Reason);
+        }
+        IntegrationLaneEvents.Append(delivery.Request.JobFolderPath,
+            delivery.Request.Project, delivery.Request.JobId,
+            result.Outcome.IsSuccessfulIntegration() ? "ready-to-publish" : "ejected",
+            sequence: delivery.Sequence, outcome: result.Outcome.ToString(),
+            reason: result.Error,
+            receipt: result.Outcome.IsSuccessfulIntegration() ? result.MergedSha : null);
+        _board.RecordOutcome(project, delivery.Request.JobId,
+            result.Outcome.IsSuccessfulIntegration() ? null : result.Error ?? result.Outcome.ToString());
+        CompleteDelivery(delivery, result);
+        if (result.Outcome.IsSuccessfulIntegration()) ReclaimAfterIntegration(delivery);
+    }
+
+    private void FailDelivery(string project, QueuedDelivery delivery, Exception ex)
+    {
+        _logger.LogWarning(
+            ex,
+            "remote-delivery-integration failed project={Project} job={JobId} sequence={Sequence}",
+            delivery.Request.Project,
+            delivery.Request.JobId,
+            delivery.Sequence);
+        _recordFailure(
+            delivery.Request,
+            AcceptedIntegrationFailureCodes.IntegrationError,
+            "Immediate Remote delivery integration failed.",
+            ex.Message);
+        _board.RecordOutcome(project, delivery.Request.JobId, ex.Message);
+        CompleteDelivery(delivery, MergeIntoIntegrationResult.Failed(
+            AcceptedIntegrationFailureCodes.IntegrationError,
+            ex.Message));
+        IntegrationLaneEvents.Append(delivery.Request.JobFolderPath,
+            delivery.Request.Project, delivery.Request.JobId, "ejected",
+            sequence: delivery.Sequence, outcome: "error", reason: ex.Message);
+    }
+
+    /// <summary>
+    /// AGT-4657: observer of <see cref="MergeIntoDevelopRunner.Published"/>.
+    /// It runs on the push path, so the check starts on its own task without
+    /// the publishing delivery's ambient lane sequence or conflict capture.
+    /// </summary>
+    internal void SchedulePrecheck(IntegrationPublication publication)
+    {
+        if (_precheck is null) return;
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await PrecheckQueuedDeliveriesAsync(publication).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "remote-delivery-integration conflict precheck failed project={Project} branch={Branch} tip={Tip}",
+                        publication.Project, publication.IntegrationBranch, publication.Sha);
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// AGT-4657: checks every queued delivery of the published target against
+    /// the new tip with the read-only <see cref="GitService.PrecheckQueuedDelivery"/>.
+    /// A delivery that now conflicts leaves the queue at once through the same
+    /// path as a conflict at the lane head (<see cref="ConcludeAsync"/>): the
+    /// same receipt, which keeps its original delivery time as its queue
+    /// position, and the same budgeted round. A clean or undecided delivery
+    /// stays where it is. One row per tip and delivery SHA makes a repeated
+    /// publication of the same tip, also after a restart, check nothing again.
+    /// </summary>
+    internal async Task PrecheckQueuedDeliveriesAsync(IntegrationPublication publication)
+    {
+        ArgumentNullException.ThrowIfNull(publication);
+        if (_precheck is null || !ReviewSubjectStore.IsValidResultSha(publication.Sha)) return;
+        var gate = _precheckGates.GetOrAdd(publication.Project, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            ProjectQueue? projectQueue;
+            QueuedDelivery[] queued;
+            lock (_gate)
+            {
+                if (!_projectQueues.TryGetValue(publication.Project, out projectQueue)) return;
+                queued = projectQueue.Pending.OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
+            }
+            var target = AgentStudio.Tasks.TaskIntegrationBranch.Name(publication.IntegrationBranch);
+            var sameTarget = queued.Where(item => string.Equals(
+                    AgentStudio.Tasks.TaskIntegrationBranch.Name(item.Request.IntegrationBranch), target,
+                    StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (sameTarget.Length == 0) return;
+            // One conflict owner: a delivery that waits behind an older
+            // recovery reservation on its paths is that owner's to clear.
+            var requests = sameTarget.Select(item => item.Request).ToArray();
+            var eligible = new HashSet<RemoteDeliveryIntegrationRequest>(
+                _conflictRecovery?.Eligible(requests) ?? requests, ReferenceEqualityComparer.Instance);
+            foreach (var item in sameTarget)
+                await PrecheckAsync(publication, projectQueue, item, eligible.Contains(item.Request)).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task PrecheckAsync(IntegrationPublication publication, ProjectQueue projectQueue,
+        QueuedDelivery item, bool eligible)
+    {
+        var request = item.Request;
+        var deliverySha = IntegrationConflictRecovery.DeliverySha(request);
+        var current = ReviewSubjectStore.IsValidResultSha(deliverySha)
+            && _isCurrentReview(request) && _isAdmissibleDelivery(request);
+        var facts = new QueuedConflictPrecheckFacts(
+            SameTarget: true,
+            ReleaseTarget: string.Equals(AgentStudio.Tasks.TaskIntegrationBranch.Name(request.IntegrationBranch),
+                "main", StringComparison.OrdinalIgnoreCase),
+            CurrentDelivery: current,
+            CheckedAtTip: current && IntegrationLaneEvents.Read(request.JobFolderPath).Any(row =>
+                row.Kind == ConflictPrecheckEvent
+                && string.Equals(row.Receipt, publication.Sha, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(row.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase)),
+            ConflictReceiptForDelivery: current && IntegrationConflictRecovery.HoldsConflict(request, deliverySha),
+            Quarantined: File.Exists(Path.Combine(request.JobFolderPath, IntegrationAgentRoundService.QuarantineFileName)),
+            HeldByOlderOwner: !eligible);
+        var action = MonolithTransitionAdapter.QueuedConflictPrecheck(facts);
+        if (action != QueuedConflictPrecheckAction.Check)
+        {
+            _logger.LogDebug(
+                "remote-delivery-integration conflict precheck skipped project={Project} job={JobId} tip={Tip} reason={Reason}",
+                request.Project, request.JobId, publication.Sha, action);
+            return;
+        }
+
+        var verdict = _precheck!(request, publication.Sha);
+        IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId, ConflictPrecheckEvent,
+            sequence: item.Sequence, outcome: verdict.Verdict.ToString(), reason: verdict.Detail,
+            receipt: publication.Sha, deliverySha: deliverySha);
+        _logger.LogInformation(
+            "remote-delivery-integration conflict precheck project={Project} job={JobId} tip={Tip} delivery={Delivery} verdict={Verdict} detail={Detail}",
+            request.Project, request.JobId, publication.Sha, deliverySha, verdict.Verdict, verdict.Detail);
+        if (verdict is not { Verdict: QueuedDeliveryPrecheckVerdict.Conflict, Result: { } conflict }) return;
+
+        // The drain may have taken the delivery meanwhile; then its own merge decides.
+        lock (_gate)
+        {
+            if (!projectQueue.Pending.Remove(item)) return;
+            projectQueue.Revision++;
+        }
+        PublishBoard(request.Project, projectQueue);
+        try
+        {
+            await ConcludeAsync(request.Project, item, RecordConflictReceipt(request, conflict)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            FailDelivery(request.Project, item, ex);
         }
     }
 

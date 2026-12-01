@@ -182,7 +182,8 @@ public sealed record ClaimResponse(
     string? ContinuationBaseReason = null,
     SelectionResult? ModelSelection = null,
     PhysicalHostGrant? PhysicalGrant = null,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null,
+    SelectionPins? PrimaryRoute = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

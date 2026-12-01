@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.Bus;
+using AgentStudio.Cli;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.Security;
@@ -11,6 +12,8 @@ using AgentStudio.Tasks;
 using AgentStudio.Watcher;
 using AgentStudio.Magazine;
 using AgentStudio.Quota;
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Personas;
 
@@ -38,9 +41,8 @@ public sealed record PersonaOccurrenceResponseV1(IReadOnlyList<PersonaItemDraftV
 public sealed record PersonaLeaseV1(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation = false,
-    string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null,
-    bool EvidenceOnly = false);
-public sealed record PersonaLeaseClaimRequest(string RunnerId, bool FleetDiagnosisSupported = false);
+    string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null, bool EvidenceOnly = false);
+public sealed record PersonaLeaseClaimRequest(string RunnerId, string? InstanceId = null, bool FleetDiagnosisSupported = false);
 public sealed record PersonaLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -195,6 +197,10 @@ public sealed class PersonaOccurrenceService
     private readonly OpsPostureSnapshotStore _opsSnapshots;
     private readonly WeeklyIssueStore _issues;
     private readonly WorkspaceQuotaService _quota;
+    private readonly IModelSelectionService _selection;
+    private readonly IConfiguration _configuration;
+    private readonly IHttpClientFactory _httpClients;
+    private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
@@ -207,7 +213,9 @@ public sealed class PersonaOccurrenceService
         WatcherCaseStore cases, WatcherProposalStore proposals, AgentMessageBusStore bus,
         AccessSecurityStore security, StudioBackupService backups, SecurityPostureService posture,
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
-        IConfiguration configuration, FleetDiagnosisGrounds? fleetGrounds = null)
+        IConfiguration configuration, IModelSelectionService selection,
+        IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
+        FleetDiagnosisGrounds? fleetGrounds = null)
     {
         _managers = managers;
         _scheduling = scheduling; _activations = activations; _items = items; _reports = reports;
@@ -217,6 +225,10 @@ public sealed class PersonaOccurrenceService
         _security = security;
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
+        _selection = selection;
+        _configuration = configuration;
+        _httpClients = httpClients;
+        _executionHosts = executionHosts;
         _fleetGrounds = fleetGrounds;
     }
 
@@ -287,7 +299,7 @@ public sealed class PersonaOccurrenceService
         }
     }
 
-    public PersonaLeaseV1? Claim(string hostId, DateTime now, bool fleetDiagnosisSupported = false)
+    private PersonaLeaseV1? Claim(RunnerCapabilitySnapshotDto host, DateTime now, bool fleetDiagnosisSupported)
     {
         if (_root is null) return null;
         lock (_gate)
@@ -295,7 +307,7 @@ public sealed class PersonaOccurrenceService
             var workspaces = _workspaces.List().Select(w => w.Id).ToArray();
             foreach (var workspace in workspaces)
             foreach (var receipt in _scheduling.Receipts(workspace).Where(r =>
-                         r.State == PersonaOccurrenceStates.Admitted && r.HostId == hostId)
+                         r.State == PersonaOccurrenceStates.Admitted && r.HostId == host.RunnerId)
                          .OrderBy(r => r.CreatedAtUtc))
             {
                 var activation = _activations.List(workspace).Personas.Select(p => p.Activation)
@@ -313,23 +325,29 @@ public sealed class PersonaOccurrenceService
                     && (activation.Scope.Projects.Contains("*") ||
                         activation.Scope.Projects.Contains(c.ProjectName, StringComparer.OrdinalIgnoreCase))))
                     continue;
+                var investigation = activation.Descriptor.Kind != "manager"
+                    && PersonaSchedulingService.IsInvestigation(receipt)
+                    && (fleet || PersonaGroundsPolicy.CanCloneRepository(activation));
+                if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
+                    (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout") continue;
+                var project = _projects.List().FirstOrDefault(p => p.WorkspaceId == workspace && !p.Archived
+                    && PersonaGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName));
+                var route = PersonaSweepCoordinator.SelectOccurrenceRoute(
+                    _selection, activation, project?.DisplayName, investigation);
+                if (route?.Model is not { } model
+                    || !PersonaSweepCoordinator.CanRunOccurrence(host, model, now)) continue;
                 var grounds = BuildGrounds(receipt, activation);
                 if (fleet && grounds.Sources.Count == 0)
                 {
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
                     continue;
                 }
-                var investigation = activation.Descriptor.Kind != "manager"
-                    && PersonaSchedulingService.IsInvestigation(receipt)
-                    && (fleet || PersonaGroundsPolicy.CanCloneRepository(activation));
-                if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
-                    (activation.RoleId ?? activation.Descriptor.Id) != "improvement-scout") continue;
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
                 var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
-                var model = fleet ? FleetOperatorPolicy.Model(investigation)
-                    : activation.Descriptor.Model.CapabilityClass == "frontier" ? "claude-opus-5" : "claude-sonnet-4-5";
+                var effort = ModelMetadataRegistry.ResolveThinkingLevel(route.CliType, model, route.ThinkingLevel)
+                    ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
-                var claimed = _scheduling.Claim(workspace, receipt.Key, hostId, now, digest, model,
+                var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model,
                     fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null);
                 if (claimed is null) continue;
                 string sessionId;
@@ -341,7 +359,7 @@ public sealed class PersonaOccurrenceService
                 }
                 catch (SecurityOperationException ex)
                 {
-                    var failed = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
+                    var failed = _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!, false,
                         ex.Code, 0, 0, null, usageMetered: fleet ? true : null, finishedAt: now);
                     if (fleet && failed is not null) SaveFleetStub(failed, now);
                     continue;
@@ -349,7 +367,7 @@ public sealed class PersonaOccurrenceService
                 try { SaveGrounds(claimed.ClaimToken!, grounds); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    var failed = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!, false,
+                    var failed = _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!, false,
                         "grounds-persist-failed", 0, 0, null, usageMetered: fleet ? true : null, finishedAt: now);
                     if (fleet && failed is not null) SaveFleetStub(failed, now);
                     continue;
@@ -360,7 +378,7 @@ public sealed class PersonaOccurrenceService
                         .FirstOrDefault(persona => persona.Id == activation.PersonaId)?.Activation;
                     if (FleetClaimRefusal(receipt, current) is { } closed)
                     {
-                        var finished = _scheduling.Finish(workspace, receipt.Key, hostId, claimed.ClaimToken!,
+                        var finished = _scheduling.Finish(workspace, receipt.Key, host.RunnerId, claimed.ClaimToken!,
                             false, closed, 0, 0, null, usageMetered: true, finishedAt: now);
                         if (finished is not null) SaveFleetStub(finished, now);
                         continue;
@@ -394,7 +412,7 @@ public sealed class PersonaOccurrenceService
                     "card-shaped proposals also need draftTitle and draftPrompt. The platform computes importance.\n" + json;
                 return new PersonaLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.PersonaId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
-                    activation.Descriptor.Model.Thinking, investigation ? 900 : 300,
+                    effort, investigation ? 900 : 300,
                     (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && !investigation ? 8_000 : 12_000,
                     2_500,
                     Investigation: investigation, SessionId: sessionId,
@@ -437,10 +455,15 @@ public sealed class PersonaOccurrenceService
         => _reports.SaveFleetStub(receipt,
             _scheduling.Receipts(receipt.WorkspaceId), now);
 
-    public async Task<PersonaLeaseV1?> ClaimAsync(string hostId, DateTime now, CancellationToken ct,
-        bool fleetDiagnosisSupported = false)
+    public async Task<PersonaLeaseV1?> ClaimAsync(PersonaLeaseClaimRequest request, DateTime now, CancellationToken ct)
     {
-        var lease = Claim(hostId, now, fleetDiagnosisSupported);
+        if (!_workspaces.List().Any(workspace => _scheduling.Receipts(workspace.Id).Any(receipt =>
+                receipt.State == PersonaOccurrenceStates.Admitted && receipt.HostId == request.RunnerId
+                && receipt.CreatedAtUtc.AddMinutes(30) > now))) return null;
+        var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct);
+        var host = hosts?.FirstOrDefault(item => item.RunnerId == request.RunnerId
+            && (request.InstanceId is null || item.InstanceId == request.InstanceId));
+        var lease = host is null ? null : Claim(host, now, request.FleetDiagnosisSupported);
         if (lease is not null)
             try { await PublishLifecycleAsync(lease.PersonaId, lease.Key, "started", null, ct); }
             catch (IOException ex) { SilentCatch.Warn(ex, "persona lease lifecycle bus append failed"); }

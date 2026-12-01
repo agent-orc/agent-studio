@@ -160,8 +160,12 @@ public sealed class WeeklyIssueService(
             .Where(a => a is not null).Cast<PersonaActivationV1>().ToArray();
         var budget = scheduling.Budget(workspaceId, nowUtc,
             quota.Snapshot(workspaceId).Limits?.ModelTokensPerWeek, active);
+        var scope = new MagazineScope(MagazineScopeKind.Workspace, workspaceId);
+        var articleSnapshot = daily ? [] : magazine.Snapshot(scope);
+        var reportArticles = daily ? [] : IssueArticleSelection.Select(articleSnapshot, scope.ToString(),
+            WeeklyIssueComposer.Cutoff(date.AddDays(-7), zone), WeeklyIssueComposer.Cutoff(date, zone));
         var issue = WeeklyIssueComposer.Compose(workspaceId, date, daily, sourceItems, reports.List(workspaceId),
-            entries, watch.Get(workspaceId), zone, scheduling.Receipts(workspaceId), budget.PoolTokens)
+            entries, watch.Get(workspaceId), zone, scheduling.Receipts(workspaceId), budget.PoolTokens, reportArticles)
             with { PoolTokensSnapshot = budget.PoolTokens };
         if (!daily && date.Day <= 7)
         {
@@ -182,16 +186,25 @@ public sealed class WeeklyIssueService(
                             recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing))).ToArray() };
         }
         if (!daily)
-            issue = issue with { Articles = magazine.List(new MagazineScope(MagazineScopeKind.Workspace, workspaceId))
-                .Where(article => article.UpdatedAt <= issue.PublishedAtUtc)
-                .OrderBy(article => article.Slug, StringComparer.Ordinal)
-                .Select(article =>
+        {
+            // Other workspace articles stay cited at the revision current at publication, by that revision's author.
+            var reported = reportArticles.Select(article => article.Slug).ToHashSet(StringComparer.Ordinal);
+            var published = issue.PublishedAtUtc;
+            var cited = new List<IssueArticle>();
+            foreach (var (head, revisions) in articleSnapshot)
+            {
+                if (reported.Contains(head.Slug)) continue;
+                if (revisions.LastOrDefault(revision => revision.At <= published) is not { } revision) continue;
+                var author = revision.Author;
+                cited.Add(new IssueArticle(head.Scope, head.Slug, revision.Revision, revision.Title, revision.Summary,
+                    author.Persona ?? author.Principal, author.PersonaId, author.RoleId ?? "Unassigned role")
                 {
-                    var author = article.Authors.LastOrDefault();
-                    return new IssueArticle(article.Scope, article.Slug, article.Revision, article.Title,
-                        article.Summary, author?.Persona ?? author?.Principal ?? "Unknown",
-                        author?.PersonaId, author?.RoleId ?? "Unassigned role");
-                }).ToArray() };
+                    Reference = head.Scope + "/" + head.Slug + "@" + revision.Revision,
+                    RoleId = author.RoleId, PublishedAtUtc = revision.At,
+                });
+            }
+            issue = issue with { CitedArticles = cited };
+        }
         var presenter = active.FirstOrDefault(a => a.Descriptor.Kind == PersonaKinds.Presenter
             && a.State == PersonaStates.Active);
         var priorEditorTokens = store.List(workspaceId).Where(previous => previous.PeriodStart == issue.PeriodStart)

@@ -166,6 +166,34 @@ public sealed class TaskIndexInvalidationGuardTests : IDisposable
         Assert.Equal(1L, rollup["MutationInvalidations"]);
     }
 
+    [Fact]
+    public async Task Reader_diagnostics_count_warm_lookup_and_targeted_marker_work_separately()
+    {
+        _config["TaskIndexCache:ReaderDiagnostics"] = "true";
+        var folder = WriteJob(LifecyclePhases.ExecutionRunning);
+        var cache = new TaskIndexCache(_scanner, NullLogger<TaskIndexCache>.Instance, _config);
+        _scanner.SetIndexCache(cache);
+        Assert.Single(cache.GetSnapshot());
+        await cache.QueueReconciliation();
+
+        Assert.NotNull(_scanner.FindJob("job-1", _watchPath));
+        cache.Invalidate(changedPath: Path.Combine(folder, "task.json"));
+        Assert.Single(cache.GetCleanSnapshotPartitions().Live);
+        var log = new CapturingLogger<TaskIndexCacheDiagnosticsService>();
+
+        new TaskIndexCacheDiagnosticsService(cache, log).LogRollup();
+
+        var rows = log.Entries.Select(Properties).Where(entry => entry.ContainsKey("Caller"))
+            .ToDictionary(entry => (string)entry["Caller"]!, StringComparer.Ordinal);
+        Assert.Equal(1L, rows["find-job"]["IdentityRows"]);
+        Assert.Equal(0L, rows["find-job"]["FileStats"]);
+        Assert.Equal(0L, rows["find-job"]["Reads"]);
+        Assert.Equal(1L, rows["targeted-publication"]["Calls"]);
+        Assert.Equal(0L, rows["targeted-publication"]["MarkerRows"]);
+        Assert.True((long)rows["targeted-publication"]["Reads"]! > 0);
+        Assert.True((long)rows["cold-publication"]["Bytes"]! > 0);
+    }
+
     private static void InvalidateFromKnownCaller(TaskIndexCache cache) => cache.Invalidate();
 
     private static Dictionary<string, object?> Properties(

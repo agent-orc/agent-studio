@@ -867,7 +867,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         // selection, then a provider-refusal fallback) is the shared
         // model-selection planner's (MS-5).
         var route = ModelSelectionPlanner.ClaimRoute(
-            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection);
+            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection, claim.PrimaryRoute);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             claim.Task.TaskKey,
@@ -1511,7 +1511,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         try
         {
             return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
+                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
         {
