@@ -231,7 +231,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         Assert.Equal(loseReceipt ? 2 : 1, Article(isolated, slug)!.Revision);
     }
 
-    private static MagazineDeliverableRequest Destination(MagazineEndpointTests.Host fixture, string slug)
+    internal static MagazineDeliverableRequest Destination(MagazineEndpointTests.Host fixture, string slug)
         => new(fixture.AlphaScope, slug, Persona, Persona, Window);
 
     private static MagazineScope Scope(MagazineEndpointTests.Host fixture)
@@ -249,8 +249,8 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
     private static TaskInfo Find(MagazineEndpointTests.Host fixture, string id)
         => fixture.Services.GetRequiredService<TaskScannerService>().FindJob(id)!;
 
-    private static async Task<TaskInfo> Create(MagazineEndpointTests.Host fixture,
-        MagazineDeliverableRequest? declaration, string? bearer = null)
+    internal static async Task<TaskInfo> Create(MagazineEndpointTests.Host fixture,
+        MagazineDeliverableRequest? declaration, string? bearer = null, IReadOnlyList<MagazineEditorialItem>? items = null)
     {
         var reply = await fixture.Send("POST", "/api/tasks", new
         {
@@ -270,7 +270,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         Directory.CreateDirectory(results);
         File.WriteAllText(Path.Combine(results, "report.html"), "<html><body>Research findings</body></html>");
         WriteArticle(results, Persona, Body);
-        File.WriteAllText(Path.Combine(results, "items.json"), JsonSerializer.Serialize(new[] { Item }, Json));
+        File.WriteAllText(Path.Combine(results, "items.json"), JsonSerializer.Serialize(items ?? [Item], Json));
         return card;
     }
 
@@ -287,7 +287,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         }, Json));
     }
 
-    private static async Task<TaskInfo> EnterReview(MagazineEndpointTests.Host fixture, TaskInfo card)
+    internal static async Task<TaskInfo> EnterReview(MagazineEndpointTests.Host fixture, TaskInfo card)
     {
         CompletionContentFixture.RecordPassedReview(card.FolderPath);
         await Move(fixture, card, TaskStates.HumanReview);
@@ -307,7 +307,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         Assert.True(reply.Status == HttpStatusCode.OK, reply.Body);
     }
 
-    private static Task<MagazineEndpointTests.Reply> Decide(MagazineEndpointTests.Host fixture, TaskInfo card,
+    internal static Task<MagazineEndpointTests.Reply> Decide(MagazineEndpointTests.Host fixture, TaskInfo card,
         string method = "POST", string action = "human-review/accept")
         => fixture.Send(method, $"/api/tasks/{card.Id}/{action}?project={fixture.AlphaId}",
             action == "human-review/accept" ? new { note = "Reviewed the article." }

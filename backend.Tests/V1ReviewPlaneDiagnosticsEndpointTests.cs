@@ -102,13 +102,23 @@ public abstract class V1ReviewPlaneDiagnosticsTestBase
     /// plane, load 4 on 12 cores and 42 of 62 GB available, observed on the
     /// advisor's clock so it counts as fresh.
     /// </summary>
-    protected async Task AdvertiseReviewHostHeadroom(HttpClient http, TimeProvider clock)
+    protected Task AdvertiseReviewHostHeadroom(HttpClient http, TimeProvider clock)
+        => AdvertiseReviewHost(http, clock, RunnerId, load1: 4);
+
+    /// <summary>
+    /// Advertises one host snapshot for <paramref name="runnerId"/> on the
+    /// advisor's clock: 12 cores, 42 of 62 GB available and, unless
+    /// <paramref name="reviewPlane"/> is false, an unthrottled 12-core review
+    /// plane. <paramref name="kernelId"/> places it on a shared kernel.
+    /// </summary>
+    protected async Task AdvertiseReviewHost(HttpClient http, TimeProvider clock, string runnerId,
+        double load1, string? kernelId = null, bool reviewPlane = true)
     {
         var observedAt = clock.GetUtcNow().UtcDateTime;
         var advertisement = await http.PostAsJsonAsync(
-            $"/api/v1/runners/{RunnerId}/capabilities",
+            $"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
-                RunnerId,
+                runnerId,
                 Instance,
                 Contract.CapabilityProtocol.CurrentSchemaVersion,
                 observedAt,
@@ -118,7 +128,7 @@ public abstract class V1ReviewPlaneDiagnosticsTestBase
                 Telemetry: new Contract.HostTelemetrySnapshotDto(
                     observedAt,
                     CpuPercent: null,
-                    Load1: 4,
+                    Load1: load1,
                     Load5: null,
                     Load15: null,
                     MemoryUsedBytes: 20L << 30,
@@ -129,8 +139,12 @@ public abstract class V1ReviewPlaneDiagnosticsTestBase
                     IoWaitPercent: null,
                     CpuCores: 12,
                     ActiveSlots: 1,
-                    ReviewPlane: new Contract.ReviewPlaneBudgetDto(
-                        observedAt, "1200000 100000", 12, 1200, 12, 2.4, 480, 3, 900, 0, false))));
+                    ReviewPlane: reviewPlane
+                        ? new Contract.ReviewPlaneBudgetDto(
+                            observedAt, "1200000 100000", 12, 1200, 12, 2.4, 480, 3, 900, 0, false)
+                        : null,
+                    Placement: kernelId is null ? null
+                        : new Contract.HostPlacementDto(Contract.HostPlacementKinds.Container, KernelId: kernelId))));
         advertisement.EnsureSuccessStatusCode();
     }
 
@@ -908,9 +922,9 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
 
         var snapshot = await advertisement.Content
             .ReadFromJsonAsync<Contract.RunnerCapabilitySnapshotDto>();
-        var recommendation = factory.Services
+        var recommendation = Own(factory.Services
             .GetRequiredService<AdaptiveReviewParallelismAdvisor>()
-            .Current
+            .Current)
             .RecommendedParallelism;
 
         Assert.Equal(3, recommendation);
@@ -945,7 +959,7 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
         // The advertisement refreshes the advisor, so its decision is the raise.
         clock.Advance(TimeSpan.FromMinutes(6));
         await AdvertiseReviewHostHeadroom(http, clock);
-        var decision = factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>().Current;
+        var decision = Own(factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>().Current);
 
         Assert.Equal(ReviewParallelismAction.Raise, decision.Action);
         Assert.Equal(3, decision.RecommendedParallelism);
@@ -960,19 +974,21 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
     public async Task Pending_canonical_review_attempts_wait_for_a_fresh_host_budget()
     {
         var factory = Ready();
+        using var http = factory.CreateClient();
+        await RegisterReviewExecutor(http);
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         for (var i = 0; i < 5; i++)
             CreatePendingReviewAttempt(authority, $"AGT-{i}", $"sha-{i}");
         factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>().Refresh();
 
-        using var http = factory.CreateClient();
         using var response = JsonDocument.Parse(await http.GetStringAsync(
             "/api/runner/auto-review-parallelism-recommendation"));
 
-        Assert.Equal(2, response.RootElement.GetProperty("recommendedParallelism").GetInt32());
-        Assert.Equal(
-            "raise refused: no fresh review plane budget",
-            response.RootElement.GetProperty("reason").GetString());
+        Assert.Equal(5, response.RootElement.GetProperty("raiseQueueDepthThreshold").GetInt32());
+        var own = response.RootElement.GetProperty("hosts").EnumerateArray()
+            .Single(host => host.GetProperty("runnerId").GetString() == RunnerId);
+        Assert.Equal(2, own.GetProperty("recommendedParallelism").GetInt32());
+        Assert.Equal("raise refused: no fresh review plane budget", own.GetProperty("reason").GetString());
     }
 
     /// <summary>
@@ -998,7 +1014,7 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
         var watchdog = factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
         var advisor = factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>();
         watchdog.Refresh();
-        var beforeConfigChange = advisor.Refresh();
+        var beforeConfigChange = Own(advisor.Refresh());
         Assert.Equal(ReviewParallelismAction.Hold, beforeConfigChange.Action);
         Assert.Equal(2, beforeConfigChange.RecommendedParallelism);
 
@@ -1006,7 +1022,7 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
         configuration["AutoReviewQueueAdaptiveParallelism:BaselineParallelism"] = "3";
 
         watchdog.Refresh();
-        var afterConfigChange = advisor.Refresh();
+        var afterConfigChange = Own(advisor.Refresh());
 
         Assert.Equal(ReviewParallelismAction.Raise, afterConfigChange.Action);
         Assert.Equal(3, afterConfigChange.RecommendedParallelism);
@@ -1014,8 +1030,7 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
     }
 
     /// <summary>
-    /// AGT-2848: the advisor is one global recommendation shared by every
-    /// review host, so it cannot know any one host's actual capacity. The
+    /// AGT-2848: the advisor cannot know every limit of a host. The
     /// per-host <c>RUNNER_MAX_PARALLELISM</c> bootstrap declared at
     /// registration is that host's own ceiling, and the capability
     /// advertisement must never answer more than it - even once a real
@@ -1038,7 +1053,7 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
         factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>().Refresh();
         clock.Advance(TimeSpan.FromMinutes(6));
         await AdvertiseReviewHostHeadroom(http, clock);
-        var decision = factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>().Refresh();
+        var decision = Own(factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>().Refresh());
         Assert.Equal(3, decision.RecommendedParallelism);
 
         var advertisement = await http.PostAsJsonAsync(
@@ -1058,6 +1073,93 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
 
         Assert.Equal(2, snapshot!.RoleMaxParallelism);
     }
+
+    /// <summary>
+    /// AGT-4653: the advisor read one host snapshot (the smallest plane, an
+    /// overloaded runner-01 on 2026-11-29) and applied its hold to every review
+    /// host. Each executor is now evaluated from its own snapshot, so a saturated
+    /// host A holds while host B with headroom raises on the same backlog.
+    /// </summary>
+    [Fact]
+    public async Task A_saturated_review_host_does_not_hold_another_host()
+    {
+        var clock = new FakeTimeProvider();
+        var factory = Ready(advisorClock: clock);
+        using var http = factory.CreateClient();
+        var saturated = RunnerId + "-a";
+        await RegisterReviewExecutor(http);
+        var registration = await http.PutAsJsonAsync($"/api/v1/runners/{saturated}",
+            Registration(Instance) with { Name = saturated });
+        registration.EnsureSuccessStatusCode();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var i = 0; i < 5; i++)
+            CreatePendingReviewAttempt(authority, $"AGT-{i}", $"sha-{i}");
+        factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>().Refresh();
+
+        // Each advertisement refreshes the advisor; the last one is current.
+        clock.Advance(TimeSpan.FromMinutes(6));
+        await AdvertiseReviewHost(http, clock, saturated, load1: 30);
+        await AdvertiseReviewHostHeadroom(http, clock);
+        var snapshot = factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>().Current;
+
+        var held = snapshot.Hosts.Single(host => host.RunnerId == saturated);
+        Assert.Equal(ReviewParallelismAction.Hold, held.Action);
+        Assert.Equal(2, held.RecommendedParallelism);
+        Assert.Contains("host saturated", held.Reason);
+        var raised = Own(snapshot);
+        Assert.Equal(ReviewParallelismAction.Raise, raised.Action);
+        Assert.Equal(3, raised.RecommendedParallelism);
+    }
+
+    /// <summary>
+    /// AGT-4653: review containers that share a VM with a gate executor keep a
+    /// core reserve for merge checks. Two review executors at baseline 2 on a
+    /// 12-core kernel with the gate beside them already use the 8 cores left
+    /// after the 4-core reserve, so neither raises.
+    /// </summary>
+    [Fact]
+    public async Task Review_hosts_beside_a_gate_keep_its_reserve_before_raising()
+    {
+        var clock = new FakeTimeProvider();
+        var factory = Ready(advisorClock: clock);
+        using var http = factory.CreateClient();
+        var peer = RunnerId + "-peer";
+        var gate = RunnerId + "-gate";
+        var kernel = "kernel-" + RunnerId;
+        await RegisterReviewExecutor(http);
+        (await http.PutAsJsonAsync($"/api/v1/runners/{peer}", Registration(Instance) with { Name = peer }))
+            .EnsureSuccessStatusCode();
+        (await http.PutAsJsonAsync($"/api/v1/runners/{gate}",
+            new Contract.RegisterRunnerRequest(gate, "gate-host", Instance, "1.0.0",
+                Contract.TaskServerProtocol.Current, [Contract.GateCapabilities.Executor])))
+            .EnsureSuccessStatusCode();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var i = 0; i < 5; i++)
+            CreatePendingReviewAttempt(authority, $"AGT-{i}", $"sha-{i}");
+        factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>().Refresh();
+
+        // Advertised inside the raise cooldown, evaluated after it while the
+        // snapshots are still fresh (three minutes).
+        clock.Advance(TimeSpan.FromMinutes(4));
+        await AdvertiseReviewHost(http, clock, gate, load1: 2, kernel, reviewPlane: false);
+        await AdvertiseReviewHost(http, clock, peer, load1: 2, kernel);
+        await AdvertiseReviewHost(http, clock, RunnerId, load1: 2, kernel);
+        var snapshot = factory.Services.GetRequiredService<AdaptiveReviewParallelismAdvisor>()
+            .Refresh(clock.GetUtcNow().UtcDateTime.AddMinutes(2));
+
+        var colocated = snapshot.Hosts.Where(host => host.MachineKey == "kernel:" + kernel).ToArray();
+        Assert.Equal(new[] { RunnerId, peer }, colocated.Select(host => host.RunnerId).Order(StringComparer.Ordinal));
+        Assert.All(colocated, host =>
+        {
+            Assert.True(host.GateColocated);
+            Assert.Equal(ReviewParallelismAction.Hold, host.Action);
+            Assert.Equal(2, host.RecommendedParallelism);
+            Assert.Contains("4 reserved for gate merge checks", host.Reason);
+        });
+    }
+
+    private ReviewHostParallelismRecommendation Own(AdaptiveReviewParallelismSnapshot snapshot)
+        => snapshot.Hosts.Single(host => host.RunnerId == RunnerId);
 }
 
 /// <summary>

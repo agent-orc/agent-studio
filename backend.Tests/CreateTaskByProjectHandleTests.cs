@@ -23,6 +23,65 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class CreateTaskByProjectHandleTests : IDisposable
 {
+    [Theory]
+    [InlineData(true, "large", "sol-high", "high")]
+    [InlineData(false, "small", "sol-medium", "medium")]
+    public async Task Creation_and_intake_route_from_the_same_registered_tags(
+        bool registered, string expectedSize, string expectedTier, string expectedThinking)
+    {
+        const string prompt = "Add a daily token rollup card to the project header. Acceptance: chip shows totals.";
+        using var host = new TestHostFactory();
+        using var factory = host.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddConfiguration(BuildConfig()));
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var services = factory.Services;
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(_watchPath, Project, DefaultClientIdentity.Id);
+        registry.SetShortCode(project.Id, "DEMO");
+        if (registered)
+            services.GetRequiredService<AreaRegistryService>().SetProjectAreas(project.DisplayName,
+                [new AreaDefinition { Id = "size-large", Label = "Large" }]);
+        services.GetRequiredService<TaskStateMachine>().EnsureStateFoldersAndMigrate();
+
+        using var response = await client.PostAsJsonAsync("/api/tasks", new
+        {
+            title = "Add a daily token rollup",
+            project = "DEMO",
+            targetState = TaskStates.Ready,
+            taskType = TaskTypes.Feature,
+            cliType = CliTypes.Codex,
+            tags = new[] { " Size-Large " },
+            promptMarkdown = prompt,
+        });
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var jobId = body.GetProperty("id").GetString()!;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var created = Assert.IsType<TaskInfo>(scanner.FindJob(jobId, _watchPath));
+        Assert.False(created.ModelExplicit);
+        Assert.False(created.ThinkingLevelExplicit);
+
+        var verdict = services.GetRequiredService<IntakeRunner>().RunForJob(jobId, _watchPath);
+        Assert.Equal(IntakeOutcome.Pass, verdict.Outcome);
+        var afterIntake = Assert.IsType<TaskInfo>(scanner.FindJob(jobId, _watchPath));
+        var catalogue = CodexModelDiscovery.FallbackCatalog(RequestPathModelCatalogue.RegistrySource);
+        var qualified = services.GetRequiredService<ModelQualificationService>()
+            .Qualify(afterIntake, prompt, catalogue, []);
+
+        Assert.Equal(registered, created.Tags.Contains("size-large"));
+        Assert.Equal(expectedSize, afterIntake.EstimatedSize);
+        Assert.Equal(expectedTier, qualified.PolicyTier);
+        Assert.Equal(ModelIds.Gpt62Sol, created.Model);
+        Assert.Equal(expectedThinking, created.ThinkingLevel);
+        Assert.Equal(created.Model, qualified.SelectedModel);
+        Assert.Equal(created.ThinkingLevel, qualified.SelectedThinkingLevel);
+    }
+
     [Fact]
     public async Task Active_preference_recommends_equivalent_for_new_card_without_rewriting_a_pin()
     {

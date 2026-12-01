@@ -2448,6 +2448,127 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.All(evidence, item => Assert.False(item.Workspace.DirtyAfter));
     }
 
+    /// <summary>
+    /// AGT-4654 guard: tool steps the plan marks independent really run at the
+    /// same time, and every one of them sees its own TMPDIR and its own port
+    /// range inside the attempt's leased range. Each step waits until all have
+    /// started, so a serial executor fails this test instead of passing it.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "Guard")]
+    public async Task Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var steps = Math.Min(3, TestEnvelope.ProcessorCount);
+        if (steps < 2) return;
+        var sha = await SeedOriginAsync();
+        var marks = Path.Combine(_root, "overlap-marks");
+        var outputs = Path.Combine(_root, "overlap-outputs");
+        Directory.CreateDirectory(marks);
+        Directory.CreateDirectory(outputs);
+        var commands = Enumerable.Range(0, steps).Select(index => new ReviewCommandDto(
+            $"step-{index}", "build-tests", PosixShell.RequirePath(),
+            ["-c",
+                $"touch '{marks}/{index}'; i=0; " +
+                $"while [ \"$(ls '{marks}' | wc -l)\" -lt {steps} ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; " +
+                $"printf '%s %s %s\\n' \"$TMPDIR\" \"$AGENT_REVIEW_PORT_BASE\" \"$AGENT_REVIEW_PORT_COUNT\" > '{outputs}/{index}'; " +
+                $"[ \"$(ls '{marks}' | wc -l)\" -ge {steps} ]"],
+            DependsOn: [])).ToArray();
+        var (workspace, _) = Workspace("attempt-overlap", sha, commands, 25200);
+        await workspace.PrepareAsync(null!, default);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        var lanes = Enumerable.Range(0, steps)
+            .Select(index => File.ReadAllText(Path.Combine(outputs, index.ToString())).Trim().Split(' '))
+            .ToArray();
+        Assert.Equal(steps, lanes.Select(lane => lane[0]).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(lanes, lane => Assert.StartsWith(workspace.TempRoot + Path.DirectorySeparatorChar, lane[0]));
+        var ranges = lanes.Select(lane => (Start: int.Parse(lane[1]), End: int.Parse(lane[1]) + int.Parse(lane[2]) - 1))
+            .ToArray();
+        Assert.All(ranges, range =>
+        {
+            Assert.InRange(range.Start, 25200, 25207);
+            Assert.InRange(range.End, range.Start, 25207);
+        });
+        for (var first = 0; first < ranges.Length; first++)
+            for (var second = first + 1; second < ranges.Length; second++)
+                Assert.True(ranges[first].End < ranges[second].Start || ranges[second].End < ranges[first].Start,
+                    $"steps {first} and {second} share ports {ranges[first]} / {ranges[second]}");
+        // Outside a tool step the attempt keeps its whole range.
+        Assert.Equal("25200", workspace.ProcessEnvironment()["PORT"]);
+    }
+
+    /// <summary>
+    /// AGT-4654: focused runs of one test project run once with the combined
+    /// filter. A step takes the combined pass only when the run's VSTest report
+    /// holds a passed case of its own filter; the other step runs on its own.
+    /// </summary>
+    [Fact]
+    public async Task Focused_runs_of_one_test_project_share_one_run_and_keep_their_own_verdicts()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var sha = await SeedOriginAsync();
+        var log = Path.Combine(_root, "fake-dotnet.log");
+        var trx = Path.Combine(_root, "fake.trx");
+        await File.WriteAllTextAsync(trx, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Results>
+                <UnitTestResult testId="a" testName="App.Tests.AlphaTests.Works" outcome="Passed" />
+                <UnitTestResult testId="b" testName="App.Tests.BetaTests.Works" outcome="Passed" />
+              </Results>
+              <TestDefinitions>
+                <UnitTest id="a"><TestMethod className="App.Tests.AlphaTests" name="Works" /></UnitTest>
+                <UnitTest id="b"><TestMethod className="App.Tests.BetaTests" name="Works" /></UnitTest>
+              </TestDefinitions>
+              <ResultSummary outcome="Completed"><Counters total="2" passed="2" failed="0" /></ResultSummary>
+            </TestRun>
+            """);
+        const string alpha = "FullyQualifiedName~AlphaTests";
+        const string beta = "FullyQualifiedName~BetaTests";
+        const string empty = "FullyQualifiedName~AlphaTests&Category=Missing";
+        ReviewCommandDto Focused(string step, string filter) => new(step, "build-tests", "sh",
+            ["-lc", $"dotnet test App.Tests.csproj --no-build --filter \"{filter}\""], DependsOn: []);
+        var (workspace, _) = Workspace("attempt-merged", sha,
+            [Focused("alpha", alpha), Focused("beta", beta), Focused("empty", empty)], 25216);
+        await workspace.PrepareAsync(null!, default);
+        await File.WriteAllTextAsync(Path.Combine(workspace.HomePath, ".profile"), $$"""
+            dotnet() {
+              echo "$*" >> '{{log}}'
+              results=''
+              filter=''
+              while [ $# -gt 0 ]; do
+                if [ "$1" = "--results-directory" ]; then results="$2"; fi
+                if [ "$1" = "--filter" ]; then filter="$2"; fi
+                shift
+              done
+              if [ -n "$results" ]; then
+                mkdir -p "$results"
+                cp '{{trx}}' "$results/review.trx"
+              elif [ "$filter" = '{{empty}}' ]; then
+                printf 'No test matches the given testcase filter `%s`\n' "$filter"
+                return 0
+              fi
+              echo 'Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2'
+            }
+            """);
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        var runs = await File.ReadAllLinesAsync(log);
+        Assert.Equal(2, runs.Length);
+        Assert.Contains($"({alpha})|({beta})|({empty})", runs[0], StringComparison.Ordinal);
+        Assert.Contains($"--filter {empty}", runs[1], StringComparison.Ordinal);
+        Assert.Equal(["alpha", "beta"], evidence.Commands.Single(item => item.StepId == "alpha").MergedTestRun!.StepIds);
+        Assert.NotNull(evidence.Commands.Single(item => item.StepId == "beta").MergedTestRun);
+        Assert.Null(evidence.Commands.Single(item => item.StepId == "empty").MergedTestRun);
+        Assert.Equal(["alpha", "beta", "empty"], evidence.Verdicts.Select(item => item.EvidenceChecked!["command:".Length..]));
+        Assert.Equal(["pass", "pass", "not-applicable"], evidence.Verdicts.Select(item => item.Status));
+    }
+
     [Fact]
     public void Restart_takeover_of_one_attempt_uses_a_new_fenced_workspace()
     {
@@ -4627,15 +4748,23 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     /// branch really is red. The attribution stays as before, the cache is kept,
     /// and a second such command in the same attempt gets no further repeat.
     /// </summary>
-    [Fact]
-    public async Task Red_clean_baseline_after_red_cached_baseline_keeps_integration_branch_attribution()
+    /// <para>
+    /// AGT-4654: with both steps marked independent they run side by side, and
+    /// the result is the serial one: the failed later step handles its failure
+    /// only after the earlier step finished, so the clean repeat stays with
+    /// <c>verify-1</c>.
+    /// </para>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Red_clean_baseline_after_red_cached_baseline_keeps_integration_branch_attribution(bool independent)
     {
         var (_, subjectSha) = await SeedCachedBaselineFixtureAsync("broken");
         var preparation = CachePreparation();
         IReadOnlyList<ReviewCommandDto> plan =
         [
-            CachedStateBuild("verify-1", " || grep -q broken state.txt"),
-            CachedStateBuild("verify-3", " || grep -q broken ./state.txt"),
+            CachedStateBuild("verify-1", " || grep -q broken state.txt") with { DependsOn = independent ? [] : null },
+            CachedStateBuild("verify-3", " || grep -q broken ./state.txt") with { DependsOn = independent ? [] : null },
         ];
         var seed = Workspace("attempt-cache-red-seed", subjectSha, plan, 26316,
             resultRef: "refs/heads/task/cache-state", integrationRef: "refs/heads/main",

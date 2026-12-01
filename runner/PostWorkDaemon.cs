@@ -400,7 +400,7 @@ public static class PostWorkContainerCommand
     public static bool IsLaunchRefusal(int? exitCode, int inspectExitCode, string startedAt)
     {
         if (exitCode != 125) return false;
-        if (inspectExitCode != 0) return true;
+        if (inspectExitCode != 0) return false;
         var value = startedAt.Trim();
         return value.Length == 0 || value.StartsWith("0001-01-01", StringComparison.Ordinal);
     }
