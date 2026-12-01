@@ -119,10 +119,22 @@ public sealed class ProcessReferenceTraitGuardTests
                         }
 
                         [Fact] public void InlineInMemory() => ProcessFixture.Create().InMemory();
+
+                        [Fact] public void UntaggedConditionalProcess() => ProcessFixture.Create()?.Start();
+
+                        [Fact, Trait("Category", "MachineBound")]
+                        public void TaggedProcess() => ProcessFixture.Create().Start();
+
+                        [Fact] public void UntaggedCallsTaggedTest() => TaggedProcess();
                     }
                     """),
             ]);
-        Assert.Equal(["Proofs.ProofTests.UntaggedInlineProcess", "Proofs.ProofTests.UntaggedProcess"], violations);
+        Assert.Equal([
+            "Proofs.ProofTests.UntaggedCallsTaggedTest",
+            "Proofs.ProofTests.UntaggedConditionalProcess",
+            "Proofs.ProofTests.UntaggedInlineProcess",
+            "Proofs.ProofTests.UntaggedProcess",
+        ], violations);
     }
 
     [Fact]

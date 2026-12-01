@@ -31,7 +31,7 @@ internal static class MachineBoundProcessGuard
         var hierarchies = types.ToDictionary(type => type, type => Hierarchy(type).ToArray());
         var initializers = types.ToDictionary(type => type, type => Initializers(type).ToArray());
         var methods = types.ToDictionary(type => type, type => type.Members.OfType<MethodDeclarationSyntax>()
-            .Where(method => !IsTest(method)).ToLookup(method => method.Identifier.ValueText, StringComparer.Ordinal));
+            .ToLookup(method => method.Identifier.ValueText, StringComparer.Ordinal));
         var fields = types.ToDictionary(type => type, type => type.Members.OfType<FieldDeclarationSyntax>()
             .SelectMany(field => field.Declaration.Variables.Select(variable => (variable.Identifier.ValueText, Type: Name(field.Declaration.Type))))
             .Concat(type.Members.OfType<PropertyDeclarationSyntax>()
@@ -96,11 +96,17 @@ internal static class MachineBoundProcessGuard
                 foreach (var invocation in invocations)
                 {
                     var expression = invocation.Expression;
-                    var candidates = expression is MemberAccessExpressionSyntax
-                        { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
-                        ? ReceiverTypes(access.Expression)
-                            .SelectMany(part => hierarchies[part])
-                        : containingTypes;
+                    var receiver = expression switch
+                    {
+                        MemberAccessExpressionSyntax { Expression: not (ThisExpressionSyntax or BaseExpressionSyntax) } access
+                            => access.Expression,
+                        MemberBindingExpressionSyntax => invocation.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                            .FirstOrDefault(conditional => conditional.WhenNotNull.Span.Contains(invocation.Span))?.Expression,
+                        _ => null,
+                    };
+                    var candidates = receiver is null
+                        ? containingTypes
+                        : ReceiverTypes(receiver).SelectMany(part => hierarchies[part]);
                     var name = Name(expression);
                     foreach (var candidate in candidates.Distinct())
                     foreach (var helper in methods[candidate][name])
@@ -195,6 +201,7 @@ internal static class MachineBoundProcessGuard
         QualifiedNameSyntax qualified => Name(qualified.Right),
         AliasQualifiedNameSyntax qualified => Name(qualified.Name),
         MemberAccessExpressionSyntax member => Name(member.Name),
+        MemberBindingExpressionSyntax binding => Name(binding.Name),
         _ => "",
     };
 }
