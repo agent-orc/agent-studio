@@ -19,8 +19,7 @@
   @if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
-      @if (receiptLoading()) { <p role="status">Loading receipt…</p> }
-      @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
+      @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
       @for (entry of actions.receipts(); track entry.receipt.id) {
         <div class="desk-answer"><app-decision-receipt [entry]="entry" [linkTemplate]="evidenceLink" /></div>
       }
@@ -65,6 +64,7 @@
     @if (!attention.complete()) {
       <p class="desk-coverage" role="status">{{ attention.coverageLabel() }}. {{ attention.coverageDetail() }}.</p>
     }
+    @defer (when batchable() || batchPending()) { <app-decision-batch [rows]="queue()" (settled)="refresh()" (kept)="batchPending.set($event)" /> }
     <div class="desk-grid">
       <aside class="desk-queue" aria-label="Decision queue ordered by impact">
         @if (queue().length) {

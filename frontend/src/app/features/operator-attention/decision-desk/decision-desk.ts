@@ -13,9 +13,10 @@ import { attentionActionLabel, attentionCard, attentionTarget } from '../models/
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
+import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
-import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
+import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
   type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
@@ -78,7 +79,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -113,6 +114,10 @@ export class DecisionDeskComponent {
   ]);
   readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));
+  /** AGT-4309: two or more Human Review occurrences can be answered as a group. */
+  readonly batchable = computed(() => decisionBatchCandidates(this.queue()).length >= 2);
+  /** A submitted group reconnects after a reload even when its occurrences have cleared. */
+  readonly batchPending = signal(hasStoredDecisionBatch());
   readonly selectedId = linkedSignal({
     source: this.queue,
     computation: reconcileDecision,

@@ -1080,6 +1080,18 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   lock for the lifetime of the batch, and an item failure does not stop later
   items. Completed job snapshots also expose batch-local lane-lock, scanner,
   and Git timings for operational diagnosis.
+- A previewed group (AGT-4309, Decision Desk) first calls
+  `POST /api/tasks/batch-move/preview` with up to 100 `{ jobId, project,
+  correlation }` items. Each member returns its revision, AGT-3564 readiness
+  class, refusal subtype and authority: `routine` (batch move),
+  `approval-sheet` (the AGT-4018 operator approval sheet), `human-only` or
+  `refused`. Items that send `expectedRevision` are compare-and-apply: an
+  unknown card or a revision that differs at submission refuses the whole
+  request with `409 batch-members-stale` and queues nothing; a change after
+  submission is caught inside the lane lock and reports that item as
+  `skipped` (`revision-changed`), counted in `skipped`. Item results echo
+  `reason` and `correlation`. Resubmitting the same `idempotencyKey` as the
+  same actor returns the job already queued.
 - Accepted integration commits that already exist in the project repository
   can be appended through
   `POST /api/tasks/{id}/commits/integration?watchPath=...` with

@@ -2817,6 +2817,18 @@ public sealed class TaskTransitionService
         }
 
         MoveJobOutcome outcome;
+        // AGT-4309: compare-and-apply. The revision is compared on the lane-locked
+        // recheck, right before the move writes, so a change after the caller's
+        // preview skips this item instead of applying a stale answer.
+        var revisionChanged = false;
+        Func<TaskInfo, IDisposable?>? revisionGuard = string.IsNullOrWhiteSpace(item.ExpectedRevision) ? null : card =>
+        {
+            if (string.Equals(AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath),
+                    item.ExpectedRevision, StringComparison.Ordinal))
+                return RevisionMatched.Instance;
+            revisionChanged = true;
+            return null;
+        };
         try
         {
             outcome = await MoveAsync(
@@ -2826,7 +2838,8 @@ public sealed class TaskTransitionService
                 ct,
                 item.TargetIndex,
                 cause: string.IsNullOrWhiteSpace(cause) ? TimelineActors.Human("") : cause,
-                reason: item.Reason).ConfigureAwait(false);
+                reason: item.Reason,
+                acquireMoveGuard: revisionGuard).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -2838,6 +2851,14 @@ public sealed class TaskTransitionService
                 Message = ex.Message
             };
         }
+
+        if (revisionChanged && outcome.Status == MoveJobStatus.SourceStateMismatch)
+            return new BatchMoveItemResult
+            {
+                JobId = item.JobId,
+                Status = BatchMoveItemStatuses.Skipped,
+                Message = $"{BatchMoveItemStatuses.RevisionChanged}: The card changed after the preview; nothing was applied.",
+            };
 
         return outcome.Status switch
         {
@@ -2861,6 +2882,12 @@ public sealed class TaskTransitionService
             _ =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "failed", Message = outcome.Message }
         };
+    }
+
+    private sealed class RevisionMatched : IDisposable
+    {
+        public static readonly RevisionMatched Instance = new();
+        public void Dispose() { }
     }
 
     private void ReleaseCliOutputResourcesBeforeMove(TaskInfo info)
