@@ -1711,7 +1711,10 @@ public class TaskMutationService
             && WriteJobTitle(jobId, title, watchPath).Status == TaskJsonWriteStatus.Persisted;
 
     internal TaskTextMutationResult WriteJobTitle(string jobId, string title, string? watchPath)
-        => WriteTaskText(jobId, watchPath, "title", title.Trim());
+    {
+        using var work = _scanner.BeginIndexWork("one-card-edit");
+        return WriteTaskText(jobId, watchPath, "title", title.Trim());
+    }
 
     private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string value)
     {
