@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bootstrap an owner and register a scratch project on an installed Task Server.
 
-Credential values are read from protected files and never printed or persisted.
+Fixture credentials stay in protected files and are never printed.
 """
 
 import argparse
@@ -10,7 +10,9 @@ import os
 from pathlib import Path
 import secrets
 import sys
+import time
 from urllib import error, request
+from installation_factor import authenticator_code, step_after
 
 
 def post(url: str, bearer: str, path: str, payload: dict, session: str = "") -> dict:
@@ -38,6 +40,8 @@ def main() -> int:
     parser.add_argument("--owner-code-file", type=Path, required=True)
     parser.add_argument("--repository-url", required=True)
     parser.add_argument("--owner-session-file", type=Path)
+    parser.add_argument("--owner-factor-file", type=Path)
+    parser.add_argument("--verify-join-step-up", action="store_true")
     args = parser.parse_args()
     try:
         bearer = args.studio_token_file.read_text().strip()
@@ -49,6 +53,17 @@ def main() -> int:
             "bootstrapCode": code,
         })
         session = owner["sessionToken"]
+        if args.owner_factor_file:
+            auth = "/api/v1/studio/auth"
+            secret = post(args.server_url, bearer, auth + "/totp/start", {}, session)["secret"]
+            step = int(time.time()) // 30
+            post(args.server_url, bearer, auth + "/totp/confirm", {"code": authenticator_code(secret, step)}, session)
+            if args.verify_join_step_up:
+                step = step_after(step)
+                post(args.server_url, bearer, auth + "/step-up", {"code": authenticator_code(secret, step)}, session)
+            descriptor = os.open(args.owner_factor_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                json.dump({"secret": secret, "lastStep": step}, output)
         if args.owner_session_file:
             descriptor = os.open(args.owner_session_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, "w", encoding="utf-8") as output:
