@@ -3140,11 +3140,40 @@ public sealed partial class AttemptAuthorityService
 
     private static AuthorityState ReadSnapshot(string text)
     {
+        // Check the schema before binding the full snapshot: a newer schema may
+        // change field types, and that JSON failure must not look like corruption
+        // that backup recovery could paper over with an older snapshot.
+        var declaredSchema = ReadDeclaredSchemaVersion(text);
+        if (declaredSchema is { } schema && (schema < 0 || schema > CurrentSchemaVersion))
+            throw new UnsupportedAuthoritySchemaException(schema);
         var state = JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)
             ?? throw new InvalidDataException("Attempt authority snapshot contained null.");
         if (state.SchemaVersion < 0 || state.SchemaVersion > CurrentSchemaVersion)
             throw new UnsupportedAuthoritySchemaException(state.SchemaVersion);
         return state;
+    }
+
+    private static int? ReadDeclaredSchemaVersion(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, "schemaVersion", StringComparison.OrdinalIgnoreCase)) continue;
+                if (property.Value.ValueKind != JsonValueKind.Number) return null;
+                return property.Value.TryGetInt64(out var value)
+                    ? (int)Math.Clamp(value, int.MinValue, int.MaxValue)
+                    : int.MaxValue;
+            }
+            return null;
+        }
+        catch (JsonException)
+        {
+            // Malformed text: let full deserialization report the corruption.
+            return null;
+        }
     }
 
     private sealed class UnsupportedAuthoritySchemaException(int schemaVersion)
@@ -3223,10 +3252,12 @@ public sealed partial class AttemptAuthorityService
             {
                 _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
             }
-            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException
+                or UnauthorizedAccessException)
             {
-                // The primary and journal replayed successfully. Keep rejecting
-                // recognizable unsupported schemas, but tolerate a malformed spare.
+                // The primary and journal replayed successfully, as normal startup
+                // would. Keep rejecting recognizable unsupported schemas, but
+                // tolerate a malformed or unreadable spare.
                 _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
             }
         }

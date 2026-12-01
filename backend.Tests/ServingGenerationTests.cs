@@ -98,6 +98,52 @@ public sealed class ServingGenerationTests : IDisposable
     }
 
     [Fact]
+    public void Candidate_rejects_future_schema_with_incompatible_field_types_without_backup_recovery()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(AttemptPath)!);
+        File.WriteAllText(AttemptPath, """{"schemaVersion":6,"authorityEpoch":1}""");
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        using (candidate.Acquire(1, () => StateRoot)) { }
+
+        File.WriteAllText(AttemptPath, """{"schemaVersion":8,"authorityEpoch":"epoch-object","runAttempts":{}}""");
+        File.WriteAllText(AttemptPath + ".bak", """{"schemaVersion":6,"authorityEpoch":1}""");
+        var files = SnapshotFiles();
+        Assert.Contains("schema 8", (Record.Exception(() => candidate.VerifyCandidate(StateRoot))
+            ?? throw new InvalidOperationException("The candidate accepted an incompatible schema.")).ToString(),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("schema 8", (Record.Exception(() => candidate.Acquire(2, () => StateRoot))
+            ?? throw new InvalidOperationException("Activation accepted an incompatible schema.")).ToString(),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(files, SnapshotFiles());
+    }
+
+    [Fact]
+    public void Transfer_accepts_a_replayable_primary_with_an_unreadable_backup()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return;
+        var first = new ServingGeneration(_workspace, FirstRelease);
+        var candidate = new ServingGeneration(_workspace, SecondRelease);
+        var now = new DateTime(2026, 11, 29, 13, 0, 0, DateTimeKind.Utc);
+        using (first.Acquire(1, () => StateRoot))
+        {
+            var attempts = OpenAttempts(now);
+            attempts.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 120, "acquire");
+            attempts.CheckpointForMigration();
+        }
+        Assert.True(File.Exists(AttemptPath + ".bak"));
+        File.SetUnixFileMode(AttemptPath + ".bak", UnixFileMode.None);
+        try
+        {
+            Assert.Equal(2, candidate.VerifyCandidate(StateRoot).NextGeneration);
+            using (candidate.Acquire(2, () => StateRoot)) { }
+        }
+        finally
+        {
+            File.SetUnixFileMode(AttemptPath + ".bak", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    [Fact]
     public void Transfer_accepts_recoverable_snapshot_and_leaves_repair_to_the_new_owner()
     {
         var first = new ServingGeneration(_workspace, FirstRelease);
