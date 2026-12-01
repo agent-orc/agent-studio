@@ -67,7 +67,25 @@ public sealed class RequiredReviewTestEvidenceTests
         {
             RepeatFilter = exactFilter, RepeatObservedTests = [Row],
         };
-        var proof = new ReviewAssertionEvidenceDto(Row, exactFilter, Digest, Digest, exact, control, null);
+        const string attemptRoot = "/review/attempt";
+        const string reportPath = attemptRoot + "/vstest-first/review.trx";
+        static string AssertionOutput(string checkout) => $"""
+              Failed {Row} [12 ms]
+              Error Message:
+               Assert.False() Failure
+              Stack Trace:
+                 at {Method}(Boolean enabled) in {checkout}/ContractTests.cs:line 6
+            """;
+        var firstResult = new ProcessResult(1,
+            AssertionOutput(attemptRoot + "/repository") + $"\nResults File: {reportPath}\n\nFailed!  - Failed: 1\n", "")
+            { ReviewTestReportPath = reportPath };
+        var repeatResult = new ProcessResult(1,
+            AssertionOutput(attemptRoot + "/baseline-clean-1234-5678") + $"\n  Passed {Method}(enabled: false) [4 ms]\n", "");
+        var fingerprint = ReviewTestFailureAttribution.AssertionFingerprint(attemptRoot, Planned.StepId, Row, firstResult);
+        var repeatFingerprint = ReviewTestFailureAttribution.AssertionFingerprint(attemptRoot, Planned.StepId, Row, repeatResult);
+        Assert.NotNull(fingerprint);
+        Assert.Equal(fingerprint, repeatFingerprint);
+        var proof = new ReviewAssertionEvidenceDto(Row, exactFilter, fingerprint, repeatFingerprint, exact, control, null);
         var diagnosis = ReviewTestFailureAttribution.DiagnoseAssertions([proof]);
         var candidate = Measurement("candidate", Head, Tree, 1) with
         {
@@ -116,21 +134,26 @@ public sealed class RequiredReviewTestEvidenceTests
     }
 
     [Fact]
-    public void Vstest_receipt_records_individual_theory_rows_and_rejects_a_host_abort()
+    public void Vstest_receipt_records_individual_theory_rows_and_rejects_unrelated_run_errors()
     {
         var path = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(path, $$"""
+            const string failureMessage = "[xUnit.net 00:00:00.86]     " + Row + " [FAIL]";
+            var report = $$"""
                 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
                   <TestDefinitions><UnitTest id="test"><TestMethod className="{{Class}}" /></UnitTest></TestDefinitions>
                   <Results>
                     <UnitTestResult testId="test" testName="{{Row}}" outcome="Failed" />
                     <UnitTestResult testId="test" testName="{{Method}}(enabled: false)" outcome="Passed" />
                   </Results>
-                  <ResultSummary outcome="Failed"><Counters total="2" passed="1" failed="1" /></ResultSummary>
+                  <ResultSummary outcome="Failed">
+                    <Counters total="2" executed="2" passed="1" failed="1" error="0" timeout="0" aborted="0" />
+                    <RunInfos><RunInfo outcome="Error"><Text>{{failureMessage}}</Text></RunInfo></RunInfos>
+                  </ResultSummary>
                 </TestRun>
-                """);
+                """;
+            File.WriteAllText(path, report);
             var process = new ProcessResult(1, "", "");
             var receipt = ReviewDotNetTestRun.Read(path, Filter, Head, Tree, process, null);
             Assert.Null(ReviewRequiredTestPolicy.Missing(Planned.RequiredTests!, receipt, 1, null));
@@ -139,6 +162,15 @@ public sealed class RequiredReviewTestEvidenceTests
             receipt = ReviewDotNetTestRun.Read(path, Filter, Head, Tree, process with { StdErr = "Test Run Aborted." }, null);
             Assert.NotNull(receipt.IncompleteReason);
             Assert.False(ReviewRequiredTestPolicy.Completed(receipt, 1, null));
+
+            File.WriteAllText(path, report.Replace(failureMessage, "The test adapter failed.", StringComparison.Ordinal));
+            receipt = ReviewDotNetTestRun.Read(path, Filter, Head, Tree, process, null);
+            Assert.NotNull(ReviewRequiredTestPolicy.Missing(Planned.RequiredTests!, receipt, 1, null));
+
+            File.WriteAllText(path, report.Replace(failureMessage,
+                "[xUnit.net 00:00:00.86]     " + Method + "(enabled: false) [FAIL]", StringComparison.Ordinal));
+            receipt = ReviewDotNetTestRun.Read(path, Filter, Head, Tree, process, null);
+            Assert.NotNull(ReviewRequiredTestPolicy.Missing(Planned.RequiredTests!, receipt, 1, null));
         }
         finally
         {

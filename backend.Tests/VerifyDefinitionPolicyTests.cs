@@ -301,6 +301,29 @@ public sealed class VerifyDefinitionPolicyTests : IDisposable
         Assert.Contains("./scripts/test.sh", proposal.Definition);
     }
 
+    [Fact]
+    public void Fast_review_reports_fixed_checks_as_unreadable_when_verify_planning_falls_back()
+    {
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        File.Delete(Path.Combine(_repo, ".agent-studio", "prepare"));
+        var settings = new ProjectSettings
+        {
+            BuildProfile = new BuildProfile { BuildCmds = ["echo fallback-build"] },
+            Testing = new ProjectTestingSettings { Strategy = TestingStrategies.Fast },
+        };
+        Assert.Equal(VerifyPlan.SourceBuildProfile, VerifyCommandPlanner.Plan(_repo, settings.BuildProfile).Source);
+
+        var plan = Plan(["src/App.cs"], settings);
+
+        Assert.Contains(plan.Commands, command => command.Arguments.Contains("echo fallback-build"));
+        Assert.DoesNotContain(plan.Commands, command => command.RequiredTests is not null);
+        var skipped = Assert.Single(plan.SkippedAspects ?? [], item => item.Aspect == ReviewBaseChecks.Scope);
+        Assert.Contains(ReviewBaseChecks.InventoryPath, skipped.Reason);
+        Assert.Contains("Fixed check set unreadable", skipped.Reason);
+        Assert.Contains("reader version", skipped.Reason);
+        Assert.Contains(skipped.Reason, plan.SuiteSelection!.Reasons);
+    }
+
     private Contract.ReviewPlanDto Plan(IReadOnlyList<string> changed, ProjectSettings? settings = null)
         => Builder().Build(Task(), _repo, settings ?? new ProjectSettings(), "develop", new string('b', 40), changed,
             "refs/heads/agent-studio/results/task");

@@ -12,6 +12,7 @@ namespace AgentStudio.Pipeline;
 public sealed partial class BatchGatePilotService : IDisposable
 {
     private readonly CancellationTokenSource _shutdown = new();
+    internal bool DriveFollowUpTicksManuallyForTesting { get; set; }
 
     internal bool Stopping => _shutdown.IsCancellationRequested;
 
@@ -31,7 +32,7 @@ public sealed partial class BatchGatePilotService : IDisposable
     /// <summary>Starts a tick in the background; the returned task never faults.</summary>
     internal Task ScheduleFollowUpTick()
     {
-        if (Stopping) return Task.CompletedTask;
+        if (Stopping || DriveFollowUpTicksManuallyForTesting) return Task.CompletedTask;
         var tick = Task.Run(() => TickAsync(_shutdown.Token));
         return tick.ContinueWith(ObserveFollowUpTick, CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);

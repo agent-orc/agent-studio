@@ -8,10 +8,19 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
+    private async Task RecordClaimModelSelectionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runId, string taskId, long fence, string executorId, string host, SelectionResult selection, CancellationToken ct)
+    {
+        await StoreModelRouteAssignmentsAsync(connection, transaction, taskId, runId, executorId, host,
+            [(selection, null, null)], ct);
+        await AppendLifecycleEventAsync(connection, transaction, runId, taskId, fence, "run.model-selection",
+            new { selectionId = selection.LedgerId, provider = selection.Route.CliType, selection }, ct);
+    }
+
     private async Task<SelectionResult?> SelectTaskRouteAsync(SqliteConnection connection, SqliteTransaction transaction,
         string taskId, string runnerId, string provider, string? model, string? thinking, CancellationToken ct,
         string consumer = SelectionConsumers.Coding, string? stepId = null, string? taskMode = null,
-        bool codexCheckoutUnavailable = false, string? reviewDecision = null)
+        bool codexCheckoutUnavailable = false, bool fixedRoute = false, string? reviewDecision = null)
     {
         if (_modelRouteAdmission is null) return null;
         string? project = null;
@@ -37,7 +46,7 @@ public sealed partial class TaskServerStore
                 prompt = reader.IsDBNull(5) ? null : reader.GetString(5);
                 version = reader.GetInt64(6);
                 hostId = reader.GetString(7);
-                if (consumer == SelectionConsumers.Coding && thinking is null && !reader.IsDBNull(3))
+                if (consumer == SelectionConsumers.Coding && !fixedRoute && thinking is null && !reader.IsDBNull(3))
                     thinking = reader.GetString(3);
             }
         var accepted = new List<SelectionRoute>();
@@ -51,25 +60,22 @@ public sealed partial class TaskServerStore
             while (await reader.ReadAsync(ct))
             {
                 var parts = reader.GetString(0).Split(':', 3);
-                if (parts.Length == 3 && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
+                if (parts.Length == 3
+                    && await MeetsClaudeVersionFloorAsync(connection, transaction, runnerId, parts[1], parts[2], ct)
+                    && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
                         parts[1], parts[2], UtcNow, ct))
                     accepted.Add(new(parts[1], parts[2], null));
             }
         var unavailable = new List<string>();
         foreach (var cli in new[] { "claude", "codex" })
         {
-            var authReady = Convert.ToInt64(await ScalarAsync(connection, """
-                SELECT count(*) FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
-                 WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
-                   AND c.capability_key = $key AND c.advertised_status = 'ready'
-                   AND c.fresh_until > $now AND c.health_state NOT IN ('draining', 'held', 'blocked');
-                """, ct, transaction, ("$runner", runnerId),
-                ("$key", CapabilityProtocol.ProviderAuthentication(cli)), ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture) > 0;
+            var authReady = await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId,
+                CapabilityProtocol.ProviderAuthentication(cli), ct);
             if ((cli == "codex" && codexCheckoutUnavailable) || !authReady
                 || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, cli, ct))
                 unavailable.Add(cli);
         }
-        var previous = consumer == SelectionConsumers.Coding
+        var previous = consumer == SelectionConsumers.Coding && !fixedRoute
             ? await ReadPreviousSessionAsync(connection, transaction, taskId, ct) : null;
         var decisionId = reviewDecision ?? $"{taskId}:{version}";
         var decision = await _modelRouteAdmission.SelectAsync(new(new SelectionRequest
@@ -77,7 +83,9 @@ public sealed partial class TaskServerStore
             Consumer = consumer, Project = project, StepId = stepId, TaskKey = key,
             TaskType = taskType, TaskMode = taskMode, TaskTitle = title, TaskPrompt = prompt, IsExplicitPin = true,
             AttemptId = decisionId, ExecutorId = runnerId,
-            Host = new(hostId), Pins = new(provider, model, thinking),
+            Host = new(hostId), Pins = new(provider, model, thinking,
+                fixedRoute ? SelectionPinMode.Hard : SelectionPinMode.Preference),
+            AccountBindings = await ReadSelectionAccountsAsync(connection, transaction, runnerId, ct),
             Continuation = previous is { CapturedSessionId.Length: > 0, Model.Length: > 0 }
                 ? new(previous.Provider, previous.Model, previous.ThinkingLevel) : null,
             Required = new(SameClassOnly: SelectionConsumers.IsReview(consumer)),
@@ -85,14 +93,24 @@ public sealed partial class TaskServerStore
         return decision with { DecisionId = decisionId };
     }
 
-    private async Task<(ReviewSubjectDto? Subject, string? Reason)> RouteReviewAsync(
+    private async Task<bool> IsRunnerCapabilityReadyAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runnerId, string key, CancellationToken ct)
+        => Convert.ToInt64(await ScalarAsync(connection, """
+            SELECT count(*) FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+             WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
+               AND c.capability_key = $key AND c.advertised_status = 'ready'
+               AND c.fresh_until > $now AND c.health_state NOT IN ('draining', 'held', 'blocked');
+            """, ct, transaction, ("$runner", runnerId), ("$key", key), ("$now", Iso(UtcNow))),
+            CultureInfo.InvariantCulture) > 0;
+
+    private async Task<(ReviewSubjectDto? Subject, string? Reason, string? ReasonCode)> RouteReviewAsync(
         SqliteConnection connection, SqliteTransaction transaction, ReviewSubjectDto subject, string attemptId,
-        string runnerId,
-        IReadOnlySet<string> capabilities, CancellationToken ct)
+        string runnerId, IReadOnlySet<string> capabilities, CancellationToken ct)
     {
-        if (_modelRouteAdmission is null) return (subject, null);
+        if (_modelRouteAdmission is null) return (subject, null, null);
         var commands = new List<ReviewCommandDto>();
         string? waitReason = null;
+        string? reasonCode = null;
         for (var index = 0; index < subject.Plan.Commands.Count; index++)
         {
             var command = subject.Plan.Commands[index];
@@ -106,7 +124,11 @@ public sealed partial class TaskServerStore
                 reviewDecision: $"{attemptId}:{index}");
             if (selected is not { ShouldLaunch: true })
             {
-                waitReason ??= selected?.Reason ?? "Model route unavailable.";
+                if (waitReason is null)
+                {
+                    waitReason = selected?.Reason ?? "Model route unavailable.";
+                    reasonCode = selected?.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : null;
+                }
                 continue;
             }
             if (!ReviewCheckoutReadPolicy.Allows(command, selected.Route.CliType, capabilities))
@@ -117,8 +139,8 @@ public sealed partial class TaskServerStore
             commands.Add(command with { FileName = selected.Route.CliType, CliType = selected.Route.CliType,
                 Model = selected.Route.Model, ThinkingLevel = selected.Route.ThinkingLevel, ModelSelection = selected });
         }
-        return waitReason is not null ? (null, waitReason)
-            : (subject with { Plan = subject.Plan with { Commands = commands } }, null);
+        return waitReason is not null ? (null, waitReason, reasonCode)
+            : (subject with { Plan = subject.Plan with { Commands = commands } }, null, null);
     }
 
     private static async Task ApplyModelRouteAssignmentMigrationAsync(SqliteConnection connection, CancellationToken ct)

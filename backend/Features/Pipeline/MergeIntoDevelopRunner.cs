@@ -453,6 +453,21 @@ public sealed partial class MergeIntoDevelopRunner
             // and must not retarget acceptance after project settings or
             // origin/HEAD change.
             var branch = _git.ResolveIntegrationBranch(developerRoot, integrationBranch);
+            if (strategy != IntegrationStrategies.PullRequest
+                && PrepareReviewedAttribution(project, jobId, jobFolderPath, watchPath, developerRoot, branch,
+                    delivery, reviewSubject, reviewedResultSha, publicationFence, ct) is { } attribution)
+            {
+                var concluded = await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, delivery.Ref, branch, strategy,
+                    attribution, null, null, startedAt, ct, raiseIntervention: false,
+                    recordStep: attribution.FailureCode != AcceptedIntegrationFailureCodes.StaleAttempt)
+                    .ConfigureAwait(false);
+                if (concluded.Outcome.IsSuccessfulIntegration())
+                    RecordPushStep(jobFolderPath, project, jobId,
+                        new GitPushResult(true, concluded.ContainmentSha!, "already-remote", null),
+                        startedAt, environmentalRetries: 0);
+                return concluded;
+            }
             // Capture publication before any gate runs. The merge outcome can be
             // a fresh local merge even when origin already carries an equivalent
             // delivery, so that outcome cannot establish when it was published.
@@ -1512,6 +1527,7 @@ public sealed partial class MergeIntoDevelopRunner
             && (changedPaths is null || IntegrationBackendGuardCheck.AppliesTo(repoRoot, changedPaths))
                 ? _git.GetCommitTree(repoRoot, gatedSha) ?? string.Empty : null;
         IntegrationGateJournal.RecordMergeResult(jobFolderPath, gatedSha, preMergeTip, guardTree);
+        RepositoryFileCompatibility.InspectCandidate(_git, repoRoot, gatedSha, changedPaths, _logger);
         var gateApplies = guardTree is not null || PreDevelopBuildGate.AppliesTo(profile, changedPaths, repoRoot);
         var replayGate = _rejectedPushReplayGate.Value?.Approval;
         var replayCovered = gateApplies && replayGate is not null
@@ -2693,6 +2709,7 @@ public sealed partial class MergeIntoDevelopRunner
                 _logger.LogInformation("merge-into-develop push: {ReleaseWarning}", releaseWarning);
             }
             RecordPublishedGate(project, jobId, jobFolderPath, watchPath, releaseRoot, integrationBranch, result.Sha);
+            NotifyPublished(new IntegrationPublication(project, integrationBranch, result.Sha, watchPath));
         }
         try
         {
@@ -2977,8 +2994,11 @@ public sealed partial class MergeIntoDevelopRunner
                 return (
                     PipelineStepStatus.Passed,
                     "already-merged",
-                    $"Task branch already contained in {integrationBranch}; no merge needed.{NoOpNote(result)}{exactGate}",
-                    containedGate?.Reason);
+                    (result.GateSkipReason is null
+                        ? $"Task branch already contained in {integrationBranch}; no merge needed."
+                        : $"Delivery already contained in {integrationBranch}.")
+                    + $"{NoOpNote(result)}{exactGate}",
+                    containedGate?.Reason ?? result.GateSkipReason);
             case MergeIntoIntegrationOutcome.AlreadyOnIntegrationBranch:
                 var evidence = result.EvidenceShas.Count == 0
                     ? "attributed commits"

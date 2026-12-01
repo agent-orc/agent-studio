@@ -10,13 +10,15 @@ import { WorkspaceOverlaysService } from '../../state/workspace-overlays.service
 import { RemoteHostsService } from '../../../remote-hosts/services/remote-hosts.service';
 import { ClaudeSignInDialogService, CodexSignInDialogService, DeviceLoginCodeEntryComponent, ProviderAuthStatusService } from '../../../remote-hosts';
 import { claudeSignInTarget, providerAuthTone, signInTarget, type ProviderAuthBadge } from '../../../remote-hosts/models/provider-auth.model';
-import { latestRepositoryProbes, normalizeProjectRegistryEntries } from '../../../remote-hosts/models/deployment-checkpoints';
+import { normalizeProjectRegistryEntries } from '../../../remote-hosts/models/deployment-checkpoints';
 import type { InstallationIdentity, ProjectRegistryEntry, ProjectRegistryRead, RepositoryStatus } from '../../../remote-hosts/models/deployment-checkpoints';
-import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeReady, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
+import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { firstRunReadiness } from './first-run-readiness';
 import { readInstallationIdentity } from './first-run-installation';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
+import { requestHostJoin } from './first-run-host-join';
 
 /** Installation facts are re-read from the authority and runner probes on every refresh. */
 @Component({
@@ -71,6 +73,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   readonly joinCopyLabel = signal('Copy command');
   readonly joinError = signal<string | null>(null);
   readonly joining = signal(false);
+  readonly joinFactorCode = signal('');
+  readonly joinFactorValid = computed(() => /^\d{6}$/.test(this.joinFactorCode()));
   readonly joinValid = computed(() => /^https:\/\/[^\s/@?#]+\/?$/.test(this.joinServerUrl().trim())
     && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(this.joinRunnerName().trim()));
   readonly joinCommand = computed(() => `chmod 600 ./join.token && sudo ./agent-studio-setup --mode agent-host --join-token-file ./join.token --runner-name ${this.joinRunnerName().trim()} --role ${this.joinRole()}`);
@@ -85,7 +89,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   readonly gitSetupError = signal<string | null>(null);
   readonly gitStarting = signal(false);
   readonly keyCopyLabel = signal('Copy public key');
-  readonly gitSetupValid = computed(() => (this.localProfile() || !!this.gitRunnerId())
+  readonly gitSetupValid = computed(() => (this.localProfile() || this.readiness().codingHosts.some(host => (host.clientId || host.id) === this.gitRunnerId()))
     && !!this.repository().value?.registration?.repositoryUrl
     && (this.gitMethod() === 'deploy-key' || this.gitToken().length >= 20));
   readonly activeProjects = computed(() => this.projects().value?.filter(project => !project.archived) ?? []);
@@ -101,29 +105,19 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     (host.status === 'online' || host.status === 'degraded') && !!host.lastHeartbeatAt
     && this.nowMs() - Date.parse(host.lastHeartbeatAt) < 90_000));
   readonly providerBadges = computed(() => this.providers.statuses());
-  readonly providersReady = computed(() => {
-    const required = this.providerBadges().filter(badge =>
-      (badge.provider === 'codex' || badge.provider === 'claude') && this.badgeHostOnline(badge));
-    return required.length > 0 && required.every(badge => providerBadgeReady(badge, this.nowMs()));
-  });
-  readonly selectedProvider = computed(() => this.providerBadges().find(badge =>
-    (badge.provider === 'codex' || badge.provider === 'claude') && this.badgeHostOnline(badge)
-    && providerBadgeReady(badge, this.nowMs())) ?? null);
-  readonly repositoryReady = computed(() => !!this.selectedProject()?.id && !!this.repository().value?.registration
-    && (!this.localProfile() || !!this.selectedProject()?.repositoryPath));
-  readonly gitReady = computed(() => {
+  readonly projectRepository = computed(() => {
     const status = this.repository().value;
-    if (!status) return false;
-    const probes = latestRepositoryProbes(status).filter(probe => probe.admitted
-      && this.nowMs() - Date.parse(probe.observedAt) < 10 * 60_000);
-    if (this.localProfile()) return probes.length > 0;
-    const executionHosts = this.activeHosts().filter(host =>
-      !host.serviceRole || ['coding', 'review', 'runner'].includes(host.serviceRole));
-    return executionHosts.length > 0 && executionHosts.every(host => probes.some(probe =>
-      host.clientId === probe.runnerId || host.id === probe.runnerId));
+    return status?.registration?.projectId === this.selectedProject()?.id ? status : null;
   });
+  readonly readiness = computed(() => firstRunReadiness(this.projectRepository(), this.activeHosts(),
+    this.providerBadges(), this.localProfile(), this.nowMs()));
+  readonly providersReady = computed(() => !this.readiness().providerReasons.length);
+  readonly selectedProvider = computed(() => this.readiness().provider ?? null);
+  readonly repositoryReady = computed(() => !!this.projectRepository()
+    && (!this.localProfile() || !!this.selectedProject()?.repositoryPath));
+  readonly gitReady = computed(() => !!this.projectRepository() && !this.readiness().gitReasons.length);
   readonly canStartProof = computed(() => this.ownerReady() && this.providersReady()
-    && this.repositoryReady() && this.gitReady() && this.activeHosts().length > 0
+    && this.repositoryReady() && this.gitReady() && this.readiness().hostsReady
     && this.demoRepositoryConfirmed()
     && !this.proof() && !this.creatingProof());
   readonly proofRan = computed(() => this.networkProof()?.attempts.some(attempt =>
@@ -279,21 +273,18 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     if (key) this.keyCopyLabel.set(await copyTextToClipboard(key) ? 'Copied' : 'Copy failed');
   }
 
-  generateJoinToken(): void {
-    if (!this.joinValid() || this.joining()) return;
+  async generateJoinToken(usePasskey = false): Promise<void> {
+    const request = { serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(), role: this.joinRole() };
+    const code = this.joinFactorCode();
+    if (!this.joinValid() || this.joining() || (request.role === 'coding' && !usePasskey && !this.joinFactorValid())) return;
     this.joining.set(true);
     this.joinToken.set(null);
     this.joinError.set(null);
-    this.http.post<HostJoinToken>('/api/v1/management/host-join-tokens', {
-      serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(),
-      role: this.joinRole(),
-    }).subscribe({
-      next: issued => { this.joinToken.set(issued); this.joining.set(false); },
-      error: () => {
-        this.joinError.set('The join token could not be issued. Check the host name and owner session.');
-        this.joining.set(false);
-      },
-    });
+    this.joinFactorCode.set('');
+    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : code);
+    this.joinToken.set(result.token);
+    this.joinError.set(result.error);
+    this.joining.set(false);
   }
   downloadJoinToken(): void {
     const token = this.joinToken()?.joinToken;
@@ -371,8 +362,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   }
 
   badgeHostOnline(badge: ProviderAuthBadge): boolean {
-    return this.activeHosts().some(host => badge.aliases.some(alias =>
-      alias === host.id || alias === host.clientId || alias === host.capacityHostId));
+    return this.activeHosts().some(host => badge.runnerId === host.id || badge.runnerId === host.clientId);
   }
 
   badgeWaitReason(badge: ProviderAuthBadge): string | null {
@@ -398,7 +388,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
       promptMarkdown: prompt,
     }).pipe(map(response => response.id))
       : this.http.post<{ taskId: string }>(`/api/v1/projects/${encodeURIComponent(project.id)}/tasks`, {
-        title: 'First-run proof: add a project overview', body: prompt, state: '2-ready',
+        title: 'First-run proof: add a project overview', body: prompt, state: '2-ready', cliType: provider.provider,
       }).pipe(map(response => response.taskId));
     creation.subscribe({
       next: id => {

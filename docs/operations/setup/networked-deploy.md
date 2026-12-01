@@ -8,6 +8,75 @@ rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
 over SSH for each host action; no adapter is installed on the hosts. This
 implements the OP-6 Dossier's server-first, no-blocker-override option.
 
+## Serving generation
+
+The networked monolith can transfer writer custody between API releases on the
+same Docker host. Install the current Compose file and first stage releases
+that both support serving generations. To enroll an existing installation,
+set `STUDIO_SERVING_GENERATION=1` in its Compose environment before the next
+networked deploy. The switch verifies the candidate and stops the previous API
+container before starting the first managed owner. Enrollment is permanent
+for that workspace. Keep `workspace/.serving-authority/` and its lock file on
+the same local filesystem and bind them into every serving container through
+the existing workspace mount. Preserve them across restarts and replacement.
+
+The switch and rollback both boot the pinned API image in verification mode.
+That container has no network, mounts workspace and local state read-only, and
+runs only the authority readers. The probe checks the serving format, attempt
+snapshot, journal replay and archive schemas, and repository fence history.
+The current owner can continue serving during the probe. After it exits, the
+new API obtains the exclusive process lock, rechecks the formats and publishes
+the next generation before startup repairs, HTTP admissions or schedulers can
+run. Health checks confirm the reported generation. Restarts use the installed
+release and generation. Rollback verifies the earlier image against current
+state and activates it at a higher generation. Images without this contract
+cannot take custody of an enrolled workspace.
+
+The lock has no expiry. When the former API is unreachable, restore access to
+the Docker host and confirm the container has exited before transferring
+custody. A stopped or partitioned owner that still holds the lock blocks the
+transfer. The per-attempt and repository fences remain in place. New owners
+replay pending work from the existing attempt journal, integration phase and
+push markers.
+
+## Traffic switch behind the stable edge
+
+The edge and frontend containers stay in front of the switch (AGT-4548). The
+frontend Caddy holds API requests for up to 90 seconds (longer than the 10 s stop grace plus
+70 s health wait; a candidate not healthy by then fails the switch) while the API container
+is stopped and its successor starts, and the edge holds requests the same way
+while the frontend container is replaced. Caddy retries only requests it could
+not dial, so a write that reached the old API settles there and is never sent
+twice. The hold stays below the 100 second Cloudflare origin timeout. SignalR
+streams of the old API close at stop and reconnect through the held path.
+Install the current `compose.yaml` and Caddyfiles of
+[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/)
+and recreate `edge` once outside a deploy; later switches leave it running.
+
+Before any container stops, the switch copies the static bundle of the running
+frontend and of the candidate web image into `<STUDIO_DATA_DIR>/web-assets/`.
+The frontend mounts `web-assets/files` read-only at `/srv/retained` and serves
+a requested file from there when its own release lacks it, so open tabs keep
+loading the lazy chunks of their release. `index.html` always comes from the
+serving release. The newest three release manifests under
+`web-assets/releases/` keep their files; releases are recorded and older files
+pruned only after a switch has cut over, so a rejected switch keeps every
+retained bundle. A retained file is never overwritten: when a later release has
+different bytes at the same path, the earlier bytes stay and the later release
+does not claim that path. Rollback stages the same way. On a managed workspace the candidate API
+passes the serving-generation probe before anything is staged or stopped, so a
+candidate or rollback image that cannot read the active durable format leaves
+the current release serving.
+
+To measure what clients saw, add an `availability_probe` command to the
+manifest `commands`: one argv that exits 0 when the public read path answers,
+for example a `curl -fsS` call with the operator's access credential. Set
+`availabilityIntervalSeconds` (0.2 to 30, default 1). The deploy runs it
+continuously across `server_switch` and `server_health`, and across the server
+rollback, and writes `externalAvailability` (samples, failures, longest
+failure) beside `hostConvergence` (switch start to confirmed health) into the
+journal. Report both on the [deploy record](../deploy-records.md).
+
 ## Private manifest
 
 Copy [`manifest.example.json`](../../../deploy/networked/manifest.example.json)
@@ -68,6 +137,14 @@ scripts:
   an output marker. Every command must succeed and emit its marker before
   admission resumes. Execute the probes under the account that owns that
   model's credential.
+- Coding `services` lists the native systemd units the host runs. It defaults
+  to `["agent-runner.service", "agent-runner-review.service"]`, so manifests
+  without the field keep today's behaviour. A coding-only host whose review
+  work runs in separate containers declares `["agent-runner.service"]`:
+  install then runs the helper's plain promotion instead of
+  `--restart-review-drain`, and health and rollback check and restart only the
+  declared units. `agent-runner.service` is always required. Multiple coding
+  hosts are installed, checked, and rolled back one by one.
 - Coding and review hosts list `drainClients`: every runner identity the host
   runs, as shown on the Execution Hosts page (for example the coding runner and
   each review container). The deploy drains them first and resumes each one

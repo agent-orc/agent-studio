@@ -95,7 +95,8 @@ public sealed record WorkPermitAcceptRequest(
     long PolicyVersion,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record PostStepPlanDto(
     string StepExecutionId,
@@ -128,7 +129,8 @@ public sealed record WorkPermitAcceptanceDto(
     string? ContinuationBaseReason = null,
     FollowUpDeliveryDto? FollowUp = null,
     PhysicalHostGrant? PhysicalGrant = null,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null,
+    SelectionResult? ModelSelection = null);
 
 public sealed record RunReconcileRequest(
     string SchemaVersion,

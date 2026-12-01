@@ -5,7 +5,8 @@ namespace AgentStudio.OrchestrationDecisions;
 public enum ReservationRole { Coding, Review, Post, Gate, AuthorCheck }
 
 public sealed record HostReservationOccupancy(
-    int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores, bool HasActiveMergeGate);
+    int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores, bool HasActiveMergeGate,
+    long MemoryBytes = 0, long TasksMax = 0, int UnboundedAttempts = 0);
 
 public sealed record PhysicalHostReservationDecision(
     HostEnvelopeAdmission Admission, PhysicalHostGrant? Grant = null);
@@ -30,7 +31,8 @@ public static class PhysicalHostReservationPolicy
         string? principalHostId,
         string hostId,
         int? requestedHalfCores = null,
-        string? gateSubjectKind = null)
+        string? gateSubjectKind = null,
+        bool physicalLaunchReady = false)
     {
         var physical = capacity?.PhysicalReservation is not null;
         if (role is ReservationRole.Coding or ReservationRole.Review)
@@ -50,7 +52,7 @@ public static class PhysicalHostReservationPolicy
                 && !occupied.HasActiveMergeGate;
             var shared = SharedSlots(physicalEnrolment, role, occupied, reserveForMerge);
             return shared.Admitted
-                ? DecidePhysical(capacity!, appliedVersion, role, occupied, reserveForMerge, requestedHalfCores)
+                ? DecidePhysical(capacity!, appliedVersion, role, occupied, reserveForMerge, requestedHalfCores, physicalLaunchReady)
                 : new(shared);
         }
 
@@ -67,6 +69,14 @@ public static class PhysicalHostReservationPolicy
         return new(HostEnvelopeAdmission.Open);
     }
 
+    public static bool MatchesPostContainment(PostWorkAuthority recorded, PostWorkContainmentRequest request,
+        string? attemptHost, string? registeredHost, string? registeredInstance)
+        => request.Authority == recorded && attemptHost is not null && attemptHost == registeredHost
+           && request.CurrentInstanceId == registeredInstance;
+
+    public static bool MayConfirmUnknownReviewCleanup(string status, PhysicalHostGrant? grant, bool workspaceRemoved)
+        => status == "process-unknown" && grant?.Limits is not null && workspaceRemoved;
+
     public static bool HoldsUnsettledReview(string status, bool physical)
         => physical && status != "queued";
 
@@ -79,9 +89,12 @@ public static class PhysicalHostReservationPolicy
         ReservationRole role,
         HostReservationOccupancy occupied,
         bool reserveForMerge,
-        int? requestedHalfCores)
+        int? requestedHalfCores,
+        bool physicalLaunchReady)
     {
         var profile = capacity.PhysicalReservation!;
+        if (profile.Resources is not null && !physicalLaunchReady && appliedVersion is null)
+            return Refuse("physical-launch-not-applied", "The role has not verified physical launch enforcement.");
         if (appliedVersion != capacity.AllocationVersion)
             return Refuse("allocation-version-mismatch",
                 $"Physical host '{capacity.HostId}' requires allocation version {capacity.AllocationVersion}.");
@@ -107,7 +120,22 @@ public static class PhysicalHostReservationPolicy
         if (occupied.HalfCores + profile.BridgeGateHalfCores + charge + protectedReserve > profile.CpuHalfCores)
             return Refuse("host-grant-full", $"Physical host '{capacity.HostId}' has insufficient CPU half-cores.");
 
-        return new(HostEnvelopeAdmission.Open, new(capacity.HostId, capacity.AllocationVersion, charge));
+        PhysicalLaunchLimits? limits = null;
+        if (profile.Resources is { } resources)
+        {
+            if (!physicalLaunchReady)
+                return Refuse("physical-launch-not-applied", "The role has not verified physical launch enforcement.");
+            if (occupied.UnboundedAttempts != 0)
+                return Refuse("physical-launch-drain-required", "Earlier work without launch limits must settle first.");
+            limits = new(charge * resources.MemoryBytesPerHalfCore, charge * resources.TasksPerHalfCore);
+            var memoryReserve = protectedReserve * resources.MemoryBytesPerHalfCore + resources.BridgeGateMemoryBytes;
+            var tasksReserve = protectedReserve * (long)resources.TasksPerHalfCore + resources.BridgeGateTasksMax;
+            if (occupied.MemoryBytes + limits.MemoryBytes + memoryReserve > resources.MemoryBytes
+                || occupied.TasksMax + limits.TasksMax + tasksReserve > resources.TasksMax)
+                return Refuse("host-grant-full", $"Physical host '{capacity.HostId}' has insufficient memory or tasks.");
+        }
+
+        return new(HostEnvelopeAdmission.Open, new(capacity.HostId, capacity.AllocationVersion, charge, limits));
     }
 
     private static HostEnvelopeAdmission SharedSlots(HostEnrolmentDto? physicalEnrolment,

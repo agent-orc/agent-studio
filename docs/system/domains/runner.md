@@ -403,6 +403,36 @@ for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
 cgroup executor.
 
+### Shared physical launch limits (AGT-4404)
+
+Set `physicalReservation.resources` on the physical parent's runtime capacity
+profile to enable CPU, memory, and process ceilings. Supply `memoryBytes`,
+`tasksMax`, `memoryBytesPerHalfCore`, and `tasksPerHalfCore`. When an SSH
+bridge gate can run on the machine, keep its full verified CPU, memory and
+task ceilings excluded as `bridgeGateHalfCores`, `bridgeGateMemoryBytes`,
+and `bridgeGateTasksMax`, including while idle. The bridge keeps its existing
+transport and gate controls. Budget operating system and control-plane work
+outside these workload limits.
+
+Coding preparation and detached coding and review workers use the pinned
+grant in a delegated Linux cgroup v2 leaf. Claimed gate commands and the
+post-merge test envelope share the gate attempt's leaf. Post containers use
+the pinned grant at the existing container launch boundary. Configure the
+role unit with `Delegate=cpu pids memory` and `DelegateSubgroup=daemon` where
+it uses delegated process execution. The adapter acknowledges a version only
+after its launch check. A failed probe or apply holds new claims on the role
+and logs `physical-launch-not-applied`; existing attempts retain their grant
+and may renew and settle. An allocation cached before restart is never
+sufficient evidence of application.
+
+The host-agent attempt inventory keeps grants for attempts with unverified
+process identity, groups their totals by physical parent and reports observed
+effective cgroup ceilings where readable. Sample the inventory while work is
+active. The per-process-role journal also records effective ceilings and CPU
+throttle counters before removing the cgroup. The inventory covers the
+configured role roots visible to that host agent, so reconcile inventories
+from separate agents by physical parent and add the fixed bridge reserve.
+
 ### Gate adapter
 
 The optional `gate` block starts the existing `RemoteGateDaemon` in its own
@@ -414,9 +444,11 @@ project policy. The gate daemon uses the same capability registry as the other
 roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
 `gate:source-bundle`.
 
-On Linux the supervisor compares the device and inode of state directories to
-detect bind mount aliases. For a path that does not exist yet, it compares the
-nearest existing directory and the remaining path.
+On Linux and macOS the supervisor compares filesystem identities and follows
+parent traversal in symlink targets in filesystem order. This also detects
+Linux bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path. On a case-insensitive macOS
+volume this also rejects aliases whose remaining paths differ only by case.
 
 The host inventory projects both durable gate claims, including the post-merge
 lane. A role drain closes new admission after any request already in flight,
@@ -794,6 +826,24 @@ canonical registry evidence, a human Owner session, and a fresh single-use
 second-factor step-up. If the revision changed, read the current observation
 before confirming. Binding responses contain digests and metadata only.
 Native credentials stay in their respective role homes.
+
+### Quota admission for bound accounts (AGT-4402)
+
+When the standalone Task Server uses installation model routing, its coding
+claims, work permits and review claims use the claiming role's canonical
+provider binding. The binding must belong to the current registration instance
+and have been observed within three minutes. A fresh auth advertisement that
+reports a different credential generation or source invalidates that binding
+for admission. Periodic observations renew freshness. A change of identity,
+generation or registration instance changes the binding revision.
+
+The router reads only the bound account's current quota window. Roles on
+different machines that bind to the same account use the same window. Each
+separate account uses its own reading. Missing bindings or stale readings
+produce `account-quota-wait` when no permitted route can launch. The selected
+account digest, binding revision, reading time and expiry travel in the
+`modelSelection.accountQuota` receipt. Native sign-ins and authorizations
+remain with the Owner.
 
 ## Entry Points
 
@@ -1330,8 +1380,20 @@ unreported claim expires with its lease and is queued again.
   `GuardFirstGatePlan.GuardFilter` on every dotnet `commands.test` project (a
   guard in one project polices the others), and run `commands.lint`; unfiltered
   `commands.test` entries and coverage runs stay with the gates. Managed coding
-  runs use `scripts/agent-check.sh` for supported worktree checks. The command
-  returns a bounded summary with the full log path for targeted diagnostics.
+  runs use `scripts/agent-check.sh verify --base <integration-ref-or-SHA>` for
+  local author verification. Repeat `--test <project> <class>` for each required
+  .NET class, using a test alias or a solution test project path. With changes
+  confined to identifiable C# projects, the wrapper builds the affected projects,
+  their downstream consumers, and all projects required by the tests and guards
+  in one MSBuild solution-filter invocation. Configuration and ambiguous changes
+  select the full solution. `--full` also selects the full solution. Focused
+  tests and guards use `--no-build` and must match tests for each filter. The
+  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  selected projects, per-step timing and test counts, alongside the log. Changes
+  to tracked or non-ignored source inputs during the run invalidate the receipt.
+  Interrupted checks and checks that observe input changes leave a recovery
+  marker so the next run rebuilds the solution. Local wrapper .NET commands
+  coordinate access to build outputs within the checkout.
   Project commands cover unsupported checks and hosts or worktrees without
   a usable wrapper. Concept, planning and research framing omit it. Failure
   continuation briefs (`TaskFailureContinuationService`) carry the reason of the current
@@ -1470,6 +1532,14 @@ unreported claim expires with its lease and is queued again.
   is evaluated first and always describes the already claimed run. Capability
   matching never rewrites the card's model or thinking selection; those remain
   governed by [the model-routing policy](model-routing-policy.md).
+- Task Server's `POST /api/v1/runners/{runnerId}/claims` includes the saved CLI,
+  model, and thinking level in `primaryRoute` when the card has a saved CLI
+  and the response has no `modelSelection`. The runner uses `primaryRoute`
+  after any mechanical fresh route, explicit continuation selection, or
+  provider-rejection fallback. For a CLI-only pin, the claim requires fresh,
+  ready CLI execution and provider authentication from the claiming runner
+  instance. A runner missing either capability skips the card before lease
+  acquisition. Named models follow the model acceptance rules.
 - Remote provider credentials use one protected host file,
   `/etc/agent-runner/provider-auth.env`, for every provider. It is installed as
   `root:agent` mode `640`, loaded by both Coding and Review units after their

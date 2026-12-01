@@ -549,6 +549,8 @@ public sealed partial class TaskServerStore
     {
         RequireWritable();
         if (string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Task title is required.");
+        if (request.CliType is not null && !ModelRoutingPolicyDocument.Value.ExplicitPinModels.ContainsKey(request.CliType))
+            throw new ArgumentException("Unknown task CLI type.");
         var taskId = StableOrGeneratedId(request.TaskId, "tsk");
         TaskDto? created = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -570,6 +572,11 @@ public sealed partial class TaskServerStore
                 ("$id", taskId), ("$project", projectId), ("$key", taskKey), ("$title", request.Title.Trim()),
                 ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode),
                 ("$magazine", declaration is null ? null : JsonSerializer.Serialize(declaration, ExtrasJson)));
+            if (request.CliType is not null)
+                await ExecuteAsync(connection, """
+                    INSERT INTO task_studio_fields(task_id, cli_type, version, updated_at)
+                    VALUES ($task, $cli, 1, $now);
+                    """, ct, transaction, ("$task", taskId), ("$cli", request.CliType), ("$now", now));
             await ExecuteAsync(connection,
                 "UPDATE projects SET next_task_number = MAX(next_task_number, $next), updated_at = $now WHERE id = $id;",
                 ct, transaction, ("$next", next + 1), ("$now", now), ("$id", projectId));
@@ -1557,10 +1564,12 @@ public sealed partial class TaskServerStore
             var reportedMaxParallelism = request.EffectiveMaxParallelism is >= 1 and <= 256
                 ? request.EffectiveMaxParallelism
                 : null;
+            var physicalLaunchHeld = runtimeCapacity.PhysicalReservation?.Resources is not null && !request.PhysicalLaunchReady;
+            var appliedVersion = physicalLaunchHeld ? null : request.RuntimeCapacityAppliedVersion;
             var adoption = RuntimeCapacityAdoptionPolicy.Decide(
                 runtimeCapacity,
                 reportedMaxParallelism,
-                request.RuntimeCapacityAppliedVersion,
+                appliedVersion,
                 capabilityRunner.RuntimeCapacityAppliedVersion);
             var observedAt = UtcNow;
             await ExecuteAsync(connection, """
@@ -1568,11 +1577,13 @@ public sealed partial class TaskServerStore
                    SET last_seen_at = $now,
                        effective_max_parallelism = COALESCE($effective, effective_max_parallelism),
                        runtime_capacity_applied_at = CASE
+                           WHEN $physicalLaunchHeld THEN NULL
                            WHEN $newConfirmation = 1
                            THEN $now
                            ELSE runtime_capacity_applied_at
                        END,
                        runtime_capacity_applied_version = CASE
+                           WHEN $physicalLaunchHeld THEN NULL
                            WHEN $confirms = 1
                            THEN $appliedVersion
                            ELSE runtime_capacity_applied_version
@@ -1581,6 +1592,7 @@ public sealed partial class TaskServerStore
                 """, ct, transaction,
                 ("$now", Iso(observedAt)),
                 ("$effective", reportedMaxParallelism),
+                ("$physicalLaunchHeld", physicalLaunchHeld),
                 ("$confirms", adoption.ConfirmsDesired ? 1 : 0),
                 ("$newConfirmation", adoption.EmitAudit ? 1 : 0),
                 ("$appliedVersion", runtimeCapacity.AllocationVersion),
@@ -1642,7 +1654,8 @@ public sealed partial class TaskServerStore
             var occupied = await ReadHostReservationsAsync(connection, transaction, runtimeCapacity.HostId, physical, ct);
             var reservation = await EvaluateHostReservationAsync(connection, transaction, capabilityRunner.HostId,
                 request.RunnerId, ReservationRole.Coding,
-                adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null, runtimeCapacity, occupied, ct);
+                adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null, runtimeCapacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             if (!reservation.Admission.Admitted)
             {
                 response = new ClaimResponse("empty",
@@ -1691,8 +1704,9 @@ public sealed partial class TaskServerStore
                 var probeVerdict = registered
                     ? Convert.ToString(await ScalarAsync(connection, """
                         SELECT verdict FROM project_repository_probes
-                         WHERE project_id = $project AND runner_id = $runner;
-                        """, ct, transaction, ("$project", projectId), ("$runner", request.RunnerId)))
+                         WHERE project_id = $project AND runner_id = $runner AND observed_at > $fresh;
+                        """, ct, transaction, ("$project", projectId), ("$runner", request.RunnerId),
+                        ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))))
                     : null;
                 var probeRefusal = ProjectRepositoryPolicy.ClaimRefusal(registered, probeVerdict);
                 if (probeRefusal is not null)
@@ -1734,6 +1748,7 @@ public sealed partial class TaskServerStore
             // evaluation and one admission receipt rather than one per task.
             var verdicts = new List<ClaimPlacementVerdict>();
             string? modelRefusal = null;
+            SelectionResult? accountWait = null;
             var (task, selected) = await ProjectPlacementSelection.SelectAsync(
                 WhereCardBudgetAllowedAsync(WhereModelAcceptedAsync(
                     _modelRouteAdmission is not null
@@ -1742,7 +1757,11 @@ public sealed partial class TaskServerStore
                             ReadClaimableTasksAsync(connection, transaction, capabilityRunner.HostId,
                                 RequiresHostProjectPolicy, ct), request.RunnerId, UtcNow, ct),
                     connection, transaction, request.RunnerId,
-                    reason => modelRefusal ??= reason, ct), connection, transaction, reason => modelRefusal ??= reason, ct),
+                    reason => modelRefusal ??= reason,
+                    result =>
+                    {
+                        if (result.Rule == SelectionRules.AccountQuota) accountWait ??= result;
+                    }, ct), connection, transaction, reason => modelRefusal ??= reason, ct),
                 async projectId =>
                 {
                     var verdict = await EvaluateProjectAsync(projectId);
@@ -1767,10 +1786,11 @@ public sealed partial class TaskServerStore
             {
                 response = new ClaimResponse(
                     "empty",
-                    Message: modelRefusal ?? "No admissible task is ready.",
+                    Message: accountWait?.Reason ?? modelRefusal ?? "No admissible task is ready.",
                     ReconciliationActions: reconciliationActions,
                     RuntimeCapacity: advertisedCapacity,
-                    PlacementReason: placementReason);
+                    PlacementReason: accountWait?.Rule ?? placementReason,
+                    ModelSelection: accountWait);
                 return;
             }
             capabilityAdmission = selected!.Admission!;
@@ -1814,12 +1834,17 @@ public sealed partial class TaskServerStore
 
             var configuredRoute = await ReadEffectiveModelRouteAsync(connection, transaction, task.TaskId, request.RunnerId, ct);
             var modelSelection = await SelectTaskRouteAsync(connection, transaction, task.TaskId, request.RunnerId,
-                configuredRoute.Provider, configuredRoute.Model, null, ct);
+                configuredRoute.Provider, configuredRoute.Model, configuredRoute.Thinking, ct,
+                fixedRoute: configuredRoute.FixedRoute);
             if (modelSelection is { ShouldLaunch: false })
             {
-                response = new ClaimResponse("empty", Message: modelSelection.Reason, PlacementReason: "model-route-wait");
+                response = new ClaimResponse("empty", Message: modelSelection.Reason,
+                    PlacementReason: modelSelection.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "model-route-wait",
+                    ModelSelection: modelSelection);
                 return;
             }
+            if (modelSelection is not null && configuredRoute.CleanContext)
+                modelSelection = modelSelection with { RequiresCleanContext = true };
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", task.TaskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -1870,6 +1895,7 @@ public sealed partial class TaskServerStore
                 ("$canaryCapabilities", JsonSerializer.Serialize(capabilityAdmission.Canaries)),
                 ("$legacyFollowUp", continuationIntent is null ? 1 : 0),
                 ("$briefVersion", briefVersion));
+            await SavePhysicalLaunchGrantAsync(connection, transaction, runId, reservation.Grant, ct);
             if (mechanicalDelta is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, task.TaskId, runId, ct);
             if (continuationIntent is not null)
@@ -1960,13 +1986,11 @@ public sealed partial class TaskServerStore
                         "quota.meter-unavailable", new { message = cardNotice }, ct);
             }
 
-            if (modelSelection?.LedgerId is { } claimedSelectionId)
-            {
-                await StoreModelRouteAssignmentsAsync(connection, transaction, task.TaskId, runId, request.RunnerId,
-                    capabilityRunner.HostId, [(modelSelection, null, null)], ct);
-                await AppendLifecycleEventAsync(connection, transaction, runId, task.TaskId, fence,
-                    "run.model-selection", new { selectionId = claimedSelectionId, provider = modelSelection.Route.CliType }, ct);
-            }
+            if (modelSelection is not null)
+                await RecordClaimModelSelectionAsync(connection, transaction, runId, task.TaskId, fence, request.RunnerId,
+                    capabilityRunner.HostId, modelSelection, ct);
+            var primaryFields = modelSelection is null
+                ? await ReadStudioFieldsAsync(connection, transaction, task.TaskId, ct) : null;
             var run = new RunDto(runId, task.TaskId, "running", request.RunnerId, fence, now, now, null,
                 BriefVersion: briefVersion);
             var lease = new LeaseDto(leaseId, runId, task.TaskId, request.RunnerId, request.InstanceId, fence, now, expires, "active");
@@ -1991,6 +2015,8 @@ public sealed partial class TaskServerStore
                 PlacementReason: placementReason,
                 ContinuationIntent: continuationIntent, ModelSelection: modelSelection,
                 PhysicalGrant: reservation.Grant,
+                PrimaryRoute: primaryFields?.CliType is { } cli
+                    ? new SelectionPins(cli, primaryFields.Model, primaryFields.ThinkingLevel) : null,
                 StatusCommandIntervalSeconds: await ReadStatusCommandIntervalAsync(connection, transaction, task.ProjectId, ct));
         }, ct);
         if (_selectionPoster is not null)
@@ -4849,6 +4875,8 @@ public sealed partial class TaskServerStore
             CREATE INDEX IF NOT EXISTS ix_orchestrator_context_turns_context_sequence
                 ON orchestrator_context_turns(context_key, sequence);
             CREATE INDEX IF NOT EXISTS ix_leases_task_status ON leases(task_id, status);
+            CREATE INDEX IF NOT EXISTS ix_leases_execution_observation ON leases(expires_at)
+                WHERE status = 'active';
             CREATE INDEX IF NOT EXISTS ix_events_run_cursor ON events(run_id, cursor);
             CREATE TABLE IF NOT EXISTS runner_model_rejections(
                 runner_id TEXT NOT NULL,

@@ -7,6 +7,7 @@ const PROJECT = 'Card flow fixture';
 const WATCH = '/fixtures/card-flow';
 const NOW = '2026-11-26T09:00:00Z';
 const RESULTS = process.env.JOB_RESULTS_DIR ?? '/tmp/agt4054-screenshots';
+const MANUAL_REASON = 'Auto-pickup is off; switch the project to auto to let its runner claim the card.';
 const make = (key: string, state: string, extra = {}) => ({
   id: key.toLowerCase(), key, displayKey: key, taskKey: `${WATCH}::${key.toLowerCase()}`,
   title: `Delivery for ${key}`, state, projectName: PROJECT, watchPath: WATCH,
@@ -21,6 +22,17 @@ const ready = [
   make('AGT-4103', '2-ready', { waitingReason: 'quota' }),
   make('AGT-4104', '2-ready', { waitingReason: `dispatch rule: ${'recorded rejection with a long explanation '.repeat(12)}` }),
   make('AGT-4105', '2-ready', { liveStatus: { attempt: 1, nextSteps: [], queue: { kind: 'runner', position: 1 } } }),
+  make('AGT-4113', '2-ready', {
+    waitingReason: MANUAL_REASON,
+    executionLocation: {
+      state: 'no-active-execution', executionKind: 'none',
+      configuredRunnerId: 'coding-runner', hostDisplayName: 'coding-runner',
+    },
+    liveStatus: {
+      attempt: 1, nextSteps: [],
+      queue: { kind: 'runner', position: 2, reasonCode: 'manual-mode', reason: MANUAL_REASON },
+    },
+  }),
 ];
 const dependencyFallbacks = [
   make('AGT-4106', '2-ready', {
@@ -123,6 +135,10 @@ for (const width of [1600, 390]) {
     await openBoard(page);
     const lane = page.getByTestId('lane-2-ready');
     await lane.scrollIntoViewIfNeeded();
+    const manual = lane.getByTestId('task-card').filter({ hasText: 'AGT-4113' });
+    await expect(manual.getByRole('button', { name: 'Switch to Auto', exact: true })).toBeVisible();
+    await expect(manual.getByTestId('task-live-headline')).toHaveText('Pickup is Manual: switch to Auto to let coding-runner claim it');
+    await expect(manual.getByText(MANUAL_REASON, { exact: true })).toHaveCount(0);
     await expect(lane.getByTestId('card-waiting-reason')).toHaveCount(5);
     const free = lane.getByTestId('task-card').filter({ hasText: 'AGT-4105' });
     await expect(free.getByTestId('card-waiting-reason')).toHaveCount(0);
@@ -159,6 +175,7 @@ for (const width of [1600, 390]) {
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await lane.screenshot({ path: join(RESULTS, `card-waits-${width}-${theme}--mocked.png`) });
+      await manual.screenshot({ path: join(RESULTS, `card-manual-pickup-${width}-${theme}--mocked.png`) });
     }
     if (width === 390) await page.getByRole('combobox', { name: 'Board lane', exact: true }).selectOption('5e-escalated');
     const held = page.getByTestId('lane-5e-escalated').getByTestId('task-card').first();

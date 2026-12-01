@@ -1097,8 +1097,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   `HistoricalIntegrationVerificationSweep` or `curated-mapping`, a stable caller-supplied record id,
   and explicit evidence. The server owns
   `recordedAtUtc`, rejects non-schema classes, and refuses historical records
-  in Preparation, Ready, Progress, Auto Review, or Post Processing. A
-  `curated-mapping` may be appended in Auto Review and requires a full 40-character
+  in Preparation, Ready, Progress, Auto Review, or Post Processing. The endpoint
+  rejects caller-supplied record IDs beginning with `superseding-repair-` with
+  HTTP 400. This prefix is reserved for internal attribution.
+  A `curated-mapping` may be appended in Auto Review and requires a full 40-character
   `sourceSha`, full 40-character `integrationSha`, `deliveryEpoch`, and written
   `evidence`. The target `integrationBranch` defaults to the project setting.
   The mapping proves integration only while
@@ -1566,6 +1568,11 @@ A backend Product create carries no run controls. The handler clears `model`,
 `fixture` to `false`, and records the signed-in user ID as `createdBy`. Project
 defaults then choose the CLI, model, thinking level, mode, web access, and
 integration.
+
+Task Server task creation at `POST /api/v1/projects/{projectId}/tasks` accepts an
+optional `cliType` to pin the coding provider. Use the policy key `codex` or
+`claude`. An unsupported value returns HTTP 400. Omit the field or send
+`null` to create the task without a provider pin.
 
 Product sessions are also denied every task route segment that exposes run
 internals: `session-events`, `agent-work-detail`, `conversation`, `output`,
@@ -2516,8 +2523,11 @@ their authoritative checks; display state never grants permission to mutate.
   header, `[data-testid="git-state-stamp"]`) and converges on it through the
   existing SignalR job hub via a `gitStateChanged` push, the same convergence
   pattern as `jobsBulkChanged`.
-- **Telemetry.** Every run logs `git-index-run repository=... spawns=... ms=...
-  trigger=...`; a run over `GitStateIndex:SlowRunWarnMs` (default 5 s) also
+- **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
+  outcome, elapsed time, and total and per-command Git spawn counts. It includes
+  the attempted input version if captured, distinct process runner failures,
+  and the index error if one occurred. A run over
+  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
   logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per
@@ -2805,6 +2815,19 @@ every byte of it is a byte the client already holds.
   after startup and took 2.49 s with 153 MB allocated. The previous 30 s TTL
   plus 45 s Git sweep scheduled 200 raw passes per hour before task events,
   about 41 s of scan wall time and 4.28 GB allocated at that warm-pass cost.
+- **Reader work diagnostics.** Set `TaskIndexCache:ReaderDiagnostics=true` at
+  startup to add cumulative `task-index-reader-stats` records to the existing
+  one-minute cache rollup. Records use fixed caller names for grouped board
+  reads, title edits, coding claims, review claims, batch ticks, task search,
+  and refreshes. Unscoped identity lookups and project filters have their own
+  records. Cold, targeted, and reconciliation refreshes are attributed
+  separately from the request that may trigger them.
+  Row counters describe distinct work, such as snapshot materialization,
+  filters, identity comparisons, folder visits, and cached live marker refreshes.
+  One row can participate in several passes. File stats and reads cover the
+  instrumented task-index paths. Bytes are bytes delivered by those reads.
+  The counters do not count every filesystem operation in the host.
+  Compare rollup deltas over a known interval for call rates.
 - **Legacy `review` lane alias is opt-out.** The grouped response still carries
   `review` as a second copy of the auto-review lane for pre-ADR-0025 clients. A
   client that knows the ADR-0025 lane names sends
