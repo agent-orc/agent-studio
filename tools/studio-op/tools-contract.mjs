@@ -30,6 +30,7 @@ const testPaths = files.map(file => '../' + file);
 const command = ['node', ...options, ...testPaths];
 const cache = process.env.STUDIO_OP_RECEIPT_DIR && path.resolve(process.env.STUDIO_OP_RECEIPT_DIR);
 const artifacts = process.env.AGENTSTUDIO_GATE_ARTIFACT_DIR || process.env.JOB_RESULTS_DIR;
+const artifactPath = artifacts && path.join(artifacts, check + '.json');
 const environment = Object.fromEntries(Object.entries(process.env)
   .filter(([name]) => /^(PATH|HOME|USERPROFILE|TMPDIR|TEMP|TMP|XDG_RUNTIME_DIR|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|LANG|LC_\w+|TZ)$/i.test(name))
   .sort(([left], [right]) => left.localeCompare(right)));
@@ -60,6 +61,7 @@ function complete(receipt) {
     && ['failed', 'skipped', 'cancelled', 'todo'].every(name => summary.counts[name] === 0);
   return receipt.fileSummaries.length === files.length
     && green(receipt.summary, receipt.cases.length)
+    && receipt.casesDigest === hash(JSON.stringify(receipt.cases))
     && receipt.cases.every(item => item?.passed === true && typeof item.name === 'string' && files.includes(item.file))
     && files.every(file => {
       const summaries = receipt.fileSummaries.filter(item => item?.file === file);
@@ -99,7 +101,10 @@ function collect(eventsPath) {
       else summaries.push(data);
     }
   }
-  return { cases, fileSummaries, summary: !malformed && summaries.length === 1 ? summaries[0] : null };
+  return {
+    cases, casesDigest: hash(JSON.stringify(cases)), fileSummaries,
+    summary: !malformed && summaries.length === 1 ? summaries[0] : null,
+  };
 }
 
 async function run(identity, expectedSha) {
@@ -144,6 +149,7 @@ async function run(identity, expectedSha) {
 }
 
 async function main() {
+  if (artifactPath) fs.rmSync(artifactPath, { force: true });
   const sha = candidate();
   const identity = {
     version: 1, check, sha, command, inputs: inputDigest(),
@@ -171,7 +177,7 @@ async function main() {
   const reused = Boolean(receipt);
   receipt ??= await run(identity, sha);
   if (!reused && cachedPath && receipt.status === 'passed') writeReceipt(cachedPath, receipt);
-  if (artifacts) writeReceipt(path.join(artifacts, check + '.json'), { ...receipt, reused });
+  if (artifactPath) writeReceipt(artifactPath, { ...receipt, reused });
   console.log(`[${check}] ${receipt.status} sha=${sha} key=${key} cases=${receipt.cases.length} durationMs=${receipt.durationMs} source=${reused ? 'receipt' : 'fresh'}`);
   if (receipt.status !== 'passed') {
     console.error(`[${check}] exit=${receipt.exitCode} signal=${receipt.signal ?? 'none'}`);
