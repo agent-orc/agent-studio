@@ -281,6 +281,7 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             ReviewCapabilities.ReviewExecutor, ReviewCapabilities.BaselineComparison,
             ReviewCapabilities.DependencyPreparation, ReviewCapabilities.GitMaterialization,
             ReviewCapabilities.SemanticReview, ReviewCapabilities.LibraryStepV1,
+            ReviewCapabilities.ToolStepDependencies,
             CapabilityProtocol.CliExecution(CliTypes.Codex),
             CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
         };

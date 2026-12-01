@@ -1455,7 +1455,8 @@ Remote Review runs one attempt's planned commands in two phases
 `docs/review-gate-packages/index.html`, decision PK7, option X-B):
 
 1. **Tool commands** (build, tests, lint and every other non-agent command) run
-   one after another, as before. An exception in this phase (for example
+   first, in dependency order (see
+   [Tool steps side by side](#tool-steps-side-by-side-agt-4654)). An exception in this phase (for example
    `ToolUnavailable`, `CommandStalled`, `NoCpuProgress`) ends the attempt before
    any agent aspect starts. A product failure of a tool command still lets the
    aspects run, as the serial loop did.
@@ -1486,6 +1487,58 @@ The aspects share the attempt's one review slot. Host admission
 unchanged and counts attempts, not aspects, so the number of aspect calls and
 their tokens per review stay the same; only the provider's concurrent peak per
 attempt rises, bounded by the cap.
+
+## Tool steps side by side (AGT-4654)
+
+Research card AGT-4644 measured 15.3 of 18.1 minutes per review in tool steps
+that ran strictly one after another. The plan now says which tool steps read
+the output of which earlier ones, and the executor runs the others at the same
+time inside the attempt's slot.
+
+- **Marks.** `RemoteReviewPlanBuilder.Build` sets `ReviewCommandDto.DependsOn`
+  on every tool step through `ReviewToolStepDependencies.Mark`. A .NET build
+  waits for every earlier .NET step; `dotnet test --no-build` waits for the
+  .NET builds and for earlier runs of the same test project; Node steps (npm,
+  npx, ng, also behind a wrapper script) keep their order among themselves;
+  any other step, a step that mixes toolchains, and anything that publishes,
+  starts containers or runs end-to-end tests is opaque and keeps the serial
+  order around it. Wrapper scripts are classified by their text at the plan
+  commit; an unreadable script is opaque. A plan without marks (older plans,
+  other plan sources) runs serially. `RemoteReview:ParallelToolSteps=false`
+  turns marking off.
+- **Capability.** A sealed step with a mark requires
+  `review:tool-step-dependencies`, which current review executors register,
+  so an executor that predates the field is never handed such a plan.
+- **Envelope.** At most `RUNNER_REVIEW_TOOL_STEP_PARALLELISM` steps run at once
+  (default `3`; also capped by the envelope's cores, `TEST_ENVELOPE_CORES`, and
+  by four lanes). Each running step holds a lane: its own `TMPDIR` below the
+  attempt temp root (`c`, `c1`, `c2`, ...), its own part of the attempt's
+  eight leased ports (`AGENT_REVIEW_PORT_BASE`, `AGENT_REVIEW_PORT_COUNT`), and
+  a share of the envelope's cores that never adds up to more than the
+  envelope. The share sets the step's cgroup `cpu.max`,
+  `DOTNET_PROCESSOR_COUNT` and the `-maxcpucount` of its MSBuild commands, so a
+  build alone uses the whole envelope instead of the frozen cap of 2. The plan,
+  its digest and the evidence keep the frozen arguments.
+- **Shared state.** Only a step's own candidate process overlaps with other
+  steps. Subject checks, dependency preparation, baseline comparisons, clean
+  repeats, report retries, evidence and checkpoints run while the step holds
+  the attempt's single turn, as in the serial loop.
+- **Combined test runs.** Marked focused runs of one test project that differ
+  only in `--filter "..."` and wait for the same other steps run once with
+  `(filter A)|(filter B)` and a VSTest report. A step takes that result only
+  when the run passed cleanly and the report holds a passed case matching one
+  of its own `FullyQualifiedName`, `Name` or `ClassName` conditions; its
+  evidence then carries `mergedTestRun`. Every other step, and every step of a
+  combined run that failed, runs on its own, so failures keep their own run,
+  baseline comparison and verdict.
+- **Failure.** The first exception stops the phase like the serial loop: no
+  further step starts, running steps are cancelled, and that exception is the
+  one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial
+  loop and runs every filter on its own.
+- **Guard.** `ReviewToolStepSchedulerTests` and
+  `RemoteReviewWorkspaceTests.Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range`
+  (category `Guard`) fail when two concurrent steps share a port range or a
+  temp path.
 
 ## Infrastructure retry scheduling
 

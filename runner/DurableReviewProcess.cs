@@ -22,7 +22,10 @@ internal sealed record DetachedReviewSpec(
     string? StateDir = null,
     // AGT-3424: null (spec written by an older daemon) falls back to the
     // worker's environment, like the hang detectors above.
-    int? ReviewAspectParallelism = null);
+    int? ReviewAspectParallelism = null,
+    // AGT-4654: null (spec written by an older daemon) falls back to the
+    // worker's environment, like the aspect parallelism above.
+    int? ReviewToolStepParallelism = null);
 
 internal sealed record DetachedReviewIdentity(
     int ProcessId,
@@ -393,7 +396,8 @@ internal sealed class DurableReviewProcess
             options.ReviewNoCpuProgressSeconds,
             options.ReviewGitCredentialsFile,
             options.StateDir,
-            options.ReviewAspectParallelism);
+            options.ReviewAspectParallelism,
+            options.ReviewToolStepParallelism);
 
     /// <summary>
     /// Options for the detached worker. Everything the workspace needs comes
@@ -428,6 +432,11 @@ internal sealed class DurableReviewProcess
                 ?? RunnerOptions.EnvInt(
                     "RUNNER_REVIEW_ASPECT_PARALLELISM",
                     ReviewAspectFanOut.MaximumParallelism)),
+            ReviewToolStepParallelism = RunnerOptions.NormalizeToolStepParallelism(
+                spec.ReviewToolStepParallelism
+                ?? RunnerOptions.EnvInt(
+                    "RUNNER_REVIEW_TOOL_STEP_PARALLELISM",
+                    RunnerOptions.DefaultReviewToolStepParallelism)),
         };
 
     public static async Task<int> RunWorkerAsync(string specPath, bool shutdownBuildServers = false)
