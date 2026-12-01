@@ -1838,7 +1838,7 @@ public static class TaskCrudEndpoints
         AttemptAuthorityService authority, TimelineLog timeline,
         AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
         Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1926,7 +1926,8 @@ public static class TaskCrudEndpoints
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
                 batchWithdrawalId: activeBatch?.BatchId,
-                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
+                expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success

@@ -329,14 +329,16 @@ public sealed class TaskTransitionService
         }
 
         var fromState = info.State;
-        var acceptsIntegratedDelivery = (_guardedDelivery || !suppressIntegrationTrigger
+        var queuedAcceptance = requireCoveringPublicationProof && fromState == TaskStates.Ready
+            && info.PendingIntent is not null && targetState == TaskStates.Completed;
+        var acceptsIntegratedDelivery = (requireCoveringPublicationProof || _guardedDelivery || !suppressIntegrationTrigger
                 && !suppressProductExecution && !operatorOverride)
             && integrationRequired
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
-            requireCoveringPublicationProof: requireCoveringPublicationProof);
+            requireCoveringPublicationProof: requireCoveringPublicationProof, queuedRound: queuedAcceptance);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -347,7 +349,7 @@ public sealed class TaskTransitionService
         var boundCompletionClaim = admission.BoundClaim;
 
         var checksOperatorAcceptance = operatorOverride
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed
             && integrationRequired;
         var operatorAcceptance = checksOperatorAcceptance
@@ -1717,6 +1719,9 @@ public sealed class TaskTransitionService
     internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, CancellationToken ct)
         => PreviewCompletion(info, overrideReason: null, ct, includeQueuedRound: true);
 
+    internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, string overrideReason, CancellationToken ct)
+        => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: true);
+
     internal CompletionAdmissionPreview PreviewCompletion(TaskInfo info, string? overrideReason, CancellationToken ct)
         => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: false);
 
@@ -1735,7 +1740,7 @@ public sealed class TaskTransitionService
         var integrationRequired = IsCompletionIntegrationRequired(info, TaskStates.Completed);
         var admission = AdmitTransition(info, info.Id, info.WatchPath, TaskStates.Completed,
             _settings.Get(info.ProjectName), integrationRequired, acceptsIntegratedDelivery: integrationRequired,
-            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, previewQueuedRound: queuedRound);
+            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, queuedRound: queuedRound);
         // The verification names the merged tree an admitted card or an
         // integration refusal is about; an integrated delivery that the check
         // still refuses lacks a gate on that tree.
@@ -1811,7 +1816,7 @@ public sealed class TaskTransitionService
         bool preview,
         CancellationToken ct,
         bool requireCoveringPublicationProof = false,
-        bool previewQueuedRound = false)
+        bool queuedRound = false)
     {
         var fromState = info.State;
         var acceptanceLineage = acceptsIntegratedDelivery
@@ -1859,7 +1864,7 @@ public sealed class TaskTransitionService
         }
         var recordedContainment = false;
         if ((targetState == TaskStates.HumanReview && fromState == TaskStates.AutoReview
-             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || previewQueuedRound))
+             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || queuedRound))
             && BatchGateReleaseFailure(info, ct, out recordedContainment,
                 repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview) is { } batchFailure)
             return Refuse(CompletionAdmissionStages.BatchGate,
@@ -2055,7 +2060,8 @@ public sealed class TaskTransitionService
             if ((!operatorOverride || requireCoveringPublicationProof) && verification?.UncoveredPublication is { } uncovered)
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath)
                 { UncoveredPublication = uncovered };
-            if (operatorOverride || IntegrationVerificationStates.PermitsCompletion(verification))
+            if (operatorOverride && !requireCoveringPublicationProof
+                || IntegrationVerificationStates.PermitsCompletion(verification))
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,

@@ -1713,6 +1713,7 @@ builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<DecisionDeskReadModel>();
 builder.Services.AddSingleton<DecisionDeskReceiptStore>();
 builder.Services.AddSingleton<DecisionDeskActions>();
+builder.Services.AddSingleton<AcceptanceDispositionAdapter>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
 {
