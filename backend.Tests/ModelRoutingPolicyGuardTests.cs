@@ -109,7 +109,7 @@ public sealed class ModelRoutingPolicyGuardTests
         var registry = new ModelRoutingPolicyRegistry();
         string ModelOf(string tier) => registry.Policy.Tiers.Single(t => t.Id == tier).Model;
 
-        Assert.Equal("2026-11-28", registry.Policy.Version);
+        Assert.Equal("2026-11-29", registry.Policy.Version);
         Assert.Equal(6, registry.Policy.Tiers.Count);
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("luna-medium"));
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("sonnet-low"));
@@ -134,7 +134,7 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.Equal("sol-medium", codex.Tier);
         Assert.Equal(ModelIds.Gpt62Sol, codex.Model);
         Assert.Equal("medium", codex.ThinkingLevel);
-        Assert.Equal("2026-11-28", codex.PolicyVersion);
+        Assert.Equal("2026-11-29", codex.PolicyVersion);
         // The Anthropic override for Sol/medium is the same Sonnet 5/medium route Terra used.
         Assert.Equal("sol-medium", claude.Tier);
         Assert.Equal(ModelIds.ClaudeSonnet5, claude.Model);
@@ -149,6 +149,18 @@ public sealed class ModelRoutingPolicyGuardTests
 
         Assert.Equal("luna-medium", recommendation.Tier);
         Assert.Equal(ModelIds.Gpt62Sol, recommendation.Model);
+    }
+
+    [Theory]
+    [InlineData(TaskTypes.Chore, "Small cleanup", ModelIds.ClaudeHaiku55, "low")]
+    [InlineData(TaskTypes.Feature, "Add a settings panel", ModelIds.ClaudeSonnet55, "medium")]
+    [InlineData(TaskTypes.Bug, "Prevent stale-write data-loss", ModelIds.ClaudeOpus55, "high")]
+    public void Claude_qualification_uses_the_current_available_tier(string type, string title, string id, string effort)
+    {
+        var catalogue = ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true);
+        var route = new ModelRoutingPolicyRegistry().Recommend(type, catalogue, economyMode: false, title: title);
+        Assert.Equal(id, route.Model);
+        Assert.Equal(effort, route.ThinkingLevel);
     }
 
     [Fact]

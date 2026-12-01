@@ -286,7 +286,9 @@ public sealed class GlobalSearchService(
     {
         try
         {
+            using var work = scanner.BeginIndexWork("task-search");
             var cards = scanner.ScanAllAutomationJobsWithArchive();
+            TaskIndexWork.FilterRows(cards.Count);
             indexes.PruneTaskText(cards);
             return cards
                 // Text last: a card matched by key, title, or lane never needs

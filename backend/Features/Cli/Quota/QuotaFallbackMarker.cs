@@ -56,8 +56,8 @@ public static class QuotaFallbackMarker
         try
         {
             var path = Path.Combine(jobFolder, FileName);
-            if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<QuotaFallbackRecord>(File.ReadAllText(path), Options);
+            if (!TaskIndexWork.Exists(path)) return null;
+            return JsonSerializer.Deserialize<QuotaFallbackRecord>(TaskIndexWork.ReadText(path), Options);
         }
         catch (Exception ex)
         {
