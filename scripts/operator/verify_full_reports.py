@@ -118,6 +118,13 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code):
 def frontend_report(path, step, code):
     try:
         report = json.loads(report_bytes(path))
+        started = report.get("startTime")
+        if type(started) is not int or not (
+            round(datetime.fromisoformat(step["startedAtUtc"]).timestamp() * 1000)
+            <= started
+            <= round(datetime.fromisoformat(step["finishedAtUtc"]).timestamp() * 1000)
+        ):
+            return "Vitest report was not started during this verification step.", False
         total = {name: report.get(key) for name, key in (
             ("tests", "numTotalTests"), ("passed", "numPassedTests"), ("failed", "numFailedTests"),
             ("pending", "numPendingTests"), ("todo", "numTodoTests"),

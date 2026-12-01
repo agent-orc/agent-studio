@@ -2241,12 +2241,16 @@ and a review-format `timing.json` beside each readable TRX. Archive that entire
 directory. The receipt gives the candidate commit and tree, each command and
 filter, and separate first-failure and final-result timestamps. Frontend
 entries include the Angular test bundle and Vitest runner durations.
+Each order uses a separate Angular compilation and a fresh Vitest run.
+Angular 21.2 keeps the compiled test artifacts and generated setup inside its
+unit-test executor. Revisit compilation reuse when Angular exposes a supported
+way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
 interrupt uses the conventional signal exit code and records an incomplete
 receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, or empty selection
-is incomplete, even if a report contains some passing cases.
+receipt checkpoint. An aborted test host, missing report, stale Vitest report,
+or empty selection is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,
