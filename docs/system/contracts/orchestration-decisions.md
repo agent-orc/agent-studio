@@ -1302,8 +1302,13 @@ proof of non-application allows replay. A receipt recovered from the writer
 survives later grant revocation or expiry.
 
 Later handlers attach to the existing keyed receiving writer. After its waits,
-the receiver passes the mutation to the admission commit callback and checks
-the expected revisions and lease inside its own mutation fence. Admission
+the receiver passes the synchronous keyed mutation to admission while holding
+its target fence. For apply and undo, admission checks the authoritative case
+revision and permit expiry immediately before invoking that mutation and holds
+the case-store lock through the durable write. The receiver checks the expected
+target revisions and lease within that mutation. Case reads through a standalone
+Task Server support review but cannot authorize effects without a receiver-side
+case fence. Admission
 holds the journal lock until the receiver finishes the keyed write. A family
 disable during that commit returns a conflict and can be retried. Every IAM
 and persona save, including grant revocation and stop-all, waits on an
