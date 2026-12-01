@@ -119,6 +119,7 @@
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
+/api/gate-economics/lane-hours	free	-	-	-
 /api/git/branch-sweep/history	free	-	-	-
 /api/git/branch-sweep/latest	free	-	-	-
 /api/git/branch-sweep/plan	reachable	gap	AGT-3017 route ownership	AGT-3017 project views and maintenance
