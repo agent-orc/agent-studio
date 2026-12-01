@@ -83,8 +83,9 @@ class HostAdapterTests(unittest.TestCase):
             stage.assert_called_once_with(folder, str(env), Path(folder), "web-image")
             self.assertEqual(["stop", "--timeout", "10", "api"], docker.call_args_list[1].args[0][-4:])
             stage.return_value.assert_called_once_with()
-            self.assertEqual(["--wait", "--wait-timeout", "70", "api", "frontend"],
-                             docker.call_args_list[2].args[0][-5:])
+            # The holding frontend is replaced only after the API is healthy.
+            self.assertEqual(["--wait", "--wait-timeout", "70", "api"], docker.call_args_list[2].args[0][-4:])
+            self.assertEqual(["--wait", "--wait-timeout", "70", "frontend"], docker.call_args_list[3].args[0][-4:])
 
     def test_wrong_rendered_generation_leaves_owner_and_environment_untouched(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -132,7 +133,7 @@ class HostAdapterTests(unittest.TestCase):
                     patch.object(remote, "run", side_effect=compose_command) as docker:
                 remote.switch_server(host, "successor", "web-image", {"STUDIO_API_DIGEST": "successor-digest"})
             verify.assert_called_once()
-            self.assertEqual(["config", "stop", "up"], [call.args[0][4] for call in docker.call_args_list])
+            self.assertEqual(["config", "stop", "up", "up"], [call.args[0][4] for call in docker.call_args_list])
             self.assertEqual("successor-digest", remote.env_read(env)["STUDIO_API_DIGEST"])
 
     def test_example_requires_running_compose_project_labels(self):
@@ -432,7 +433,7 @@ class HostAdapterTests(unittest.TestCase):
                 (staged / "media").mkdir(parents=True, exist_ok=True)
                 (staged / "index.html").write_text(f"shell {name}")
                 (staged / f"chunk-{chunk}.js").write_text(f"chunk {name}")
-                (staged / "media" / "logo.svg").write_text(f"logo {name}")
+                (staged / "media" / "logo.svg").write_text("logo")
                 return remote.retain_web_assets(root, staged, name * 12)
 
             self.assertEqual(["chunk-old.js", "media/logo.svg"], release("a", "old"))
@@ -442,12 +443,12 @@ class HostAdapterTests(unittest.TestCase):
             self.assertFalse((files / "index.html").exists())
             self.assertEqual("chunk a", (files / "chunk-old.js").read_text())
             self.assertEqual("chunk b", (files / "chunk-new.js").read_text())
-            self.assertEqual("logo a", (files / "media" / "logo.svg").read_text())
+            self.assertEqual("logo", (files / "media" / "logo.svg").read_text())
             self.assertEqual(0o644, (files / "chunk-new.js").stat().st_mode & 0o777)
             release("c", "c")
             release("d", "d")
             self.assertFalse((files / "chunk-old.js").exists())
-            self.assertEqual({"chunk-new.js", "chunk-c.js", "chunk-d.js"},
+            self.assertEqual({"chunk-new.js", "chunk-c.js", "chunk-d.js", "media/logo.svg"},
                              {p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()})
             self.assertEqual({"b" * 12, "c" * 12, "d" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
             # Restaging the serving release makes it newest again instead of dropping it.
@@ -467,21 +468,22 @@ class HostAdapterTests(unittest.TestCase):
                 return remote.retain_web_assets(root, staged, name * 12)
 
             self.assertEqual(["favicon.svg"], release("a"))
-            # The serving release leaves a changed path unclaimed and cannot replace the bytes.
-            self.assertEqual([], release("b"))
+            # Even the serving release cannot change the bytes behind a claimed URL.
+            with self.assertRaisesRegex(RuntimeError, "retained asset favicon.svg"):
+                release("b")
             self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
             # A candidate that changes a claimed path is refused before it is recorded.
             staged = Path(folder) / "stage-c"
             staged.mkdir()
             (staged / "favicon.svg").write_text("icon c")
             with self.assertRaisesRegex(RuntimeError, "retained asset favicon.svg"):
-                remote.copy_web_assets(root, staged, "c" * 12, strict=True)
+                remote.copy_web_assets(root, staged, "c" * 12, write=False)
             self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
             # Bytes left by a rejected candidate are unclaimed and may be replaced.
             (root / "files" / "stray.js").write_text("rejected")
             (staged / "stray.js").write_text("next")
             (staged / "favicon.svg").write_text("icon a")
-            self.assertEqual(["favicon.svg", "stray.js"], remote.copy_web_assets(root, staged, "c" * 12, strict=True))
+            self.assertEqual(["favicon.svg", "stray.js"], remote.copy_web_assets(root, staged, "c" * 12))
             self.assertEqual("next", (root / "files" / "stray.js").read_text())
 
     def test_rejected_switch_keeps_retained_bundles_until_cutover(self):
@@ -505,7 +507,8 @@ class HostAdapterTests(unittest.TestCase):
                 if argv[:2] == ["docker", "create"]:
                     return "created"
                 if argv[:2] == ["docker", "cp"]:
-                    (Path(argv[3]) / "chunk-d.js").write_text("d")
+                    name = "c" if argv[2].startswith("running") else "d"
+                    (Path(argv[3]) / f"chunk-{name}.js").write_text(name)
                     return ""
                 return json.dumps(rendered)
 
@@ -516,6 +519,8 @@ class HostAdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "verified serving generation"):
                     remote.switch_server(host, "incoming", "web-image", {"STUDIO_API_DIGEST": "x"})
             self.assertTrue((root / "files" / "chunk-a.js").exists())
+            # The rejected candidate's files were never published through the retained mount.
+            self.assertFalse((root / "files" / "chunk-d.js").exists())
             self.assertEqual({"a" * 12, "b" * 12, "c" * 12}, {p.stem for p in (root / "releases").glob("*.json")})
 
     def test_failure_streak_is_measured_through_the_recovering_probe(self):
@@ -573,7 +578,9 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual([("cp", "running-frontend:/srv/studio/."), ("cp", "created-container:/srv/studio/.")],
                              order[:2])
             self.assertEqual("compose", order[2][0])
-            cleanup.assert_called_once()
+            # The candidate is copied into the retained mount only after the cutover.
+            self.assertEqual(("cp", "created-container:/srv/studio/."), order[-1])
+            self.assertEqual(2, cleanup.call_count)
             self.assertEqual({"1" * 64, "2" * 64},
                              {p.stem for p in (Path(folder) / "web-assets" / "releases").glob("*.json")})
 

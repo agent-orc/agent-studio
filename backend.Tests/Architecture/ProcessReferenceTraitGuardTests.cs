@@ -218,6 +218,33 @@ public sealed class ProcessReferenceTraitGuardTests
     }
 
     [Fact]
+    public void Machine_boundary_follows_the_bound_overload_and_using_static_helpers()
+    {
+        var violations = MachineBoundProcessGuard.FindRoutineProcessTests(
+            [
+                ("Harness.cs", """
+                    using System.Diagnostics;
+                    namespace Fixtures;
+                    internal static class Harness
+                    {
+                        public static void Run(string program) => Process.Start(program);
+                        public static void Run(int value) { }
+                    }
+                    """),
+                ("ProofTests.cs", """
+                    using static Fixtures.Harness;
+                    namespace Proofs;
+                    public sealed class ProofTests
+                    {
+                        [Fact] public void UntaggedStaticImport() => Run("git");
+                        [Fact] public void DeterministicOverload() => Run(1);
+                    }
+                    """),
+            ]);
+        Assert.Equal(["Proofs.ProofTests.UntaggedStaticImport"], violations);
+    }
+
+    [Fact]
     public void Every_process_test_names_the_program_it_starts()
     {
         var root = CSharpSourceScanner.RepoRoot();

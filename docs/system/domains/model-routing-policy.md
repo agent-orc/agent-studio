@@ -1,10 +1,42 @@
 # Model Routing Policy
 
-Version: 2026-11-29
+Version: 2026-12-01
 
 Status: Canonical policy, initial hypothesis based on the 2026-07-23 historical benchmark
 
 Owner: Pipeline and CLI domains
+
+## Coding routes since 1 December 2026 (AGT-4659)
+
+Research AGT-4646 compared 293 coding cards finished 27-30 November 2026.
+With the same reviewer, GPT-6.2 Astra high code was blocked no less often
+than GPT-6.2 Sol code, and cost 6 to 8 times more per finished card (mean
+14.49 USD against 1.75 USD for Sol medium and 2.94 USD for Sol high). Sol
+medium cost less than Sol high on cards up to about 800 changed lines with
+similar first-round acceptance. Policy 2026-12-01 therefore routes coding as
+follows:
+
+| Card | Tier | Codex route |
+|---|---|---|
+| Chore, small | `luna-medium` | GPT-6.2 Sol / medium |
+| Bug or feature, small | `sol-medium` | GPT-6.2 Sol / medium |
+| Chore, bug or feature marked large by intake | `sol-high` | GPT-6.2 Sol / high |
+| Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
+
+The intake writes its size estimate to the card field `estimatedSize`
+(`small` or `large`) before it records the verdict. It estimates `large`
+when the saved card carries the registry's `largeCardTag` (`size-large`);
+the tag must exist in the project's tag registry, because unknown tag ids
+are not saved. Run qualification reads only `estimatedSize`, and each task
+type names its `largeCardTier`. A card without the field (before intake, or
+created before this change) counts as small, so the create-time preview
+always routes small and qualification re-routes after intake.
+
+`astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
+explicit owner pin on `gpt-6.2-astra` keeps working and still clears the
+`sol-high` floor, but no task-type default, hard or economy floor, large-card
+route or economy step may select it. The loader rejects a policy that does.
+Provider-rejection and quota fallbacks are unchanged.
 
 ## Codex defaults since 28 November 2026
 
@@ -13,7 +45,8 @@ The Studio owner selected GPT-6.2 Sol as the standard Codex model on
 decision. New Codex cards, unconfigured Codex review and orchestrator
 routes, repair cards, and follow-ups without a parent route use
 `gpt-6.2-sol` at `medium`. Correctness-critical cards use Sol at `high`.
-`gpt-6.2-astra` is the strong tier, available by explicit selection.
+`gpt-6.2-astra` is the strong tier, available only by explicit selection
+(pin-only since policy 2026-12-01).
 Older generations are superseded for automatic routing and remain selectable
 as pins where an execution host advertises them. Explicit installation
 settings for reviews, client and legacy profiles, and the orchestrator take
@@ -291,7 +324,8 @@ model.
 | `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Bug correctness floor and eligible economy downgrade |
 | `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Default for feature and bug cards |
 | `sol-high` | GPT-6.2 Sol / high | Opus 5.5 / high | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
-| `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
+| `sol-high` (large) | GPT-6.2 Sol / high | Opus 5.5 / high | Any card the intake marks `size-large` |
+| `astra-high` | GPT-6.2 Astra / high | | Pin-only: reached only by an explicit owner pin, never by a default, floor or escalation |
 
 Unpinned review aspects, grades, report checks, review decisions, drift analysis,
 task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
