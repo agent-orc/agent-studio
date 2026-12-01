@@ -126,6 +126,52 @@ public sealed class ProcessReferenceTraitGuardTests
     }
 
     [Fact]
+    public void Machine_boundary_follows_fixture_properties_and_target_typed_processes()
+    {
+        var violations = MachineBoundProcessGuard.FindRoutineProcessTests(
+            [
+                ("Fixture.cs", """
+                    using System.Diagnostics;
+
+                    namespace Fixtures;
+                    internal sealed class ProcessFixture
+                    {
+                        public void Start() => Process.Start("git");
+                        public void InMemory() { }
+                    }
+                    internal sealed class Host
+                    {
+                        public ProcessFixture Fixture { get; } = new();
+                        public string Output { get { Process.Start("git"); return ""; } }
+                    }
+                    """),
+                ("ProofTests.cs", """
+                    using System.Diagnostics;
+                    using Fixtures;
+
+                    namespace Proofs;
+                    public sealed class ProofTests
+                    {
+                        private Host Host { get; } = new();
+                        [Fact] public void UntaggedPropertyProcess() => Host.Fixture.Start();
+                        [Fact] public void UntaggedGetterProcess() => _ = new Host().Output;
+                        [Fact] public void UntaggedTargetTypedProcess()
+                        {
+                            Process process = new();
+                            process.Start();
+                        }
+                        [Fact] public void InMemory() => Host.Fixture.InMemory();
+                    }
+                    """),
+            ]);
+        Assert.Equal([
+            "Proofs.ProofTests.UntaggedGetterProcess",
+            "Proofs.ProofTests.UntaggedPropertyProcess",
+            "Proofs.ProofTests.UntaggedTargetTypedProcess",
+        ], violations);
+    }
+
+    [Fact]
     public void Machine_boundary_inherits_only_from_the_resolved_base_class()
     {
         var violations = MachineBoundProcessGuard.FindRoutineProcessTests(

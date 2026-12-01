@@ -26,12 +26,16 @@ internal static class MachineBoundProcessGuard
             .ToArray();
         var byName = types.ToLookup(type => type.Identifier.ValueText, StringComparer.Ordinal);
         var names = types.ToDictionary(type => type, TypeName);
+        var propertyNames = types.SelectMany(type => type.Members.OfType<PropertyDeclarationSyntax>())
+            .Select(property => property.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
         var hierarchies = types.ToDictionary(type => type, type => Hierarchy(type).ToArray());
         var initializers = types.ToDictionary(type => type, type => Initializers(type).ToArray());
         var methods = types.ToDictionary(type => type, type => type.Members.OfType<MethodDeclarationSyntax>()
             .Where(method => !IsTest(method)).ToLookup(method => method.Identifier.ValueText, StringComparer.Ordinal));
         var fields = types.ToDictionary(type => type, type => type.Members.OfType<FieldDeclarationSyntax>()
             .SelectMany(field => field.Declaration.Variables.Select(variable => (variable.Identifier.ValueText, Type: Name(field.Declaration.Type))))
+            .Concat(type.Members.OfType<PropertyDeclarationSyntax>()
+                .Select(property => (property.Identifier.ValueText, Type: Name(property.Type))))
             .ToLookup(field => field.ValueText, field => field.Type, StringComparer.Ordinal));
         return types.SelectMany(type => type.Members.OfType<MethodDeclarationSyntax>()
                 .Where(method => IsTest(method) && !IsMachineBound(type, method))
@@ -59,7 +63,12 @@ internal static class MachineBoundProcessGuard
                 var invocations = nodes.OfType<InvocationExpressionSyntax>().ToArray();
                 if (invocations.Any(IsBoundaryCall)) return true;
 
-                var createdTypes = nodes.OfType<ObjectCreationExpressionSyntax>().Select(creation => Name(creation.Type)).ToArray();
+                var model = models[member.SyntaxTree];
+                var createdTypes = nodes.OfType<BaseObjectCreationExpressionSyntax>()
+                    .Select(creation => creation is ObjectCreationExpressionSyntax explicitCreation
+                        ? Name(explicitCreation.Type)
+                        : model.GetTypeInfo(creation).Type is { TypeKind: not TypeKind.Error } implicitType ? implicitType.Name : "")
+                    .ToArray();
                 if (createdTypes.Any(name => name is "Process" or "TcpListener" or "HttpListener")) return true;
                 foreach (var created in createdTypes.SelectMany(name => byName[name]))
                 {
@@ -74,6 +83,16 @@ internal static class MachineBoundProcessGuard
                     .Concat(nodes.OfType<ParameterSyntax>().Where(parameter => parameter.Type is not null)
                         .Select(parameter => (parameter.Identifier.ValueText, Type: Name(parameter.Type!))))
                     .ToLookup(local => local.ValueText, local => local.Type, StringComparer.Ordinal);
+                foreach (var reference in nodes.OfType<IdentifierNameSyntax>()
+                    .Where(reference => propertyNames.Contains(reference.Identifier.ValueText)))
+                {
+                    if (model.GetSymbolInfo(reference).Symbol?.OriginalDefinition is not IPropertySymbol property) continue;
+                    foreach (var declaration in property.DeclaringSyntaxReferences
+                        .Select(syntax => syntax.GetSyntax().AncestorsAndSelf().OfType<PropertyDeclarationSyntax>().FirstOrDefault())
+                        .OfType<PropertyDeclarationSyntax>())
+                        pending.Push(declaration);
+                }
+
                 foreach (var invocation in invocations)
                 {
                     var expression = invocation.Expression;
@@ -92,6 +111,9 @@ internal static class MachineBoundProcessGuard
                 {
                     if (receiver is ObjectCreationExpressionSyntax creation)
                         return byName[Name(creation.Type)];
+                    if (model.GetTypeInfo(receiver).Type is INamedTypeSymbol { TypeKind: not TypeKind.Error } receiverType
+                        && receiverType.DeclaringSyntaxReferences.Length > 0)
+                        return Declarations(receiverType);
                     if (receiver is InvocationExpressionSyntax
                         && models[receiver.SyntaxTree].GetTypeInfo(receiver).Type is INamedTypeSymbol
                             { TypeKind: not TypeKind.Error } resultType)
