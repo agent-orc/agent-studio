@@ -430,6 +430,12 @@ unmapped fast Remote Review selection runs build and lint, without promoting
 itself to the full suite. A mapped command that repeats an unchanged full test
 command is also deferred; narrowed class, guard and affected commands remain. Strict and balanced keep their existing T1 fallback.
 
+Remote Review schedules the declared `tools-contract` command before the
+other verification commands when studio-op, its test inputs, or its release
+entry points change. This named check also runs when the review diff is
+unavailable. The promotion and release CI gates require a complete passing
+receipt for their own candidate.
+
 The Owner chooses the strategy on the project settings page or with
 `PUT /api/projects/{name}/testing` (`{"strategy":"balanced"}`). The route
 accepts only `strategy`; a body with only `perCard` or `mode` is refused with
