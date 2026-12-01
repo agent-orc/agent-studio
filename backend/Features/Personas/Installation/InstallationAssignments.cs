@@ -25,16 +25,28 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             _ => throw new ArgumentOutOfRangeException(nameof(role)),
         };
 
-    internal object Read()
+    internal object Read(string? persona = null)
     {
-        var roles = installation.AssignmentRoster();
-        return ledger.AssignmentLedger(state => (state, new
+        var roles = installation.AssignmentRoster().Where(role => persona is null || role.Id == persona).ToArray();
+        var history = History();
+        return new
         {
             roles,
-            assignments = state.Assignments.OrderByDescending(row => row.Current.ConfirmedAtUtc).ToArray(),
+            assignments = persona is null ? history : history.Where(row => row.Current.Preview.Draft.Persona == persona)
+                .Select(row => ProjectHistory(row, persona)).ToArray(),
             model = InstallationMeasurements.StandardModel,
             thinking = InstallationMeasurements.StandardEffort,
-        }));
+        };
+    }
+
+    internal InstallationAssignment[] History() => ledger.AssignmentLedger(state =>
+        (state, state.Assignments.OrderByDescending(row => row.Current.ConfirmedAtUtc).ToArray()));
+
+    private static InstallationAssignment ProjectHistory(InstallationAssignment row, string persona)
+    {
+        var revisions = row.Revisions.Where(revision => revision.Preview.Draft.Persona == persona).ToArray();
+        var visible = revisions.Select(revision => revision.Preview.Revision).ToHashSet();
+        return row with { Revisions = revisions, Occurrences = row.Occurrences.Where(item => visible.Contains(item.Revision)).ToArray() };
     }
 
     internal AssignmentPreview Preview(string requester, AssignmentRequest request, string? id, int? revision)

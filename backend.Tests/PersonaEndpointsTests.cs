@@ -603,6 +603,95 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_team_scopes_receipts_assignments_and_costs_and_projects_grant_state()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var invitation = security.InviteUser(new InviteUserRequest("team.viewer", "Team Viewer", "", null,
+            [new IamGrantRequest(IamRoles.Viewer, IamScope.ForProject(project.Id))]));
+        var viewer = security.AcceptInvitation(new AcceptInvitationRequest(invitation.Token, Password));
+        using var scoped = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        scoped.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={viewer.SessionToken}");
+
+        const string team = "/api/personas/installation/team";
+        const string quality = team + "/quality-lead";
+        const string cost = team + "/cost-controller";
+        var roster = (await ReadOk(owner.GetAsync(team))).EnumerateArray().ToArray();
+        Assert.Equal(InstallationAssignments.Roles, roster.Select(row => row.GetProperty("id").GetString()).ToArray());
+        var empty = await ReadOk(owner.GetAsync(quality));
+        Assert.Equal("inactive", empty.GetProperty("role").GetProperty("state").GetString());
+        Assert.Empty(empty.GetProperty("actions").EnumerateArray());
+        using (var denied = await scoped.GetAsync(quality))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using (var noProof = await owner.PostAsJsonAsync(quality + "/activate", new { }))
+            Assert.Equal(HttpStatusCode.Forbidden, noProof.StatusCode);
+
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync(quality + "/activate", new { }));
+        var activation = factory.Services.GetRequiredService<InstallationModelWatch>().CurrentActivation("quality-lead")!;
+        var ledger = factory.Services.GetRequiredService<PersonaSchedulingService>();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var period = MeasurementPeriod.DayEnding(MeasurementPeriod.DailyCutoff(now));
+        var measured = InstallationMeasurements.Evaluate(InstallationMeasurements.Red, period, now,
+            new(150, null, 2, 1, false, 150, ["quality-only-tip"]));
+        var receipt = ledger.RecordInstallationDuty(activation, now, new(InstallationMeasurements.Integration,
+            "quality-principal", period, "daily", "partial", ["unverified-tip"], now.AddDays(1), [measured], []));
+        ledger.RecordInstallationResearch(receipt.Key, new("alpha-reservation", "quality-only-tip", "reserved",
+            null, project.Id, null, 12_000, 0.3m, now));
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare quality evidence.",
+            "Cite the affected branch.", 0.5m, new DateTimeOffset(now.AddHours(1)));
+        const string assignment = "/api/personas/installation/assignments";
+        var draft = await ReadOk(owner.PostAsJsonAsync(assignment + "/preview", request));
+        await ReadOk(owner.PostAsJsonAsync(assignment + "/confirm/" + draft.GetProperty("id").GetString(), new { }));
+
+        var detail = await ReadOk(owner.GetAsync(quality));
+        Assert.Equal("shadow", detail.GetProperty("role").GetProperty("state").GetString());
+        var goal = Assert.Single(detail.GetProperty("goals").EnumerateArray()).GetProperty("measurement");
+        Assert.Equal("missed", goal.GetProperty("status").GetString());
+        Assert.Equal(150, goal.GetProperty("value").GetDecimal());
+        Assert.Equal(0.5m, goal.GetProperty("coverage").GetDecimal());
+        Assert.Single(detail.GetProperty("assignments").EnumerateArray());
+        var rows = detail.GetProperty("costs").EnumerateArray().ToArray();
+        var total = detail.GetProperty("total");
+        Assert.Equal(12_000, total.GetProperty("reservedTokens").GetInt64());
+        Assert.Equal(total.GetProperty("reservedTokens").GetInt64(), rows.Sum(row => row.GetProperty("reservedTokens").GetInt64()));
+        Assert.Equal(total.GetProperty("reservedUsd").GetDecimal(), rows.Sum(row => row.GetProperty("reservedUsd").GetDecimal()));
+
+        var exact = "/receipt?key=" + Uri.EscapeDataString(receipt.Key);
+        Assert.Equal(receipt.Key, (await ReadOk(owner.GetAsync(quality + exact))).GetProperty("key").GetString());
+        using (var denied = await scoped.GetAsync(quality + exact))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using (var wrongRole = await owner.GetAsync(cost + exact))
+            Assert.Equal(HttpStatusCode.NotFound, wrongRole.StatusCode);
+        var other = await ReadOk(owner.GetAsync(cost));
+        Assert.Empty(other.GetProperty("assignments").EnumerateArray());
+        Assert.Equal(0, other.GetProperty("total").GetProperty("reservedTokens").GetInt64());
+        Assert.DoesNotContain("quality-only-tip", other.GetRawText(), StringComparison.Ordinal);
+
+        await ReadOk(owner.PostAsJsonAsync(quality + "/pause", new { }));
+        Assert.Equal("paused", (await ReadOk(owner.GetAsync(quality))).GetProperty("role").GetProperty("state").GetString());
+        _clock.Advance(TimeSpan.FromDays(1));
+        var renewal = security.Login("first.owner", Password, "team-renewal", CurrentCode(), requireSecondFactor: true);
+        var renewalOwner = security.AuthenticateSession(renewal.SessionToken)!;
+        security.VerifyStepUp(renewalOwner, CurrentCode());
+        var grant = Assert.Single(security.RenewPersonaTeamGrants(InstallationModelWatch.ScopeId, ["quality-lead"], renewalOwner));
+        _clock.Advance(activation.ShadowUntil - _clock.GetUtcNow().UtcDateTime + TimeSpan.FromMinutes(1));
+        using var later = await OwnerClientAsync(factory);
+        await ReadOk(later.PostAsJsonAsync(quality + "/resume", new { }));
+        Assert.Equal("live", (await ReadOk(later.GetAsync(quality))).GetProperty("role").GetProperty("state").GetString());
+        _clock.Advance(grant.ExpiresAt - _clock.GetUtcNow().UtcDateTime + TimeSpan.FromMinutes(1));
+        using var expired = await OwnerClientAsync(factory);
+        var blocked = (await ReadOk(expired.GetAsync(quality))).GetProperty("role");
+        Assert.Equal("expired", blocked.GetProperty("grantState").GetString());
+        Assert.Empty(blocked.GetProperty("operations").EnumerateArray());
+        await ReadOk(expired.PostAsJsonAsync(quality + "/stop", new { }));
+        Assert.Equal("inactive", (await ReadOk(expired.GetAsync(quality))).GetProperty("role").GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task Installation_warden_receipts_require_owner_and_activation_and_coalesce_handoffs()
     {
         using var factory = BuildFactory();

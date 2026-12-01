@@ -90,6 +90,12 @@ public sealed class InstallationModelWatch(
     internal PersonaActivationV1 Stop(HumanPrincipal owner, string role = RoleId)
         => _activation.Deactivate(ScopeId, role, new PersonaChangeRequest(), owner);
 
+    internal PersonaActivationV1 Pause(HumanPrincipal owner, string role)
+        => _activation.Pause(ScopeId, role, new PersonaChangeRequest(), owner);
+
+    internal PersonaActivationV1 Resume(HumanPrincipal owner, string role)
+        => _activation.Resume(ScopeId, role, new PersonaChangeRequest(), owner);
+
     internal object TeamReceipt()
     {
         var activation = CurrentActivation();
@@ -309,7 +315,9 @@ public sealed class InstallationModelWatch(
         }
     }
 
-    internal AssignmentPersona[] AssignmentRoster() => _activation.List(ScopeId).Personas
+    internal IReadOnlyList<PersonaEntryV1> Roster() => _activation.List(ScopeId).Personas;
+
+    internal AssignmentPersona[] AssignmentRoster() => Roster()
         .Select(entry => new AssignmentPersona(entry.Id, entry.Title, entry.Descriptor.Scope.Areas,
             entry.Activation?.State ?? "inactive")).ToArray();
 
@@ -340,7 +348,7 @@ public sealed class InstallationModelWatch(
         return TimeZoneInfo.ConvertTimeToUtc(date.AddDays(-(((int)date.DayOfWeek + 6) % 7)), zone);
     }
 
-    private static (int Count, double? Percent) Triage(IReadOnlyList<PersonaOccurrenceReceipt> rows)
+    internal static (int Count, double? Percent) Triage(IReadOnlyList<PersonaOccurrenceReceipt> rows)
     {
         var changes = rows.SelectMany(row => row.ModelWatch!.Findings.Select(finding => (row, finding)))
             .Where(pair => pair.finding.Kind == "cli-release")

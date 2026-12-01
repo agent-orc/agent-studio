@@ -171,6 +171,9 @@
 /api/personas/installation/assignments/	free	-	-	-
 /api/personas/installation/duties/{duty}	free	-	-	-
 /api/personas/installation/model-watch/	free	-	-	-
+/api/personas/installation/team/	free	-	-	-
+/api/personas/installation/team/{role}	free	-	-	-
+/api/personas/installation/team/{role}/receipt	free	-	-	-
 /api/pickup-holds	free	-	-	-
 /api/pipeline/acceptance-rail	free	-	-	-
 /api/pipeline/accepted-integration-alert	free	-	-	-

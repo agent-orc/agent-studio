@@ -1,3 +1,8 @@
+@if (installationRole(); as role) {
+  <main class="team-view">
+    <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
+  </main>
+} @else {
 <ng-template #verification>
   @if (showVerification()) {
     <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
@@ -41,6 +46,14 @@
   } @else if (personaId() === 'magazine') {
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" /> }
   } @else if (!personaId()) {
+    @if (installationOwner()) {
+      <section class="team-group">
+        <h2>Installation personas</h2>
+        <div class="team-actions">
+          <button type="button" (click)="open('installation')">Open installation roster</button>
+        </div>
+      </section>
+    }
     <app-assignment-panel />
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
     <section class="team-group"><h2>Dispatch review by project</h2><div class="team-actions">
@@ -181,3 +194,4 @@
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
 </main>
+}

@@ -151,7 +151,7 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
         return output >= MinimumOutput ? output : null;
     }
 
-    private bool IsUnreconciled(InstallationResearch action)
+    internal bool IsUnreconciled(InstallationResearch action)
     {
         if (action.Status == "reserved") return false;
         var project = projects.FindById(action.Project!);

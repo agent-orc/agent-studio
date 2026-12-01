@@ -7,8 +7,8 @@ internal static class InstallationAssignmentEndpoints
     internal static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/personas/installation/assignments").RequirePermission(IamPermissions.WorkspaceAdminister);
-        group.MapGet("", (HttpContext context, AccessSecurityStore access, InstallationAssignments assignments) =>
-            Owner(context, access, _ => assignments.Read()));
+        group.MapGet("", (string? persona, HttpContext context, AccessSecurityStore access, InstallationAssignments assignments) =>
+            Owner(context, access, _ => assignments.Read(persona)));
         group.MapPost("/preview", (AssignmentRequest request, string? assignment, int? revision,
             HttpContext context, AccessSecurityStore access, InstallationAssignments assignments) =>
             Owner(context, access, owner => assignments.Preview(owner, request, assignment, revision)));

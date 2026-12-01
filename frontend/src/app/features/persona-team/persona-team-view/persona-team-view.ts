@@ -5,6 +5,8 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
+import { AuthService } from '../../../services/auth.service';
+import { InstallationTeamComponent } from '../installation-team/installation-team';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
@@ -31,14 +33,21 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
   readonly dispatchProject = computed(() => this.personaId()?.startsWith('dispatch:') ? this.personaId()!.slice(9) : null);
+  readonly installationRole = computed(() => {
+    const id = this.personaId();
+    if (id === 'installation') return 'cost-controller';
+    return id?.startsWith('installation:') ? id.slice('installation:'.length) : null;
+  });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
+  readonly installationOwner = computed(() => this.auth.status()?.user?.role === 'owner');
+  private readonly auth = inject(AuthService);
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
   private readonly chat = inject(OrchestratorPanelStateService);
@@ -93,10 +102,10 @@ export class PersonaTeamViewComponent {
   constructor() {
     effect(() => {
       const workspaces = this.workspaces();
-      if (!this.workspaceId() && workspaces.length) this.selectWorkspace(workspaces[0].id);
+      if (!this.installationRole() && !this.workspaceId() && workspaces.length) this.selectWorkspace(workspaces[0].id);
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
-      if (id && workspace && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
@@ -160,6 +169,7 @@ export class PersonaTeamViewComponent {
     } catch (failure) { this.actionFailed(failure, 'Attributes could not be saved.'); }
     finally { this.busy.set(''); }
   }
+  openInstallationRole(role: string): void { this.open('installation:' + role); }
   open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id }); this.tab.set('feed'); }
   async action(path: string, key: string, rollback?: () => void): Promise<void> {
     if (!this.workspaceId()) return;

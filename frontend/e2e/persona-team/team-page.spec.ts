@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/persona-team/installation-team/installation-team.model';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/persona-team';
 const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'DEMO',
@@ -178,8 +179,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
 
-test('Owner previews exact installation research before it enters assignment history', async ({ page }) => {
-  await setup(page, { owner: true });
+async function mockAssignmentFlow(page: Page): Promise<() => number> {
   const base = '/api/personas/installation/assignments';
   const roles = [{ id: 'cost-controller', title: 'Cost controller', areas: ['model.watch'], state: 'shadow' }];
   let confirmationRequests = 0;
@@ -201,6 +201,13 @@ test('Owner previews exact installation research before it enters assignment his
       revisions: [{ preview, requester: 'owner', confirmedAtUtc: stamp }], occurrences: [],
     } });
   });
+  return () => confirmationRequests;
+}
+
+test('Owner previews exact installation research before it enters assignment history', async ({ page }) => {
+  test.setTimeout(150_000);
+  await setup(page, { owner: true });
+  const confirmationRequests = await mockAssignmentFlow(page);
   const panel = page.getByRole('region', { name: 'Installation assignments' });
   await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
   await expect(panel).toContainText('Automated execution is unavailable.');
@@ -214,7 +221,7 @@ test('Owner previews exact installation research before it enters assignment his
   await expect(review).toContainText('Cite the effective route and list any evidence gaps.');
   await expect(review).toContainText('USD 1');
   await expect(review).toContainText('once');
-  expect(confirmationRequests).toBe(0);
+  expect(confirmationRequests()).toBe(0);
   mkdirSync(resultDir, { recursive: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -225,7 +232,136 @@ test('Owner previews exact installation research before it enters assignment his
   }
   await review.getByRole('button', { name: 'Confirm assignment' }).click();
   await expect(panel.getByText('Compare the cost and quality of the Codex review fallback. · active')).toBeVisible();
-  expect(confirmationRequests).toBe(1);
+  expect(confirmationRequests()).toBe(1);
+});
+
+test('installation Team shows goals first with scoped evidence and budget in both themes and widths', async ({ page }) => {
+  test.setTimeout(150_000);
+  await setup(page, { owner: true });
+  const confirmationRequests = await mockAssignmentFlow(page);
+  const base = '/api/personas/installation/team';
+  const date = '2026-11-28T08:00:00Z';
+  const receiptKey = 'installation-model-watch/cost-controller/evidence-01';
+  const period = { startUtc: '2026-11-23T08:00:00Z', endUtc: '2026-11-30T08:00:00Z', cutoffUtc: date, provisional: true };
+  const makeRole = (id: string, title: string, state: string, grantState = 'standing'): InstallationRole => ({
+    id, title, state, grantState, grantExpiresUtc: grantState === 'none' ? null : '2026-12-10T08:00:00Z',
+    charter: 'Observe installation model routes and measure spend.', revision: grantState === 'none' ? null : 1,
+    charterRevision: '2026.11.2', operations: state === 'shadow' || state === 'live' ? ['persona.report.publish'] : [],
+    available: id !== 'chief-of-staff',
+  });
+  const roster = [
+    makeRole('cost-controller', 'Cost controller', 'shadow'),
+    makeRole('quality-lead', 'Quality lead', 'live'),
+    makeRole('operations-warden', 'Operations warden', 'blocked', 'expired'),
+    makeRole('chief-of-staff', 'Chief of staff', 'inactive', 'none'),
+  ];
+  const costs: InstallationCost[] = [
+    { id: 'model-watch', title: 'Model watch', ceilingTokens: 100000, ceilingUsd: 3.5, spentTokens: 12000,
+      pricedUsd: 0.8, reservedTokens: 0, reservedUsd: 0, remainingTokens: 88000, remainingUsd: null, missingPrice: 1, missingUsage: 0 },
+    { id: 'spend-efficiency', title: 'Spend and efficiency', ceilingTokens: 50000, ceilingUsd: 1.5, spentTokens: 24000,
+      pricedUsd: 1.25, reservedTokens: 12500, reservedUsd: 0.5, remainingTokens: 13500, remainingUsd: 0, missingPrice: 0, missingUsage: 0 },
+  ];
+  const detail: InstallationDetail = {
+    role: roster[0], asOfUtc: date, budgetStartUtc: period.startUtc, model: 'gpt-6.2-sol', thinking: 'medium',
+    goals: [{
+      id: 'repeated-wait-calls', title: 'Repeated wait-only calls', duty: 'spend-efficiency',
+      rule: { comparator: 'atMost', target: 5, unit: 'percent', cadence: 'weekly', minimumCoverage: 0.9,
+        minimumSample: 1, version: 1, factSource: 'Model-call and process receipts', population: 'Provider invocations' },
+      measurement: { period, observedAtUtc: date, value: 17, numerator: 17, denominator: 108, sample: 100, missing: 8,
+        coverage: 100 / 108, status: 'missed', trend: 7, evidence: ['invocation-184', 'invocation-245'] },
+      receiptKey, gaps: ['Eight invocations could not be classified.'],
+    }, {
+      id: 'unexplained-routes', title: 'Unexplained stale routes', duty: 'model-watch',
+      rule: { comparator: 'atMost', target: 0, unit: 'routes', cadence: 'daily', minimumCoverage: 1, minimumSample: 1,
+        version: 1, factSource: 'Route inventory', population: 'Installation routes' },
+      measurement: null, receiptKey, gaps: ['Route disposition evidence is incomplete.'],
+    }],
+    duties: [{ id: 'model-watch', title: 'Model watch', state: 'partial', reason: 'release-feed-unavailable', nextDueUtc: date, receiptKey }],
+    assignments: [{ id: 'compare', title: 'Compare review fallback cost', cadence: 'once', state: 'held',
+      reason: 'budget-exhausted', nextDueUtc: date, capUsd: 0.5, card: null }],
+    actions: [{ id: 'observation', kind: 'Model watch observation', actor: 'Cost controller', atUtc: date,
+      result: 'Review fallback proposed for human decision', receiptKey, card: null, resultVersion: null }],
+    costs, authorityHistory: [],
+    total: { id: 'cost-controller', title: 'Persona total', ceilingTokens: 180000, ceilingUsd: 6, spentTokens: 36000,
+      pricedUsd: 2.05, reservedTokens: 12500, reservedUsd: 0.5, remainingTokens: 131500, remainingUsd: null, missingPrice: 1, missingUsage: 0 },
+  };
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: roster });
+    if (path === base + '/cost-controller/pause') {
+      roster[0] = { ...roster[0], state: 'paused', grantState: 'suspended', operations: [] };
+      return route.fulfill({ json: {} });
+    }
+    const role = roster.find(row => path.endsWith('/' + row.id));
+    if (role?.id === detail.role.id) return route.fulfill({ json: { ...detail, role } });
+    return route.fulfill({ json: { ...detail, role, goals: [], duties: [], assignments: [], actions: [], costs: [] } });
+  });
+  mkdirSync(resultDir, { recursive: true });
+  await page.screenshot({ path: join(resultDir, 'installation-team-workspace-entry.png') });
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.getByRole('button', { name: 'Open installation roster' }).click();
+  const view = page.getByRole('article', { name: 'Cost controller' });
+  await expect(view).toBeVisible();
+  const headings = await view.getByRole('heading', { level: 3 }).allTextContents();
+  expect(headings).toEqual(['Goals', 'Open duties', 'Individual assignments', 'Last actions', 'Cost and tokens']);
+  const goal = view.locator('details.goal').filter({ hasText: 'Repeated wait-only calls' });
+  await goal.locator('summary').first().click();
+  const receipt = goal.getByRole('link', { name: 'Open measurement receipt' });
+  await expect(receipt).toHaveAttribute('href', /\/cost-controller\/receipt\?key=/);
+  expect(new URL((await receipt.getAttribute('href'))!, 'https://studio.test').searchParams.get('key')).toBe(receiptKey);
+  await expect(goal.getByText('Eight invocations could not be classified.')).toBeVisible();
+  await expect(view.getByRole('region', { name: 'Cost and tokens' })).toContainText('36,000 tokens');
+  await expect(view.getByRole('region', { name: 'Cost and tokens' })).toContainText('12,500 tokens');
+  await expect(view.getByRole('region', { name: 'Cost and tokens' })).toContainText('1 missing price');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(goal).toContainText('17%');
+      await expect(goal).toContainText('≤ 5%');
+      await expect(goal).toContainText('+7 pp');
+      await expect(view.getByRole('region', { name: 'Last actions' })).toContainText('Review fallback proposed for human decision');
+      expect(await view.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByRole('heading', { name: 'Installation team' }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: join(resultDir, `installation-team-${theme}-${width}.png`) });
+      await view.getByRole('heading', { name: 'Last actions' }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: join(resultDir, `installation-team-actions-${theme}-${width}.png`) });
+      await view.getByRole('region', { name: 'Cost and tokens' }).evaluate(el => el.scrollIntoView({ block: 'end' }));
+      await page.screenshot({ path: join(resultDir, `installation-team-cost-${theme}-${width}.png`) });
+    }
+  }
+  const assignments = view.getByRole('region', { name: 'Installation assignments', exact: true });
+  await assignments.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await expect(assignments.getByRole('combobox', { name: 'Persona', exact: true })).toHaveValue('cost-controller');
+  await assignments.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
+  await assignments.getByLabel('Deliverable', { exact: true }).fill('Compare current fallback receipts.');
+  await assignments.getByLabel('Finish condition').fill('Cite the effective route.');
+  await assignments.getByLabel('First due').fill('2027-01-12T15:00');
+  await assignments.getByRole('button', { name: 'Preview assignment' }).click();
+  const preview = page.getByTestId('assignment-preview');
+  await expect(preview).toContainText('Cite the effective route.');
+  await preview.screenshot({ path: join(resultDir, 'installation-team-assignment-preview.png') });
+  expect(confirmationRequests()).toBe(0);
+  await preview.getByRole('button', { name: 'Confirm assignment' }).click();
+  await expect(assignments.getByText('Compare current fallback receipts. · active')).toBeVisible();
+  expect(confirmationRequests()).toBe(1);
+
+  const nav = page.getByRole('navigation', { name: 'Installation roster' });
+  await nav.getByRole('button', { name: /Chief of staff/ }).click();
+  await expect(page.getByRole('article', { name: 'Chief of staff' })).toContainText('No evidence-backed actions recorded.');
+  await expect(page.getByRole('article', { name: 'Chief of staff' })).not.toContainText('Compare review fallback');
+  await nav.getByRole('button', { name: /Operations warden/ }).click();
+  await expect(nav.getByRole('button', { name: /Operations warden/ })).toContainText('Expired grant');
+  await nav.getByRole('button', { name: /Quality lead/ }).click();
+  await expect(page.getByRole('article', { name: 'Quality lead' })).toContainText('Live');
+  await nav.getByRole('button', { name: /Cost controller/ }).click();
+  await view.getByText('Authority and audit', { exact: true }).click();
+  await view.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(view.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  await page.getByRole('button', { name: '← Team' }).click();
+  await expect(page.getByTestId('team-card-mira')).toBeVisible();
 });
 
 const openPersona = async (page: Page) => {
