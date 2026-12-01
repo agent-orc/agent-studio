@@ -68,7 +68,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
             _settings, _scanner,
             areas,
             new TimelineLog(NullLogger<TimelineLog>.Instance),
-            new OrchestratorLog(NullLogger<OrchestratorLog>.Instance), _config, _clock);
+            new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, _config), _config, _clock);
     }
 
     public void Dispose()
@@ -812,7 +812,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         var blocked = boundary switch
         {
             "timeline" => Path.Combine(task!.FolderPath, "logs", "timeline.jsonl"),
-            "activity" => Path.Combine(Watch(), ".orchestrator", "orchestrator.jsonl"),
+            "activity" => FirstActivitySegment(),
             "report" => Path.ChangeExtension(state, ".report.json"),
             _ => state,
         };
@@ -883,10 +883,11 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         if (existedAtBaseline) AddCard("pending");
         await NewWorker().ScanOnceAsync(CancellationToken.None);
         if (!existedAtBaseline) AddCard("pending");
-        var blocked = Path.Combine(Watch(), ".orchestrator", "orchestrator.jsonl");
+        var blocked = FirstActivitySegment();
         _workspace.BeforeWrite = () => Directory.CreateDirectory(blocked);
-        await Assert.ThrowsAsync<IOException>(() =>
+        var failure = await Assert.ThrowsAsync<IOException>(() =>
             _service.BackfillAsync(Project, apply: true, CancellationToken.None));
+        Assert.Equal("Auto-tag activity write failed.", failure.Message);
         var calls = _classifier.Calls.Count;
         _workspace.BeforeWrite = null;
         Directory.Delete(blocked);
@@ -997,7 +998,10 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         _settings, _scanner,
         new AreaRegistryService(new TagRegistryService(NullLogger<TagRegistryService>.Instance, _config), _settings),
         new TimelineLog(NullLogger<TimelineLog>.Instance),
-        new OrchestratorLog(NullLogger<OrchestratorLog>.Instance), _config, _clock);
+        new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, _config), _config, _clock);
+
+    private string FirstActivitySegment() =>
+        Path.Combine(Watch(), OrchestratorLog.JournalDirectory, OrchestratorLog.SegmentName(1));
 
     private void AddDossier(string id)
     {

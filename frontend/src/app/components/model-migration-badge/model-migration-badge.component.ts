@@ -88,6 +88,7 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
   /** Task-pin mode: when set, Apply calls `TaskService.setJobModel` directly. */
   readonly jobId = input<string | null>(null);
   readonly watchPath = input<string | null>(null);
+  readonly pinMode = input<'preference' | 'hard'>();
   /** Delegated mode: external pending flag while the caller's own PUT is in flight. */
   readonly pending = input(false);
   readonly testId = input('model-migration-badge');
@@ -98,8 +99,8 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
   /** The pinned thinking level to check against the model ladder. */
   readonly thinkingLevel = input<string | null>(null);
 
-  /** Delegated mode: emits the migration's target model id on Apply. */
-  readonly apply = output<string>();
+  /** Delegated mode: emits the migration's model and optional explicit effort. */
+  readonly apply = output<{ model: string; thinkingLevel?: string }>();
 
   @ViewChild('trigger') private triggerRef?: ElementRef<HTMLButtonElement>;
   @ViewChild('panel') private panelRef?: ElementRef<HTMLDivElement>;
@@ -121,19 +122,14 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
   readonly targetLevel = computed(() => {
     const proposal = this.proposal();
     const pinned = this.thinkingLevel()?.trim().toLowerCase() || null;
+    if (proposal?.thinkingLevel) return { level: proposal.thinkingLevel, mappedFrom: null };
     if (!proposal || !pinned) return null;
     return this.mappingFor(proposal.to) ?? { level: pinned, mappedFrom: null };
   });
 
   /** Catalog note when the installed CLI does not offer the pinned model; `null` when offered or unknown. */
-  readonly notOffered = computed<string | null>(() => {
-    const cli = this.cliType();
-    const id = this.model();
-    if (!this.explicit() || !cli || !id) return null;
-    const model = this.catalogs.modelsFor(cli as CliType).find((candidate) => candidate.id === id);
-    if (model?.available !== false) return null;
-    return model.availabilityNote?.trim() || 'Not offered by the installed CLI.';
-  });
+  readonly notOffered = computed(() => this.explicit() ? this.unavailabilityFor(this.model()) : null);
+  readonly targetUnavailable = computed(() => this.unavailabilityFor(this.proposal()?.to));
 
   /** Accessible name and tooltip of the popover trigger. */
   readonly triggerLabel = computed(() => {
@@ -189,15 +185,16 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
   onApply(event: Event): void {
     event.stopPropagation();
     const proposal = this.proposal();
-    if (!proposal || this.isPending()) return;
+    if (!proposal || this.isPending() || this.targetUnavailable()) return;
     const jobId = this.jobId();
     if (!jobId) {
-      this.apply.emit(proposal.to);
+      this.apply.emit({ model: proposal.to, thinkingLevel: proposal.thinkingLevel ?? undefined });
       this.close();
       return;
     }
     this.selfPending.set(true);
-    this.tasks.setJobModel(jobId, proposal.to, this.watchPath() ?? undefined).subscribe({
+    this.tasks.setJobModel(jobId, proposal.to, this.watchPath() ?? undefined, this.pinMode(),
+      proposal.thinkingLevel ?? undefined).subscribe({
       next: () => {
         this.selfPending.set(false);
         this.close();
@@ -215,7 +212,7 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
     event.stopPropagation();
     const proposal = this.proposal();
     const project = this.project();
-    if (!proposal || !project || this.isPending()) return;
+    if (!proposal || !project || this.isPending() || this.targetUnavailable()) return;
     this.selfPending.set(true);
     this.tasks.applyProjectModelMigration(project, proposal.from).subscribe({
       next: (result) => {
@@ -242,6 +239,15 @@ export class ModelMigrationBadgeComponent implements OnDestroy {
         this.notifications.error('Could not apply the model migration to the project.');
       },
     });
+  }
+
+  private unavailabilityFor(modelId: string | null | undefined): string | null {
+    const cli = this.cliType();
+    if (!cli || !modelId) return null;
+    const model = this.catalogs.modelsFor(cli as CliType).find((candidate) => candidate.id === modelId);
+    return model?.available === false
+      ? model.availabilityNote?.trim() || 'Not offered by the installed CLI.'
+      : null;
   }
 
   private mappingFor(modelId: string | null): ThinkingLevelMapping | null {

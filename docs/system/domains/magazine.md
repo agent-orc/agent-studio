@@ -51,6 +51,8 @@ continues to compute importance for scheduled persona items.
 - IDs are unique within an article, case-sensitive, and at most 80 characters
   with no whitespace or control characters. Findings are stored in descending
   importance, with IDs compared ordinally to break ties.
+- An optional `origin` (same limits as an ID) names a shared source of the
+  finding, such as a persona item id; a weekly issue counts one origin once.
 - Headlines hold up to 200 characters. The rationale and proposal each hold
   up to 2,000 characters. Text fields contain nonblank text without NUL
   characters. Limits count UTF-16 code units.
@@ -131,6 +133,50 @@ is written.
 The body is text in a JSON string. Studio never renders it as HTML or
 executes it. The MAG-2 views must render the Markdown through the
 frontend's sanitizing renderer.
+
+## Accepted research articles
+
+A Studio research card can declare a canonical Magazine scope, slug, catalogue
+persona and role, and an inclusive reporting window. The Human Review entry
+binds the three fixed deliverables to that review generation. Studio checks
+the same UTF-8 Markdown and JSON bytes at acceptance. It validates the full
+bundle with Magazine rules and adds the originating card to the sources. The
+declaration controls the destination and byline. The server records new
+revisions under `service-account:accepted-research-publisher` and checks
+that the declaring principal still has Magazine write authority.
+
+The Human Review accept button, the shared lane move and automatic acceptance
+use the same completion handoff. Invalid or changed bundles leave the card in
+Human Review with a card-specific error. A valid bundle is staged before the
+lane change. The card's committed acceptance authorizes publication. The card
+detail and core APIs expose `magazineDeliverable.publication` with status
+`pending`, `published` or `failed`, plus the delivery ID, accepted result
+version, reporting window, destination and revision when available. A
+temporary storage error keeps the card Completed and shows a retryable receipt.
+The recovery worker processes the pending index under `.magazine/.accepted-research/`
+in batches of up to 16, with up to six publication attempts. The Magazine head
+stores the receipt for each committed delivery, including when there is a
+newer revision. New revisions also store the provenance in the revision body.
+
+Corrections use a fresh reviewed result and an explicit `expectedRevision` in
+the declaration. An authorized operator can revise the expected revision on
+the same commission before acceptance. A slug linked to another research card
+cannot be claimed. For an existing manually published article, the authorized
+operator can specify `matchRevision`. Studio verifies the reviewed content,
+byline, sources and any existing scores at that revision. A complete match
+records the existing revision. Missing scores or a missing originating card
+source require one enrichment revision with the matched revision as If-Match.
+A stale enrichment fails with a revision conflict.
+
+For an already accepted workspace card, preview the attachment with
+`POST /api/tasks/{id}/magazine-deliverable/preview` and send its confirmation
+to `PUT /api/tasks/{id}/magazine-deliverable`. Both calls name the accepted
+`git-<commit SHA>` and the declaration. Studio verifies that the first parent
+held the Human Review card and that the acceptance commit held the same
+regular blobs in Completed. Publication reads those Git objects and provides
+the same card receipt. The standalone Task Server keeps its own declaration
+and artifact history. This Studio publication handoff uses the workspace card
+acceptance authority.
 
 ## Views (MAG-2)
 
@@ -216,6 +262,35 @@ its persona and role byline, title and summary. Article revisions remain in
 the MAG-1 store and can be read at `GET /api/magazine/{scope}/{slug}?revision=n`.
 Trend pool-use percentages use the current workspace pool as their denominator;
 the issue records that snapshot and does not change after publication.
+
+### Report articles in a weekly issue (AGT-4318)
+
+A weekly issue carries the accepted workspace report revisions of its interval
+in `articles`, even when no persona is activated. A revision is eligible when
+it was written with a `published` research receipt, or a `published` receipt
+on its head names it (a matched manual revision). The interval runs from the
+previous Monday 07:00 workspace cutoff, exclusive, to the current one,
+inclusive, and is applied to the revision time, so a later correction or a
+late acceptance lands in the next edition. Per slug the highest eligible
+revision in the interval is chosen, even if a newer revision followed after
+the cutoff. Other scopes, unaccepted revisions and articles archived at
+composition time are left out.
+
+Articles are ordered by their highest finding score, then earliest revision
+time, then `scope/slug@revision`; unscored articles come last. `articleLead`
+names the first. Each article keeps its `reference`, `reportingWindow`
+(separate from the edition dates), `late` (the window ended before the
+previous edition), revision author byline and `storyIds`. Every finding joins
+the role section of its revision author as a story with id
+`art:<scope>/<slug>#<item id>`, its frozen importance, `evidence`, `reason`,
+`proposal`, `needsOwner` and `articleRef`, so the masthead count and the
+presenter deck include it. An item `origin` already used by a persona item or
+an earlier article is counted once; items without an origin never merge.
+Findings stay snapshots: they create no activation, grant, schedule or
+decision records, and they do not take the front-page lead or side stories.
+Other workspace articles appear in `citedArticles` at the revision current at
+publication. Issues written before this change keep their `articles` list and
+still load.
 
 The item count in the masthead equals the sum of visible role section counts.
 The highest open item leads. Side stories follow importance order with at
