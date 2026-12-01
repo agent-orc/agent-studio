@@ -877,7 +877,7 @@ public sealed class IdentityBootstrapTests
         using var temp = new TempDirectory();
         await using var factory = new IdentityFactory(temp.Path, OwnerCode);
         using var edge = Client(factory, StudioToken);
-        var owner = await BootstrapOwnerAsync(edge);
+        var owner = await BootstrapOwnerAsync(edge, factory);
         using var client = Client(factory, StudioToken, owner.SessionToken);
         var workspace = await (await client.PostAsJsonAsync("/api/v1/workspaces",
             new CreateWorkspaceRequest("Workspace"))).Content.ReadFromJsonAsync<WorkspaceDto>();
