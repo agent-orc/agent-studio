@@ -1,11 +1,11 @@
 """Fake-host checks for the repository-owned networked adapter."""
 
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -14,16 +14,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def module(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"{name}.py")
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded
+sys.path.insert(0, str(ROOT))
 
-
-adapter = module("host_adapter")
-remote = module("remote_host")
-deploy = module("deploy")
+import deploy
+import host_adapter as adapter
+import remote_host as remote
 
 
 class HostAdapterTests(unittest.TestCase):
@@ -608,6 +603,8 @@ class HostAdapterTests(unittest.TestCase):
                     if argv[-1] in old.values():
                         repository = "repo/api" if argv[-1] == old["api"] else "repo/web"
                     return json.dumps([repository + "@sha256:" + "a" * 64])
+                if "org.opencontainers.image.revision" in argv[-2]:
+                    return "a" * 40
                 if ".Config.Image" in argv[-2]:
                     return old[argv[-1]]
                 if ".Image" in argv[-2]:
@@ -623,17 +620,36 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(before["apiDigest"], "a" * 64)
             self.assertEqual(before["apiImageId"], ids["api"])
             def fake_run(argv, cwd=None):
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    if "org.opencontainers.image.revision" in argv[-2]:
+                        return "b" * 40
+                    return ids["api" if "repo/api" in argv[-1] else "frontend"]
                 if argv[:2] == ["docker", "inspect"] and ".Image" in argv[-2]:
                     return ids[argv[-1]]
+                if "{{.State.Health.Status}}" in argv:
+                    return "healthy"
                 return ""
+            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300,
+                     "commit": "b" * 40, "previous": before, "workerPath": "/new/worker",
+                     "apiImage": f"repo/api@sha256:{digest}", "webImage": f"repo/web@sha256:{digest}"}
             with patch.object(remote, "run", side_effect=fake_run) as commands, \
+                 patch.object(remote, "server_snapshot", return_value=before), \
+                 patch.object(remote.time, "time", return_value=100) as clock, \
                  patch.object(remote, "stage_switch_web_assets") as stage, \
                  patch.object(remote, "compose_ps", side_effect=lambda _dir, _env, service: service):
-                request.update(action="server_switch", fields=[f"repo/api@sha256:{digest}",
-                                                               f"repo/web@sha256:{digest}", "/new/worker"])
+                request.update(action="server_switch", fields=[fence["apiImage"], fence["webImage"],
+                                                               fence["workerPath"], json.dumps(fence)])
                 self.assertTrue(remote.main(request)["switched"])
                 self.assertEqual(remote.env_read(env)["STUDIO_GATE_WORKER_PATH"], "/new/worker")
-                request.update(action="rollback_server", fields=[json.dumps(before)])
+                request.update(action="rollback_server", fields=[json.dumps(before), json.dumps(fence)])
+                with self.assertRaisesRegex(RuntimeError, "approved window"):
+                    remote.main(request)
+                clock.return_value = 150
+                remote.env_set(env, {remote.SERVER_OWNER: "newer-switch"})
+                self.assertEqual(remote.main(request), {"owned": False, "restored": False})
+                self.assertEqual(remote.env_read(env)[remote.SERVER_OWNER], "newer-switch")
+                remote.env_set(env, {remote.SERVER_OWNER: fence["owner"]})
+                self.assertTrue(remote.main(request)["restored"])
                 self.assertTrue(remote.main(request)["restored"])
             pulls = [call.args[0][-1] for call in commands.call_args_list
                      if call.args[0][:2] == ["docker", "pull"]]
@@ -644,6 +660,39 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(remote.env_read(env)["STUDIO_API_DIGEST"], "a" * 64)
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
             self.assertNotIn("STUDIO_GATE_WORKER_PATH", remote.env_read(env))
+
+    def test_healthy_generic_probe_cannot_confirm_old_or_unready_candidate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            env.touch()
+            host = {"envFile": str(env), "healthUrl": "http://fake/health",
+                    "composeProject": "studio", "gateSshHost": "gate"}
+            fence = {"owner": "deploy-64", "commit": "b" * 40, "workerPath": "/worker",
+                     "apiImage": "repo/api@sha256:" + "a" * 64, "webImage": "repo/web@sha256:" + "c" * 64}
+            remote.env_set(env, remote.candidate_settings(host, fence))
+            health = "starting"
+            revision = fence["commit"]
+
+            def observe(argv):
+                if argv[0] == "curl":
+                    return "ok"
+                if remote.IMAGE_REVISION in argv:
+                    return revision
+                if "{{.State.Health.Status}}" in argv:
+                    return health
+                if "{{.Image}}" in argv:
+                    return "sha256:" + "d" * 64
+                raise AssertionError(argv)
+
+            with patch.object(remote, "run", side_effect=observe), \
+                 patch.object(remote, "running_compose_service", side_effect=lambda _, service: service), \
+                 patch.object(remote, "image_identity", return_value="d" * 64):
+                self.assertFalse(remote.observe_candidate(host, fence)["healthy"])
+                health = "healthy"
+                revision = "a" * 40
+                self.assertFalse(remote.observe_candidate(host, fence)["matched"])
+                revision = fence["commit"]
+                self.assertTrue(remote.observe_candidate(host, fence)["matched"])
 
     def test_engine_switch_and_rollback_restore_previous_image(self):
         with tempfile.TemporaryDirectory() as folder:
