@@ -7,6 +7,55 @@ import { BatchSettingsComponent } from './batch-settings';
 import { batchSettings, redHalvingState } from '../testing/batch-fixtures';
 
 describe('BatchSettingsComponent', () => {
+  it('reconciles the response with edits made during the PUT, including individual advisor fields', async () => {
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(BatchSettingsComponent);
+    fixture.componentRef.setInput('project', 'Demo');
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    const url = '/api/projects/Demo/batch-gate';
+    http.expectOne(url).flush(batchSettings);
+    http.expectOne(url + '/state?history=10').flush(redHalvingState);
+    await fixture.whenStable();
+
+    const component = fixture.componentInstance;
+    component.update('maximumSize', 4);
+    component.updateTags('Submitted ');
+    component.advisor('model', ' model-before ');
+    component.save();
+    const put = http.expectOne({ method: 'PUT', url });
+    expect(put.request.body).toMatchObject({ maximumSize: 4, urgentTags: ['Submitted'], advisor: { model: 'model-before' } });
+    component.update('maximumSize', 6);
+    component.updateTags('Draft, ');
+    component.advisor('timeoutSeconds', 75);
+    component.save();
+    http.expectNone({ method: 'PUT', url });
+
+    const confirmed = {
+      ...batchSettings.settings, maximumSize: 4, urgentTags: ['submitted'],
+      advisor: { ...batchSettings.settings.advisor, model: 'model-before', timeoutSeconds: 60 },
+    };
+    put.flush({ ...batchSettings, settings: confirmed });
+    await fixture.whenStable();
+    expect(component.settings()?.maximumSize).toBe(6);
+    expect(component.tagsDraft()).toBe('Draft, ');
+    expect(component.settings()?.advisor).toMatchObject({ model: 'model-before', timeoutSeconds: 75 });
+    expect(component.saved()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Confirmed value 4');
+    expect(fixture.nativeElement.textContent).toContain('Confirmed value submitted');
+    http.expectNone({ method: 'PUT', url });
+
+    component.save();
+    const nextPut = http.expectOne({ method: 'PUT', url });
+    expect(nextPut.request.body).toMatchObject({ maximumSize: 6, urgentTags: ['Draft'], advisor: { model: 'model-before', timeoutSeconds: 75 } });
+    nextPut.flush({ ...batchSettings, settings: { ...nextPut.request.body, urgentTags: ['draft'] } });
+    await fixture.whenStable();
+    expect(component.tagsDraft()).toBe('draft');
+    expect(component.saved()).toBe(true);
+    expect(fixture.nativeElement.textContent).not.toContain('Confirmed value');
+    http.verify();
+  });
+
   it('shows field validation from a 400 response', async () => {
     TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(BatchSettingsComponent);
@@ -24,9 +73,18 @@ describe('BatchSettingsComponent', () => {
       preCheckYield: { runs: 3, red: 0, cardsKeptOut: 0, costMinutes: 158 } },
     });
     await fixture.whenStable();
-    fixture.componentInstance.save();
-    http.expectOne('/api/projects/Demo/batch-gate').flush({ error: 'Maximum exceeds limit', field: 'maximumSize' }, { status: 400, statusText: 'Bad Request' });
+    const component = fixture.componentInstance;
+    component.update('maximumSize', 9);
+    component.save();
+    const put = http.expectOne({ method: 'PUT', url: '/api/projects/Demo/batch-gate' });
+    expect(put.request.body.maximumSize).toBe(9);
+    component.update('maximumSize', 6);
+    component.updateTags('Keep this draft, ');
+    put.flush({ error: 'Maximum exceeds limit', field: 'maximumSize' }, { status: 400, statusText: 'Bad Request' });
     await fixture.whenStable();
+    expect(component.settings()?.maximumSize).toBe(6);
+    expect(component.tagsDraft()).toBe('Keep this draft, ');
+    expect(component.saved()).toBe(false);
     expect(fixture.nativeElement.querySelector('[name="maximumSize"]').getAttribute('aria-invalid')).toBe('true');
     expect(fixture.nativeElement.textContent).toContain('Maximum exceeds limit');
     expect(fixture.nativeElement.querySelector('[data-testid="batch-phase-metrics"]')?.textContent).toContain('22.0 min');
