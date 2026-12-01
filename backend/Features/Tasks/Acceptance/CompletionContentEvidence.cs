@@ -35,7 +35,7 @@ public static class CompletionContentEvidence
             foreach (var (verdict, carried) in verdicts.Select(item => (item, false))
                          .Concat((carriedVerdicts ?? []).Select(item => (item, true))))
             {
-                if (verdict.Aspect is not ("requirement-fit" or "concept-fit")) continue;
+                if (!Contract.ContentVerdictPolicy.IsContentAspect(verdict.Aspect)) continue;
                 var json = File.ReadAllText(Path.Combine(folder, $"aspect-{verdict.Aspect}.json"));
                 var saved = AspectVerdictParsing.TryParseJson(json);
                 var details = string.IsNullOrWhiteSpace(verdict.Body) ? verdict.Summary : verdict.Body.Trim();
@@ -192,7 +192,7 @@ public static class CompletionContentEvidence
     private static CompletionContentFacts ReadVerdict(TaskInfo task, AttemptAuthorityService? authority)
     {
         var current = BriefVersionStore.ReadCurrent(task.FolderPath);
-        var required = TaskModes.IsConcept(task.Mode) ? "concept-fit" : "requirement-fit";
+        var required = Contract.ContentVerdictPolicy.RequiredAspect(TaskModes.IsConcept(task.Mode));
         if (authority is not null)
         {
             // Match run claims, including the composite identity of legacy
