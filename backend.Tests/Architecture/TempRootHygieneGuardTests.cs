@@ -48,9 +48,9 @@ public sealed class TempRootHygieneGuardTests
 
     private static readonly Regex SharedRootAliasEnumeration = new(
         @"\b(?<path>\w+)\s*=\s*" + SharedTempRoot + @"\s*;[\s\S]*?"
-        + "(?:" + EnumerateRoot(@"\k<path>") + ")"
+        + "(?:" + EnumerateRoot(@"\k<path>") + "|" + DeleteRoot(@"\k<path>") + ")"
         + @"|\b(?<info>\w+)\s*=\s*new\s+DirectoryInfo\s*\(\s*" + SharedTempRoot
-        + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*" + DirectoryEnumeration,
+        + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*(?:" + DirectoryEnumeration + @"|Delete\s*\()",
         RegexOptions.CultureInvariant);
 
     // A field initializer, an expression-bodied property, an auto-property
@@ -213,6 +213,9 @@ public sealed class TempRootHygieneGuardTests
     [InlineData("var root = new DirectoryInfo(TestTempRoot.SuiteRoot); return root.EnumerateFileSystemInfos();", true)]
     [InlineData("var root = Path.Combine(Path.GetTempPath(), name); return Directory.EnumerateDirectories(root);", false)]
     [InlineData("return Directory.GetDirectories(workspace.Path);", false)]
+    [InlineData("var root = TestTempRoot.SuiteRoot; Directory.Delete(root, true);", true)]
+    [InlineData("var root = new DirectoryInfo(Path.GetTempPath()); root.Delete(true);", true)]
+    [InlineData("var root = Path.Combine(TestTempRoot.SuiteRoot, name); Directory.Delete(root, true);", false)]
     public void Shared_root_cleanup_guard_checks_where_children_are_enumerated(string body, bool violation)
     {
         var source = CSharpSourceScanner.MaskCommentsAndLiterals($"void Fixture() {{ {body} }}");
@@ -238,6 +241,16 @@ public sealed class TempRootHygieneGuardTests
         "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
     [InlineData("private DirectoryInfo Root => new DirectoryInfo(TestTempRoot.SuiteRoot);",
         "foreach (var child in Root.GetDirectories()) child.Delete(true);", true)]
+    [InlineData("private readonly string _root = TestTempRoot.SuiteRoot;",
+        "Directory.Delete(_root, true);", true)]
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "Directory.Delete(this.Root, recursive: true);", true)]
+    [InlineData("private static string Root { get; } = Path.GetTempPath();",
+        "new DirectoryInfo(Fixture.Root).Delete(true);", true)]
+    [InlineData("private DirectoryInfo Root => new DirectoryInfo(TestTempRoot.HostTempRoot);",
+        "Root.Delete(true);", true)]
+    [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
+        "Directory.Delete(_root, true);", false)]
     [InlineData("private string Root => Path.Combine(TestTempRoot.SuiteRoot, name);",
         "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", false)]
     public void Shared_root_cleanup_guard_checks_field_initializers(string field, string body, bool violation)
@@ -269,12 +282,17 @@ public sealed class TempRootHygieneGuardTests
         @"\bDirectory\s*\.\s*" + DirectoryEnumeration + @"\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
         + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*" + DirectoryEnumeration;
 
+    // Deleting an alias of a shared root removes the root and every sibling workspace.
+    private static string DeleteRoot(string path) =>
+        @"\b(?:Delete|TryDelete|DeleteDirectory)\s*\(\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
+        + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*Delete\s*\(";
+
     private static IEnumerable<Match> FindSharedRootCleanup(string code)
     {
         // The suite owner alone enumerates shared-root children. Guard the enumeration
         // so handing off the results to a cleanup helper cannot conceal a sweep.
         var directMatches = SharedRootCleanup.Matches(code).Concat(SharedRootEnumeration.Matches(code));
-        if (!Regex.IsMatch(code, DirectoryEnumeration, RegexOptions.CultureInvariant))
+        if (!Regex.IsMatch(code, DirectoryEnumeration + @"|\bDelete\w*\s*\(", RegexOptions.CultureInvariant))
             return directMatches;
 
         var methods = CSharpSourceScanner.Methods(code).ToArray();
@@ -306,8 +324,8 @@ public sealed class TempRootHygieneGuardTests
             var path = field.Groups["path"];
             var name = qualifier + Regex.Escape(path.Success ? path.Value : field.Groups["info"].Value);
             var pattern = path.Success
-                ? EnumerateRoot(name)
-                : @"(?<![\w.])" + name + @"\s*\.\s*" + DirectoryEnumeration;
+                ? EnumerateRoot(name) + "|" + DeleteRoot(name)
+                : @"(?<![\w.])" + name + @"\s*\.\s*(?:" + DirectoryEnumeration + @"|Delete\s*\()";
             var enumerations = new Regex(pattern, RegexOptions.CultureInvariant);
 
             foreach (var match in enumerations.Matches(code, type.Start).TakeWhile(match => match.Index < type.End))
