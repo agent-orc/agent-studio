@@ -68,7 +68,7 @@ public sealed class GitPushProbeTests : IDisposable
         }
         // The stopped publisher was never answered, so absence is not yet proof.
         var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network);
+        File.SetLastWriteTimeUtc(marker, File.GetLastWriteTimeUtc(marker) - deadlines.Network);
         Assert.Null(await probes.RepairAsync(deadline.Token));
         Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
         Assert.Equal(new[] { "push", "ls-remote", "push", "ls-remote" }, commands);
@@ -116,7 +116,7 @@ public sealed class GitPushProbeTests : IDisposable
         // The publisher was killed after a long push; the record was created before it.
         probes.Track().Dispose();
         var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network - TimeSpan.FromMinutes(1));
+        File.SetLastWriteTimeUtc(marker, File.GetLastWriteTimeUtc(marker) - deadlines.Network - TimeSpan.FromMinutes(1));
 
         // Remote receive-pack is still applying the update: the ref is absent now.
         Assert.Null(await probes.RepairAsync(CancellationToken.None));

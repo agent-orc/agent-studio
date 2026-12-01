@@ -552,6 +552,31 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
+**Stacked integration queue.** A project can enable parallel exact-candidate
+gates for reviewed remote deliveries with direct publication to `develop`.
+Set `{"enabled":true,"width":4}` through
+`PUT /api/projects/{projectName}/stacked-integration-queue` with
+`project.settings.write`. `GET /api/projects/settings` exposes the effective
+setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
+free gate capacity. Projects with the setting off use the serial lane and its
+existing post-merge train.
+
+The coordinator uses the existing red-repair and conflict-reservation order.
+Each candidate starts on the preceding candidate and uses the project's
+integration gate level. Gates share ordinary host slots and use isolated
+workspaces. Publication follows that order and pushes the exact approved SHA
+by fast-forward. A failed gate invalidates the suffix, and a conflict stops
+preparation at that delivery until the earlier candidates settle. A moved
+publication base triggers a bounded rebuild. The precheck still examines
+waiting deliveries after each publication.
+
+The review settlement is the restart queue. A published prefix is recognized
+through origin and its gate receipts. Pending deliveries are reconstructed
+from the current tip, so gates for an unfinished suffix can run again after a
+restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
+the gate host returned execution timestamps. Lane events carry the candidate
+SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
+
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the
 pre-merge level, the window suites, and the window it falls into, the first
