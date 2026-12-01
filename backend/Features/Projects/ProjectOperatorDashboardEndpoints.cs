@@ -10,7 +10,9 @@ using AgentStudio.Runner;
 using AgentStudio.Host;
 using AgentStudio.Diagnostics;
 using AgentStudio.Shared;
+using System.Globalization;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace AgentStudio.Projects;
 
@@ -31,6 +33,39 @@ public static class ProjectOperatorDashboardEndpoints
             SilentCatch.Warn(ex, "Work placement: Task Server evidence unavailable");
             return null;
         }
+    }
+
+    private static async Task<WorkPlacementEvidence?> ReadPlacementEvidenceAsync(HttpClient client,
+        Task<ProviderAccountBindingDto[]?> accountsRead, WorkPlacementProject? project,
+        IReadOnlyList<WorkPlacementClaimScope> scopes, CancellationToken deadline, CancellationToken ct)
+    {
+        var receipts = new List<PlacementShadowReceipt>();
+        string? claimProjectId = null;
+        if (project is not null)
+        {
+            foreach (var scope in scopes)
+            {
+                if (deadline.IsCancellationRequested)
+                    break;
+                var route = QueryHelpers.AddQueryString("/api/v1/hosts/placement-shadow", new Dictionary<string, string?>
+                {
+                    ["projectId"] = project.Id,
+                    ["projectName"] = project.Name,
+                    ["hostId"] = scope.HostId,
+                    ["runnerId"] = scope.RunnerId,
+                    ["observedFrom"] = scope.ObservedFrom.ToString("O", CultureInfo.InvariantCulture),
+                    ["observedThrough"] = scope.ObservedThrough.ToString("O", CultureInfo.InvariantCulture),
+                    ["limit"] = "1",
+                });
+                var result = await ReadPlacementAuthorityAsync<PlacementClaimsResponse>(client, route, deadline, ct);
+                if (result?.Receipts is { Count: > 0 } observed)
+                {
+                    receipts.AddRange(observed);
+                    claimProjectId ??= result.ProjectId;
+                }
+            }
+        }
+        return new(await accountsRead, receipts, claimProjectId);
     }
 
     public static void MapProjectOperatorDashboardEndpoints(this WebApplication app)
@@ -85,29 +120,18 @@ public static class ProjectOperatorDashboardEndpoints
                 .Select(item => new WorkPlacementProject(item.Id, item.DisplayName,
                     ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings.Get(item.DisplayName)),
                     UsesClaimedGate(item.DisplayName))).ToArray();
-            var selectedProject = locations.FirstOrDefault(item => item.Id == project);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(4));
+            using var client = remote ? clients.CreateClient(TaskServerPlaneProxy.ClientName) : null;
+            Task<ProviderAccountBindingDto[]?> accountsRead = Task.FromResult<ProviderAccountBindingDto[]?>(null);
             WorkPlacementModesDto? modes = null;
-            PlacementClaimsResponse? claims = null;
-            ProviderAccountBindingDto[]? accounts = null;
-            if (remote)
+            if (client is not null)
             {
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(4));
-                using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
                 var modesRead = ReadPlacementAuthorityAsync<WorkPlacementModesDto>(client,
                     "/api/v1/management/work-placement-modes", deadline.Token, ct);
-                var accountsRead = ReadPlacementAuthorityAsync<ProviderAccountBindingDto[]>(client,
+                accountsRead = ReadPlacementAuthorityAsync<ProviderAccountBindingDto[]>(client,
                     "/api/v1/management/provider-account-bindings", deadline.Token, ct);
-                var claimsRead = selectedProject is null || selectedProject.Location == ExecutionLocations.Local
-                    ? Task.FromResult<PlacementClaimsResponse?>(null)
-                    : ReadPlacementAuthorityAsync<PlacementClaimsResponse>(client,
-                        $"/api/v1/hosts/placement-shadow?projectId={Uri.EscapeDataString(selectedProject.Id)}" +
-                        $"&projectName={Uri.EscapeDataString(selectedProject.Name)}",
-                        deadline.Token, ct);
-                await Task.WhenAll(modesRead, accountsRead, claimsRead);
                 modes = await modesRead;
-                accounts = await accountsRead;
-                claims = await claimsRead;
             }
             var sshSlots = gateSlots.ReportedOrLocalSnapshot();
             var settings = new WorkPlacementSettings(mode, UsesClaimedGate(null),
@@ -117,8 +141,11 @@ public static class ProjectOperatorDashboardEndpoints
                 !string.IsNullOrWhiteSpace(inputs.Context.Installation?.GateSshHost),
                 modes?.AttemptCredentialCanaryEnabled, sshSlots.Busy, modes?.DynamicPlacementCanaryHostIds,
                 modes?.GateGrantCanaryHostIds, modes?.AccountAwareAdmission);
-            return Results.Ok(WorkPlacementProjection.Build(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
-                locations, project, settings, clock.GetUtcNow().UtcDateTime, host, new(accounts, claims?.Receipts, claims?.ProjectId)));
+            var placement = await WorkPlacementProjection.BuildAsync(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
+                locations, project, settings, clock.GetUtcNow().UtcDateTime, host,
+                (selectedProject, scopes) => client is null ? Task.FromResult<WorkPlacementEvidence?>(null) :
+                    ReadPlacementEvidenceAsync(client, accountsRead, selectedProject, scopes, deadline.Token, ct));
+            return Results.Ok(placement);
         });
 
         app.MapGet("/api/v1/operations/structure/library", async (StructureLibraryService library,

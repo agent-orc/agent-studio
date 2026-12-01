@@ -85,6 +85,44 @@ public sealed class HostPlacementTests
     }
 
     [Fact]
+    public async Task Receipt_scope_is_applied_before_the_limit()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(Queued));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions
+        {
+            DataDirectory = temp.Path,
+            DynamicPlacementMode = "canary",
+            DynamicPlacementCanaryHostIds = ["host", "other-host"],
+        }), clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store);
+        await RegisterAsync(store);
+        Assert.Equal("empty", (await store.ClaimAsync(Acknowledged(), "runner", default)).Status);
+
+        clock.Advance(TimeSpan.FromSeconds(10));
+        var observedThrough = clock.GetUtcNow().UtcDateTime;
+        Assert.Equal("empty", (await store.ClaimAsync(Acknowledged(), "runner", default)).Status);
+        await RegisterAsync(store, "host", "other-runner");
+        var otherClaim = Acknowledged() with { RunnerId = "other-runner" };
+        Assert.Equal("empty", (await store.ClaimAsync(otherClaim, "other-runner", default)).Status);
+        await RegisterAsync(store, "other-host");
+        Assert.Equal("empty", (await store.ClaimAsync(Acknowledged(), "runner", default)).Status);
+
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await RegisterAsync(store);
+        Assert.Equal("empty", (await store.ClaimAsync(Acknowledged(), "runner", default)).Status);
+
+        var receipt = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 1, default,
+            "registry-id", project.Name, "host", "runner", Queued.AddSeconds(1), observedThrough));
+        Assert.Equal(("host", "runner", project.ProjectId, "empty", observedThrough),
+            (receipt.HostId, receipt.RunnerId, receipt.ProjectId, receipt.ActualStatus, receipt.ObservedAt));
+        Assert.Empty(await store.ListPlacementShadowReceiptsAsync(null, 1, default,
+            project.ProjectId, hostId: "host", runnerId: "runner", observedFrom: Queued.AddSeconds(1),
+            observedThrough: observedThrough.AddSeconds(-1)));
+    }
+
+    [Fact]
     public async Task Canary_requires_current_allocation_ack_and_preserves_running_lease()
     {
         using var temp = new TempDirectory();

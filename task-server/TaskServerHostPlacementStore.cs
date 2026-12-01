@@ -155,7 +155,8 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<IReadOnlyList<PlacementShadowReceipt>> ListPlacementShadowReceiptsAsync(
-        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null)
+        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null,
+        string? hostId = null, string? runnerId = null, DateTime? observedFrom = null, DateTime? observedThrough = null)
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
@@ -165,13 +166,19 @@ public sealed partial class TaskServerStore
               FROM placement_shadow_receipts p
               LEFT JOIN tasks t ON t.id = p.task_id
              WHERE ($task IS NULL OR p.task_id = $task)
+               AND ($host IS NULL OR p.host_id = $host)
+               AND ($runner IS NULL OR p.runner_id = $runner)
+               AND ($from IS NULL OR p.observed_at >= $from)
+               AND ($through IS NULL OR p.observed_at <= $through)
                AND ($project IS NULL OR t.project_id = (
                    SELECT id FROM projects
                     WHERE id = $project OR name = $projectName COLLATE NOCASE
                     ORDER BY CASE WHEN id = $project THEN 0 ELSE 1 END
                     LIMIT 1))
              ORDER BY p.id DESC LIMIT $limit;
-            """, ("$task", taskId), ("$project", projectId), ("$projectName", projectName), ("$limit", Math.Clamp(limit, 1, 500)));
+            """, ("$task", taskId), ("$project", projectId), ("$projectName", projectName),
+            ("$host", hostId), ("$runner", runnerId), ("$from", observedFrom is { } from ? Iso(from) : null),
+            ("$through", observedThrough is { } through ? Iso(through) : null), ("$limit", Math.Clamp(limit, 1, 500)));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<PlacementShadowReceipt>();
         while (await reader.ReadAsync(ct))

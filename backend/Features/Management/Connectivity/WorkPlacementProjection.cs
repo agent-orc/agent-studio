@@ -10,6 +10,7 @@ public sealed record WorkPlacementSettings(string GateMode, bool ClaimedGate, bo
     bool? AccountAwareAdmission = null);
 public sealed record WorkPlacementEvidence(IReadOnlyList<ProviderAccountBindingDto>? Accounts,
     IReadOnlyList<PlacementShadowReceipt>? Claims, string? ClaimProjectId = null);
+internal sealed record WorkPlacementClaimScope(string HostId, string RunnerId, DateTime ObservedFrom, DateTime ObservedThrough);
 public sealed record WorkPlacementCell(string Work, string State, string Reason, int? Busy = null, int? Free = null,
     double? LoadPerCore = null, double? Limit = null, string? Subject = null, string? RunnerId = null, int? Slots = null);
 public sealed record WorkPlacementHost(string Id, string Name, bool TaskServer, bool PublicWeb, double? Load,
@@ -26,9 +27,9 @@ public static class WorkPlacementProjection
     private static readonly TimeSpan TelemetryWindow = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan RegistrationWindow = TimeSpan.FromMinutes(3);
 
-    public static WorkPlacementView Build(StructureResponse structure, IReadOnlyList<RunnerCapabilitySnapshotDto> reports,
+    internal static async Task<WorkPlacementView> BuildAsync(StructureResponse structure, IReadOnlyList<RunnerCapabilitySnapshotDto> reports,
         string? studioMachineId, IReadOnlyList<WorkPlacementProject> projects, string? projectId, WorkPlacementSettings settings,
-        DateTime now, string? hostId = null, WorkPlacementEvidence? evidence = null)
+        DateTime now, string? hostId, Func<WorkPlacementProject?, IReadOnlyList<WorkPlacementClaimScope>, Task<WorkPlacementEvidence?>> readEvidence)
     {
         var nodes = structure.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var studio = studioMachineId is null ? null : $"machine:{studioMachineId}";
@@ -84,7 +85,17 @@ public static class WorkPlacementProjection
         var sshLabel = useSsh ? hosts.FirstOrDefault(host => host.Id == ssh)?.Name : null;
         var selected = hosts.FirstOrDefault(host => host.Id == hostId) ?? hosts.FirstOrDefault();
         var selectedReports = selected is null ? [] : groups.GetValueOrDefault(selected.Id) ?? [];
-        return new(hosts, projects, project?.Id, Blocks(selectedReports, settings, selected, project, claimed, evidence, now),
+        var active = selectedReports.Where(report => Connected(report, now)).ToArray();
+        var location = project?.Location;
+        var classCapability = ExecutionLocations.RequiredClassCapability(location);
+        var coding = active.Where(report => IsCoding(report) && (project is null ||
+            (location != ExecutionLocations.Local && MatchesLocation(report, project.Location, classCapability)
+                && AllowsProject(report, project)))).ToArray();
+        var claimWindowStart = now - TelemetryWindow;
+        var claimScopes = project is null ? [] : coding.Select(report => new WorkPlacementClaimScope(report.HostId, report.RunnerId,
+            report.RegisteredAt > claimWindowStart ? report.RegisteredAt : claimWindowStart, now)).ToArray();
+        var evidence = await readEvidence(project, claimScopes);
+        return new(hosts, projects, project?.Id, Blocks(active, coding, settings, selected, project, claimed, evidence, claimScopes, now),
             enroll?.Name, sshLabel, hosts.Any(host => host.Pressure == "full") && hosts.Any(host => host.Pressure == "idle"), selected?.Id);
     }
 
@@ -226,15 +237,13 @@ public static class WorkPlacementProjection
         }
     }
 
-    private static WorkPlacementBlock[] Blocks(RunnerCapabilitySnapshotDto[] reports, WorkPlacementSettings settings,
-        WorkPlacementHost? host, WorkPlacementProject? project, bool claimed, WorkPlacementEvidence? evidence, DateTime now)
+    private static WorkPlacementBlock[] Blocks(RunnerCapabilitySnapshotDto[] active, RunnerCapabilitySnapshotDto[] coding, WorkPlacementSettings settings,
+        WorkPlacementHost? host, WorkPlacementProject? project, bool claimed, WorkPlacementEvidence? evidence,
+        WorkPlacementClaimScope[] claimScopes, DateTime now)
     {
-        var active = reports.Where(report => Connected(report, now)).ToArray();
         var location = project?.Location;
-        var classCapability = ExecutionLocations.RequiredClassCapability(location);
-        var coding = active.Where(report => IsCoding(report) && (project is null ||
-            (location != ExecutionLocations.Local && MatchesLocation(report, project.Location, classCapability)
-                && AllowsProject(report, project)))).ToArray();
+        var readyCoding = coding.Where(report => HasReady(report, CapabilityProtocol.CodingExecutor, now) ||
+            HasReady(report, ReviewCapabilities.CodingExecutor, now)).ToArray();
         var scoped = project is null ? active : active.Where(report => AllowsProject(report, project)).ToArray();
         var gate = active.Where(report => HasReady(report, GateCapabilities.Executor, now)).ToArray();
         var pullsGate = claimed || settings.ClaimedBatchGate;
@@ -258,9 +267,7 @@ public static class WorkPlacementProjection
                 && report.RegisteredAt <= account.ObservedAt && HasReady(report, CapabilityProtocol.ProviderAuthentication(account.Provider), now))) == true;
         return
         [
-            new("pull-coding", location == ExecutionLocations.Local ? "off" : Observed(coding.Any(report =>
-                HasReady(report, CapabilityProtocol.CodingExecutor, now) || HasReady(report, ReviewCapabilities.CodingExecutor, now))),
-                "executor:coding"),
+            new("pull-coding", location == ExecutionLocations.Local ? "off" : Observed(readyCoding.Length > 0), "executor:coding"),
             new("pull-review", Observed(active.Any(report => HasReady(report, ReviewCapabilities.ReviewExecutor, now)
                 || HasReady(report, CapabilityProtocol.ReviewExecutor, now))), "executor:review"),
             new("pull-gate", pullsGate ? Observed(gate.Length > 0) : "off", "RemoteGate:Transport / BatchGate:Execution",
@@ -284,7 +291,7 @@ public static class WorkPlacementProjection
             new("enroll", "unknown", "Runner enrollments", Delivered: true,
                 Observation: scoped.Length > 0 ? "registration-observed" : "registration-unreported"),
             new("drain", "missing", "AGT-4405"),
-            CodingPlacement(settings, host, project, coding, evidence, now),
+            CodingPlacement(settings, host, project, coding, readyCoding, evidence, claimScopes),
         ];
     }
 
@@ -300,13 +307,14 @@ public static class WorkPlacementProjection
         };
 
     private static WorkPlacementBlock CodingPlacement(WorkPlacementSettings settings, WorkPlacementHost? host,
-        WorkPlacementProject? project, RunnerCapabilitySnapshotDto[] coding, WorkPlacementEvidence? evidence, DateTime now)
+        WorkPlacementProject? project, RunnerCapabilitySnapshotDto[] coding, RunnerCapabilitySnapshotDto[] readyCoding,
+        WorkPlacementEvidence? evidence, WorkPlacementClaimScope[] claimScopes)
     {
         var claimProjectId = evidence?.ClaimProjectId ?? project?.Id;
         var receipt = project is null ? null : evidence?.Claims?
-            .Where(item => item.ProjectId == claimProjectId && item.ObservedAt <= now && now - item.ObservedAt <= TelemetryWindow
-                && coding.Any(report => report.HostId == item.HostId && report.RunnerId == item.RunnerId
-                    && report.RegisteredAt <= item.ObservedAt))
+            .Where(item => item.ProjectId == claimProjectId
+                && claimScopes.Any(scope => scope.HostId == item.HostId && scope.RunnerId == item.RunnerId
+                    && item.ObservedAt >= scope.ObservedFrom && item.ObservedAt <= scope.ObservedThrough))
             .MaxBy(item => item.Id);
         var observation = receipt?.ActualStatus switch
         {
@@ -328,11 +336,14 @@ public static class WorkPlacementProjection
                 Block("off", "placement-project-excluded"),
             "canary" when settings.PlacementCanaryHosts is null || coding.Length == 0 =>
                 Block("unknown", "placement-cohort-unreported"),
-            "canary" when coding.Any(report => WorkPlacementModesDto.EnforcesCodingPlacement(
-                settings.PlacementMode, settings.PlacementCanaryHosts!, report.HostId)) =>
+            "canary" when readyCoding.Any(NamedCanary) =>
                 Block("in-use", "placement-canary"),
+            "canary" when coding.Any(NamedCanary) => Block("unknown", "placement-cohort-unreported"),
             "canary" => Block("off", "placement-outside-canary"),
             _ => Block("off", "placement-unsupported"),
         };
+
+        bool NamedCanary(RunnerCapabilitySnapshotDto report) => WorkPlacementModesDto.EnforcesCodingPlacement(
+            settings.PlacementMode, settings.PlacementCanaryHosts!, report.HostId);
     }
 }

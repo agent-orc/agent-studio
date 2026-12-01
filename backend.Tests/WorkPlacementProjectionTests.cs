@@ -12,9 +12,9 @@ public sealed class WorkPlacementProjectionTests
     private static readonly WorkPlacementProject StudioProject = new("studio", "Agent Studio", "coding-main", false);
 
     [Fact]
-    public void One_host_can_report_all_worker_roles_and_retains_its_server_role()
+    public async Task One_host_can_report_all_worker_roles_and_retains_its_server_role()
     {
-        var view = Build([Machine("main", 4, 12, 45)],
+        var view = await BuildAsync([Machine("main", 4, 12, 45)],
             [Coding("coding-main", "main", busy: 2), Review("review-main", "main", 1),
              Report("gate-main", "main", 0, 5, GateCapabilities.Executor, GateCapabilities.PostMerge) with { ActiveGateCount = 1 },
              Report("integration-main", "main", 1, 2, IntegrationCapabilities.Executor)],
@@ -33,13 +33,13 @@ public sealed class WorkPlacementProjectionTests
     }
 
     [Fact]
-    public void November_two_host_fixture_projects_review_refusal_and_fixed_gate_to_the_enclosing_vm()
+    public async Task November_two_host_fixture_projects_review_refusal_and_fixed_gate_to_the_enclosing_vm()
     {
         var main = Machine("main", 143, 12, 100);
         var kori = Machine("kori", 2, 24, 3, "vm");
         var review = Machine("review-container", 2, 24, 3) with { Kind = "container", ParentId = kori.Id };
         var gate = review with { Id = "machine:gate-container", Label = "gate-container" };
-        var view = Build([main, kori, review, gate],
+        var view = await BuildAsync([main, kori, review, gate],
             [Coding("coding-main", "main", 14) with { RoleMaxParallelism = 14 },
              Review("review-main", "main", 0) with
              {
@@ -73,9 +73,9 @@ public sealed class WorkPlacementProjectionTests
     }
 
     [Fact]
-    public void A_project_pin_rules_out_an_otherwise_ready_coding_runner()
+    public async Task A_project_pin_rules_out_an_otherwise_ready_coding_runner()
     {
-        var view = Build([Machine("main"), Machine("kori")],
+        var view = await BuildAsync([Machine("main"), Machine("kori")],
             [Coding("coding-main", "main"), Coding("coding-kori", "kori")], projects: [StudioProject], projectId: StudioProject.Id);
         Assert.Equal("available", Cell(view.Hosts[0], "coding").State);
         Assert.Equal("project-pinned", Cell(view.Hosts[1], "coding").Reason);
@@ -83,9 +83,9 @@ public sealed class WorkPlacementProjectionTests
     }
 
     [Fact]
-    public void A_coding_host_without_provider_sign_in_reports_the_first_owner_fix()
+    public async Task A_coding_host_without_provider_sign_in_reports_the_first_owner_fix()
     {
-        var view = Build([Machine("main")], [Report("coding-main", "main", 0, 6, CapabilityProtocol.CodingExecutor, CapabilityProtocol.GitPush)]);
+        var view = await BuildAsync([Machine("main")], [Report("coding-main", "main", 0, 6, CapabilityProtocol.CodingExecutor, CapabilityProtocol.GitPush)]);
         var coding = Cell(Assert.Single(view.Hosts), "coding");
         Assert.Equal("blocked", coding.State);
         Assert.Equal("provider", coding.Reason);
@@ -93,7 +93,7 @@ public sealed class WorkPlacementProjectionTests
     }
 
     [Fact]
-    public void A_fresh_gate_adapter_on_the_selected_machine_is_evidence_of_that_role_only()
+    public async Task A_fresh_gate_adapter_on_the_selected_machine_is_evidence_of_that_role_only()
     {
         var gate = Report("gate-kori", "gate-container", 0, 5, GateCapabilities.Executor, CapabilityProtocol.HostAgentAdapter);
         gate = gate with { Capabilities = gate.Capabilities.Select(cap => cap.Key == CapabilityProtocol.HostAgentAdapter
@@ -101,31 +101,31 @@ public sealed class WorkPlacementProjectionTests
         var nodes = new[] { Machine("main"), Machine("kori", kind: "vm"),
             Machine("gate-container", kind: "container") with { ParentId = "machine:kori" } };
 
-        var view = Build(nodes, [gate], hostId: "machine:kori");
+        var view = await BuildAsync(nodes, [gate], hostId: "machine:kori");
         Assert.Equal("machine:kori", view.Host);
         Assert.Equal(("in-use", true, "gate-adapter-observed"), Facts(view, "host-agent"));
         Assert.Equal(("unknown", true, "registration-observed"), Facts(view, "enroll"));
-        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(Build(nodes, [gate]), "host-agent"));
+        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(await BuildAsync(nodes, [gate]), "host-agent"));
 
         gate = gate with { Capabilities = gate.Capabilities.Select(cap => cap with { FreshUntil = Now.AddSeconds(-1) }).ToArray() };
-        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(Build(nodes, [gate], hostId: view.Host), "host-agent"));
+        Assert.Equal(("unknown", true, "adapter-unreported"), Facts(await BuildAsync(nodes, [gate], hostId: view.Host), "host-agent"));
     }
 
     [Fact]
-    public void Canonical_account_evidence_does_not_make_admission_account_aware()
+    public async Task Canonical_account_evidence_does_not_make_admission_account_aware()
     {
         var account = new ProviderAccountBindingDto("main", "coding-main", "codex", null, null, "owner-confirmed",
             ProviderAccountDigest.Create("codex", "fixture-account"), true, "revision", Now);
         var settings = Claimed with { AccountAwareAdmission = false };
-        var view = Build([Machine("main"), Machine("kori")], [Coding("coding-main", "main")],
+        var view = await BuildAsync([Machine("main"), Machine("kori")], [Coding("coding-main", "main")],
             settings, projects: [StudioProject], projectId: StudioProject.Id, evidence: new([account], null));
 
         Assert.Equal(("off", false, "account-binding-observed"), Facts(view, "account-access"));
         Assert.Equal("account-admission-unavailable", Block(view, "account-access").Explanation);
-        Assert.Equal("account-binding-unreported", Block(Build([Machine("main")], [Coding("coding-main", "main")], settings,
+        Assert.Equal("account-binding-unreported", Block(await BuildAsync([Machine("main")], [Coding("coding-main", "main")], settings,
             evidence: new([account with { ObservedAt = Now.AddHours(-1) }], null)), "account-access").Observation);
         Assert.Equal(("unknown", null, "account-binding-unreported"),
-            Facts(Build([Machine("main")], [Coding("coding-main", "main")]), "account-access"));
+            Facts(await BuildAsync([Machine("main")], [Coding("coding-main", "main")]), "account-access"));
     }
 
     [Theory]
@@ -133,39 +133,81 @@ public sealed class WorkPlacementProjectionTests
     [InlineData("shadow", "main", "off", "placement-shadow", "claimed", "claim-shadow-difference")]
     [InlineData("canary", "kori", "off", "placement-outside-canary", "claimed", "claim-shadow-difference")]
     [InlineData("canary", "main", "in-use", "placement-canary", "empty", "claim-placement-refused")]
-    public void Coding_mode_and_the_observed_claim_outcome_are_independent(string mode, string namedHost,
+    public async Task Coding_mode_and_the_observed_claim_outcome_are_independent(string mode, string namedHost,
         string state, string explanation, string claimStatus, string observation)
     {
         var settings = Claimed with { PlacementMode = mode, PlacementCanaryHosts = [namedHost] };
         var receipt = new PlacementShadowReceipt(1, "task", "coding-main", "main", claimStatus, "rejected",
             [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
-        var view = Build([Machine("main")], [Coding("coding-main", "main")], settings,
+        var view = await BuildAsync([Machine("main")], [Coding("coding-main", "main")], settings,
             projects: [StudioProject], projectId: StudioProject.Id, evidence: new(null, [receipt]));
         var block = Block(view, "load-placement");
         Assert.Equal((state, mode, explanation, observation), (block.State, block.Mode, block.Explanation, block.Observation));
     }
 
     [Fact]
-    public void A_canary_requires_a_current_role_and_ignores_receipts_for_other_scopes()
+    public async Task A_canary_requires_a_current_role_and_ignores_receipts_for_other_scopes()
     {
         var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
         var runner = Coding("coding-main", "main") with { RegisteredAt = Now.AddMinutes(-10) };
         var receipt = new PlacementShadowReceipt(1, "task", runner.RunnerId, runner.HostId, "empty", "rejected",
             [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
-        var view = Build([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
+        var view = await BuildAsync([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
             evidence: new(null, [receipt with { ProjectId = "elsewhere" }, receipt with { HostId = "another-host" },
                 receipt with { ObservedAt = Now.AddMinutes(-2) }]));
         Assert.Equal(("in-use", true, "claim-unreported"), Facts(view, "load-placement"));
-        var stale = Build([Machine("main")], [runner with { LastSeenAt = Now.AddMinutes(-4) }], settings,
+        var stale = await BuildAsync([Machine("main")], [runner with { LastSeenAt = Now.AddMinutes(-4) }], settings,
             projects: [StudioProject], projectId: StudioProject.Id, evidence: new(null, [receipt]));
         Assert.Equal(("unknown", true, "claim-unreported"), Facts(stale, "load-placement"));
         Assert.Equal("registration-unreported", Block(stale, "enroll").Observation);
-        var missing = Build([Machine("main")], [runner], settings with { PlacementCanaryHosts = null });
+        var missing = await BuildAsync([Machine("main")], [runner], settings with { PlacementCanaryHosts = null });
         Assert.Equal("unknown", Block(missing, "load-placement").State);
-        var excluded = Build([Machine("main")], [runner], settings, projects: [StudioProject with { Location = "another-runner" }],
+        var excluded = await BuildAsync([Machine("main")], [runner], settings, projects: [StudioProject with { Location = "another-runner" }],
             projectId: StudioProject.Id, evidence: new(null, [receipt]));
         Assert.Equal("placement-project-excluded", Block(excluded, "load-placement").Explanation);
         Assert.Equal("claim-unreported", Block(excluded, "load-placement").Observation);
+    }
+
+    [Theory]
+    [InlineData(CapabilityProtocol.CodingExecutor)]
+    [InlineData(ReviewCapabilities.CodingExecutor)]
+    public async Task An_expired_coding_executor_leaves_canary_readiness_unknown(string executor)
+    {
+        var runner = Report("coding-main", "main", 0, 6, executor, CapabilityProtocol.GitPush,
+            CapabilityProtocol.ProviderAuthentication("codex"));
+        runner = runner with
+        {
+            Capabilities = runner.Capabilities.Select(cap => cap.Key == executor
+                ? cap with { FreshUntil = Now.AddSeconds(-1) } : cap).ToArray(),
+        };
+        var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
+        var view = await BuildAsync([Machine("main"), Machine("other")], [runner, Coding("coding-other", "other")],
+            settings, projects: [StudioProject], projectId: StudioProject.Id);
+
+        Assert.Equal("unknown", Block(view, "pull-coding").State);
+        Assert.Equal("unknown", Block(view, "load-placement").State);
+    }
+
+    [Fact]
+    public async Task Claim_lookup_uses_the_selected_machine_coding_runner_and_registration_window()
+    {
+        var container = Machine("container", kind: "container") with { ParentId = "machine:worker" };
+        var runner = Coding("coding-worker", "container") with { RegisteredAt = Now.AddSeconds(-30) };
+        var project = StudioProject with { Location = runner.RunnerId };
+        var receipt = new PlacementShadowReceipt(1, "task", runner.RunnerId, runner.HostId, "empty", "rejected",
+            [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, "authority-project");
+        var view = await WorkPlacementProjection.BuildAsync(
+            new([Machine("main"), Machine("worker"), container], []),
+            [Coding("coding-main", "main"), Coding("other-coding", "container"), runner], "main", [project], project.Id,
+            Claimed, Now, "machine:worker", (selectedProject, scopes) =>
+            {
+                Assert.Equal(project, selectedProject);
+                Assert.Equal(new WorkPlacementClaimScope("container", runner.RunnerId, runner.RegisteredAt, Now),
+                    Assert.Single(scopes));
+                return Task.FromResult<WorkPlacementEvidence?>(new(null, [receipt], receipt.ProjectId));
+            });
+
+        Assert.Equal("claim-placement-refused", Block(view, "load-placement").Observation);
     }
 
     private static WorkPlacementBlock Block(WorkPlacementView view, string id) =>
@@ -177,11 +219,11 @@ public sealed class WorkPlacementProjectionTests
         return (block.State, block.Delivered, block.Observation);
     }
 
-    private static WorkPlacementView Build(StructureNode[] nodes, RunnerCapabilitySnapshotDto[] reports,
+    private static Task<WorkPlacementView> BuildAsync(StructureNode[] nodes, RunnerCapabilitySnapshotDto[] reports,
         WorkPlacementSettings? settings = null, StructureLink[]? links = null, WorkPlacementProject[]? projects = null,
         string? projectId = null, string? hostId = null, WorkPlacementEvidence? evidence = null) =>
-        WorkPlacementProjection.Build(new(nodes, links ?? []), reports, "main", projects ?? [], projectId, settings ?? Claimed, Now,
-            hostId, evidence);
+        WorkPlacementProjection.BuildAsync(new(nodes, links ?? []), reports, "main", projects ?? [], projectId, settings ?? Claimed, Now,
+            hostId, (_, _) => Task.FromResult(evidence));
 
     private static WorkPlacementCell Cell(WorkPlacementHost host, string work) => Assert.Single(host.Cells, cell => cell.Work == work);
 
