@@ -33,10 +33,16 @@ if Path(sys.argv[0]).name == "corepack":
             print(" FAIL  sample.spec.ts > assertion", flush=True)
         print("Application bundle generation complete. [0.032 seconds]", flush=True)
         print("   Duration  15ms (tests 8ms)", flush=True)
+        if mode == "frontend-missing" and os.environ["FRONTEND_TEST_SEED"] == "1110":
+            sys.exit(0)
         path = Path(os.environ["AGENT_STUDIO_GATE_VITEST_REPORT"])
+        start_time = time.time_ns() // 1_000_000
+        if mode == "frontend-stale" and os.environ["FRONTEND_TEST_SEED"] == "1110":
+            start_time -= 60_000
         path.write_text(json.dumps({
             "numTotalTests": 1, "numPassedTests": int(not failed), "numFailedTests": int(failed),
             "numPendingTests": 0, "numTodoTests": 0, "success": not failed,
+            "startTime": start_time,
             "testResults": [{"status": status, "assertionResults": [{"status": status}]}],
         }))
         sys.exit(int(failed))
@@ -175,6 +181,18 @@ class VerifyFullTests(unittest.TestCase):
         self.assertEqual(step["total"]["failed"], 1)
         self.assertEqual(step["status"], "red")
         self.assertTrue((evidence / step["report"]).exists())
+
+    def test_seeded_frontend_missing_or_stale_report_is_incomplete(self):
+        for mode, reason in (
+            ("frontend-missing", "report unavailable"),
+            ("frontend-stale", "was not started during this verification step"),
+        ):
+            with self.subTest(mode=mode):
+                receipt, _ = self.run_gate(mode, 2, "incomplete")
+                step = next(step for step in receipt["steps"] if step.get("order") == 1110)
+                self.assertEqual(step["exitCode"], 0)
+                self.assertEqual(step["status"], "incomplete")
+                self.assertIn(reason, step["incompleteReason"])
 
     def test_interrupted_attempt_reports_signal_and_stops(self):
         receipt, _ = self.run_gate("interrupt", 143, "incomplete")
