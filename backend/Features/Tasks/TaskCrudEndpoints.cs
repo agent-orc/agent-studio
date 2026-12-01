@@ -1217,8 +1217,9 @@ public static class TaskCrudEndpoints
                         catalogue,
                         routingMode.EconomyMode,
                         req.Title,
-                        req.PromptMarkdown,
-                        modelRouting.EstimatedSize(req.Tags));
+                        req.PromptMarkdown);
+                    // No size estimate exists before intake; run qualification
+                    // re-routes from the saved card's intake estimate (AGT-4659).
                     var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                     var effectiveThinking = thinkingExplicit
                         ? req.ThinkingLevel

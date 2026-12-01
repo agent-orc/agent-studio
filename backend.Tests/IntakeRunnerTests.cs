@@ -709,6 +709,28 @@ public class IntakeRunnerTests : IDisposable
     }
 
     [Fact]
+    public void RunForJob_PersistsSizeEstimateThatCodingQualificationReads()
+    {
+        const string prompt = "Add a daily token rollup card to the project header. Acceptance: chip shows totals.";
+        WriteJob(TaskStates.Ready, "big", phase: LifecyclePhases.HumanReady, promptMd: prompt,
+            tagsJson: ",\"tags\":[\"size-large\"],\"taskType\":\"feature\",\"modelExplicit\":false");
+        WriteJob(TaskStates.Ready, "small", phase: LifecyclePhases.HumanReady, promptMd: prompt + " Small.",
+            tagsJson: ",\"taskType\":\"feature\",\"modelExplicit\":false");
+        var policy = new AgentStudio.Pipeline.ModelRoutingPolicyRegistry();
+        var runner = BuildRunner(policy);
+
+        runner.RunForJob("big");
+        runner.RunForJob("small");
+
+        var big = BuildScanner().FindJob("big")!;
+        var small = BuildScanner().FindJob("small")!;
+        Assert.Equal("large", big.EstimatedSize);
+        Assert.Equal("small", small.EstimatedSize);
+        Assert.Equal(AgentStudio.Pipeline.TaskComplexity.Large, AgentStudio.Pipeline.ModelRoutingPolicyRegistry.EstimatedSize(big));
+        Assert.Equal(AgentStudio.Pipeline.TaskComplexity.Small, AgentStudio.Pipeline.ModelRoutingPolicyRegistry.EstimatedSize(small));
+    }
+
+    [Fact]
     public void RunForJob_RejectsNonReadyJobs()
     {
         WriteJob(TaskStates.Preparation, "draft", phase: null, promptMd: "Anything goes.");
@@ -720,13 +742,13 @@ public class IntakeRunnerTests : IDisposable
 
     // ---- helpers -------------------------------------------------------------
 
-    private void WriteJob(string state, string slug, string? phase, string promptMd, string? title = null)
+    private void WriteJob(string state, string slug, string? phase, string promptMd, string? title = null, string tagsJson = "")
     {
         var dir = Path.Combine(_watchPath, state, slug);
         Directory.CreateDirectory(dir);
         var phaseField = phase is null ? "" : $",\"phase\":\"{phase}\"";
         File.WriteAllText(Path.Combine(dir, "task.json"),
-            $"{{\"id\":\"{slug}\",\"title\":\"{title ?? slug + " title"}\",\"state\":\"{state}\",\"order\":1,\"agent\":\"claude\",\"ownerClientId\":\"default\"{phaseField}}}");
+            $"{{\"id\":\"{slug}\",\"title\":\"{title ?? slug + " title"}\",\"state\":\"{state}\",\"order\":1,\"agent\":\"claude\",\"ownerClientId\":\"default\"{phaseField}{tagsJson}}}");
         File.WriteAllText(Path.Combine(dir, "prompt.md"), promptMd);
     }
 
@@ -752,7 +774,7 @@ public class IntakeRunnerTests : IDisposable
         return new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
     }
 
-    private IntakeRunner BuildRunner()
+    private IntakeRunner BuildRunner(AgentStudio.Pipeline.ModelRoutingPolicyRegistry? routingPolicy = null)
     {
         var scanner = BuildScanner();
         var cfg = new ConfigurationBuilder()
@@ -764,6 +786,6 @@ public class IntakeRunnerTests : IDisposable
             .Build();
         var mutations = new TaskMutationService(scanner, new ClientIdentityStore(cfg, NullLogger<ClientIdentityStore>.Instance), new ProjectRegistry(cfg, NullLogger<ProjectRegistry>.Instance), new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
         var chatLog = new OrchestratorChatLog(NullLogger<OrchestratorChatLog>.Instance);
-        return new IntakeRunner(scanner, mutations, chatLog, NullLogger<IntakeRunner>.Instance);
+        return new IntakeRunner(scanner, mutations, chatLog, NullLogger<IntakeRunner>.Instance, routingPolicy: routingPolicy);
     }
 }

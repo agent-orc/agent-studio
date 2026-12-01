@@ -232,9 +232,13 @@ public sealed class ModelRoutingPolicyGuardTests
     public void Intake_large_tag_marks_the_estimated_size()
     {
         var registry = new ModelRoutingPolicyRegistry();
-        Assert.Equal(TaskComplexity.Large, registry.EstimatedSize(["area-x", "size-large"]));
-        Assert.Equal(TaskComplexity.Small, registry.EstimatedSize(["area-x"]));
-        Assert.Equal(TaskComplexity.Small, registry.EstimatedSize(null));
+        Assert.Equal(ModelRoutingPolicyRegistry.LargeEstimate, registry.EstimateSizeFromSavedTags(["area-x", "size-large"]));
+        Assert.Equal(ModelRoutingPolicyRegistry.SmallEstimate, registry.EstimateSizeFromSavedTags(["area-x"]));
+        Assert.Equal(ModelRoutingPolicyRegistry.SmallEstimate, registry.EstimateSizeFromSavedTags(null));
+        // Routing reads only the persisted intake field, never raw tags.
+        Assert.Equal(TaskComplexity.Large, ModelRoutingPolicyRegistry.EstimatedSize(new TaskInfo { EstimatedSize = "large" }));
+        Assert.Equal(TaskComplexity.Small, ModelRoutingPolicyRegistry.EstimatedSize(new TaskInfo { Tags = ["size-large"] }));
+        Assert.Equal(TaskComplexity.Small, ModelRoutingPolicyRegistry.EstimatedSize(new TaskInfo()));
     }
 
     public static IEnumerable<object[]> AutomaticEscalationMatrix()

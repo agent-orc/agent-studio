@@ -23,10 +23,14 @@ follows:
 | Chore, bug or feature marked large by intake | `sol-high` | GPT-6.2 Sol / high |
 | Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
 
-A card counts as large when it carries the `largeCardTag` of the registry
-(`size-large`); each task type names its `largeCardTier`. Every other card
-counts as small. The tag must exist in the project's tag registry, because
-card creation drops unknown tag ids.
+The intake writes its size estimate to the card field `estimatedSize`
+(`small` or `large`) before it records the verdict. It estimates `large`
+when the saved card carries the registry's `largeCardTag` (`size-large`);
+the tag must exist in the project's tag registry, because unknown tag ids
+are not saved. Run qualification reads only `estimatedSize`, and each task
+type names its `largeCardTier`. A card without the field (before intake, or
+created before this change) counts as small, so the create-time preview
+always routes small and qualification re-routes after intake.
 
 `astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
 explicit owner pin on `gpt-6.2-astra` keeps working and still clears the

@@ -160,7 +160,7 @@ public sealed class ModelQualificationTests
     public void Large_card_routes_to_sol_high_and_an_explicit_astra_pin_still_wins()
     {
         var large = Task("large-feature", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
-        { Tags = ["size-large"] };
+        { EstimatedSize = ModelRoutingPolicyRegistry.LargeEstimate };
         var routed = Service(economyMode: false).Qualify(large, "Add a bounded settings panel.", Catalogue, []);
         Assert.Equal("sol-high", routed.PolicyTier);
         Assert.Equal(ModelIds.Gpt62Sol, routed.SelectedModel);

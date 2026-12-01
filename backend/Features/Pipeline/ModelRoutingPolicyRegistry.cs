@@ -185,12 +185,30 @@ public sealed class ModelRoutingPolicyRegistry
         };
     }
 
-    /// <summary>The intake's size estimate as recorded on the card's tags.</summary>
-    public TaskComplexity EstimatedSize(IEnumerable<string>? tags)
-        => !string.IsNullOrWhiteSpace(Policy.LargeCardTag)
-            && tags?.Any(tag => string.Equals(tag?.Trim(), Policy.LargeCardTag, StringComparison.OrdinalIgnoreCase)) == true
+    /// <summary>Value of the card field <c>estimatedSize</c> the intake writes for a large card.</summary>
+    public const string LargeEstimate = "large";
+    /// <summary>Value of the card field <c>estimatedSize</c> the intake writes for any other card.</summary>
+    public const string SmallEstimate = "small";
+
+    /// <summary>
+    /// The intake's size estimate as persisted on the saved card
+    /// (<see cref="TaskInfo.EstimatedSize"/>). Creation and run qualification
+    /// both read this one field, so they cannot disagree (AGT-4659).
+    /// </summary>
+    public static TaskComplexity EstimatedSize(TaskInfo task)
+        => string.Equals(task.EstimatedSize?.Trim(), LargeEstimate, StringComparison.OrdinalIgnoreCase)
             ? TaskComplexity.Large
             : TaskComplexity.Small;
+
+    /// <summary>
+    /// The intake's estimate from the card's accepted (saved) tags: a card
+    /// carrying the policy's large-card tag is estimated large.
+    /// </summary>
+    public string EstimateSizeFromSavedTags(IEnumerable<string>? savedTags)
+        => !string.IsNullOrWhiteSpace(Policy.LargeCardTag)
+            && savedTags?.Any(tag => string.Equals(tag?.Trim(), Policy.LargeCardTag, StringComparison.OrdinalIgnoreCase)) == true
+            ? LargeEstimate
+            : SmallEstimate;
 
     /// <summary>Whether a tier is reachable only through an explicit owner pin.</summary>
     public bool IsPinOnly(string? tierId)

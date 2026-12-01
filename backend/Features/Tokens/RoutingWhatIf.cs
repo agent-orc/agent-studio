@@ -62,7 +62,7 @@ public static class RoutingWhatIf
             .Where(model => model.Vendor == vendor && model.Available && !model.Deprecated)
             .Select(model => ModelMetadataRegistry.ToCliModelInfo(model, cli)).ToList() };
         return policy.Recommend(card.Info.TaskType, catalogue, enabled, card.Info.Title, card.PromptMarkdown,
-            policy.EstimatedSize(card.Info.Tags)).Model;
+            ModelRoutingPolicyRegistry.EstimatedSize(card.Info)).Model;
     }
 
     internal static string Consumer(OrchestratorLogEntry entry)
