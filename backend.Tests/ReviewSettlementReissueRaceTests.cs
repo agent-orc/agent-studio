@@ -109,16 +109,33 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
 
     // ---- AGT-4660: every settled review records its delivery size ----------
 
-    [Fact]
-    public void Replaying_a_settled_pass_review_written_before_change_sizes_yields_its_size()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Replaying_a_settled_pass_review_uses_only_its_original_git_evidence(
+        bool hasMergeBase, bool hasIntegrationTip)
     {
         var stack = Build(measureChangeSize: true);
-        var card = SeedPassedDelivery(stack, "agt-4660-size", lane: TaskStates.Completed);
+        var card = SeedPassedDelivery(stack, "agt-4660-size", lane: TaskStates.Completed,
+            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "develop"));
+        var reviewedTip = Git(_repo, "rev-parse", "develop");
         var mergeBase = Git(_repo, "merge-base", "develop", card.DeliverySha);
+        Git(_repo, "merge", "--ff-only", card.DeliverySha);
         var entry = JournalEntry(card, stack);
+        var report = entry.Report with
+        {
+            Workspace = entry.Report.Workspace with
+            {
+                IntegrationRef = "develop",
+                MergeBaseSha = hasMergeBase ? mergeBase : null,
+                IntegrationTipSha = hasIntegrationTip ? reviewedTip : null,
+            },
+        };
         RemoteReviewSettlementJournal.Write(card.FolderPath, entry with
         {
-            Report = entry.Report with { Workspace = entry.Report.Workspace with { MergeBaseSha = mergeBase } },
+            Report = report,
+            ReportSha256 = RemoteReviewSettlementJournal.Hash(report),
             EvidenceComplete = true,
         });
         File.WriteAllText(Path.Combine(card.FolderPath,
@@ -138,11 +155,19 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
         var replayed = RemoteReviewSettlementJournal.Read(card.FolderPath, card.ReviewAttemptId);
         Assert.Equal(RemoteReviewSettlementReadStatus.Ready, replayed.Status);
         var size = replayed.Entry!.ChangeSize!;
+        Assert.Equal(card.DeliverySha, size.ResultSha);
+        if (!hasMergeBase && !hasIntegrationTip)
+        {
+            Assert.Equal(RemoteReviewChangeSize.UnavailableSource, size.Source);
+            Assert.Equal("base-unknown", size.Reason);
+            Assert.Null(size.ChangedPathCount);
+            Assert.Null(size.ChangedLineCount);
+            return;
+        }
         Assert.Equal(RemoteReviewChangeSize.GitMergeBaseSource, size.Source);
         Assert.Equal(1, size.ChangedPathCount);
         Assert.Equal(1, size.ChangedLineCount);
         Assert.Equal(mergeBase, size.BaseRef);
-        Assert.Equal(card.DeliverySha, size.ResultSha);
     }
 
     [Fact]
@@ -622,7 +647,8 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
     }
 
     /// <summary>A card whose delivery settled and whose canonical ReviewAttempt passed.</summary>
-    private SeededCard SeedPassedDelivery(Stack stack, string id, string lane = TaskStates.AutoReview)
+    private SeededCard SeedPassedDelivery(Stack stack, string id, string lane = TaskStates.AutoReview,
+        Contract.ReviewPlanDto? plan = null)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + id, "develop");
         File.WriteAllText(Path.Combine(_repo, id + ".txt"), id + "\n");
@@ -641,7 +667,7 @@ public sealed class ReviewSettlementReissueRaceTests : IDisposable
         var run = SettleNewRun(stack, new SeededCard(id, taskKey, folder, deliverySha, string.Empty), "run", deliverySha);
         var review = stack.Authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             taskKey, "repo_" + id, deliverySha, run.AttemptId, "req", "policy", [],
-            "review-create-" + id)).ReviewAttempt!;
+            "review-create-" + id, Plan: plan)).ReviewAttempt!;
         var claimed = stack.Authority.ClaimReview(
             review.AttemptId, "reviewer", "review-host", 60, "review-claim-" + id).ReviewAttempt!;
         Assert.True(stack.Authority.SettleReview(new SettleReviewAttemptRequest(

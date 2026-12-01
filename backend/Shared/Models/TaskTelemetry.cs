@@ -112,6 +112,8 @@ public static class TokenUsageUnpricedReasons
 {
     /// <summary>The run log holds no provider usage frame for the attempt, for example a run stopped before its first turn ended.</summary>
     public const string NoUsageReported = "no-usage-reported";
+    /// <summary>No session record identifies which frames in the shared card log belong to the ended attempt.</summary>
+    public const string SessionEvidenceMissing = "session-evidence-missing";
     /// <summary>No usage parser is registered for the run's CLI.</summary>
     public const string NoUsageParser = "no-usage-parser";
     /// <summary>Usage frames were found but could not be summarized.</summary>

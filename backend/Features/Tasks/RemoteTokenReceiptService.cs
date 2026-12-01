@@ -44,6 +44,15 @@ public sealed class RemoteTokenReceiptService
         string runnerId,
         string? effectiveModel = null,
         AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? sessionContinuation = null)
+        => PersistFromLog(task, runAttemptId, runnerId, effectiveModel, sessionContinuation, requireSession: false);
+
+    private RemoteTokenReceiptResult PersistFromLog(
+        TaskInfo task,
+        string runAttemptId,
+        string runnerId,
+        string? effectiveModel,
+        AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? sessionContinuation,
+        bool requireSession)
     {
         var continuation = sessionContinuation ?? SessionContinuationLedgerStore.Latest(task.FolderPath);
         if (!string.Equals(continuation?.AttemptId, runAttemptId, StringComparison.Ordinal))
@@ -108,6 +117,11 @@ public sealed class RemoteTokenReceiptService
             return new RemoteTokenReceiptResult(true, 0, warning, StatusCommands: statusCommands,
                 UnpricedReason: reason);
         }
+
+        // A recovered attempt without a session has no safe window in the shared card log.
+        if (requireSession && run is null)
+            return PersistWithoutUsage(TokenUsageUnpricedReasons.SessionEvidenceMissing,
+                "The ended remote attempt has no session record to identify its usage.");
 
         var parser = _parsers.Get(runCli);
         if (parser is null)
@@ -248,8 +262,8 @@ public sealed class RemoteTokenReceiptService
     /// to the attempts the authority reports as ended; such an attempt counts
     /// as finished even when its session row is still open (a lost attempt
     /// nothing superseded).
-    /// <c>Complete</c> is true when every ended attempt with a session row
-    /// now owns a receipt row, so the caller need not look at it again.
+    /// An ended attempt without a session gets an unpriced marker.
+    /// <c>Complete</c> is true when every ended attempt owns a receipt row.
     /// </summary>
     public (int Written, bool Complete) PersistEndedAttemptReceipts(TaskInfo task, IReadOnlySet<string> endedAttempts)
         => PersistMissing(task, exceptAttemptId: null, endedAttempts);
@@ -261,25 +275,24 @@ public sealed class RemoteTokenReceiptService
         if (recorded is null) return (0, false);
         var written = 0;
         var complete = true;
-        // An attempt without a session row is skipped: its log window cannot
-        // be bounded, and the whole card log would be counted against it.
         var finished = _sessions.ReadSessionEvents(task.Id, task.WatchPath)
             .Where(entry => !string.IsNullOrWhiteSpace(entry.RunAttemptId)
                             && (endedAttempts is null || endedAttempts.Contains(entry.RunAttemptId!)))
             .GroupBy(entry => entry.RunAttemptId!, StringComparer.Ordinal)
             .Select(group => group.LastOrDefault(entry => entry.FinishedAt is not null)
                              ?? (endedAttempts is not null ? group.Last() : null))
-            .OfType<SessionEvent>();
-        foreach (var run in finished)
+            .OfType<SessionEvent>()
+            .ToDictionary(run => run.RunAttemptId!, StringComparer.Ordinal);
+        foreach (var attemptId in (IEnumerable<string>?)endedAttempts ?? finished.Keys)
         {
-            var attemptId = run.RunAttemptId!;
             if (string.Equals(attemptId, exceptAttemptId, StringComparison.Ordinal)
                 || recorded.Contains(attemptId)) continue;
             try
             {
+                var run = finished.GetValueOrDefault(attemptId);
                 var receipt = PersistFromLog(task, attemptId,
-                    FirstNonBlank(run.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote,
-                    run.Model);
+                    FirstNonBlank(run?.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote,
+                    run?.Model, sessionContinuation: null, requireSession: true);
                 if (receipt.Persisted) written++;
                 else complete = false;
             }

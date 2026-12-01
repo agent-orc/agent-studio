@@ -1,4 +1,5 @@
 using AgentStudio.Git;
+using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -25,7 +26,7 @@ public sealed record RemoteReviewChangeSize
     public int? ChangedPathCount { get; init; }
     /// <summary>Added plus deleted text lines. Null unless measured with Git.</summary>
     public int? ChangedLineCount { get; init; }
-    /// <summary>Base revision of the measured diff: the reviewed merge base or the integration ref.</summary>
+    /// <summary>Merge-base commit used for the measured diff.</summary>
     public string? BaseRef { get; init; }
     public string? ResultSha { get; init; }
     public required string Source { get; init; }
@@ -93,50 +94,52 @@ public sealed class RemoteReviewChangeSizeMeter
     }
 
     /// <summary>
-    /// The reviewed merge base is the base when the report names one that
-    /// differs from the result. Otherwise the integration ref of the frozen
-    /// plan is used with merge-base semantics. A result already contained in
-    /// its target has an empty merge-base diff, so only the runner's delivery
-    /// path count is kept for it.
+    /// Uses the reviewed merge base or derives it from the exact integration
+    /// tip captured by the reviewer. A result already contained in that tip
+    /// falls back to the runner's delivery path count.
     /// </summary>
     internal static RemoteReviewChangeSize Measure(GitService git, string? repositoryPath,
         Contract.ReviewReportRequest report, ReviewSubjectDto subject, DateTime now)
     {
         var result = subject.ExpectedResultSha;
-        var mergeBase = report.Workspace.MergeBaseSha;
-        var contained = mergeBase is not null && string.Equals(mergeBase, result, StringComparison.OrdinalIgnoreCase);
-        var baseRef = contained ? null
-            : !string.IsNullOrWhiteSpace(mergeBase) ? mergeBase
-            : subject.Plan?.IntegrationRef;
-        if (baseRef is not null && !string.IsNullOrWhiteSpace(repositoryPath))
+        var mergeBase = ReviewSubjectStore.IsValidResultSha(report.Workspace.MergeBaseSha)
+            ? report.Workspace.MergeBaseSha : null;
+        var reviewedTip = report.Workspace.IntegrationTipSha;
+        var hasReviewedTip = ReviewSubjectStore.IsValidResultSha(reviewedTip);
+        var repositoryKnown = !string.IsNullOrWhiteSpace(repositoryPath);
+        if (mergeBase is null && hasReviewedTip && repositoryKnown)
+            mergeBase = git.GetMergeBase(repositoryPath!, reviewedTip!, result);
+
+        var contained = string.Equals(mergeBase, result, StringComparison.OrdinalIgnoreCase);
+        if (mergeBase is not null && !contained && repositoryKnown)
         {
-            var paths = git.ChangedPathsAgainstMergeBase(repositoryPath, baseRef, result);
-            var lines = paths is null ? null : git.ChangedLinesAgainstMergeBase(repositoryPath, baseRef, result);
+            var paths = git.ChangedPathsAgainstMergeBase(repositoryPath!, mergeBase, result);
+            var lines = paths is null ? null : git.ChangedLinesAgainstMergeBase(repositoryPath!, mergeBase, result);
             if (paths is not null && lines is not null)
                 return new RemoteReviewChangeSize
                 {
                     ChangedPathCount = paths.Count,
                     ChangedLineCount = lines,
-                    BaseRef = baseRef,
+                    BaseRef = mergeBase,
                     ResultSha = result,
                     Source = RemoteReviewChangeSize.GitMergeBaseSource,
                     MeasuredAtUtc = now,
                 };
         }
+        var reason = contained ? "result-contained-in-target"
+            : mergeBase is null && !hasReviewedTip ? "base-unknown"
+            : !repositoryKnown ? RemoteReviewChangeSize.RepositoryUnknownReason
+            : RemoteReviewChangeSize.GitDiffUnavailableReason;
         if (report.Workspace.DeliveryChangedPaths is { Count: > 0 } delivered)
             return new RemoteReviewChangeSize
             {
                 ChangedPathCount = delivered.Count,
                 ResultSha = result,
                 Source = RemoteReviewChangeSize.ReportPathsSource,
-                Reason = contained ? "result-contained-in-target" : RemoteReviewChangeSize.GitDiffUnavailableReason,
+                Reason = reason,
                 MeasuredAtUtc = now,
             };
-        return Unavailable(result,
-            string.IsNullOrWhiteSpace(repositoryPath) ? RemoteReviewChangeSize.RepositoryUnknownReason
-            : baseRef is null ? (contained ? "result-contained-in-target" : "base-unknown")
-            : RemoteReviewChangeSize.GitDiffUnavailableReason,
-            now);
+        return Unavailable(result, reason, now);
     }
 
     private static RemoteReviewChangeSize Unavailable(string resultSha, string reason, DateTime now)

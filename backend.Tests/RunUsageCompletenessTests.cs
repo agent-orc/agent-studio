@@ -140,8 +140,11 @@ public sealed class RunUsageCompletenessTests : IDisposable
         Assert.Equal(0, receipts.PersistMissingAttemptReceipts(task, Successor));
     }
 
-    [Fact]
-    public void Last_lost_attempt_without_a_later_completion_gets_its_receipt_from_the_sweep()
+    [Theory]
+    [InlineData(true, "no-usage-reported")]
+    [InlineData(false, "session-evidence-missing")]
+    public void Last_lost_attempt_without_a_later_completion_gets_its_receipt_from_the_sweep(
+        bool hasSession, string expectedReason)
     {
         var (scanner, receipts) = BuildServices();
         var claimedAt = StartedAt;
@@ -151,8 +154,11 @@ public sealed class RunUsageCompletenessTests : IDisposable
         var lost = authority.AcquireRun("AGT-4305", "PROJ-1", null, "runner-1", "host-1", 60,
             "lost-attempt-claim").RunAttempt!;
         WriteTask(tokenSummary: null);
-        AppendRun(scanner, lost.AttemptId, StartedAt, finishedAt: null);
-        WriteCliLog($"[{Stamp(StartedAt.AddSeconds(18))}] [system] [runner] working tree ready");
+        if (hasSession)
+            AppendRun(scanner, lost.AttemptId, StartedAt, finishedAt: null);
+        // A shared card log can still hold usage from a previous attempt.
+        WriteCliLog($"[{Stamp(StartedAt.AddMinutes(-20))}] [stdout] "
+            + "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":2000,\"cached_input_tokens\":0,\"output_tokens\":200}}");
         var sweep = new RemoteAttemptReceiptSweep(authority, scanner, receipts,
             NullLogger<RemoteAttemptReceiptSweep>.Instance);
 
@@ -166,7 +172,8 @@ public sealed class RunUsageCompletenessTests : IDisposable
 
         var marker = Assert.Single(ReadReceipt().Entries);
         Assert.Equal($"agent:remote-runner:{lost.AttemptId}", marker.ParticipantId);
-        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, marker.UnpricedReason);
+        Assert.Equal(expectedReason, marker.UnpricedReason);
+        Assert.Equal(0, ReadReceipt().TotalTokens);
         // Idempotent: the next pass writes nothing.
         Assert.Equal(0, sweep.RunOnce(later));
     }
