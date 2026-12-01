@@ -244,6 +244,16 @@ public sealed class TempRootHygieneGuardTests
         "Root.Delete(true);", true)]
     [InlineData("private DirectoryInfo Root => new(TestTempRoot.SuiteRoot);",
         "Root.Delete(true);", true)]
+    [InlineData("private string? _root;",
+        "this._root = TestTempRoot.SuiteRoot; Directory.Delete(this._root, true);", true)]
+    [InlineData("private static string? Root { get; set; }",
+        "Fixture.Root = TestTempRoot.HostTempRoot; Directory.Delete(Fixture.Root, true);", true)]
+    [InlineData("private DirectoryInfo Root => new(TestTempRoot.SuiteRoot);",
+        "Root?.Delete(recursive: true);", true)]
+    [InlineData("private DirectoryInfo? _root;",
+        "_root = new DirectoryInfo(TestTempRoot.SuiteRoot); this._root?.Delete(true);", true)]
+    [InlineData("private DirectoryInfo? Root { get; set; }",
+        "Root = new DirectoryInfo(Path.Combine(TestTempRoot.SuiteRoot, \"owned\")); Root?.Delete(true);", false)]
     [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
         "Directory.Delete(_root, true);", false)]
     [InlineData("private string Root => Path.Combine(TestTempRoot.SuiteRoot, name);",
@@ -286,6 +296,30 @@ public sealed class TempRootHygieneGuardTests
         Assert.Equal("Fixture.Cleanup.cs", Assert.Single(FindSharedRootCleanup([declaration, cleanup])).SyntaxTree.FilePath);
     }
 
+    [Fact]
+    public void Shared_root_cleanup_guard_resolves_member_assignments_in_other_fixture_files()
+    {
+        var declaration = CSharpSyntaxTree.ParseText("""
+            using AgentStudio.TestSupport;
+            partial class Fixture
+            {
+                private readonly DirectoryInfo _root;
+                public Fixture() { _root = new(TestTempRoot.SuiteRoot); }
+            }
+            class Workspace
+            {
+                private readonly DirectoryInfo _root;
+                public Workspace() { _root = new(Path.Combine(TestTempRoot.SuiteRoot, "owned")); }
+                public void Clean() => _root?.Delete(true);
+            }
+            """, path: "Fixture.cs");
+        var cleanup = CSharpSyntaxTree.ParseText("""
+            partial class Fixture { void Clean() => _root?.Delete(true); }
+            """, path: "Fixture.Cleanup.cs");
+
+        Assert.Equal("Fixture.Cleanup.cs", Assert.Single(FindSharedRootCleanup([declaration, cleanup])).SyntaxTree.FilePath);
+    }
+
     private static IEnumerable<InvocationExpressionSyntax> ScanFixture(string source) =>
         FindSharedRootCleanup([CSharpSyntaxTree.ParseText("using AgentStudio.TestSupport;\n" + source)]);
 
@@ -295,14 +329,28 @@ public sealed class TempRootHygieneGuardTests
         // only the framework I/O types and the suite owner to recognize shared roots.
         var compilation = CSharpCompilation.Create("SharedTempRootScan", trees.Append(ImplicitIoUsing),
             RootScanReferences, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var assignments = new Lazy<ILookup<string?, AssignmentExpressionSyntax>>(() => compilation.SyntaxTrees
+            .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<AssignmentExpressionSyntax>())
+            .Where(assignment => assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+            .ToLookup(assignment => (assignment.Left switch
+            {
+                MemberAccessExpressionSyntax access => access.Name,
+                SimpleNameSyntax name => name,
+                _ => null,
+            })?.Identifier.ValueText));
 
         foreach (var tree in compilation.SyntaxTrees)
         {
             SemanticModel? model = null;
             foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                var member = call.Expression as MemberAccessExpressionSyntax;
-                var name = (member?.Name ?? call.Expression as SimpleNameSyntax)?.Identifier.ValueText;
+                var name = (call.Expression switch
+                {
+                    MemberAccessExpressionSyntax access => access.Name,
+                    MemberBindingExpressionSyntax binding => binding.Name,
+                    SimpleNameSyntax simple => simple,
+                    _ => null,
+                })?.Identifier.ValueText;
                 if (name == "SweepStaleSuiteRoots")
                 {
                     yield return call;
@@ -317,14 +365,20 @@ public sealed class TempRootHygieneGuardTests
                     continue;
 
                 model ??= compilation.GetSemanticModel(tree);
-                var receiver = member?.Expression;
+                var receiver = call.Expression switch
+                {
+                    MemberAccessExpressionSyntax access => access.Expression,
+                    MemberBindingExpressionSyntax => call.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                        .FirstOrDefault(access => access.WhenNotNull.Span.Contains(call.Span))?.Expression,
+                    _ => null,
+                };
                 var path = PathArgument(call.ArgumentList);
                 if ((deletion || (receiver is not null && IsType(model.GetSymbolInfo(receiver).Symbol, typeof(Directory))))
-                    && path is not null && SharedRootKind(path, model, []) == RootKind.Path)
+                    && path is not null && SharedRootKind(path, model, assignments, []) == RootKind.Path)
                 {
                     yield return call;
                 }
-                else if (receiver is not null && SharedRootKind(receiver, model, []) == RootKind.DirectoryInfo)
+                else if (receiver is not null && SharedRootKind(receiver, model, assignments, []) == RootKind.DirectoryInfo)
                 {
                     yield return call;
                 }
@@ -337,7 +391,8 @@ public sealed class TempRootHygieneGuardTests
             ?? arguments.Arguments.FirstOrDefault(argument => argument.NameColon is null))?.Expression;
 
     private static RootKind SharedRootKind(
-        ExpressionSyntax expression, SemanticModel model, HashSet<ISymbol> visited)
+        ExpressionSyntax expression, SemanticModel model,
+        Lazy<ILookup<string?, AssignmentExpressionSyntax>> assignments, HashSet<ISymbol> visited)
     {
         while (true)
         {
@@ -358,7 +413,7 @@ public sealed class TempRootHygieneGuardTests
             && IsType(model.GetTypeInfo(creation).Type, typeof(DirectoryInfo))
             && PathArgument(arguments) is { } path)
         {
-            return SharedRootKind(path, model, visited) == RootKind.Path ? RootKind.DirectoryInfo : RootKind.None;
+            return SharedRootKind(path, model, assignments, visited) == RootKind.Path ? RootKind.DirectoryInfo : RootKind.None;
         }
 
         if (expression is InvocationExpressionSyntax invocation)
@@ -381,10 +436,10 @@ public sealed class TempRootHygieneGuardTests
         if (symbol is not (ILocalSymbol or IFieldSymbol or IPropertySymbol) || !visited.Add(symbol))
             return RootKind.None;
 
-        foreach (var source in AliasValues(symbol, expression, model))
+        foreach (var source in AliasValues(symbol, expression, model, assignments))
         {
             var sourceModel = source.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(source.SyntaxTree);
-            var kind = SharedRootKind(source, sourceModel, visited);
+            var kind = SharedRootKind(source, sourceModel, assignments, visited);
             if (kind != RootKind.None)
                 return kind;
         }
@@ -395,7 +450,9 @@ public sealed class TempRootHygieneGuardTests
 
     private static bool IsType(ISymbol? symbol, Type type) => symbol?.ToDisplayString() == type.FullName;
 
-    private static IEnumerable<ExpressionSyntax> AliasValues(ISymbol symbol, ExpressionSyntax use, SemanticModel model)
+    private static IEnumerable<ExpressionSyntax> AliasValues(
+        ISymbol symbol, ExpressionSyntax use, SemanticModel model,
+        Lazy<ILookup<string?, AssignmentExpressionSyntax>> assignments)
     {
         foreach (var reference in symbol.DeclaringSyntaxReferences)
         {
@@ -432,6 +489,20 @@ public sealed class TempRootHygieneGuardTests
                         }
                     }
                     break;
+            }
+        }
+
+        if (symbol is IFieldSymbol or IPropertySymbol)
+        {
+            // Members can receive their value in a constructor or another fixture file.
+            foreach (var assignment in assignments.Value[symbol.Name])
+            {
+                var assignmentModel = assignment.SyntaxTree == model.SyntaxTree
+                    ? model
+                    : model.Compilation.GetSemanticModel(assignment.SyntaxTree);
+                var target = assignmentModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition;
+                if (SymbolEqualityComparer.Default.Equals(target, symbol))
+                    yield return assignment.Right;
             }
         }
     }
