@@ -228,6 +228,47 @@ test('Owner previews exact installation research before it enters assignment his
   expect(confirmationRequests).toBe(1);
 });
 
+test('Owner rechecks a written card held under a cancelled assignment', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'quality-lead', title: 'Quality lead', areas: ['tests.flaky'], state: 'shadow' }];
+  const draft = { persona: 'quality-lead', actionClass: 'research', scope: 'tests.flaky',
+    deliverable: 'Compare the retry evidence.', finishCondition: 'List matched failures and cite their receipts.',
+    costCapUsd: 1, dueAtUtc: stamp, earliestAtUtc: stamp, cadence: 'once', count: null, endsAtUtc: null };
+  const occurrence = { key: 'occurrence-1', revision: 1, dueAtUtc: stamp, state: 'held',
+    reason: 'card-reconciliation-required', reservation: { card: null, project: 'PROJ-002' }, finish: null };
+  const assignment = { id: 'assignment-cancelled', state: 'cancelled', nextDueUtc: null, remainingInRevision: 0,
+    revisions: [{ preview: { id: 'draft', revision: 1, draft }, requester: 'owner', confirmedAtUtc: stamp }],
+    occurrences: [occurrence] };
+  const controls: unknown[] = [];
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [assignment], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    expect(path).toBe(`${base}/${assignment.id}/control`);
+    controls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...assignment, occurrences: [{ ...occurrence, state: 'awaiting-evidence',
+      reason: 'bounded-card-execution-unavailable', reservation: { card: 'persona-assignment-1', project: 'PROJ-002' } }] } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  const entry = panel.locator('details').filter({ hasText: 'Compare the retry evidence.' });
+  await entry.locator('summary').click();
+  await expect(entry).toContainText('card-reconciliation-required');
+  await expect(entry.getByRole('button', { name: 'Retry admission' })).toHaveCount(0);
+  await expect(entry.getByRole('button', { name: 'Cancel assignment' })).toHaveCount(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await entry.screenshot({ path: join(resultDir, `assignment-cancelled-recheck-${theme}-${width}.png`) });
+    }
+  }
+  await entry.getByRole('button', { name: 'Recheck written card' }).click();
+  await expect(entry.getByRole('button', { name: 'Open assignment card' })).toBeVisible();
+  expect(controls).toEqual([{ action: 'retry', revision: 1, occurrence: 'occurrence-1' }]);
+});
+
 const openPersona = async (page: Page) => {
   await page.getByTestId('team-card-mira').getByRole('button', { name: 'Mira' }).click();
   await expect(page.getByTestId('persona-page')).toBeVisible();

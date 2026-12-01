@@ -96,6 +96,10 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
                     item.Key == occurrence && item.State == "held") is { } held
                     => row.Update(held with { State = "pending", Reason = null }),
+                // A cancelled assignment only rechecks a card already written for its reservation; it admits nothing new.
+                "retry" when row.State == "cancelled" && row.Occurrences.FirstOrDefault(item =>
+                    item.Key == occurrence && Unreconciled(item)) is { } unlinked
+                    => row.Update(Cancel(row, unlinked)),
                 _ => throw Conflict("That action is unavailable in the current assignment state."),
             };
             return (state.Put(next), next);
@@ -147,10 +151,12 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
     {
         if (string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return;
         var ids = ledger.AssignmentLedger(state => (state, state.Assignments
-            .Where(row => row.State == "active").Select(row => row.Id).ToArray()));
+            .Where(row => row.State == "active" || row.State == "cancelled" && row.Occurrences.Any(Unreconciled))
+            .Select(row => row.Id).ToArray()));
         foreach (var id in ids)
         {
             ct.ThrowIfCancellationRequested();
+            if (ledger.AssignmentLedger(state => Recheck(state, id))) continue;
             var row = ledger.AssignmentLedger(state =>
             {
                 var current = state.Find(id);
@@ -299,6 +305,21 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         if (row.State != "active" || item.State is not ("pending" or "reserved")) return (state, null);
         return (state.Put(row.Update(item with { State = "held", Reason = reason })), null);
     }
+
+    private (AssignmentLedgerState, bool) Recheck(AssignmentLedgerState state, string id)
+    {
+        var row = state.Find(id);
+        if (row.State != "cancelled") return (state, false);
+        var updated = row with
+        {
+            Occurrences = row.Occurrences.Select(item => Unreconciled(item) ? Cancel(row, item) : item).ToArray(),
+        };
+        return (state.Put(updated), true);
+    }
+
+    // A held reservation without a linked card still counts against the budget until its card is reconciled or gone.
+    private static bool Unreconciled(AssignmentOccurrence item)
+        => item.State == "held" && item.Reservation is { Status: "reserved", Card: null };
 
     private AssignmentOccurrence Cancel(InstallationAssignment row, AssignmentOccurrence item)
     {
