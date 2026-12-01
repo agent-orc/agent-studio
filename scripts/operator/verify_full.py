@@ -309,10 +309,10 @@ class Attempt:
         receipt_path = self.directory / "receipt.json"
         backup = self.directory / "receipt.checkpoint"
         log_end = self.log.tell()
-        # Keep the incomplete checkpoint available if a late signal forces a second publication.
-        backup.hardlink_to(receipt_path)
         published = False
         try:
+            # Keep the incomplete checkpoint available if a late signal forces a second publication.
+            backup.hardlink_to(receipt_path)
             while True:
                 interruption = self.interruption
                 reason = f"Received {signal.Signals(interruption).name}." if interruption is not None else final_reason
@@ -339,12 +339,23 @@ class Attempt:
                 self.log.truncate()
         except OSError as error:
             if published:
-                backup.replace(receipt_path)
+                try:
+                    backup.replace(receipt_path)
+                except OSError:
+                    if self.interruption is None:
+                        raise
+                    # Withdraw the superseded verdict when its incomplete checkpoint cannot be restored.
+                    with suppress(OSError):
+                        receipt_path.unlink(missing_ok=True)
             else:
                 with suppress(OSError):
                     backup.unlink(missing_ok=True)
-            self.log.seek(log_end)
-            self.log.truncate()
+            try:
+                self.log.seek(log_end)
+                self.log.truncate()
+            except OSError:
+                if self.interruption is None:
+                    raise
             if self.interruption is None:
                 raise
             # The incomplete checkpoint stays published; the caught signal still decides the exit code.
