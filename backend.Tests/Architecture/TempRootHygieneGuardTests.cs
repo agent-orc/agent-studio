@@ -53,9 +53,16 @@ public sealed class TempRootHygieneGuardTests
         + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*" + DirectoryEnumeration,
         RegexOptions.CultureInvariant);
 
+    // A field initializer, an expression-bodied property, an auto-property
+    // initializer, or a getter that returns the value: each caches the root in a member.
+    private const string MemberValue =
+        @"(?:=>?\s*|\{\s*(?:(?:private|protected|internal)\s+)?get\s*;\s*(?:(?:private\s+|protected\s+|internal\s+)?(?:set|init)\s*;\s*)?\}\s*=\s*"
+        + @"|\{\s*get\s*(?:=>\s*|\{\s*return\s+))";
+
     private static readonly Regex SharedRootFieldInitializer = new(
-        @"\b(?:string|String)\s+(?<path>\w+)\s*=\s*" + SharedTempRoot + @"\s*;"
-        + @"|\bDirectoryInfo\s+(?<info>\w+)\s*=\s*new\s*(?:DirectoryInfo\s*)?\(\s*" + SharedTempRoot + @"\s*\)\s*;",
+        @"\b(?:string|String)\s+(?<path>\w+)\s*" + MemberValue + SharedTempRoot + @"\s*;"
+        + @"|\bDirectoryInfo\s+(?<info>\w+)\s*" + MemberValue
+        + @"new\s*(?:DirectoryInfo\s*)?\(\s*" + SharedTempRoot + @"\s*\)\s*;",
         RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -221,6 +228,18 @@ public sealed class TempRootHygieneGuardTests
         "foreach (var child in this._root.GetDirectories()) child.Delete(true);", true)]
     [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
         "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", false)]
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private static string Root { get; } = Path.GetTempPath();",
+        "foreach (var child in Directory.EnumerateDirectories(Fixture.Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root { get => TestTempRoot.HostTempRoot; }",
+        "foreach (var child in Directory.GetDirectories(this.Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root { get { return TestTempRoot.SuiteRoot; } }",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private DirectoryInfo Root => new DirectoryInfo(TestTempRoot.SuiteRoot);",
+        "foreach (var child in Root.GetDirectories()) child.Delete(true);", true)]
+    [InlineData("private string Root => Path.Combine(TestTempRoot.SuiteRoot, name);",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", false)]
     public void Shared_root_cleanup_guard_checks_field_initializers(string field, string body, bool violation)
     {
         var source = CSharpSourceScanner.MaskCommentsAndLiterals(
