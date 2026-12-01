@@ -5,9 +5,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Bus;
 using AgentStudio.Cli;
 using AgentStudio.Clients;
 using AgentStudio.Host;
+using AgentStudio.Magazine;
 using AgentStudio.Personas;
 using AgentStudio.Pipeline;
 using AgentStudio.Quota;
@@ -16,6 +18,7 @@ using AgentStudio.Runner;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
+using AgentStudio.Tokens;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -40,6 +43,265 @@ public sealed class PersonaEndpointsTests : IDisposable
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "persona-endpoints-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 9, 9, 0, 0, TimeSpan.Zero));
     private string _ownerTotpSecret = string.Empty;
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Scheduled_report_keeps_its_quota_wait_and_publishes_one_metered_completion(
+        bool interruptReport, bool interruptProjectBus)
+    {
+        const string personaId = "cost-controller";
+        const string title = "Workspace quota had room again";
+        const string finding = "The raised workspace limit restored report admission.";
+        const string laterTitle = "Workspace quota tightened again";
+        const string laterFinding = "The workspace reopened the quota investigation.";
+        const long usedTokens = 150;
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        PersonaLeaseCompletion completion;
+        string workspaceId;
+        string projectName;
+        string path;
+        string stubId;
+        string? publishedId = null;
+        DateTime due;
+        string source;
+        int originalImportance;
+        using (var factory = BuildFactory())
+        {
+            var services = factory.Services;
+            workspaceId = services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock).Id;
+            var project = RegisterAlpha(factory);
+            projectName = project.DisplayName;
+            path = $"/api/workspaces/{workspaceId}/personas";
+            using (var owner = await OwnerClientAsync(factory))
+            {
+                await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+                await ReadOk(owner.PostAsJsonAsync($"{path}/{personaId}/activate", new { }));
+            }
+            due = _clock.GetUtcNow().UtcDateTime.Date.AddDays(8).AddHours(6).AddMinutes(45);
+            _clock.SetUtcNow(due.AddMinutes(-3));
+            using var renewedOwner = await OwnerClientAsync(factory);
+            await ReadOk(renewedOwner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            await ReadOk(renewedOwner.PostAsJsonAsync($"{path}/renew-grants", new { }));
+
+            var activation = services.GetRequiredService<PersonaActivationStore>().List(workspaceId).Personas
+                .Single(entry => entry.Id == personaId).Activation!;
+            Assert.Equal(PersonaStates.Active, activation.State);
+            var security = services.GetRequiredService<AccessSecurityStore>();
+            var runner = security.EnrollRunner(security.CreateEnrollment(
+                new RunnerEnrollmentRequest("persona-report-runner", [RunnerScopes.Claim, RunnerScopes.Completion], null, null)).Code);
+            var scheduling = services.GetRequiredService<PersonaSchedulingService>();
+            var occurrences = services.GetRequiredService<PersonaOccurrenceService>();
+            var quota = services.GetRequiredService<WorkspaceQuotaService>();
+            _clock.SetUtcNow(due);
+            const string instanceId = "report-instance";
+            var runnerId = runner.Runner.Id;
+            var clients = services.GetRequiredService<ClientIdentityStore>();
+            clients.EnsureEnrolledRunner(runnerId, "persona-report-runner");
+            clients.RecordRunnerActivity(runnerId, activeSlots: 0, availableSlots: 1, claimed: false);
+            var registry = services.GetRequiredService<V1ReviewExecutorRegistry>();
+            registry.Register(runnerId, new RegisterRunnerRequest("persona-report-runner", "report-host", instanceId,
+                "test", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+            registry.AdvertiseCapabilities(runnerId, new CapabilityAdvertisementRequest(
+                runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, due, 180, 1,
+                [
+                    new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                    new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
+                        "model-acceptance", "ready", CredentialGeneration: "login-1",
+                        CredentialObservedAt: due, ProbeSequence: 1),
+                ]));
+            services.GetRequiredService<ModelSelectionPolicyStore>().SetConsumer(SelectionConsumers.Persona,
+                new ConsumerModelPolicy(new ConsumerPolicyRoute(CliTypes.Claude, ClaudeCliRelease.Haiku55, "low")));
+            services.GetRequiredService<QuotaService>().IngestHostReading(new HostQuotaReadingDto(
+                CliTypes.Claude, new string('a', 64), "report-host", due, "2.1.293", "Max",
+                [new HostQuotaWindowDto("Weekly", 10, due.AddDays(1), null)], null));
+            await services.GetRequiredService<AgentMessageBusStore>().AppendAsync(_workspace, new AgentMessage
+            {
+                Id = Guid.CreateVersion7().ToString("N"), CreatedAt = due.AddMinutes(-5),
+                ParticipantId = "agent:codex", Role = "evidence", Kind = "token-usage",
+                Project = projectName, Tokens = new AgentMessageTokens(Input: 80_000, Output: 0, Model: "claude-sonnet-4-5"),
+            });
+            quota.SetLimits(workspaceId, null, new QuotaLimits(100_000, null, null));
+
+            PersonaOccurrenceReceipt Sweep(string quotaStatus)
+            {
+                var snapshot = quota.Snapshot(workspaceId);
+                Assert.Equal(quotaStatus, snapshot.Status);
+                return Assert.Single(scheduling.Sweep(workspaceId, _clock.GetUtcNow().UtcDateTime,
+                    snapshot.Limits?.ModelTokensPerWeek, [activation],
+                    new Dictionary<string, IReadOnlyList<PersonaTrigger>>(), _ =>
+                        new PersonaAdmissionFacts(snapshot.Status, snapshot.MeterComplete,
+                            [runner.Runner.Id], false, security.HasLivePersonaGrant(workspaceId, personaId))));
+            }
+
+            var wait = Sweep(WorkspaceQuotaPolicy.Warning);
+            Assert.Equal((PersonaOccurrenceStates.Waiting, "workspace-quota-warning", due),
+                (wait.State, wait.Reason, wait.WindowEndUtc));
+            await occurrences.PublishRefusalsAsync([wait], due, default);
+            var stub = Assert.Single(await ReadReportsAsync(renewedOwner, path));
+            stubId = stub.Id;
+            Assert.Equal(("stub", "workspace-quota-warning", 0L, 0),
+                (stub.State, stub.Reason, stub.TokensUsed, stub.SessionsUsed));
+            await ReadOk(renewedOwner.PostAsJsonAsync($"{path}/reports/{stubId}/rating", new { rating = "not-useful" }));
+
+            _clock.Advance(TimeSpan.FromMinutes(1));
+            quota.SetLimits(workspaceId, null, new QuotaLimits(1_000_000, null, null));
+            var admitted = Sweep(WorkspaceQuotaPolicy.Ok);
+            Assert.Equal((wait.Key, PersonaOccurrenceStates.Admitted), (admitted.Key, admitted.State));
+            var lease = await occurrences.ClaimAsync(new PersonaLeaseClaimRequest(runnerId, instanceId),
+                _clock.GetUtcNow().UtcDateTime, default);
+            Assert.NotNull(lease);
+            Assert.Equal(wait.Key, lease.Key);
+            source = $"quota:workspace:{quota.Snapshot(workspaceId).WeekStartUtc:yyyyMMdd}";
+            Assert.Contains(source, lease.Prompt);
+            var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding, title, finding, projectName,
+                [new PersonaEvidenceV1(source, true)], 4, 4, .7, "workspace-quota-recovered");
+            completion = new PersonaLeaseCompletion(runner.Runner.Id, workspaceId, lease.Key, lease.ClaimToken,
+                true, JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]), json),
+                100, 30, lease.Model, CacheReadTokens: 15, CacheWriteTokens: 5, UsageMetered: true);
+            _clock.Advance(TimeSpan.FromMinutes(1));
+            var now = _clock.GetUtcNow().UtcDateTime;
+            if (interruptReport)
+            {
+                var file = Path.Combine(_workspace, ".metadata", "persona-reports", workspaceId + ".json");
+                File.Move(file, file + ".saved");
+                Directory.CreateDirectory(file);
+                try
+                {
+                    await Assert.ThrowsAnyAsync<IOException>(() => occurrences.CompleteAsync(completion, now, default));
+                    Assert.Single(await ReadReportsAsync(renewedOwner, path));
+                }
+                finally
+                {
+                    Directory.Delete(file);
+                    File.Move(file + ".saved", file);
+                }
+            }
+            else if (interruptProjectBus)
+            {
+                var directory = AgentMessageBusPaths.ProjectDir(_workspace, projectName);
+                Directory.Move(directory, directory + ".saved");
+                File.WriteAllText(directory, "Block appending to the project bus.");
+                try
+                {
+                    await Assert.ThrowsAnyAsync<IOException>(() => occurrences.CompleteAsync(completion, now, default));
+                }
+                finally
+                {
+                    File.Delete(directory);
+                    Directory.Move(directory + ".saved", directory);
+                }
+                var busBeforeRestart = services.GetRequiredService<AgentMessageBusStore>();
+                Assert.Empty(busBeforeRestart.Query(_workspace, projectName, new AgentMessageQuery(CorrelationId: lease.Key)));
+                Assert.Single(await ReadReportsAsync(renewedOwner, path));
+            }
+            else
+            {
+                Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now, default));
+                publishedId = Assert.Single(await ReadReportsAsync(renewedOwner, path), r => r.State == "published").Id;
+            }
+
+            var itemStore = services.GetRequiredService<PersonaItemStore>();
+            var original = Assert.Single(itemStore.List(workspaceId), i => i.Title == title);
+            originalImportance = original.Importance;
+            if (interruptReport || interruptProjectBus)
+            {
+                var updated = itemStore.Upsert(workspaceId, personaId, lease.RoleId, "later-occurrence",
+                    draft with { Title = laterTitle, Body = laterFinding, Impact = 5,
+                        Evidence = [new PersonaEvidenceV1("later-source", true)] }, 0, now.AddMinutes(1),
+                    replaySafe: true);
+                Assert.Equal(original.Id, updated.Id);
+                Assert.NotEqual(originalImportance, updated.Importance);
+            }
+        }
+
+        using var restarted = BuildFactory(bootstrapOwner: false);
+        var restartedServices = restarted.Services;
+        var restartedOccurrences = restartedServices.GetRequiredService<PersonaOccurrenceService>();
+        await restartedOccurrences.ResumeReportPublicationsAsync(default);
+        var replay = completion with { InputTokens = 9_999 };
+        Assert.All(await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
+            restartedOccurrences.CompleteAsync(replay, _clock.GetUtcNow().UtcDateTime, default))),
+            outcome => Assert.Equal((true, null), outcome));
+
+        using var reader = await OwnerClientAsync(restarted);
+        var reports = await ReadReportsAsync(reader, path);
+        Assert.Equal(2, reports.Length);
+        var prior = Assert.Single(reports, r => r.State == "stub");
+        Assert.Equal((stubId, due, "workspace-quota-warning", 0L),
+            (prior.Id, prior.PublishedAtUtc, prior.Reason, prior.TokensUsed));
+        var published = Assert.Single(reports, r => r.State == "published");
+        if (publishedId is not null) Assert.Equal(publishedId, published.Id);
+        Assert.NotEqual(stubId, published.Id);
+        Assert.Equal((completion.Key, "completed", usedTokens, 1),
+            (published.OccurrenceKey, published.Reason, published.TokensUsed, published.SessionsUsed));
+        var reportItem = Assert.Single(published.OpenItems);
+        Assert.Equal((title, finding, originalImportance), (reportItem.Title, reportItem.Body, reportItem.Importance));
+        Assert.Contains(source, published.SourcesRead);
+        Assert.Empty(published.SourcesMissing);
+        await ReadOk(reader.PostAsJsonAsync($"{path}/reports/{published.Id}/rating", new { rating = "useful" }));
+        var ratings = (await reader.GetFromJsonAsync<PersonaReportRatingV1[]>($"{path}/reports/ratings"))!;
+        Assert.Equal(2, ratings.Length);
+        Assert.Contains(ratings, r => r.ReportId == stubId && r.Rating == "not-useful");
+        Assert.Contains(ratings, r => r.ReportId == published.Id && r.Rating == "useful");
+
+        var schedulingAfter = restartedServices.GetRequiredService<PersonaSchedulingService>();
+        var receipt = Assert.Single(schedulingAfter.Receipts(workspaceId));
+        Assert.Equal(("workspace-quota-warning", due),
+            (Assert.Single(receipt.NoCalls).Reason, receipt.NoCalls[0].AtUtc));
+        Assert.Equal((PersonaOccurrenceStates.Completed, projectName, personaId, usedTokens, 15L, 5L),
+            (receipt.State, receipt.Project, receipt.PersonaId, receipt.Tokens, receipt.CacheReadTokens, receipt.CacheWriteTokens));
+        Assert.Empty(schedulingAfter.PendingReports(workspaceId));
+        var usage = Assert.Single(restartedServices.GetRequiredService<ProjectTokenLedger>()
+            .LoadFreshSnapshot(projectName, Path.Combine(_workspace, "projects", "alpha")).Entries,
+            entry => entry.JobId == completion.Key);
+        Assert.Equal("persona:" + personaId, usage.ParticipantId);
+        Assert.Equal((100, 30, 15, 5), (usage.TokenUsage!.InputTokens, usage.TokenUsage.OutputTokens,
+            usage.TokenUsage.CacheReadTokens, usage.TokenUsage.CacheCreationTokens));
+        var sheet = (await reader.GetFromJsonAsync<PersonaSheetV1>($"{path}/{personaId}/sheet"))!;
+        var lifetime = Assert.Single(sheet.Windows, window => window.Window == "lifetime");
+        Assert.Equal((0, 1, usedTokens), (lifetime.Punctuality.Numerator,
+            lifetime.Punctuality.Denominator, lifetime.Tokens));
+        Assert.Equal((1, 1), (sheet.Value!.Useful, sheet.Value.NotUseful));
+
+        var bus = restartedServices.GetRequiredService<AgentMessageBusStore>();
+        var query = new AgentMessageQuery(CorrelationId: completion.Key);
+        var messages = bus.Query(_workspace, null, query);
+        Assert.Single(messages, m => m.Summary == "Persona stub report");
+        Assert.Single(messages, m => m.Summary == "Persona occurrence completed");
+        var advisory = Assert.Single(messages, m => m.Summary == "Persona published report");
+        Assert.Equal(receipt.SessionId, advisory.CliSessionId);
+        Assert.Equal(published.Id, advisory.Payload!.Value.GetProperty("id").GetString());
+        Assert.Equal(usedTokens, advisory.Payload.Value.GetProperty("tokensUsed").GetInt64());
+        var observation = Assert.Single(bus.Query(_workspace, projectName, query));
+        Assert.Equal(("observation", title, receipt.SessionId), (observation.Kind, observation.Summary, observation.CliSessionId));
+        var observedItem = observation.Payload!.Value.Deserialize<PersonaItemV1>(json)!;
+        Assert.Equal((reportItem.ItemId, title, finding, originalImportance),
+            (observedItem.Id, observedItem.Title, observedItem.Body, observedItem.Importance));
+        Assert.Equal(new PersonaEvidenceV1(source, true), Assert.Single(observedItem.Evidence));
+        Assert.Equal(completion.Key, Assert.Single(observedItem.History).OccurrenceKey);
+
+        var items = restartedServices.GetRequiredService<PersonaItemStore>().List(workspaceId);
+        var current = Assert.Single(items, i => i.Id == reportItem.ItemId);
+        Assert.Single(current.History, change => change.OccurrenceKey == completion.Key);
+        if (interruptReport || interruptProjectBus)
+        {
+            Assert.Equal((laterTitle, laterFinding), (current.Title, current.Body));
+            Assert.Equal("later-occurrence", current.History[^1].OccurrenceKey);
+        }
+        var issueDate = DateOnly.FromDateTime(due).AddDays(6);
+        var issue = WeeklyIssueComposer.Compose(workspaceId, issueDate, false,
+            items, reports, [new IssuePersona(personaId, "Cost controller", personaId)], null,
+            TimeZoneInfo.Utc, [receipt]);
+        Assert.Equal("1 personas reported · 1 items", issue.CoverageLine);
+        Assert.Equal(1, issue.StrapTotal);
+        Assert.Contains(issue.Colophon, line => line.Contains("workspace-quota-warning", StringComparison.Ordinal));
+        Assert.Equal(usedTokens, issue.Trends.Sum(week => week.TokensUsed));
+    }
+
+    private static async Task<PersonaReportRecordV1[]> ReadReportsAsync(HttpClient owner, string path) =>
+        (await owner.GetFromJsonAsync<PersonaReportRecordV1[]>($"{path}/reports"))!;
 
     [Fact]
     public async Task Idle_runner_persona_claim_returns_no_content()
@@ -534,13 +796,30 @@ public sealed class PersonaEndpointsTests : IDisposable
                 Reservation = retried.Reservation with { Status = "reserved", Card = null },
             })), true);
         });
-        File.Delete(Path.Combine(written.FolderPath, "prompt.md"));
+        var prompt = Path.Combine(written.FolderPath, "prompt.md");
+        var promptText = File.ReadAllText(prompt);
+        File.Delete(prompt);
         var cancelled = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control", new { action = "cancel", revision = 1 }));
         Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
         var occurrence = Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray());
         Assert.Equal("held", occurrence.GetProperty("state").GetString());
         Assert.Equal("card-reconciliation-required", occurrence.GetProperty("reason").GetString());
         Assert.Equal(JsonValueKind.Null, occurrence.GetProperty("reservation").GetProperty("card").ValueKind);
+
+        // Retrying the cancelled assignment rechecks the written card only; while it still fails, it stays held.
+        var rechecked = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control",
+            new { action = "retry", revision = 1, occurrence = admitted.Key }));
+        Assert.Equal("held", Assert.Single(rechecked.GetProperty("occurrences").EnumerateArray()).GetProperty("state").GetString());
+
+        // Once the card is repaired, the sweep links it under the cancelled assignment without a new admission.
+        File.WriteAllText(prompt, promptText);
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var repaired = ledger.AssignmentLedger(state => (state, state.Find(id)));
+        Assert.Equal("cancelled", repaired.State);
+        var linked = Assert.Single(repaired.Occurrences);
+        Assert.Equal("awaiting-evidence", linked.State);
+        Assert.Equal(retryCard, linked.Reservation!.Card);
+        Assert.Equal("drafted", linked.Reservation.Status);
     }
 
     [Fact]
@@ -1150,7 +1429,7 @@ public sealed class PersonaEndpointsTests : IDisposable
 
     private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
-        string? maintenanceProject = null)
+        string? maintenanceProject = null, bool bootstrapOwner = true)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -1193,6 +1472,7 @@ public sealed class PersonaEndpointsTests : IDisposable
                         client.BaseAddress = new Uri("https://task-server.test")).ConfigurePrimaryHttpMessageHandler(hostInventory);
             });
         });
+        if (!bootstrapOwner) return factory;
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         var bootstrap = store.Bootstrap(new BootstrapRequest("first.owner", Password, null));
         var owner = store.AuthenticateSession(bootstrap.SessionToken)!;
