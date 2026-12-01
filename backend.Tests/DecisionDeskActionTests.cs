@@ -200,6 +200,8 @@ public sealed class DecisionDeskActionTests : IDisposable
         Assert.Equal("applied", recovered.Status);
         Assert.Equal(new DecisionDeskEffect(TaskStates.Ready, "queued", id), recovered.Effect);
         Assert.Equal(instruction, recovered.Intent.Instruction);
+        Assert.Contains(recovered.Evidence, link => link.Label == "Reviews");
+        Assert.Contains(recovered.Evidence, link => link.Href == recovered.Timeline);
         Assert.Equal(id, (await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK)).Id);
         Assert.Contains(instruction, Find(restarted).PendingIntent!.Prompt);
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
