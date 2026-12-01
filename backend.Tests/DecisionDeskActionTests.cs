@@ -154,6 +154,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Equal(pending.Id, (await Receipt(Command(client, "accept-with-reason", detail), HttpStatusCode.Accepted)).Id);
         var approvalId = Assert.Single(security.ListOperatorApprovals()).Id;
         Assert.Equal(approvalId, pending.ApprovalId);
+        Assert.Empty(await DecisionDeskJournalTests.Journal(client));
 
         _clock.Advance(TimeSpan.FromSeconds(30));
         var login = security.Login("desk.owner", Password, "desk-test", SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
@@ -173,6 +174,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Null(refused.Effect);
         Assert.Equal(TaskStates.HumanReview, Find(host).State);
         Assert.Null(Find(host).CompletionClaim);
+        Assert.Empty(await DecisionDeskJournalTests.Journal(client));
         Assert.Equal(refused.Id, (await Receipt(Command(client, "accept-with-reason", detail, approval: approvalId),
             HttpStatusCode.Conflict)).Id);
     }
@@ -361,6 +363,12 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Null(receipt.Effect);
         Assert.Null(Find(host).PendingIntent);
         Assert.Equal(TaskStates.HumanReview, Find(host).State);
+        Assert.Empty(await DecisionDeskJournalTests.Journal(client));
+
+        using var dismissed = await client.PostAsJsonAsync("/api/operator/attention/dismiss",
+            new AttentionDismissRequest([detail.OccurrenceId], "The queue item was inspected."));
+        Assert.Equal(HttpStatusCode.NoContent, dismissed.StatusCode);
+        Assert.Empty(await DecisionDeskJournalTests.Journal(client));
     }
 
     internal WebApplicationFactory<Program> Build(bool networked = false, bool guarded = false, bool runQueue = false,
@@ -468,12 +476,12 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         return client;
     }
 
-    private static async Task<DecisionSource> Detail(HttpClient client)
+    private static async Task<DecisionSource> Detail(HttpClient client, string key = Key)
     {
         var attention = await client.GetFromJsonAsync<OperatorAttentionResponse>("/api/operator/attention");
-        var occurrence = Assert.Single(attention!.Items, item => item.CardKey == Key).Id;
+        var occurrence = Assert.Single(attention!.Items, item => item.CardKey == key).Id;
         using var response = await client.PostAsJsonAsync("/api/operator/attention/detail",
-            new DecisionDeskQuery(occurrence, "card", Key, Project));
+            new DecisionDeskQuery(occurrence, "card", key, Project));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var result = await response.Content.ReadFromJsonAsync<JsonElement>();
         return new DecisionSource(result.GetProperty("occurrenceId").GetString()!,
@@ -483,9 +491,9 @@ public sealed partial class DecisionDeskActionTests : IDisposable
 
     private static async Task<HttpResponseMessage> Command(HttpClient client, string action, DecisionSource detail,
         string reason = Reason, string? instruction = null, string requestKey = "desk-command", string? approval = null,
-        string? ifMatch = null)
+        string? ifMatch = null, string card = Key)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/operator/attention/{Project}/cards/{Key}/{action}")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/operator/attention/{Project}/cards/{card}/{action}")
         {
             Content = JsonContent.Create(new DecisionDeskActionRequest(detail.OccurrenceId, detail.Revision, reason, requestKey, instruction)),
         };

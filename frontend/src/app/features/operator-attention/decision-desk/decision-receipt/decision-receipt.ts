@@ -2,6 +2,7 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { finalize } from 'rxjs';
+import { reopenDecisionReceipt } from '../decision-history/decision-history';
 import { deliveryActionLabels, type DecisionLink } from '../decision-detail';
 import { DecisionActionService, decisionError, receiptEffect, receiptStatus, receiptUrl, type DecisionReceiptEntry } from '../decision-action.service';
 
@@ -20,10 +21,7 @@ export class DecisionReceiptComponent {
   readonly actionLabel = computed(() => deliveryActionLabels[this.receipt().intent.action]);
   readonly status = computed(() => receiptStatus(this.receipt()));
   readonly apiUrl = computed(() => receiptUrl(this.receipt().intent.project, this.receipt().id));
-  readonly reopenUrl = computed(() => {
-    const params = new URLSearchParams({ decisionProject: this.receipt().intent.project, decisionReceipt: this.receipt().id });
-    return '?' + params.toString() + '#/decision-desk';
-  });
+  readonly reopenUrl = computed(() => reopenDecisionReceipt(this.receipt().intent.project, this.receipt().id));
   readonly effectLabel = receiptEffect;
   readonly errorText = decisionError;
 
