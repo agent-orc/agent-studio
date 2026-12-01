@@ -143,26 +143,26 @@ public sealed class MemoryFootprintCensus
         catch { return null; }
     }
 
-    // Estimated retained size of all items. The sample is charged as measured;
-    // the unsampled items are extrapolated only at the rate at which the sample
-    // kept reaching new objects, so a collection whose slots share one referenced
-    // object is charged for that object once, not once per slot at every level.
+    // Estimated retained size of all items. The sample is charged as measured.
+    // Unsampled items are extrapolated at the average cost of the sampled items
+    // after the first: an object the first item shares with the others is charged
+    // to the first item only, so it is counted once, not once per unsampled slot
+    // at every nested level. Items that only alias already sampled objects cost 0.
     // Enumeration of a collection that another thread mutates may throw; the
     // census then keeps the entry overhead only instead of failing the pass.
     private static long EstimateItemsBytes(object collection, long count, int depth, HashSet<object> sampledObjects)
     {
         if (collection is not IEnumerable enumerable) return 0;
         long total = 0;
+        long firstCost = 0;
         var sampled = 0;
-        var fresh = 0;
         try
         {
             foreach (var item in enumerable)
             {
-                var unwrapped = Unwrap(item);
-                var known = sampledObjects.Count + (ReferenceEquals(unwrapped, item) ? 0 : 1);
-                total += EstimateObjectBytes(unwrapped, depth, sampledObjects);
-                if (sampledObjects.Count > known) fresh++;
+                var cost = EstimateObjectBytes(Unwrap(item), depth, sampledObjects);
+                if (sampled == 0) firstCost = cost;
+                total += cost;
                 if (++sampled >= SampleItems) break;
             }
         }
@@ -170,10 +170,9 @@ public sealed class MemoryFootprintCensus
         {
             return 0;
         }
-        if (sampled == 0 || fresh == 0 || count <= sampled) return total;
-        // Of the items after the first, the share that brought a new object.
-        var freshRate = sampled == 1 ? 1.0 : (fresh - 1) / (double)(sampled - 1);
-        return total + (long)((count - sampled) * (total / (double)sampled) * freshRate);
+        if (sampled == 0 || count <= sampled) return total;
+        var perItem = sampled == 1 ? total : (total - firstCost) / (double)(sampled - 1);
+        return total + (long)((count - sampled) * perItem);
     }
 
     private static object? Unwrap(object? item)
