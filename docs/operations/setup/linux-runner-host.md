@@ -1466,11 +1466,11 @@ Two follow-on effects of feeding the advisor the right number:
   holds and names the reason.
 - **The recommendation never exceeds a host's own bootstrap.** The
   capability-advertisement endpoint (`PUT /api/v1/runners/{runnerId}/capabilities`)
-  clamps the advisor's one global recommendation to the specific executor's
-  registered `RUNNER_MAX_PARALLELISM` (its `BootstrapMaxParallelism` at
-  registration) before handing it back as `RoleMaxParallelism`. The advisor has
-  no per-host capacity signal; the bootstrap value is the operator's declared
-  safe ceiling for that machine, so a recommendation can lower it (see
+  clamps the executor's own recommendation to its registered
+  `RUNNER_MAX_PARALLELISM` (its `BootstrapMaxParallelism` at registration)
+  before handing it back as `RoleMaxParallelism`. The bootstrap value is the
+  operator's declared safe ceiling for that machine, so a recommendation can
+  lower it (see
   [Review-plane parallelism](../../system/domains/review.md#review-plane-parallelism))
   but never raise it past what the host itself claims to support.
 
@@ -1486,9 +1486,12 @@ used and total memory), and the advisor reads both from that one observation.
 
 Every adaptive raise requires all of the following (AGT-3073):
 
-- queue depth at or above `RaiseQueueDepthThreshold`. A stagnant queue below
-  the threshold holds, so `RaiseQueueDepthThreshold: 1000` switches stagnation
-  raises off together with depth raises;
+- queue depth at or above `RaiseQueueDepthThreshold` (default 5). A stagnant
+  queue below the threshold holds. A threshold far above any real queue (1000
+  was live on 2026-11-29) switches every raise off; the advisor logs
+  `auto-review-parallelism-threshold-above-default` once per value, and the
+  capacity view flags it. Use `RaiseOnStagnation: false` to stop stagnation
+  raises alone (AGT-4653);
 - `RaiseOnStagnation` not set to `false` while the queue is stagnant. `false`
   holds a stagnant queue even at the threshold;
 - a fresh review plane budget (at most 3 minutes old). Without one the advisor
@@ -1497,7 +1500,24 @@ Every adaptive raise requires all of the following (AGT-3073):
   (10%), load per core below `MaxLoadPerCore` (1.0), available memory at or
   above `MinAvailableMemoryShare` (15%), and the rolling review duration at most
   `SlowdownThreshold` (25%) above the duration at the baseline;
-- an elapsed `RaiseCooldownMinutes`. Start-up counts as the last change.
+- an elapsed `RaiseCooldownMinutes`. Start-up counts as the last change;
+- room in the machine share (AGT-4653). Review executors whose host snapshots
+  report one placement (`KernelId`, else `ParentMachineId`) share that
+  machine's cores. When a gate executor reports from the same machine,
+  `GateReserveCores` (default 4) stay free for merge checks. A raise holds with
+  `raise refused: machine has ...` once the co-located recommendations would
+  need more than the remaining cores at 2 cores per review. Without a reported
+  placement an executor is its own machine.
+
+Each review executor is evaluated from its own host snapshot and keeps its own
+recommendation, cooldowns and duration reference (AGT-4653). A saturated host
+holds or lowers only itself; before AGT-4653 one global number was read from
+the host with the smallest review plane and applied to every executor. The
+queue depth and stagnation flag stay shared. To raise review capacity on a
+shared VM such as KORI, raise the bootstrap of one container by one
+(`sudo agent-runner-deploy config review RUNNER_MAX_PARALLELISM <n+1>`), watch
+the gate merge-check duration for 24 hours, then take the next container. The
+advisor stops below the gate reserve whatever the bootstraps allow.
 
 The duration reference is the rolling duration when the advisor first raised
 above the baseline. It is kept through further raises and lowers and dropped

@@ -61,6 +61,14 @@ as the model selection service answers that question now: `outcome`
 thinking level, the `reason`, and `nextResetAt` (when a wait asks again or a
 fallback may return). The forecast is a selection preview and writes no
 selection ledger entry. The usage detail's Capacity section renders this list.
+`reviewParallelism` (AGT-4653, workspace readers only) is the adaptive review
+advisor's last evaluation: the live `raiseQueueDepthThreshold` beside
+`defaultRaiseQueueDepthThreshold`, `baselineParallelism`, `raiseOnStagnation`,
+`gateReserveCores`, the shared `queueDepth` and `queueStagnant`, and `hosts[]`
+with one recommendation per review executor (`action`,
+`recommendedParallelism`, `reason`, `machineKey`, `gateColocated`,
+`planeCpuCores`, `loadPerCore`). The Capacity section shows it under Review
+parallelism and flags a threshold above the default.
 
 The route accepts an operator or viewer token with `project.read`. Card
 fallbacks, waits, and pins are limited to projects it can read. Installation

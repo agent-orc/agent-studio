@@ -1421,10 +1421,15 @@ cancels an active slot.
 ceiling until the first advertisement is answered and remains the fallback for
 an older server; a later file change does not replace the recommendation. It
 still bounds the recommendation from above: the capability-advertisement
-endpoint clamps `AdaptiveReviewParallelismAdvisor`'s one global number to each
-executor's own registered bootstrap before answering `RoleMaxParallelism`, so
-one host's declared capacity is never exceeded (AGT-2848). The advisor's input
-also includes the freshest review-role plane budget: role `cpu.max`, host cores,
+endpoint clamps the executor's own `AdaptiveReviewParallelismAdvisor`
+recommendation to its registered bootstrap before answering
+`RoleMaxParallelism`, so one host's declared capacity is never exceeded
+(AGT-2848). Since AGT-4653 the advisor keeps one recommendation per review
+executor and evaluates it from that executor's own host snapshot, so a saturated
+host holds only itself. Executors that report one placement (`KernelId`, else
+`ParentMachineId`) share that machine's cores, and a co-located gate executor
+reserves `GateReserveCores` (default 4) for merge checks before any of them
+raises. The advisor's input per executor is its review-role plane budget: role `cpu.max`, host cores,
 the unchanged per-worker envelope, rolling review duration, and role
 `throttled_usec` share, plus load per core and available memory from the same
 host snapshot. The ceiling never exceeds one worker per documented 2-core
@@ -1435,8 +1440,19 @@ throttling, high load per core, low available memory, or a rolling duration
 regression against the duration at the baseline. `RaiseOnStagnation: false`
 also holds a stagnant queue at the threshold. Saturation lowers a
 recommendation above the configured baseline one step per lower cooldown, even
-with a backlog. The decision reason, including host saturation, is returned by
-`GET /api/runner/auto-review-parallelism-recommendation`. The runner
+with a backlog. The live settings (raise threshold first) and each executor's
+decision reason, including host saturation, are returned by
+`GET /api/runner/auto-review-parallelism-recommendation` and shown in the
+capacity section of the usage detail (`GET /api/operator/capacity`,
+`reviewParallelism`).
+
+A drained capability pauses every claim of the executor only when every review
+needs it (whole-host keys and the role's own keys such as repository access or
+dependency preparation). A drained model or aspect capability (`cli-execution:*`,
+`provider-auth:*`, `model-acceptance:*`, `review:vision`,
+`review:codex-checkout-read`) is removed from the executor's admitted capabilities
+instead, so only reviews that need it wait and the executor keeps claiming the
+rest (AGT-4653). The runner
 applies the same role-quota clamp locally before claiming. Queue input is the
 combined backlog of the legacy post-processing queue and current
 attempt-authority ReviewAttempts in state Pending (`GET
