@@ -150,10 +150,13 @@ def verify_serving_candidate(image, workspace, home):
 
 
 RETAINED_WEB_RELEASES = 3
-# Edge hold (lb_try_duration in Caddyfile.frontend) must exceed stop + wait.
-EDGE_HOLD_SECONDS = 240
-API_STOP_SECONDS = 30
-API_WAIT_SECONDS = 180
+# Edge hold (lb_try_duration in Caddyfile.frontend) must exceed stop + wait
+# and stay below the 100 s Cloudflare origin timeout, so a held request is
+# answered by the replacement before any outer proxy gives up. A candidate
+# that is not healthy inside the wait fails the switch.
+EDGE_HOLD_SECONDS = 90
+API_STOP_SECONDS = 10
+API_WAIT_SECONDS = 70
 
 
 def retain_web_assets(root, staged, release):
@@ -163,15 +166,19 @@ def retain_web_assets(root, staged, release):
     return names
 
 
-def copy_web_assets(root, staged, release):
+def copy_web_assets(root, staged, release, claimed=(), strict=False):
     """Copy one release's static files into the retained set without pruning.
 
     Files land atomically so the frontend never serves a partial asset.
     index.html is never retained because the shell must come from the serving
-    release. A retained file is never overwritten with other bytes: an
-    earlier release keeps the bytes it was served with, and a later release
-    with different bytes at the same path does not claim that path (it
-    serves its own copy from /srv/studio while it is current).
+    release. A path claimed by a kept release (or by a release staged earlier
+    in the same switch, passed in `claimed`) is never overwritten with other
+    bytes. With `strict`, a release that brings different bytes for such a
+    path is refused, because the URL could then serve only one of them and a
+    retained client would receive foreign bytes. Without `strict` (the
+    serving release, whose bytes clients already receive) the path is left
+    unclaimed. Files no kept release claims are leftovers of a rejected
+    candidate and may be replaced.
     Returns the paths this release claims.
     """
     root, staged = Path(root), Path(staged)
@@ -179,6 +186,7 @@ def copy_web_assets(root, staged, release):
     if not re.fullmatch(r"[0-9a-f]{12,64}", release):
         fail("retained web release needs a hex image identity")
     files.mkdir(parents=True, exist_ok=True)
+    claimed = set(claimed) | claimed_web_paths(root)
     names = []
     for source in sorted(staged.rglob("*")):
         relative = source.relative_to(staged)
@@ -190,7 +198,12 @@ def copy_web_assets(root, staged, release):
         if target.is_file():
             if digest(target) == digest(source):
                 names.append(relative.as_posix())
-            continue
+                continue
+            if relative.as_posix() in claimed:
+                if strict:
+                    fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
+                         "give changed static files a new name")
+                continue
         target.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(target.parent, 0o755)
         descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
@@ -206,6 +219,13 @@ def copy_web_assets(root, staged, release):
                 os.unlink(temporary)
         names.append(relative.as_posix())
     return names
+
+
+def claimed_web_paths(root):
+    """Paths claimed by the kept releases' manifests."""
+    releases = Path(root) / "releases"
+    manifests = [json.loads(path.read_text()) for path in releases.glob("*.json")] if releases.is_dir() else []
+    return {name for manifest in manifests for name in manifest["files"]}
 
 
 def record_web_releases(root, staged_releases):
@@ -241,7 +261,7 @@ def record_web_releases(root, staged_releases):
             path.rmdir()
 
 
-def stage_web_assets(root, source, release, from_image):
+def stage_web_assets(root, source, release, from_image, claimed=(), strict=False):
     """Copy /srv/studio out of a web image or running container into the retained set."""
     created = run(["docker", "create", source]) if from_image else None
     with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
@@ -250,7 +270,7 @@ def stage_web_assets(root, source, release, from_image):
         finally:
             if created:
                 subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
-        return release, copy_web_assets(root, staged, release)
+        return release, copy_web_assets(root, staged, release, claimed, strict)
 
 
 def stage_switch_web_assets(directory, env_file, data, web_image):
@@ -258,7 +278,8 @@ def stage_switch_web_assets(directory, env_file, data, web_image):
 
     Open tabs of the serving release keep loading their lazy chunks after the
     switch, and the candidate's files are in place before its shell is served.
-    The running bundle is copied first so its bytes win any path collision.
+    The running bundle is copied first; a candidate that changes the bytes
+    of a path the running or a kept release claims is refused.
     Returns a commit callable that records both releases and prunes; call it
     only after the cutover succeeded.
     """
@@ -270,7 +291,9 @@ def stage_switch_web_assets(directory, env_file, data, web_image):
     if running_web:
         running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
         staged.append(stage_web_assets(retained, running_web, running_image, from_image=False))
-    staged.append(stage_web_assets(retained, web_image, image_identity(web_image), from_image=True))
+    claimed = {name for _, names in staged for name in names}
+    staged.append(stage_web_assets(retained, web_image, image_identity(web_image), from_image=True,
+                                   claimed=claimed, strict=True))
     return lambda: record_web_releases(retained, staged)
 
 

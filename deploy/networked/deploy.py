@@ -271,8 +271,8 @@ class AvailabilitySampler:
         self.samples += 1
         if ok:
             if self._failing_since is not None:
-                # The streak lasts until this probe observed recovery.
-                self.longest = max(self.longest, started - self._failing_since)
+                # The streak lasts until this probe returned and observed recovery.
+                self.longest = max(self.longest, time.monotonic() - self._failing_since)
             self._failing_since = None
             return
         self.failures += 1

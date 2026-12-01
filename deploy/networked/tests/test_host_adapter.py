@@ -81,9 +81,9 @@ class HostAdapterTests(unittest.TestCase):
                 remote.switch_server(host, "previous-release", "web-image", {"STUDIO_API_DIGEST": "previous-digest"})
             verify.assert_called_once_with("previous-release", Path(folder) / "workspace", Path(folder) / "home")
             stage.assert_called_once_with(folder, str(env), Path(folder), "web-image")
-            self.assertEqual(["stop", "--timeout", "30", "api"], docker.call_args_list[1].args[0][-4:])
+            self.assertEqual(["stop", "--timeout", "10", "api"], docker.call_args_list[1].args[0][-4:])
             stage.return_value.assert_called_once_with()
-            self.assertEqual(["--wait", "--wait-timeout", "180", "api", "frontend"],
+            self.assertEqual(["--wait", "--wait-timeout", "70", "api", "frontend"],
                              docker.call_args_list[2].args[0][-5:])
 
     def test_wrong_rendered_generation_leaves_owner_and_environment_untouched(self):
@@ -376,9 +376,22 @@ class HostAdapterTests(unittest.TestCase):
                 return remote.retain_web_assets(root, staged, name * 12)
 
             self.assertEqual(["favicon.svg"], release("a"))
-            # The later release does not claim the path and cannot replace the bytes.
+            # The serving release leaves a changed path unclaimed and cannot replace the bytes.
             self.assertEqual([], release("b"))
             self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
+            # A candidate that changes a claimed path is refused before it is recorded.
+            staged = Path(folder) / "stage-c"
+            staged.mkdir()
+            (staged / "favicon.svg").write_text("icon c")
+            with self.assertRaisesRegex(RuntimeError, "retained asset favicon.svg"):
+                remote.copy_web_assets(root, staged, "c" * 12, strict=True)
+            self.assertEqual("icon a", (root / "files" / "favicon.svg").read_text())
+            # Bytes left by a rejected candidate are unclaimed and may be replaced.
+            (root / "files" / "stray.js").write_text("rejected")
+            (staged / "stray.js").write_text("next")
+            (staged / "favicon.svg").write_text("icon a")
+            self.assertEqual(["favicon.svg", "stray.js"], remote.copy_web_assets(root, staged, "c" * 12, strict=True))
+            self.assertEqual("next", (root / "files" / "stray.js").read_text())
 
     def test_rejected_switch_keeps_retained_bundles_until_cutover(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -417,18 +430,19 @@ class HostAdapterTests(unittest.TestCase):
     def test_failure_streak_is_measured_through_the_recovering_probe(self):
         sampler = deploy.AvailabilitySampler(["probe"], 1)
         results = iter([1, 0])
-        clock = iter([10.0, 10.0, 13.5])
+        clock = iter([10.0, 10.0, 13.5, 14.0])
         with patch.object(deploy.subprocess, "run", side_effect=lambda *a, **k: subprocess.CompletedProcess(a, next(results))), \
                 patch.object(deploy.time, "monotonic", side_effect=lambda: next(clock)):
             sampler.sample()
             sampler.sample()
-        self.assertEqual(3.5, sampler.longest)
+        self.assertEqual(4.0, sampler.longest)
 
     def test_edge_hold_outlasts_api_stop_and_health_wait(self):
         caddy = (ROOT.parents[0] / "compose" / "monolith-networked" / "Caddyfile.frontend").read_text()
         holds = {int(v) for v in __import__("re").findall(r"lb_try_duration (\d+)s", caddy)}
         self.assertEqual({remote.EDGE_HOLD_SECONDS}, holds)
         self.assertGreater(remote.EDGE_HOLD_SECONDS, remote.API_STOP_SECONDS + remote.API_WAIT_SECONDS)
+        self.assertLess(remote.EDGE_HOLD_SECONDS, 100)
 
     def test_retained_web_assets_refuse_links_and_unidentified_releases(self):
         with tempfile.TemporaryDirectory() as folder:
