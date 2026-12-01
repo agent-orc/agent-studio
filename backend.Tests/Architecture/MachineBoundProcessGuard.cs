@@ -95,6 +95,21 @@ internal static class MachineBoundProcessGuard
 
                 foreach (var invocation in invocations)
                 {
+                    // The bound overload is exact and also covers helpers imported by using static.
+                    var symbolInfo = model.GetSymbolInfo(invocation);
+                    var bound = (symbolInfo.Symbol is { } symbol ? [symbol] : symbolInfo.CandidateSymbols)
+                        .OfType<IMethodSymbol>()
+                        .Where(method => !method.IsAbstract)
+                        .SelectMany(method => method.OriginalDefinition.DeclaringSyntaxReferences)
+                        .Select(reference => reference.GetSyntax())
+                        .OfType<MethodDeclarationSyntax>()
+                        .ToArray();
+                    if (bound.Length > 0)
+                    {
+                        foreach (var helper in bound) pending.Push(helper);
+                        continue;
+                    }
+
                     var expression = invocation.Expression;
                     var receiver = expression switch
                     {
