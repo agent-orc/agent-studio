@@ -215,6 +215,8 @@ public sealed class TaskTransitionService
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (ActiveBatchMemberRefusal(info, targetState, cause, batchWithdrawalId) is { } batchRefusal)
             return batchRefusal;
         if (reissueInstructions is not null

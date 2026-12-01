@@ -53,6 +53,10 @@ export interface ProjectPlacement {
 }
 
 export interface RepositoryStatus {
+  codingPlacement?: ProjectPlacement | null;
+  reviewProviders?: readonly string[] | null;
+  requireDifferentHostFailureDomain?: boolean;
+  requireHostProjectPolicy?: boolean;
   registration: {
     projectId: string;
     repositoryUrl: string;

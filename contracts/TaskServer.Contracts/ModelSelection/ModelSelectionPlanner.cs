@@ -306,7 +306,7 @@ public static class ModelSelectionPlanner
     public static ClaimRouteSelection ClaimRoute(
         MechanicalFreshRunRoute? mechanicalRoute,
         ContinuationIntentProjection? continuationIntent,
-        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null)
+        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null, SelectionPins? primaryRoute = null)
     {
         if (modelSelection is { ShouldLaunch: true })
             return new(modelSelection.Route.CliType, modelSelection.Route.Model, modelSelection.Route.ThinkingLevel,
@@ -317,6 +317,9 @@ public static class ModelSelectionPlanner
             return new(mechanicalRoute.CliType, mechanicalRoute.Model, mechanicalRoute.ThinkingLevel,
                 CleanContext: true, HasRoute: true);
         var selected = continuationIntent is { Receipt.ExplicitSelection: true } intent ? intent : null;
+        if (selected is null && providerFallback is null && primaryRoute is not null)
+            return new(primaryRoute.CliType, primaryRoute.Model, primaryRoute.ThinkingLevel,
+                CleanContext: false, HasRoute: true);
         var fields = selected?.Selection;
         var fallback = selected is null ? providerFallback : null;
         return new(
@@ -750,15 +753,16 @@ public static class ModelSelectionPlanner
         var route = tier.VendorOverrides.Values
             .Append(new ModelRoutingVendorOverride { Model = tier.Model, ThinkingLevel = tier.ThinkingLevel });
         return route.Any(candidate =>
-            string.Equals(FamilyEquivalent(normalizeModelId(candidate.Model)), FamilyEquivalent(model), StringComparison.OrdinalIgnoreCase)
+            string.Equals(NormalizeModelForFloor(normalizeModelId(candidate.Model)), NormalizeModelForFloor(model), StringComparison.OrdinalIgnoreCase)
             && ThinkingAtLeast(thinkingLevel, candidate.ThinkingLevel));
     }
 
     /// <summary>Older generations count as their current family for the floor check.</summary>
-    private static string FamilyEquivalent(string? value) => value switch
+    public static string NormalizeModelForFloor(string? value) => value switch
     {
-        "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => "claude-opus-5",
-        "claude-sonnet-4-6" or "claude-sonnet-4-5" => "claude-sonnet-5",
+        "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
+        "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,
+        "claude-haiku-4-5" => ClaudeCliRelease.Haiku55,
         "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",
         _ => value ?? string.Empty,

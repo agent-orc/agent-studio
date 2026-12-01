@@ -260,6 +260,33 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             Assert.Equal(0, (await unavailable.Retries.RunOnceAsync()).Retried);
             Assert.Equal(0, unavailable.Gate.Invocations);
         }
+        if (relocate)
+        {
+            // Same reserved section, different SshHost: the reservation pins the host.
+            var replaced = Build(secondAlternateHost: "replaced-gate");
+            var blocked = await replaced.Retries.RetryNowAsync(replaced.Scanner.FindJob(id, _watchPath)!);
+            Assert.Equal(GateEnvironmentRetryReasons.ReplayChanged, blocked.Code);
+            Assert.Equal(0, (await replaced.Retries.RunOnceAsync()).Retried);
+            Assert.Equal(0, replaced.Gate.Invocations);
+
+            // A reservation saved before the host pin cannot prove its host and is refused.
+            var legacy = Build(alternateHost: "new-gate", secondAlternateHost: reservedHost);
+            var legacyJob = legacy.Scanner.FindJob(id, _watchPath)!;
+            var pinned = legacy.Retries.Evaluate(legacyJob, legacy.Integration.BuildLookup([legacyJob])[legacyJob.TaskKey],
+                GateEnvironmentRetryOptions.Default).Host!;
+            var unpinned = pinned with
+            {
+                ReplayReservations = pinned.ReplayReservations.ToDictionary(
+                    entry => entry.Key, entry => entry.Value with { RelocationHost = null }),
+            };
+            Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath, pinned, unpinned));
+            var refused = await legacy.Retries.RetryNowAsync(legacyJob);
+            Assert.Equal(GateEnvironmentRetryReasons.ReplayChanged, refused.Code);
+            Assert.Equal(0, (await legacy.Retries.RunOnceAsync()).Retried);
+            Assert.Equal(0, legacy.Gate.Invocations);
+            Assert.True(GateEnvironmentHostRepairs.TryWrite(_watchPath,
+                GateEnvironmentHostRepairs.Read(_watchPath, pinned.Host, pinned.Fingerprint), pinned));
+        }
 
         var restarted = Build(alternateHost: relocate ? "new-gate" : null,
             secondAlternateHost: relocate ? reservedHost : null);

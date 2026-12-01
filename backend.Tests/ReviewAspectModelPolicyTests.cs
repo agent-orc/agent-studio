@@ -48,7 +48,7 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         var choice = ReviewAspectModelPolicy.ResolveDefault(cli, null);
 
         Assert.Equal(CliTypes.Claude, choice.CliType);
-        Assert.Equal(ModelMetadataRegistry.DefaultForCli(CliTypes.Claude), choice.Model);
+        Assert.Equal(ModelIds.ClaudeOpus5, choice.Model);
         Assert.True(ModelMetadataRegistry.IsCompatibleWithCli(CliTypes.Claude, choice.Model));
         Assert.Null(choice.Fault);
     }

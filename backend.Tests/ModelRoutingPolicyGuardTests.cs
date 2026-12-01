@@ -151,6 +151,18 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.Equal(ModelIds.Gpt62Sol, recommendation.Model);
     }
 
+    [Theory]
+    [InlineData(TaskTypes.Chore, "Small cleanup", ModelIds.ClaudeHaiku55, "low")]
+    [InlineData(TaskTypes.Feature, "Add a settings panel", ModelIds.ClaudeSonnet55, "medium")]
+    [InlineData(TaskTypes.Bug, "Prevent stale-write data-loss", ModelIds.ClaudeOpus55, "high")]
+    public void Claude_qualification_uses_the_current_available_tier(string type, string title, string id, string effort)
+    {
+        var catalogue = ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true);
+        var route = new ModelRoutingPolicyRegistry().Recommend(type, catalogue, economyMode: false, title: title);
+        Assert.Equal(id, route.Model);
+        Assert.Equal(effort, route.ThinkingLevel);
+    }
+
     [Fact]
     public void Economy_mode_lowers_a_feature_card_one_step_to_terra_not_below_its_floor()
     {
