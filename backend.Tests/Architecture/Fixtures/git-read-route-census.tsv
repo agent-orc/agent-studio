@@ -91,6 +91,7 @@
 /api/diagnostics/last-crash	free	-	-	-
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
+/api/diagnostics/memory-footprint	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
 /api/drift/{project}/actions/docs-marketing-drift/prompt	free	-	-	-
@@ -119,6 +120,7 @@
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
+/api/gate-economics/lane-hours	free	-	-	-
 /api/git/branch-sweep/history	free	-	-	-
 /api/git/branch-sweep/latest	free	-	-	-
 /api/git/branch-sweep/plan	reachable	gap	AGT-3017 route ownership	AGT-3017 project views and maintenance
@@ -150,6 +152,7 @@
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
 /api/orchestration/decision-receipts/spend	free	-	-	-
@@ -168,6 +171,7 @@
 /api/orchestrator/sessions/	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
+/api/personas/installation/assignments/	free	-	-	-
 /api/personas/installation/duties/{duty}	free	-	-	-
 /api/personas/installation/model-watch/	free	-	-	-
 /api/pickup-holds	free	-	-	-
@@ -352,6 +356,8 @@
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/review	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/state	free	-	-	-
 /api/projects/{project}/operator-cases/	free	-	-	-
 /api/projects/{project}/operator-cases/export	free	-	-	-
 /api/projects/{project}/operator-cases/{caseId:guid}	free	-	-	-

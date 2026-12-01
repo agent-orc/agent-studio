@@ -327,6 +327,35 @@ public sealed class RunnerCredentialBindingTests
     }
 
     [Fact]
+    public async Task A_coding_enrolment_of_a_roleless_runner_without_the_claim_scope_can_claim_coding_work()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        var alphaTask = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        var legacy = await server.CreateRunnerAsync("coder", role: null,
+            scopes: [TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead]);
+        using var legacyRunner = server.Client(legacy.Credential);
+        const string claims = "/api/v1/runners/coder/claims";
+        var claimRequest = new ClaimRequest("coder", "coder:1");
+        using var before = await legacyRunner.PostAsJsonAsync(claims, claimRequest);
+        await AssertRefusedAsync(before, "insufficient-scope");
+
+        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+
+        Assert.Equal(RunnerCredentialRoles.Coding, coder.Principal.Role);
+        Assert.Equal("host-a", coder.Principal.BoundHostId);
+        Assert.Contains(TaskServerScopes.RunsWrite, coder.Principal.Scopes);
+        using var after = await legacyRunner.PostAsJsonAsync(claims, claimRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+        using var runner = server.Client(coder.Credential);
+        await RegisterAsync(runner, Coding("coder", "host-a"));
+        Assert.Equal(alphaTask.TaskId, (await ClaimAsync(runner, "coder")).Task!.TaskId);
+        Assert.Contains(TaskServerScopes.RunsClaim, coder.Principal.Scopes);
+    }
+
+    [Fact]
     public async Task A_copied_credential_cannot_register_from_another_host()
     {
         using var temp = new TempDirectory();
