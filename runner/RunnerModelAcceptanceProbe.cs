@@ -13,6 +13,9 @@ internal sealed class RunnerModelAcceptanceProbe
     internal static readonly TimeSpan CapacityTtl = TimeSpan.FromMinutes(15);
 
     internal static readonly TimeSpan LaunchRefusalTtl = TimeSpan.FromMinutes(15);
+    internal const int DefaultTimeoutSeconds = 120;
+    internal static readonly TimeSpan InconclusiveRetry = TimeSpan.FromMinutes(10);
+    private static readonly ProcessResult NoAnswer = new(124, "", "Model acceptance probe received no answer in time.");
     private readonly Dictionary<string, (string Subscription, DateTime At, IReadOnlyList<HostQuotaWindowDto> Windows)> _usage = new();
     private readonly Dictionary<string, (string? Generation, DateTimeOffset Since, DateTimeOffset Until)> _limits = new();
 
@@ -27,6 +30,7 @@ internal sealed class RunnerModelAcceptanceProbe
     private Func<string, string?> _generation = _ => null;
     private Action<string, ProcessResult, DateTimeOffset>? _quotaRefused;
     private Func<DateTimeOffset> _clock = () => DateTimeOffset.UtcNow;
+    private TimeSpan _timeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
     private IReadOnlyList<(string Provider, string Model)> _configured = [];
     private readonly Dictionary<string, string> _catalogueRevision = new(StringComparer.Ordinal);
     // Causal order for the server: a verdict written after the server saw a
@@ -60,7 +64,8 @@ internal sealed class RunnerModelAcceptanceProbe
     internal void Configure(
         Func<string, string, CancellationToken, Task<ProcessResult>> launch,
         Func<string, string?> generation,
-        Func<DateTimeOffset>? clock = null, Action<string, ProcessResult, DateTimeOffset>? quotaRefused = null)
+        Func<DateTimeOffset>? clock = null, Action<string, ProcessResult, DateTimeOffset>? quotaRefused = null,
+        TimeSpan? timeout = null)
     {
         lock (_sync)
         {
@@ -68,6 +73,7 @@ internal sealed class RunnerModelAcceptanceProbe
             _generation = generation;
             _quotaRefused = quotaRefused;
             _clock = clock ?? (() => DateTimeOffset.UtcNow);
+            _timeout = timeout ?? TimeSpan.FromSeconds(DefaultTimeoutSeconds);
             _verdicts.Clear();
             _awaitingAcknowledgement.Clear();
             _usage.Clear();
@@ -99,6 +105,7 @@ internal sealed class RunnerModelAcceptanceProbe
                         : _limits.TryGetValue(provider, out var limit) && limit.Generation == currentGeneration && limit.Until > _clock()
                             ? $"Provider usage window is exhausted until {limit.Until:O}."
                             : "Model acceptance has not been checked for this login.",
+                    ExpiresAt: current ? verdict!.ExpiresAt?.UtcDateTime : null,
                     CredentialGeneration: currentGeneration,
                     CredentialObservedAt: current ? verdict!.ObservedAt.UtcDateTime : null,
                     ProbeSequence: status == "ready" ? verdict!.Sequence : horizon);
@@ -247,10 +254,12 @@ internal sealed class RunnerModelAcceptanceProbe
                 string? generation;
                 bool cached;
                 long started;
+                TimeSpan timeout;
                 lock (_sync)
                 {
                     started = _sequence;
                     launch = _launch;
+                    timeout = _timeout;
                     generation = _generation(provider);
                     if (_awaitingAcknowledgement.Contains(CapabilityProtocol.ModelAcceptance(provider, model))) continue;
                     if (_limits.TryGetValue(provider, out var limit) && limit.Generation == generation && limit.Until > _clock()) continue;
@@ -262,25 +271,31 @@ internal sealed class RunnerModelAcceptanceProbe
                                 ? generation?.StartsWith("daemon-session:", StringComparison.Ordinal) == true
                                     ? TimeSpan.FromHours(6)
                                     : TimeSpan.MaxValue
-                                : TimeSpan.FromMinutes(10)));
+                                : InconclusiveRetry));
                 }
                 if (cached || launch is null || generation is null) continue;
                 ProcessResult result;
+                using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                bounded.CancelAfter(timeout);
                 try
                 {
-                    using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    bounded.CancelAfter(TimeSpan.FromSeconds(45));
                     result = await launch(provider, model, bounded.Token);
+                    bounded.Token.ThrowIfCancellationRequested();
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                catch (TimeoutException) when (!ct.IsCancellationRequested)
                 {
-                    result = new ProcessResult(1, "", "Model acceptance probe timed out.");
+                    result = NoAnswer;
+                }
+                catch (OperationCanceledException) when (bounded.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    result = NoAnswer;
                 }
                 catch (Exception exception) when (!ct.IsCancellationRequested)
                 {
                     result = new ProcessResult(1, "",
                         $"Model acceptance probe failed: {exception.GetType().Name}.");
                 }
+                ct.ThrowIfCancellationRequested();
 
                 // Another host-local real probe (the provider auth canary) held
                 // the shared lock, so this model was never asked. Recording that
@@ -290,7 +305,10 @@ internal sealed class RunnerModelAcceptanceProbe
                     && result.StdErr == ProviderRealRequestHostFlight.InProgress) continue;
                 var access = ProviderAccessClassifier.ClassifyRun(result.ExitCode, result.StdOut, result.StdErr,
                     observedAt: _clock());
-                var status = result.ExitCode == 0 ? "ready" :
+                var verifiesRoute = result.ExitCode == 0 && (provider != CliSelection.ClaudeCli
+                    || ClaudeCliRelease.MinimumVersionForModel(model) is null
+                    || ObservedRequestedModel(result, model));
+                var status = verifiesRoute ? "ready" :
                     access.Kind == ProviderAccessEvidenceKind.RequestRejected && IsModelRejection(result, model)
                         ? "unavailable" : "unknown";
                 lock (_sync)
@@ -315,12 +333,20 @@ internal sealed class RunnerModelAcceptanceProbe
                     _verdicts[CapabilityProtocol.ModelAcceptance(provider, model)] = new ModelVerdict(
                         generation, status,
                         status == "ready" ? "A real request was accepted for this model."
+                            : result == NoAnswer ? NoAnswer.StdErr
                             : "The model acceptance probe could not verify this route.",
-                        _clock(), ++_sequence);
+                        _clock(), ++_sequence,
+                        result == NoAnswer ? _clock().Add(InconclusiveRetry) : null);
                 }
             }
         }
         finally { _refresh.Release(); }
+    }
+
+    internal static bool ObservedRequestedModel(ProcessResult result, string model)
+    {
+        var usage = RemoteReviewAgentCommandRunner.ParseUsage(result.StdOut, model, CliSelection.ClaudeCli);
+        return !usage.ModelMismatch && usage.ModelUsage.Any(row => row.ModelSource == "observed");
     }
 
     internal static bool IsModelRejection(ProcessResult result, string model)

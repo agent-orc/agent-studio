@@ -25,13 +25,13 @@ export function providerBadgeWaitReason(badge: ProviderAuthBadge, hostConnected:
   if (badge.state !== 'ok') return null;
   if (!hostConnected) return 'Host has no fresh heartbeat.';
   if (!badge.reachable) return 'Provider probe cannot reach this host.';
-  return !badge.lastSeenAt || nowMs - Date.parse(badge.lastSeenAt) >= 5 * 60_000
-    ? 'Provider probe is stale.' : null;
+  return providerBadgeReady(badge, nowMs) ? null : 'Provider probe is stale.';
 }
 
 export function providerBadgeReady(badge: ProviderAuthBadge, nowMs: number): boolean {
   return badge.reachable && badge.state === 'ok' && !!badge.lastSeenAt
-    && nowMs - Date.parse(badge.lastSeenAt) < 5 * 60_000;
+    && nowMs - Date.parse(badge.lastSeenAt) < 5 * 60_000
+    && !!badge.advertisedAt && nowMs - Date.parse(badge.advertisedAt) < 5 * 60_000;
 }
 
 /** Host Git setup state on the shared indicator: waiting on the operator warns, in-flight work runs. */

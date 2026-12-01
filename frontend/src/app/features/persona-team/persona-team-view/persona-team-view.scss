@@ -8,7 +8,7 @@
 .team-actions button, .team-actions select, .team-filters select, .team-link, .team-catalogue button, .team-charter button { min-height: 34px; border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); border-radius: var(--studio-compat-radius-13); padding: var(--studio-compat-space-7) var(--studio-compat-space-5); background: var(--studio-card-muted-bg, var(--studio-compat-surface-24)); color: inherit; font: inherit; cursor: pointer; }
 .team-actions button:disabled, .team-catalogue button:disabled { cursor: default; opacity: .5; }
 .team-actions label, .team-filters label { display: grid; gap: var(--studio-compat-space-1); font-size: var(--studio-compat-type-6); color: var(--studio-text-muted, var(--studio-compat-ink-22)); }
-.team-actions .team-primary { background: var(--studio-accent, var(--studio-compat-surface-25)); color: var(--studio-compat-ink-23); border-color: transparent; }
+.team-actions .team-primary { background: var(--studio-accent); color: var(--studio-on-accent); border-color: transparent; }
 .team-pool { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--studio-compat-space-15) 0 var(--studio-compat-space-16); border: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg, var(--studio-compat-surface-24)); }
 .team-pool > div { display: grid; gap: var(--studio-compat-space-1); padding: var(--studio-compat-space-17) var(--studio-compat-space-8); border-right: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); }
 .team-pool > div:last-child { border-right: 0; }
@@ -40,6 +40,8 @@
 .team-importance { min-width: 30px; font-size: var(--studio-font-size-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
 .team-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--studio-compat-space-5); padding: var(--studio-compat-space-3) var(--studio-spacing-4); }
 .team-row small { display: block; }
+.team-report-usage { font-variant-numeric: tabular-nums; }
+.team-report-items { margin-block: var(--studio-spacing-2); padding-inline-start: var(--studio-spacing-4); }
 .team-charter, .team-catalogue { margin-top: var(--studio-compat-space-8); padding: var(--studio-compat-space-8); }
 .team-charter h2:not(:first-child) { margin-top: var(--studio-compat-space-9); }
 .team-message, .team-error { padding: var(--studio-spacing-4); color: var(--studio-text-muted, var(--studio-compat-ink-22)); }

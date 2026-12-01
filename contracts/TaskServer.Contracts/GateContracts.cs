@@ -207,21 +207,26 @@ public sealed record GateLease(
     string ResourceNamespace,
     int PortBase,
     int GrantHalfCores = 0,
-    long AllocationVersion = 0);
+    long AllocationVersion = 0,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 public sealed record GateClaimRequest(
     string ExecutorId,
     string InstanceId,
     int AvailableGateSlots = 1,
     int RequestedTtlSeconds = 120,
-    bool ExcludePostMerge = false);
+    bool ExcludePostMerge = false,
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record GateClaimResponse(
     string Status,
     GateSubject? Subject = null,
     GateAttempt? Attempt = null,
     GateLease? Lease = null,
-    string? Message = null);
+    string? Message = null,
+    string? AdmissionReason = null,
+    RuntimeCapacitySettingsDto? RuntimeCapacity = null);
 
 public sealed record GateAuthority(
     string ExecutorId,

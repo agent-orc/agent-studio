@@ -55,7 +55,7 @@ public static class ReviewReportDiagnosisPolicy
             .ToHashSet(StringComparer.OrdinalIgnoreCase)
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var verdicts = request.Verdicts.Select(verdict => semanticAspects.Contains(verdict.Aspect)
-            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ChangedPaths ?? [])
+            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ReviewedPaths ?? [])
             : verdict).ToArray();
         request = request with { Verdicts = verdicts };
         if (IsDiagnosisContractUnsupported(request))
@@ -73,8 +73,7 @@ public static class ReviewReportDiagnosisPolicy
         var unattributedTestConcern = false;
         foreach (var command in failed)
         {
-            var clean = request.Commands.FirstOrDefault(repeat => repeat.StepId == command.StepId
-                && repeat.Phase == "clean-repeat" && repeat.WorkspaceRole == "clean-repeat");
+            var clean = ReviewRepeatFilterPolicy.DecidingRepeat(command, request.Commands);
             var precedingBuild = command.Arguments.Any(argument =>
                     argument.Contains("--no-build", StringComparison.Ordinal))
                 ? plan?.Commands.TakeWhile(step => step.StepId != command.StepId)
@@ -98,7 +97,8 @@ public static class ReviewReportDiagnosisPolicy
                         .FirstOrDefault(step => step.StepId == command.StepId)?.BaselineMode)
                     && (clean is not null || !blockedByBaselineBuild)
                     && ReviewRepeatFilterPolicy.RequiresAssertionProof(command, clean));
-            if (command.AssertionEvidence.Count > ReviewRepeatFilterPolicy.MaximumAssertionControls
+            var contradictedProduct = command.Diagnosis?.ChargesCard == true && clean?.ExitCode == 0;
+            if (contradictedProduct || command.AssertionEvidence.Count > ReviewRepeatFilterPolicy.MaximumAssertionControls
                 || (requiresAssertionProof && !command.AssertionEvidence.Any(proof =>
                     ReviewRepeatFilterPolicy.HasCompleteAssertionProof(proof, command, request.Commands))))
             {
@@ -106,7 +106,9 @@ public static class ReviewReportDiagnosisPolicy
                 // Check before disposition shortcuts: losing proof cannot make
                 // a reproduced candidate-only assertion non-blocking either.
                 var assertions = ReviewRepeatFilterPolicy.CandidateOnlyFailures(command).ToArray();
-                var reason = assertions.Length == 0
+                var reason = contradictedProduct
+                    ? $"The clean repeat of {command.StepId} passed without a matching candidate failure on confirmation."
+                    : assertions.Length == 0
                     ? $"Incomplete exact-test assertion evidence for {command.StepId}. No original candidate-only failure was recorded."
                     : $"Incomplete exact-test assertion evidence for {command.StepId}: {string.Join(", ", assertions)}.";
                 var incomplete = new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.FirstOccurrence, 0.2,
@@ -193,6 +195,7 @@ public static class ReviewReportDiagnosisPolicy
                 Outcome = "ProductFailure",
                 FailureClassification = DeliveryFailureDiagnosis.Product,
             };
+        if (ReviewDeliveryRange.MissingFromContainedReview(request)) return request;
         if (nonProduct is not null)
             return request with { Outcome = "ReviewInfra", FailureClassification = nonProduct };
         if (integrationBranchDefect)

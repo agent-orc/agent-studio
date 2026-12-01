@@ -22,6 +22,7 @@ public static class TaskServerScopes
     public const string ReviewsWrite = "reviews:write";
     public const string OrchestrationClaim = "orchestration:claim";
     public const string OrchestrationWrite = "orchestration:write";
+    public const string ModelCallsImport = "model-calls:import";
     public const string Management = "management";
     public const string EventsSubscribe = "events:subscribe";
     public const string EventsWrite = "events:write";
@@ -31,7 +32,8 @@ public sealed record CreatePrincipalRequest(
     string PrincipalId,
     string Kind,
     IReadOnlyList<string>? Scopes = null,
-    string? RunnerId = null);
+    string? RunnerId = null,
+    string? HostId = null);
 
 public sealed record RotatePrincipalRequest(
     int? OverlapSeconds = null,

@@ -15,7 +15,11 @@ public static class ReviewFindingMergePolicy
         var pairs = verdicts.Select(verdict => (Verdict: verdict,
             Finding: new ReviewFollowUpFinding(verdict.Aspect, verdict.Status, verdict.Summary,
                 verdict.EvidenceChecked, verdict.Missing, verdict.Classification)
-            { FindingId = verdict.FindingClaims?.FirstOrDefault()?.Id })).ToArray();
+            {
+                // A structured verdict has its own identity even when settlement rejected every claim.
+                FindingId = verdict.FindingClaims?.FirstOrDefault()?.Id
+                    ?? (verdict.FindingClaims is not null ? string.Empty : null),
+            })).ToArray();
         return Merge(pairs.Select(pair => pair.Finding))
             .Select(finding => pairs.First(pair => ReferenceEquals(pair.Finding, finding)).Verdict)
             .ToArray();

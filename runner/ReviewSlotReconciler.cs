@@ -87,11 +87,7 @@ internal static class ReviewSlotRecoveryPolicy
             reason = $"review attempt is server-side status '{serverAttempt.Status}'";
             return false;
         }
-        if (!string.Equals(serverAttempt.AttemptId, localAttempt.AttemptId, StringComparison.Ordinal)
-            || !string.Equals(serverAttempt.SubjectId, localAttempt.SubjectId, StringComparison.Ordinal)
-            || serverAttempt.Fence != lease.Fence
-            || !string.Equals(serverAttempt.ExecutorId, lease.ExecutorId, StringComparison.Ordinal)
-            || !string.Equals(serverAttempt.HostId, lease.HostId, StringComparison.Ordinal))
+        if (!MatchesFence(localAttempt, lease, serverAttempt))
         {
             reason = "server-side review authority does not match the persisted lease";
             return false;
@@ -105,6 +101,10 @@ internal static class ReviewSlotRecoveryPolicy
         reason = "server-side review attempt and unexpired persisted lease match";
         return true;
     }
+
+    internal static bool MatchesFence(ReviewAttemptDto local, ReviewLeaseDto lease, ReviewAttemptDto remote)
+        => remote.AttemptId == local.AttemptId && remote.SubjectId == local.SubjectId
+            && remote.Fence == lease.Fence && remote.ExecutorId == lease.ExecutorId && remote.HostId == lease.HostId;
 }
 
 /// <summary>
@@ -163,11 +163,23 @@ internal sealed class ReviewSlotReconciler
 
             bool? leaseValid = null;
             var reason = process.Reason;
-            if (!process.Live && !exceedsMaximumDormantAge)
+            var holdsGrant = slot.Claim.PhysicalGrant?.Limits is not null;
+            if (!process.Live && (!exceedsMaximumDormantAge || holdsGrant))
             {
                 try
                 {
                     var serverAttempt = await _getAttempt(slot.AttemptId, shutdown);
+                    if (holdsGrant && serverAttempt is not null
+                        && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt)
+                        && (serverAttempt.Status is "reported" or "process-unknown"
+                            || (serverAttempt.Status == "leased" && slot.Claim.Lease!.ExpiresAt <= utcNow)))
+                    {
+                        var cleanup = serverAttempt.Status == "reported" || !hasDurableResult;
+                        if (cleanup) slot = _state.Save(slot with { Phase = "report-accepted" });
+                        continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach,
+                            cleanup ? "fenced physical cleanup pending" : "durable review result requires fence recovery"));
+                        continue;
+                    }
                     leaseValid = ReviewSlotRecoveryPolicy.LeaseMatches(
                         slot,
                         serverAttempt,
@@ -191,7 +203,7 @@ internal sealed class ReviewSlotReconciler
             var action = ReviewSlotRecoveryPolicy.Decide(
                 process.Live,
                 hasDurableResult,
-                exceedsMaximumDormantAge,
+                exceedsMaximumDormantAge && !holdsGrant,
                 leaseValid,
                 DurableReviewProcess.CanRelaunch(slot));
             switch (action)
@@ -264,6 +276,8 @@ internal sealed class ReviewSlotReconciler
 
     private async Task MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
     {
+        if (slot.Claim.PhysicalGrant is { } grant)
+            WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log);
         try
         {
             slot = _state.Save(slot with

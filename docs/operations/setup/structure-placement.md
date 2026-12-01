@@ -21,7 +21,7 @@ Source: `backend/Features/Management/Connectivity/` (`StructureProjection`,
 | Studio server | `machine:{Structure:MachineId}`, default `machine:studio-server` | What the API observes about its own machine |
 | API, web, edge, engine | `component:{machineId}:api`, `:web`, `:edge`, `:engine` | The API itself, engine readiness, forwarded requests, and a host container report |
 | Container a host's container runtime lists | `observed-container:{hostId}:{name}` | Host container report |
-| Control connection of a host | `link:machine:{hostId}>component:{machineId}:api:control` | Host telemetry. A receiver-observed peer can update its kind to `runner-to-server`. |
+| Observed runner connection | `link:machine:{hostId}>component:{machineId}:api:control` | Host telemetry or a receiver-observed heartbeat. |
 | Supervised runner link | `link:machine:{machineId}>machine:{hostId}:{kind}` | `RunnerLinks` state |
 
 A node that reports and is not declared has `provenance: "observed"` and the
@@ -209,10 +209,10 @@ Links still refer to that API by its component ID.
 [Recorded workspace response](../../../testdata/structure/workspace.json)
 
 In schema 2 a reported runner control connection has kind `control`. Schema 3
-keeps that kind for legacy reports. When a heartbeat includes receiver-observed
-peer information, the same link has kind `runner-to-server` and keeps its
-existing `link:{from}>{to}:control` ID. A peer observation with no existing
-control link creates a `runner-to-server` link with that kind in its ID.
+keeps that kind for legacy reports. An observed runner connection always uses
+`link:{from}>{to}:control` when there is no matching declaration. When a
+heartbeat includes receiver-observed peer information, the connection has kind
+`runner-to-server`. The ID is the same even when the control status is unknown.
 For several runners on one host, the newest receiver timestamp supplies the
 shared link's health, address class, transport and accompanying round trip.
 The heartbeat expires after 90 seconds. A matching declared connection keeps
@@ -325,3 +325,38 @@ workspace projection with the affected modes marked `unknown`. When Studio
 has no standalone Task Server configured, it uses `off` for dynamic placement,
 `slot` for gate admission and `false` for the credential canary. Work
 container mode comes separately from fresh runner containment advertisements.
+
+## Execution history API
+
+`GET /api/v1/operations/structure/execution` returns the shared Structure
+worker's execution observations. The route requires `workspace.operate`.
+Workload identities also require `project.read` for the associated project.
+The optional `?project={id}` narrows current and historical workloads and
+returns 404 when the project is unknown or outside the caller's scope.
+Capacity measurements describe installation infrastructure and remain
+workspace-wide. Responses set `Cache-Control: no-store`.
+
+The worker samples at most once every 15 seconds and keeps 15 minutes of
+history in memory. Each frame accepts up to 128 runner reports, 128 container
+measurements, and 128 active leases. `capacityTruncated` and
+`workloads.incomplete` indicate partial observations. A browser read only
+uses the published history. History starts empty when Studio starts.
+
+- `hostCpu` reports whole-host CPU percent and logical cores from the
+  heartbeat, once per machine per frame. A VM's percentage uses its own
+  kernel and cores.
+- `containerCpu` reports CPU cores used from the container cgroup rate.
+  `task-server` identifies standalone Task Server and `api` identifies the
+  Studio API. Rates can be null while counters are unavailable or warming up.
+- `roleSlots` keeps each executor instance's advertised and occupied slots
+  with separate source timestamps. An absent occupied measurement stays null.
+- `workloads` records coding and review lease bindings as observed in each
+  frame. Its bindings carry the project, card, attempt, executor instance and
+  location. An empty list records an observation with no visible bindings.
+  A null list indicates an unavailable authority observation.
+  `currentWorkloads` removes expired bindings using the response's `asOf`
+  time. Historical frames retain the bindings and expiry times they observed.
+
+Compare each source's `observedAt` and `freshUntil` against the frame time or
+response `asOf`. Capacity lists contain new observations since the previous
+frame. A source can be unchanged across a frame and expire between frames.

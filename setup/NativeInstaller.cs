@@ -25,7 +25,8 @@ internal sealed record HostConfiguration(
     string? GitRemote,
     string? GitPushRemote,
     int MaxParallelism,
-    string? GitSshKeyFile = null);
+    string? GitSshKeyFile = null,
+    string? HostId = null);
 
 internal sealed class NativeInstaller(
     InstallPaths paths,
@@ -602,6 +603,8 @@ internal sealed class NativeInstaller(
             // rejects the removed RUNNER_CLI_BIN / RUNNER_CLI_ARGS at startup.
             $"RUNNER_CLI_TYPE={EnvironmentValue(configuration.CliType)}",
         };
+        if (configuration.HostId is not null)
+            lines.Add($"RUNNER_HOSTNAME={EnvironmentValue(configuration.HostId)}");
         if (configuration.ClaudePath is not null)
             lines.Add($"RUNNER_CLAUDE_CLI_BIN={EnvironmentValue(configuration.ClaudePath)}");
         if (configuration.CodexPath is not null)
@@ -882,6 +885,8 @@ internal sealed class NativeInstaller(
             Environment=HOME={configuration.HomeDirectory}
             EnvironmentFile={environmentPath}
             ExecStart={paths.HostOpt}/current/agent-host --poll
+            # Acceptance probes are daemon-owned and must end even after a forced stop.
+            ExecStopPost={paths.HostOpt}/current/agent-host model-probe-cleanup --help
             Restart=always
             RestartSec=10s
             TimeoutStopSec=90s
@@ -895,7 +900,7 @@ internal sealed class NativeInstaller(
             # gives every detached worker its own cpu.max / cpu.weight / pids.max
             # envelope there. Only cpu and pids are delegated; the role aggregate
             # below stays systemd-owned.
-            Delegate=cpu pids
+            Delegate=cpu pids memory
             # systemd (254+) parks the daemon itself in this subgroup; cgroup v2
             # refuses to put a process into a cgroup that distributes controllers.
             DelegateSubgroup=daemon

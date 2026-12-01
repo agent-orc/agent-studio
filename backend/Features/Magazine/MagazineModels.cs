@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -118,6 +119,7 @@ public sealed record MagazineRevision
     public required string Body { get; init; }
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
 }
 
 /// <summary>
@@ -139,6 +141,9 @@ public sealed record MagazineArticleHead
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public int BodyBytes { get; init; }
     public int? LeadImportance { get; init; }
+    public string? ResearchOwner { get; init; }
+    public IReadOnlyDictionary<string, MagazinePublication> ResearchDeliveries { get; init; }
+        = new Dictionary<string, MagazinePublication>();
     public bool Pinned { get; init; }
     public DateTime? ArchivedAt { get; init; }
 }
@@ -190,6 +195,7 @@ public sealed record MagazineArticle(
     string Body)
 {
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
     public int? LeadImportance => Items.FirstOrDefault()?.Importance;
 
     [JsonPropertyOrder(-1)]

@@ -22,6 +22,19 @@ public sealed class RunnerServiceUnitTests
         Assert.Contains("RestartSec=10s", content);
     }
 
+    [Theory]
+    [InlineData("deploy/systemd/agent-host.service")]
+    [InlineData("deploy/agent-host/systemd/agent-host.service")]
+    [InlineData("scripts/remote-runner-onboard.sh")]
+    [InlineData("setup/NativeInstaller.cs")]
+    public void Installed_units_run_probe_cleanup_after_main_process_exit(string relativePath)
+    {
+        var content = File.ReadAllText(Path.Combine(RepoRoot(), relativePath));
+
+        Assert.Matches(@"(?m)^\s*ExecStopPost=\S+ model-probe-cleanup --help\s*$", content);
+        Assert.Contains("KillMode=process", content);
+    }
+
     /// <summary>
     /// PrivateTmp=true tears the unit's private /tmp mount away on every
     /// restart, including from underneath a detached worker that KillMode=process
@@ -68,7 +81,7 @@ public sealed class RunnerServiceUnitTests
             .Select(line => line.Trim())
             .ToArray();
 
-        Assert.Contains("Delegate=cpu pids", lines);
+        Assert.Contains("Delegate=cpu pids memory", lines);
         Assert.Contains("DelegateSubgroup=daemon", lines);
     }
 
@@ -460,7 +473,7 @@ public sealed class RunnerServiceUnitTests
             StringComparison.Ordinal);
         var smokeCheck = helper.IndexOf("./agent-host --version", StringComparison.Ordinal);
         var reviewGuard = helper.LastIndexOf(
-            "assert_review_restart_is_safe",
+            "assert_review_restart_is_safe \"$(installed_agent_host_binary)\"",
             StringComparison.Ordinal);
         var currentFlip = helper.IndexOf(
             "ln -sfnT \"$release_root\" \"$current_link\"",
@@ -470,10 +483,6 @@ public sealed class RunnerServiceUnitTests
         Assert.True(smokeCheck > closureValidation);
         Assert.True(reviewGuard > smokeCheck);
         Assert.True(reviewGuard < currentFlip);
-        Assert.Contains(
-            "assert_review_restart_is_safe \"$staging_root/agent-host\"",
-            helper,
-            StringComparison.Ordinal);
         Assert.True(currentFlip > smokeCheck);
         Assert.Contains("runuser -u \"$service_user\"", helper);
         Assert.Contains("timeout --signal=TERM", helper);
@@ -501,7 +510,7 @@ public sealed class RunnerServiceUnitTests
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public void Review_guard_uses_the_candidate_and_the_active_process_state_directory()
+    public void Review_guard_uses_the_installed_binary_and_the_active_process_state_directory()
     {
         PlatformGate.LinuxOnly("the restart guard resolves /proc/<pid>/environ");
 
@@ -510,9 +519,8 @@ public sealed class RunnerServiceUnitTests
             Path.Combine(RepoRoot(), "deploy", "agent-host", "agent-runner-deploy"));
 
         Assert.True(result.ExitCode == 0, result.StandardError);
-        Assert.Contains("candidate-used=true", result.StandardOutput);
-        Assert.Contains("legacy-current-used=false", result.StandardOutput);
-        Assert.Contains("candidate-guard-args=--restart-guard --hold-admission", result.StandardOutput);
+        Assert.Contains("candidate-used=false", result.StandardOutput);
+        Assert.Contains("installed-guard-args=--restart-guard --hold-admission", result.StandardOutput);
         Assert.Contains("live-state-dir=", result.StandardOutput);
         Assert.Contains("inactive-loaded-state-dir=", result.StandardOutput);
     }

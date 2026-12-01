@@ -36,14 +36,15 @@ fresh host probes; **Refresh** reads them again.
 1. **Owner account**: verified after step 1 above. In the local profile, no
    owner sign-in is needed; the step reads **Not applicable** and does not
    block the proof run.
-2. **Provider login on an execution host**: each listed Codex and Claude CLI
-   needs a fresh `ok` authentication probe on a host with a fresh heartbeat.
-   A degraded host, for example one above its CPU target, still meets this
-   check. An `ok` badge whose host or probe is stale shows why it does not
-   count. Choose **Sign in** next to the host's Codex or Claude badge and
+2. **Provider login on an execution host**: the sample selects a working coding provider
+   on a connected host eligible for the project. Each provider named by an agent
+   step in the review plan needs a fresh probe on the chosen review runner.
+   Tool-only review needs repository access and runs without a provider login. Choose **Sign in** next to the host's Codex or Claude badge and
    finish the device sign-in.
 3. **GitHub read and write access**: recommended is **connect the GitHub App**
-   ([github-app.md](./github-app.md)). Otherwise choose the **Access method**
+   ([github-app.md](./github-app.md)). The coding runner proves fetch and push
+   to the registered origin. The review runner proves fetch with read-only
+   access. Both proofs expire after ten minutes. For a coding host you can also choose the **Access method**
    (**Generated deploy key** or **GitHub token**), then **Configure access on
    host** and **Verify read and write**. Verification fetches and pushes a
    temporary ref from a fresh temporary repository that holds only the

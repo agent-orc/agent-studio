@@ -50,6 +50,8 @@ builder.Services.AddHttpClient("task-server", client =>
     var bearerToken = ReadTaskServerToken(builder.Configuration);
     if (!string.IsNullOrWhiteSpace(bearerToken))
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+    // The Task Server must require the caller's session on interactive ledger routes.
+    client.DefaultRequestHeaders.Add(TaskServerProtocol.BrowserRequestHeader, "1");
     client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
     client.DefaultRequestHeaders.Add(TaskServerProtocol.ClientVersionHeaderName,
         typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown");
@@ -119,6 +121,9 @@ RequestDelegate proxyToTaskServer = async context =>
     foreach (var header in new[] { "X-Actor-Id", "X-Client-Id", "Idempotency-Key", "If-Match" })
         if (context.Request.Headers.TryGetValue(header, out var value))
             request.Headers.TryAddWithoutValidation(header, value.ToArray());
+    // The middleware above validates this browser origin before WebAuthn sees it.
+    if (context.Request.Headers.Origin is { Count: 1 } origin)
+        request.Headers.TryAddWithoutValidation("X-Studio-Public-Origin", origin[0]);
     // I05: the human session rides in the edge's own HttpOnly cookie and is
     // relayed as a header. The edge's service bearer never leaves this process.
     if (context.Request.Cookies.TryGetValue(StudioSessionCookie, out var sessionToken)
@@ -141,6 +146,8 @@ RequestDelegate proxyToTaskServer = async context =>
     }
     using var _ = response;
     context.Response.StatusCode = (int)response.StatusCode;
+    if (response.Headers.CacheControl is { } cacheControl)
+        context.Response.Headers.CacheControl = cacheControl.ToString();
     if (response.Headers.TryGetValues("Set-Cookie", out var cookies))
         foreach (var cookie in cookies.Where(cookie => cookie.StartsWith("ts-studio-", StringComparison.Ordinal)))
             context.Response.Headers.Append("Set-Cookie", cookie);

@@ -154,6 +154,48 @@ public sealed class PersonaOccurrenceTests : IDisposable
     }
 
     [Fact]
+    public void Legacy_refusal_and_published_report_remain_readable_and_deduplicate_independently()
+    {
+        // clock-independent: Fixture dates are compared only to the fixed Now.
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(_root).FullName, "main.json"), """
+            [
+              {"id":"prp_wait","personaId":"operations-warden","roleId":"operations-warden",
+               "occurrenceKey":"same","template":"ops-v1","state":"stub","reason":"workspace-quota-warning",
+               "publishedAtUtc":"2026-11-09T06:00:00Z",
+               "openItems":[{"itemId":"pit_prior","title":"Prior finding","importance":80}],
+               "sourcesRead":[],"sourcesMissing":["cadence"],"tokensUsed":100,"sessionsUsed":1},
+              {"id":"prp_previous","personaId":"operations-warden","roleId":"operations-warden",
+               "occurrenceKey":"previous","template":"ops-v1","state":"published","reason":"completed",
+               "publishedAtUtc":"2026-11-09T05:00:00Z",
+               "openItems":[],"sourcesRead":["prior"],"sourcesMissing":[],"tokensUsed":100,"sessionsUsed":1}
+            ]
+            """);
+        var store = new PersonaReportStore(_root);
+        var legacy = store.List("main");
+        Assert.Equal("Prior finding", Assert.Single(legacy[0].OpenItems).Title);
+        Assert.Null(legacy[0].OpenItems[0].Body);
+        Assert.Empty(legacy[0].Coverage);
+        var activation = Warden();
+        var receipt = new PersonaOccurrenceReceipt("same", "main", activation.PersonaId, activation.RoleId!,
+            activation.DescriptorRevision, Now, Now, PersonaOccurrenceStates.Completed, null, [], "runner", 50);
+        var grounds = new PersonaGroundsV1(1, receipt.Key, activation.PersonaId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest, [], []);
+        var completed = store.SaveCompleted("main", receipt, activation, grounds, [], [], Now);
+        Assert.Equal("published", completed.State);
+        Assert.Equal(50, completed.TokensUsed);
+        Assert.Equal("prp_previous", store.SaveCompleted("main", receipt with { Key = "previous" },
+            activation, grounds, [], [], Now).Id);
+        var restarted = new PersonaReportStore(_root);
+        Assert.Equal(["prp_wait", "prp_previous", completed.Id], restarted.List("main").Select(r => r.Id));
+        Assert.Equal(100, restarted.List("main")[0].TokensUsed);
+        Assert.Equal(["prior"], restarted.List("main")[1].SourcesRead);
+        Assert.Equal(completed.Id, restarted.SaveCompleted("main", receipt, activation, grounds, [], [], Now).Id);
+        var sheet = PersonaStatsProjection.Build(activation, [], [receipt], restarted.List("main"), Now);
+        Assert.All(sheet.Windows, window =>
+            Assert.Equal((1, 1), (window.Punctuality.Numerator, window.Punctuality.Denominator)));
+    }
+
+    [Fact]
     public void Every_starter_report_has_two_shadow_periods_with_explicit_coverage()
     {
         var catalogue = new PersonaCatalogue();
@@ -171,27 +213,29 @@ public sealed class PersonaOccurrenceTests : IDisposable
             for (var week = 0; week < 2; week++)
             {
                 var at = Now.AddDays(week * 7);
+                var project = FleetOperatorPolicy.Is(activation) ? "alpha" : null;
+                var area = FleetOperatorPolicy.Is(activation) ? FleetOperatorPolicy.Acceptance : null;
                 var source = new PersonaGroundsSourceV1("source:" + descriptor.Id + ":" + week,
-                    template.SourceKinds[0], null, 100, template.Anchors[0] + " observed", true);
+                    template.SourceKinds[0], project, 100, template.Anchors[0] + " observed", true) { Area = area };
                 var grounds = new PersonaGroundsV1(1, "occ:" + descriptor.Id + ":" + week,
                     activation.PersonaId, descriptor.Id, "main", descriptor.Revision,
                     activation.DescriptorDigest, [source], []);
                 var line = new PersonaItemDraftV1(PersonaItemKinds.ReportLine,
-                    "Shadow coverage", template.Anchors[0] + " observed", null,
+                    "Shadow coverage", template.Anchors[0] + " observed", project,
                     [new PersonaEvidenceV1(source.Ref, true)], 2, 2, 0.7,
-                    descriptor.Id + ":" + week);
+                    descriptor.Id + ":" + week, Area: area);
                 Assert.Null(PersonaOutputValidator.Validate(new([line]), grounds, activation,
                     [], [], [], at));
                 var receipt = new PersonaOccurrenceReceipt(grounds.OccurrenceKey, "main", activation.PersonaId,
                     descriptor.Id, descriptor.Revision, at, at, PersonaOccurrenceStates.Completed,
                     null, [], "runner", 120, 30);
-                var report = store.SaveCompleted("main", receipt, activation, grounds, [], at);
+                var report = store.SaveCompleted("main", receipt, activation, grounds, [], [], at);
                 Assert.Equal((descriptor.Report.Template, "shadow", 150L),
                     (report.Template, report.State, report.TokensUsed));
                 Assert.Equal(template.Anchors.Count, report.Coverage.Count);
                 Assert.Contains(report.Coverage, row => row.EndsWith(":observed", StringComparison.Ordinal));
                 Assert.Contains(report.Coverage, row => row.EndsWith(":no-evidence", StringComparison.Ordinal));
-                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], at).Id);
+                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], [], at).Id);
             }
             Assert.Equal(2, store.List("main").Count(r => r.PersonaId == activation.PersonaId));
         }

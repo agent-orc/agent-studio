@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -15,7 +16,6 @@ namespace AgentStudio.TaskServer;
 public sealed partial class TaskServerStore
 {
     private static readonly JsonSerializerOptions PostWorkJson = new(JsonSerializerDefaults.Web);
-    private const int PostWorkGrantHalfCores = 2;
 
     private sealed record PostWorkImmutable(
         IReadOnlyList<string> RequiredCapabilities,
@@ -307,18 +307,24 @@ public sealed partial class TaskServerStore
                 hostId = reader.GetString(0);
             }
             var now = UtcNow;
-            // Lease loss returns the subject to the claim queue and frees the host grant.
+            // Lease loss returns the subject to the claim queue. Physical admission
+            // continues to account for work whose process exit is unconfirmed.
             await ExecuteAsync(connection, """
                 UPDATE post_work_attempts SET state = 'lost', completed_at = $now
                  WHERE state = 'live' AND kind = 'host' AND expires_at <= $now
                    AND subject_id NOT IN (SELECT id FROM author_checks);
                 """, ct, transaction, ("$now", Iso(now)));
             var host = await ReadHostPlacementAsync(connection, transaction, hostId, ct);
-            var capacity = await ReadRuntimeCapacitySettingsAsync(connection, transaction, hostId, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
             var acknowledged = capacity is not null
                                && request.RuntimeCapacityAppliedVersion == capacity.AllocationVersion;
-            var occupied = await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct);
-            var grantFree = capacity is not null && occupied < capacity.MaxParallelism
+            var physical = capacity?.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
+                ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
+            var grantFree = (reservation.Admission.Admitted
+                || reservation.Admission.Reason == "allocation-version-mismatch")
                 && await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct, reserved: 1);
             var candidates = new List<PostWorkSubject>();
             await using (var command = Command(connection, """
@@ -351,12 +357,13 @@ public sealed partial class TaskServerStore
                 if (!placement.Eligible)
                 {
                     foreach (var reason in placement.Rejected) rejected.Add(reason);
+                    if (reservation.Admission.Reason is { } reasonCode) rejected.Add(reasonCode);
                     continue;
                 }
                 var lease = await AcquirePostWorkAttemptAsync(connection, transaction, subject,
                     PostWorkExecutorKinds.Host, request.ExecutorId, request.InstanceId, hostId,
                     NormalizeTtl(request.RequestedTtlSeconds), capacity!.AllocationVersion,
-                    PostWorkGrantHalfCores, now, ct);
+                    reservation.Grant?.HalfCores ?? PhysicalHostReservationPolicy.LegacyPostHalfCores, now, ct, reservation.Grant);
                 await SetPostWorkStateAsync(connection, transaction, subject.SubjectId, PostWorkStates.Running, ct);
                 await PostWorkEventAsync(connection, transaction, subject.SubjectId, lease.AttemptId, subject.CohortId,
                     "host-claimed", hostId, ct);
@@ -403,7 +410,10 @@ public sealed partial class TaskServerStore
             {
                 await ExecuteAsync(connection, "UPDATE post_work_attempts SET expires_at = $expiry WHERE id = $id;",
                     ct, transaction, ("$expiry", Iso(expiry)), ("$id", attemptId));
-                lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId);
+                lease = ToLease(attempt with { ExpiresAt = expiry }, subject.SubjectId) with
+                {
+                    PhysicalGrant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct),
+                };
             }
         }, ct);
         return lease ?? throw AuthorCheckInactive();
@@ -819,7 +829,7 @@ public sealed partial class TaskServerStore
     private async Task<PostWorkLease> AcquirePostWorkAttemptAsync(
         SqliteConnection connection, SqliteTransaction transaction, PostWorkSubject subject, string kind,
         string executorId, string instanceId, string? hostId, int ttlSeconds, long allocationVersion,
-        int grantHalfCores, DateTime now, CancellationToken ct)
+        int grantHalfCores, DateTime now, CancellationToken ct, PhysicalHostGrant? physicalGrant = null)
     {
         await ExpirePostWorkAttemptsAsync(connection, transaction, subject.SubjectId, "lost", ct);
         var fence = subject.LastFence + 1;
@@ -836,8 +846,9 @@ public sealed partial class TaskServerStore
             ("$attempt", attemptId), ("$kind", kind), ("$executor", executorId), ("$instance", instanceId),
             ("$host", hostId), ("$lease", leaseId), ("$epoch", subject.AuthorityEpoch),
             ("$expiry", Iso(expiry)), ("$allocation", allocationVersion), ("$grant", grantHalfCores));
+        await SavePhysicalLaunchGrantAsync(connection, transaction, attemptId, physicalGrant, ct);
         return new PostWorkLease(attemptId, subject.SubjectId, leaseId, kind, executorId, instanceId, hostId,
-            fence, subject.AuthorityEpoch, now, expiry, allocationVersion, grantHalfCores);
+            fence, subject.AuthorityEpoch, now, expiry, allocationVersion, grantHalfCores, physicalGrant);
     }
 
     private async Task ExpirePostWorkAttemptsAsync(
@@ -866,31 +877,20 @@ public sealed partial class TaskServerStore
         SqliteConnection connection, SqliteTransaction transaction, string projectId,
         IReadOnlyList<string> requirements, DateTime now, CancellationToken ct)
     {
-        var hosts = new List<(HostPlacementAdvertisement Host, bool Acknowledged, int Ceiling)>();
-        await using (var command = Command(connection, """
-            SELECT h.payload_json, r.runtime_capacity_applied_version, c.allocation_version, c.max_parallelism
-              FROM host_placement_advertisements h
-              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id
-              JOIN runtime_capacity_settings c ON c.host_id = h.host_id
-             WHERE r.status = 'active'
-             LIMIT 100;
-            """, transaction))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                var host = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
-                if (host is not null)
-                    hosts.Add((host, !reader.IsDBNull(1) && reader.GetInt64(1) == reader.GetInt64(2), reader.GetInt32(3)));
-            }
-        }
+        var hosts = await ReadPlacementCandidatesAsync(connection, transaction, exceptHost: null, ct);
         if (hosts.Count == 0) return ("rejected", ["no-post-host-advertised"]);
         IReadOnlyList<string> firstRejection = [];
         foreach (var host in hosts)
         {
-            var occupied = await CountOccupiedHostSlotsAsync(connection, transaction, host.Host.HostId, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, host.Host.HostId, ct);
+            if (capacity is null) continue;
+            var physical = capacity.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, host.Host.HostId, host.Host.RunnerId,
+                ReservationRole.Post, host.AppliedVersion, capacity, occupied, ct);
             var decision = HostPlacementPolicy.Decide(host.Host, "post", projectId, requirements, now, now,
-                TimeSpan.Zero, false, host.Acknowledged, occupied < host.Ceiling);
+                TimeSpan.Zero, false, host.AppliedVersion == capacity.AllocationVersion,
+                reservation.Admission.Admitted || reservation.Admission.Reason == "allocation-version-mismatch");
             if (decision.Eligible) return ("eligible", ["host:" + host.Host.HostId]);
             if (firstRejection.Count == 0) firstRejection = decision.Rejected;
         }
@@ -928,6 +928,40 @@ public sealed partial class TaskServerStore
             if (await ReadPostWorkSubjectAsync(connection, transaction, "id", id, ct) is { } subject)
                 subjects.Add(subject);
         return subjects;
+    }
+
+    public async Task<bool> ConfirmPostWorkContainmentAsync(string attemptId, PostWorkContainmentRequest request,
+        string actorId, CancellationToken ct)
+    {
+        RequireWritable();
+        await InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            var attempt = await ReadPostWorkAttemptAsync(connection, transaction, "id", attemptId, ct)
+                ?? throw new KeyNotFoundException("Post-work attempt was not found.");
+            string? host = null;
+            string? instance = null;
+            await using (var command = Command(connection, """
+                SELECT host_id, instance_id FROM runners WHERE id = $executor AND status = 'active';
+                """, transaction, ("$executor", request.Authority.ExecutorId)))
+            await using (var reader = await command.ExecuteReaderAsync(ct))
+                if (await reader.ReadAsync(ct))
+                {
+                    host = reader.GetString(0);
+                    instance = reader.GetString(1);
+                }
+            var recorded = new PostWorkAuthority(attempt.ExecutorId, attempt.InstanceId, attempt.LeaseId,
+                attempt.Fence, attempt.AuthorityEpoch);
+            if (!PhysicalHostReservationPolicy.MatchesPostContainment(recorded, request, attempt.HostId, host, instance))
+                throw new TaskServerConflictException("post-work-containment-invalid",
+                    "Containment does not match the fenced post-work attempt and its registered host.");
+            var changed = await ExecuteAsync(connection, """
+                UPDATE post_work_attempts SET contained_at = $now WHERE id = $id AND contained_at IS NULL;
+                """, ct, transaction, ("$now", Iso(UtcNow)), ("$id", attemptId));
+            if (changed != 0)
+                await AuditAsync(connection, transaction, actorId, "post-work.contained", "post-work-attempt",
+                    attemptId, JsonSerializer.Serialize(new { attempt.Fence, attempt.HostId }), ct);
+        }, ct);
+        return true;
     }
 
     private async Task<(PostWorkLiveAttempt Attempt, PostWorkSubject Subject)> ReadFencedPostWorkAttemptAsync(

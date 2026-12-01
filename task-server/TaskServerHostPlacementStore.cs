@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -55,9 +56,12 @@ public sealed partial class TaskServerStore
                     ct, transaction, ("$project", repositoryId)) is not null;
                 if (hasRegisteredRepository && await ScalarAsync(connection, """
                     SELECT 1 FROM project_repository_probes
-                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1;
+                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1
+                       AND (verdict = $write OR $reviewOnly = 1) AND observed_at > $fresh;
                     """, ct, transaction, ("$project", repositoryId),
-                    ("$runner", request.RunnerId)) is null)
+                    ("$runner", request.RunnerId), ("$write", ProjectRepositoryProbeVerdicts.Admitted),
+                    ("$reviewOnly", request.Roles.All(role => role == HostRoles.Review) ? 1 : 0),
+                    ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))) is null)
                     throw new TaskServerConflictException("repository-proof-required",
                         "Registered repository access requires an admitted runner probe.");
             }
@@ -112,39 +116,45 @@ public sealed partial class TaskServerStore
         var warmWindow = TimeSpan.FromSeconds(Math.Clamp(
             _options.DynamicPlacementWarmPreferenceSeconds, 0, 300));
         var anotherWarm = false;
-        await using var command = Command(connection, """
-            SELECT h.payload_json, r.runtime_capacity_applied_version, c.allocation_version,
-                   c.max_parallelism
-              FROM host_placement_advertisements h
-              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id
-              JOIN runtime_capacity_settings c ON c.host_id = h.host_id
-             WHERE h.host_id <> $host AND r.status = 'active'
-             LIMIT 100;
-            """, transaction, ("$host", hostId));
-        var otherHosts = new List<(HostPlacementAdvertisement Host, bool Acknowledged, int Ceiling)>();
-        await using (var reader = await command.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                var other = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
-                if (other is not null)
-                    otherHosts.Add((other,
-                        !reader.IsDBNull(1) && reader.GetInt64(1) == reader.GetInt64(2),
-                        reader.GetInt32(3)));
-            }
-        }
-        foreach (var other in otherHosts)
+        foreach (var other in await ReadPlacementCandidatesAsync(connection, transaction, hostId, ct))
         {
             if (!other.Host.WarmRepositoryIds.Contains(repositoryId, StringComparer.Ordinal)) continue;
-            var occupied = await CountOccupiedHostGrantsAsync(connection, transaction, other.Host.HostId, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, other.Host.HostId, ct);
+            if (capacity is null) continue;
+            var physical = capacity.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, physical, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, other.Host.HostId,
+                other.Host.RunnerId, ReservationRole.Coding, other.AppliedVersion, capacity, occupied, ct);
             var verdict = HostPlacementPolicy.Decide(other.Host, "coding", repositoryId,
                 requirements, queuedAt, UtcNow, TimeSpan.Zero, false,
-                other.Acknowledged, occupied < other.Ceiling);
+                other.AppliedVersion == capacity.AllocationVersion, reservation.Admission.Admitted);
             if (verdict.Eligible) { anotherWarm = true; break; }
         }
         return HostPlacementPolicy.Decide(current, "coding", repositoryId,
             requirements, queuedAt, UtcNow, warmWindow, anotherWarm,
             allocationAcknowledged, grantAvailable);
+    }
+
+    private static async Task<List<(HostPlacementAdvertisement Host, long? AppliedVersion)>> ReadPlacementCandidatesAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string? exceptHost, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT h.payload_json, r.runtime_capacity_applied_version
+              FROM host_placement_advertisements h
+              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id
+              LEFT JOIN physical_host_siblings sibling ON sibling.host_id = h.host_id
+              JOIN runtime_capacity_settings c ON c.host_id = COALESCE(sibling.physical_host_id, h.host_id)
+             WHERE ($host IS NULL OR h.host_id <> $host) AND r.status = 'active'
+             LIMIT 100;
+            """, transaction, ("$host", exceptHost));
+        var hosts = new List<(HostPlacementAdvertisement Host, long? AppliedVersion)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var host = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
+            if (host is not null) hosts.Add((host, reader.IsDBNull(1) ? null : reader.GetInt64(1)));
+        }
+        return hosts;
     }
 
     public async Task<IReadOnlyList<PlacementShadowReceipt>> ListPlacementShadowReceiptsAsync(

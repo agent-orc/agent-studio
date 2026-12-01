@@ -73,6 +73,16 @@ public static partial class ReviewRequiredTestPolicy
             return "The failed command has no clean repeat on the candidate checkout.";
         if (MissingReceipt(planned, repeat) is { } repeatMissing) return $"Clean repeat: {repeatMissing}";
 
+        if (report.Commands.FirstOrDefault(command => command.StepId == planned.StepId
+                && command is { Phase: "clean-repeat", WorkspaceRole: ReviewRepeatFilterPolicy.ConfirmationRole }) is { } confirmation)
+        {
+            if (confirmation.HeadBefore != candidate.HeadBefore || confirmation.TreeBefore != candidate.TreeBefore)
+                return "The confirmation ran on a different candidate checkout.";
+            if (MissingReceipt(planned, confirmation) is { } confirmationMissing)
+                return $"Candidate confirmation: {confirmationMissing}";
+            repeat = ReviewRepeatFilterPolicy.DecidingRepeat(candidate, report.Commands)!;
+        }
+
         var reproduced = FailedCases(candidate).Intersect(FailedCases(repeat), StringComparer.Ordinal)
             .Except(FailedCases(baseline), StringComparer.Ordinal)
             .Except((candidate.QuarantinedFailures ?? []).Select(hit => hit.Test), StringComparer.Ordinal).ToArray();

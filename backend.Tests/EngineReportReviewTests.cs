@@ -97,7 +97,7 @@ public sealed class EngineReportReviewTests : IDisposable
         var claim = await engine.Claim();
         var transition = StageDecisionPolicy.Coding(Card, lease.Lease.AttemptId!, TaskStates.AutoReview);
         Assert.Equal(TransitionAction.CreateReview, transition.Action);
-        Assert.Equal("completed", (await engine.Complete(claim,
+        Assert.Equal("applying", (await engine.Complete(claim,
             JsonSerializer.Serialize(new { transition }))).Status);
 
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
@@ -355,13 +355,15 @@ public sealed class EngineReportReviewTests : IDisposable
         aspects.CliRunner = (aspectId, _, _, _, _, _) =>
         {
             lock (_calls) _calls.Add(aspectId);
+            var summary = _verdict == "block" ? "The report omits the renewal interval" : "The report answers the brief";
+            var missing = _verdict == "block" ? "The requested lease renewal interval" : "none";
             // An empty reply is a dead reviewer: no verdict, even after the retry.
             return Task.FromResult(_verdict == "quota"
                 ? "{\"quotaDeferred\":true,\"error\":\"Quota reset pending\"}"
                 : _verdict.Length == 0
                 ? string.Empty
-                : $"Checked results/report.html.\n[[ASPECT_VERDICT: status={_verdict}; summary=The report answers the brief; "
-                    + "evidence_checked=results/report.html; missing=none]]\n[[TASK_DONE]]");
+                : $"Checked results/report.html.\n[[ASPECT_VERDICT: status={_verdict}; summary={summary}; "
+                    + $"evidence_checked=results/report.html; missing={missing}]]\n[[TASK_DONE]]");
         };
         return new ReportContentReviewService(aspects, configuration,
             authority: services.GetRequiredService<AttemptAuthorityService>(),

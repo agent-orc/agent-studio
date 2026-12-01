@@ -1,7 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, map, tap } from 'rxjs';
-import { PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
+import { Observable, Subject, firstValueFrom, map, tap } from 'rxjs';
+import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
 export interface AuthSessionSummary {
   id?: string;
@@ -22,6 +22,7 @@ export interface AuthUser {
   disabled: boolean;
   mustChangePassword: boolean;
   hasFactor?: boolean;
+  hasPasskey?: boolean;
   factorChangedAt?: string | null;
   /**
    * AGT-3670: projects where this user reviews through the Reviewer role and
@@ -56,6 +57,8 @@ export interface InvitationPreview {
 }
 
 interface StandaloneAuthUser {
+  hasPasskey?: boolean;
+  hasFactor?: boolean;
   userId: string;
   username: string;
   displayName: string;
@@ -89,7 +92,7 @@ function normalizeStatus(response: AuthStatus | StandaloneAuthStatus): AuthStatu
     user: user ? {
       id: user.userId, username: user.username, displayName: user.displayName,
       role: user.role, projects: user.projectIds ?? [], disabled: user.disabled,
-      mustChangePassword: user.mustChangePassword,
+      mustChangePassword: user.mustChangePassword, hasPasskey: user.hasPasskey, hasFactor: user.hasFactor,
     } : null,
   };
 }
@@ -104,6 +107,7 @@ export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a worksp
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
+  readonly stepUpRequired = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);
   readonly loading = signal(true);
   /** One-time owner recovery code; memory only until the owner acknowledges custody. */
@@ -218,15 +222,31 @@ export class AuthService {
   }
 
   registerPasskey(passkey: PasskeyRegistration): Observable<{ recoveryCodes: string[] }> {
-    return this.http.post<{ recoveryCodes: string[] }>(`${this.authRoot}/passkeys/register`, passkey);
+    return this.http.post<{ recoveryCodes: string[] }>(`${this.authRoot}/passkeys/register`, passkey).pipe(
+      tap(() => this.status.update(status => status?.user
+        ? { ...status, user: { ...status.user, hasPasskey: true, hasFactor: true } } : status)),
+    );
   }
 
-  passkeyStepUpOptions(): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${this.authRoot}/passkeys/step-up-options`, {});
+  async verifyStepUp(factor: { code: string } | { passkey: true }): Promise<void> {
+    if ('code' in factor) {
+      const code = factor.code.trim();
+      if (!code) throw new Error('Enter an authenticator or recovery code.');
+      await firstValueFrom(this.stepUp(code));
+      return;
+    }
+    if (!this.status()?.user?.hasPasskey) throw new Error('No passkey is registered. Enter an authenticator or recovery code.');
+    const options = await firstValueFrom(this.passkeyStepUpOptions());
+    const proof = await getPasskey(options);
+    await firstValueFrom(this.stepUp(undefined, proof));
   }
 
-  stepUp(code?: string, passkey?: PasskeyAssertion): Observable<unknown> {
-    return this.http.post(`${this.authRoot}/step-up`, passkey ? { passkey } : { code });
+  passkeyStepUpOptions(authRoot = this.authRoot): Observable<PasskeyOptions> {
+    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, {});
+  }
+
+  stepUp(code?: string, passkey?: PasskeyAssertion, authRoot = this.authRoot): Observable<unknown> {
+    return this.http.post(`${authRoot}/step-up`, passkey ? { passkey } : { code });
   }
 
   finishFactorEnrollment(): void {
@@ -286,7 +306,7 @@ export class AuthService {
       .pipe(map(user => 'userId' in user ? {
         id: user.userId, username: user.username, displayName: user.displayName,
         role: user.role, projects: user.projectIds ?? [], disabled: user.disabled,
-        mustChangePassword: user.mustChangePassword,
+        mustChangePassword: user.mustChangePassword, hasPasskey: user.hasPasskey, hasFactor: user.hasFactor,
       } : user), tap((user) => {
         const status = this.status();
         if (status) this.status.set({ ...status, authenticated: true, user });

@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -84,7 +84,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   await page.context().route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
-    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
+    if (path === '/api/auth/iam/operator-agents') return json([]);
+    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
     if (path.startsWith('/api/v1/management/') && !path.endsWith('/credential-inventory')) return json([]);
@@ -118,7 +119,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       windows: [{ window: '30 days', activationRevision: null, raised: 6, accepted: 4, rejected: 2,
         duplicate: 0, open: 0, acceptance: { numerator: 4, denominator: 6, percent: 66.7 },
         cards: { promoted: 1, completed: 0, open: 1, rejectedInReview: 0, archivedWithoutDelivery: 0 },
-        tokens: 1200, pricedCostUsd: .34, unknownPriceSessions: 1, costPerAcceptedUsd: null,
+        tokens: 1200, pricedCostUsd: .493824, unknownPriceSessions: 0, costPerAcceptedUsd: .123456,
         medianResponseHours: 1.2, p90ResponseHours: 2.8,
         punctuality: { numerator: 5, denominator: 6, percent: 83.3 }, calibration: 4, misses: 0,
         tooFewDecisions: false }], revisions: [
@@ -135,7 +136,14 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
             pricedCostUsd: .17, unknownPriceSessions: 0, costPerAcceptedUsd: null,
             medianResponseHours: 1.1, p90ResponseHours: 2.5,
             punctuality: { numerator: 3, denominator: 3, percent: null }, calibration: null, misses: 0,
-            tooFewDecisions: true }] } });
+            tooFewDecisions: true },
+          { window: 'lifetime', activationRevision: null, raised: 5, accepted: 0, rejected: 5,
+            duplicate: 0, open: 0, tokens: 0, acceptance: { numerator: 0, denominator: 5, percent: 0 },
+            cards: { promoted: 0, completed: 0, open: 0, rejectedInReview: 0, archivedWithoutDelivery: 0 },
+            pricedCostUsd: 0, unknownPriceSessions: 0, costPerAcceptedUsd: null,
+            medianResponseHours: null, p90ResponseHours: null,
+            punctuality: { numerator: 0, denominator: 5, percent: 0 }, calibration: null, misses: 2,
+            tooFewDecisions: false }] } });
     if (path.endsWith('/attributes') && route.request().method() === 'PUT') return route.fulfill({ json: {} });
     if (path.endsWith('/reports/ratings')) return route.fulfill({ json: ratings });
     if (path.endsWith('/reports/r1/rating') && route.request().method() === 'POST') {
@@ -145,8 +153,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/budget')) return route.fulfill({ json: { poolTokens: 400, usedTokens: 80, startUtc: stamp,
       endUtc: stamp, personas: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } } } });
     if (path.endsWith('/items')) return route.fulfill({ json: items });
-    if (path.endsWith('/reports')) return route.fulfill({ json: [{ id: 'r1', personaId: 'mira', publishedAtUtc: stamp,
-      state: 'published', template: 'security-v1', reason: 'scheduled', openItems: [], sourcesRead: ['audit'], sourcesMissing: [], tokensUsed: 30 }] });
+    if (path.endsWith('/reports')) return route.fulfill({ json: [
+      { id: 'r0', personaId: 'mira', publishedAtUtc: new Date(Date.parse(stamp) - 3_600_000).toISOString(),
+        state: 'stub', template: 'security-v1', reason: 'workspace-quota-warning',
+        openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
+        sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
+      { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
+        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+          body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
+        tokensUsed: 30, sessionsUsed: 1 },
+    ] });
     const decision = path.match(/\/items\/([^/]+)\/decision$/);
     if (decision) {
       const outcome = (route.request().postDataJSON() as { outcome: string }).outcome;
@@ -162,12 +178,104 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)] } });
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
-  await page.goto('/#/workspace/team');
-  await expect(page.getByTestId('team-card-mira')).toBeVisible();
+  await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
+
+test('Owner previews exact installation research before it enters assignment history', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'cost-controller', title: 'Cost controller', areas: ['model.watch'], state: 'shadow' }];
+  let confirmationRequests = 0;
+  let preview: { id: string; revision: number; draft: Record<string, unknown> } | undefined;
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    if (path === base + '/preview') {
+      const request = route.request().postDataJSON();
+      preview = { id: 'exact-draft', revision: 1, draft: {
+        ...request, actionClass: 'research', costCapUsd: 1, dueAtUtc: request.dueAt, earliestAtUtc: request.dueAt,
+      } };
+      return route.fulfill({ json: preview });
+    }
+    expect(path).toBe(base + '/confirm/exact-draft');
+    confirmationRequests++;
+    return route.fulfill({ json: {
+      id: 'assignment-test', state: 'active', nextDueUtc: preview!.draft['dueAtUtc'],
+      revisions: [{ preview, requester: 'owner', confirmedAtUtc: stamp }], occurrences: [],
+    } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await expect(panel).toContainText('Automated execution is unavailable.');
+  await panel.getByRole('combobox', { name: 'Persona', exact: true }).selectOption('cost-controller');
+  await panel.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
+  await panel.getByLabel('Deliverable', { exact: true }).fill('Compare the cost and quality of the Codex review fallback.');
+  await panel.getByLabel('Finish condition', { exact: true }).fill('Cite the effective route and list any evidence gaps.');
+  await panel.getByLabel('First due').fill('2027-01-12T15:00');
+  await panel.getByRole('button', { name: 'Preview assignment' }).click();
+  const review = page.getByTestId('assignment-preview');
+  await expect(review).toContainText('Cite the effective route and list any evidence gaps.');
+  await expect(review).toContainText('USD 1');
+  await expect(review).toContainText('once');
+  expect(confirmationRequests).toBe(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await review.screenshot({ path: join(resultDir, `assignment-preview-${theme}-${width}.png`) });
+    }
+  }
+  await review.getByRole('button', { name: 'Confirm assignment' }).click();
+  await expect(panel.getByText('Compare the cost and quality of the Codex review fallback. · active')).toBeVisible();
+  expect(confirmationRequests).toBe(1);
+});
+
+test('Owner rechecks a written card held under a cancelled assignment', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'quality-lead', title: 'Quality lead', areas: ['tests.flaky'], state: 'shadow' }];
+  const draft = { persona: 'quality-lead', actionClass: 'research', scope: 'tests.flaky',
+    deliverable: 'Compare the retry evidence.', finishCondition: 'List matched failures and cite their receipts.',
+    costCapUsd: 1, dueAtUtc: stamp, earliestAtUtc: stamp, cadence: 'once', count: null, endsAtUtc: null };
+  const occurrence = { key: 'occurrence-1', revision: 1, dueAtUtc: stamp, state: 'held',
+    reason: 'card-reconciliation-required', reservation: { card: null, project: 'PROJ-002' }, finish: null };
+  const assignment = { id: 'assignment-cancelled', state: 'cancelled', nextDueUtc: null, remainingInRevision: 0,
+    revisions: [{ preview: { id: 'draft', revision: 1, draft }, requester: 'owner', confirmedAtUtc: stamp }],
+    occurrences: [occurrence] };
+  const controls: unknown[] = [];
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [assignment], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    expect(path).toBe(`${base}/${assignment.id}/control`);
+    controls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...assignment, occurrences: [{ ...occurrence, state: 'awaiting-evidence',
+      reason: 'bounded-card-execution-unavailable', reservation: { card: 'persona-assignment-1', project: 'PROJ-002' } }] } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  const entry = panel.locator('details').filter({ hasText: 'Compare the retry evidence.' });
+  await entry.locator('summary').click();
+  await expect(entry).toContainText('card-reconciliation-required');
+  await expect(entry.getByRole('button', { name: 'Retry admission' })).toHaveCount(0);
+  await expect(entry.getByRole('button', { name: 'Cancel assignment' })).toHaveCount(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await entry.screenshot({ path: join(resultDir, `assignment-cancelled-recheck-${theme}-${width}.png`) });
+    }
+  }
+  await entry.getByRole('button', { name: 'Recheck written card' }).click();
+  await expect(entry.getByRole('button', { name: 'Open assignment card' })).toBeVisible();
+  expect(controls).toEqual([{ action: 'retry', revision: 1, occurrence: 'occurrence-1' }]);
+});
 
 const openPersona = async (page: Page) => {
   await page.getByTestId('team-card-mira').getByRole('button', { name: 'Mira' }).click();
@@ -204,6 +312,58 @@ for (const width of [1440, 390]) {
     });
   }
 }
+
+test('Owner verification for persona activation follows the server response', async ({ page }) => {
+  const inactive = new Set(['mira', 'aster']);
+  let verified = false;
+  let verifications = 0;
+  let passkeyRequests = 0;
+  await page.route('**/api/auth/status', route => route.fulfill({ json: {
+    profile: 'networked', bootstrapRequired: false, authenticated: true,
+    user: { id: 'owner', role: 'owner', hasFactor: true, hasPasskey: false, projects: [] },
+  } }));
+  await setup(page, { inactivePersonas: inactive });
+  await page.route('**/api/auth/passkeys/step-up-options', route => {
+    passkeyRequests++;
+    return route.fulfill({ status: 400, json: {} });
+  });
+  await page.route('**/api/auth/step-up', route => {
+    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    verified = true;
+    verifications++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/personas/*/activate', route => {
+    if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    inactive.delete(id);
+    verified = false; // The production activation route consumes the proof.
+    return route.fulfill({ status: 200, json: {} });
+  });
+  await page.getByTestId('team-activate').click();
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Activate a persona' }) });
+  const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
+  await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
+  await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
+  await activate.first().click();
+  await expect(page.getByRole('alert')).toContainText('Verify again');
+  expect(passkeyRequests).toBe(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await catalogue.screenshot({ path: join(resultDir, `persona-verification-${theme}--mocked.png`) });
+  }
+  await catalogue.getByLabel('Authenticator or recovery code').fill('123456');
+  await catalogue.getByRole('button', { name: 'Verify code' }).click();
+  await expect(catalogue.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await activate.first().click();
+  await expect(activate).toHaveCount(1);
+  await activate.click();
+  await expect(catalogue.getByLabel('Authenticator or recovery code')).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('expired or been used');
+  expect(verifications).toBe(1);
+  expect(passkeyRequests).toBe(0);
+});
 
 test('pool totals equal the visible cards; Stop all paints at once and rolls back on failure', async ({ page }) => {
   const fixture = await setup(page, { failStop: true });
@@ -290,25 +450,47 @@ test('Ask opens the in-app chat for the persona', async ({ page }) => {
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
 });
 
-test('sheet shows denominators, revision split and light and dark captures', async ({ page }) => {
+test('character sheet shows distinct time-window and revision statistics in both themes', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await setup(page);
   await openPersona(page);
   await openTab(page, 'Sheet');
   const sheet = page.getByTestId('persona-sheet');
-  await expect(sheet).toContainText('66.7%');
-  await expect(sheet).toContainText('(4 / 6)');
-  await expect(sheet).toContainText('Revision 1');
-  await expect(sheet).toContainText('Revision 2');
-  await expect(sheet).toContainText('too few decisions');
+  const derivedRecord = sheet.getByRole('heading', { name: 'Derived record', exact: true });
+  await expect(derivedRecord).toBeVisible();
+  await expect(sheet.getByRole('heading', { name: 'Before and after by activation revision', exact: true })).toBeVisible();
+  const statsCard = (heading: string) => sheet.getByRole('article').filter({
+    has: page.getByRole('heading', { name: heading, exact: true }),
+  });
+  const recent = statsCard('30 days');
+  await expect(recent.getByText('66.7% (4 / 6)', { exact: true })).toBeVisible();
+  await expect(recent.getByText('83.3% (5 / 6 reports due)', { exact: true })).toBeVisible();
+  await expect(recent.getByText('1,200', { exact: true })).toBeVisible();
+  await expect(recent.getByText('$0.493824 priced · 0 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(recent.getByText('$0.123456 (4 accepted)', { exact: true })).toBeVisible();
+
+  const firstRevision = statsCard('Revision 1');
+  await expect(firstRevision.getByText('too few decisions (2 / 3)', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('too few decisions (2 / 3 reports due)', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('$0.17 priced · 1 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(firstRevision.getByText('too few decisions (2 accepted)', { exact: true })).toBeVisible();
+  await expect(statsCard('Revision 2').getByText('No adjustments', { exact: true })).toBeVisible();
+
+  const legacy = statsCard('Revision legacy');
+  await expect(legacy.getByText('0% (0 / 5)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('0% (0 / 5 reports due)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('$0.00 priced · 0 price unknown sessions', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('Unavailable (0 accepted)', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('Median Unavailable h · p90 Unavailable h', { exact: true })).toBeVisible();
+  await expect(legacy.getByText('2 recorded', { exact: true })).toBeVisible();
   await expect(sheet.getByText('Focus weights · 100 / 100')).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.screenshot({ path: join(resultDir, `persona-sheet-${theme}--mocked.png`), fullPage: true });
-    await sheet.getByText('Derived record').scrollIntoViewIfNeeded();
+    await derivedRecord.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(resultDir, `persona-sheet-stats-${theme}--mocked.png`), fullPage: true });
-    await sheet.locator('.team-sheet-window').last().scrollIntoViewIfNeeded();
+    await legacy.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(resultDir, `persona-sheet-revisions-${theme}--mocked.png`), fullPage: true });
     await sheet.getByText('Character sheet').scrollIntoViewIfNeeded();
   }
@@ -336,9 +518,27 @@ test('value panel links misses and outcomes; one report rating stays a count', a
     await page.screenshot({ path: join(resultDir, `persona-value-mobile-${theme}--mocked.png`), fullPage: true });
   }
   await openTab(page, 'Reports');
-  await page.getByRole('button', { name: 'Useful', exact: true }).click();
-  await expect(page.getByText('Owner rating: Useful')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  const completed = page.getByTestId('persona-report-r1');
+  const refusal = page.getByTestId('persona-report-r0');
+  await expect(completed).toContainText('Published report');
+  await expect(completed).toContainText('Backup gap');
+  await expect(completed).toContainText('No scheduled off-host backup was found.');
+  await expect(completed).toContainText('Sources read: audit');
+  await expect(completed).toContainText('30 tokens · 1 session');
+  await expect(refusal).toContainText('No model call');
+  await expect(refusal).toContainText('Workspace quota warning');
+  await expect(refusal).toContainText('Prior finding');
+  await completed.getByRole('button', { name: 'Useful', exact: true }).click();
+  await expect(completed.getByText('Owner rating: Useful')).toBeVisible();
+  await expect(completed.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  await expect(refusal.getByRole('button', { name: 'Not useful' })).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `persona-reports-${width}-${theme}.png`), fullPage: true });
+    }
+  }
   await openTab(page, 'Sheet');
   await expect(value).toContainText('1 Useful');
 });

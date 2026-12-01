@@ -52,8 +52,7 @@ public static class ReportDeliverable
         {
             if (!IsResultFile(path)) return false;
             var content = File.ReadAllText(path);
-            return content.Contains("<html", StringComparison.OrdinalIgnoreCase)
-                && content.Contains("</html>", StringComparison.OrdinalIgnoreCase);
+            return IsResearchReportHtml(content);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -61,6 +60,10 @@ public static class ReportDeliverable
             return false;
         }
     }
+
+    internal static bool IsResearchReportHtml(string content) =>
+        content.Contains("<html", StringComparison.OrdinalIgnoreCase)
+        && content.Contains("</html>", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The missing required report of the card, or null when it has one or
