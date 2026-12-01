@@ -54,6 +54,14 @@ approval for one of those projects, the owner uses
 with `{ "approved": true }`; revocation uses `false`. This grant does not
 provide host, credential, merge, or promotion access.
 
+For a signed-in user, `GET /api/v1/studio/auth/status` returns two boolean
+fields. `user.hasPasskey` reports whether the account has a registered passkey.
+`user.hasFactor` reports whether it has an enrolled authenticator or a passkey.
+If `POST /api/v1/studio/auth/step-up` receives an authenticator code from an
+already accepted time step within the matching window, it returns HTTP 401
+with `code` set to `totp-already-used`. Retry with the next authenticator code
+or an unused recovery code.
+
 ## First owner
 
 1. The installer creates `owner_bootstrap_code` beside the service

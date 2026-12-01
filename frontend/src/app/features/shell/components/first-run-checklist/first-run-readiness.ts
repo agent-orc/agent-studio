@@ -50,14 +50,15 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
     const probe = probes.find(item => item.runnerId === host.clientId || item.runnerId === host.id);
     return repositoryReason(probe, coding, now);
   };
+  // isFresh is the server's verdict at the last host refresh; freshUntil keeps it honest between refreshes.
+  const capabilityReady = (host: RemoteHost, key: string) => host.capabilityHealth?.some(cap =>
+    cap.key === key && cap.isFresh && Date.parse(cap.freshUntil) > now
+    && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy') ?? false;
   const codingCandidates = codingHosts.map((host): Candidate => {
     const authenticated = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
       && (!requiredProviders.length || requiredProviders.includes(badge.provider)) && providerBadgeReady(badge, now));
-    const provider = authenticated.find(badge => local || host.capabilityHealth?.some(cap =>
-      cap.key === `cli-execution:${badge.provider}` && cap.isFresh && Date.parse(cap.freshUntil) > now
-      && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy'));
-    const missing = requirements.find(key => !host.capabilityHealth?.some(cap =>
-      cap.key === key && cap.isFresh && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy'));
+    const provider = authenticated.find(badge => local || capabilityReady(host, `cli-execution:${badge.provider}`));
+    const missing = requirements.find(key => !capabilityReady(host, key));
     const authenticatedProvider = authenticated[0];
     return { host, provider, providerReason: missing ? `Project placement requires ${missing}.`
       : provider ? undefined

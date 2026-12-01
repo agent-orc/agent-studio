@@ -29,8 +29,8 @@ public static class AuthorCheckPolicy
         => occupied + reserved < limit;
 
     public static bool CanClaim(bool protectedFactsCurrent, bool protectedWaiting, bool checkGrantHeld,
-        int occupied, int limit)
-        => protectedFactsCurrent && !protectedWaiting && !checkGrantHeld && HasGrantRoom(occupied, limit, reserved: 1);
+        bool hasProtectedRoom)
+        => protectedFactsCurrent && !protectedWaiting && !checkGrantHeld && hasProtectedRoom;
 
     public static AuthorCheckLifecycleDecision Reconcile(AuthorCheckLifecycleFacts facts)
     {

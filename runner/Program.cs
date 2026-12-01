@@ -15,6 +15,14 @@ if (args is ["--version"])
     return 0;
 }
 
+// The help argument makes an older binary exit safely if a unit is rolled
+// back before its stop hook is removed.
+if (args is ["model-probe-cleanup", "--help"])
+{
+    ModelAcceptanceProbeProcess.SweepAbandoned(null, Console.Error.WriteLine);
+    return 0;
+}
+
 if (args is ["host-agent", ..])
 {
     using var hostStop = new CancellationTokenSource();
@@ -257,9 +265,8 @@ ProviderAuthProbe.Shared.UseRealRequest(
                 Directory.CreateDirectory(worker);
                 if (!Directory.Exists(Path.Combine(workspace, ".git")))
                 {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
-                    if (init.ExitCode != 0)
+                    var init = await ProcessRunner.InitializeGitRepositoryAsync(workspace, deadline);
+                    if (!init.Success)
                         return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
                 }
                 // The probe deadline stops the CLI, so the host-local lock is
@@ -301,41 +308,11 @@ string? ModelProbeCredentialGeneration(string provider)
            ?? environmentCredentialGeneration;
 }
 RunnerModelAcceptanceProbe.Shared.Configure(
-    async (provider, model, ct) =>
-    {
-        using var context = authProbeContexts.Acquire(provider);
-        if (context is null) return new ProcessResult(1, "", "probe isolation unavailable");
-        var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider, Model: model));
-        var root = Path.Combine(context.HomePath, ".model-acceptance-probe");
-        return await ProviderRealRequestHostFlight.RunAsync(
-            Path.Combine(context.HomePath, ".provider-real-probe.lock"),
-            async deadline =>
-            {
-                var workspace = Path.Combine(root, "workspace");
-                var worker = Path.Combine(root, model, "worker");
-                Directory.CreateDirectory(workspace);
-                Directory.CreateDirectory(worker);
-                if (!Directory.Exists(Path.Combine(workspace, ".git")))
-                {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
-                    if (init.ExitCode != 0)
-                        return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
-                }
-                return await CarWorkerExecution.RunAsync(
-                    new DetachedJobSpec(
-                        selection.FileName, [], workspace, "Reply OK.", worker, 35,
-                        selection.CliType, model, selection.ThinkingLevel,
-                        CodingAgentRunner.Model.CliPermissionModes.ReadOnly,
-                        CodingAgentRunner.Model.CliContextModes.Clean,
-                        RunId: ProviderAuthProbe.CleanContextIdentity,
-                        CleanContextKey: ProviderAuthProbe.CleanContextIdentity),
-                    worker, (_, _) => { }, stopToken: deadline);
-            }, ct);
-    },
+    (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
     ModelProbeCredentialGeneration,
     quotaRefused: (provider, result, retry) => ProviderAuthProbe.Shared.RecordProcessResult(
-        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry));
+        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry),
+    timeout: TimeSpan.FromSeconds(options.ModelAcceptanceProbeTimeoutSeconds));
 
 if (help)
 {
@@ -433,6 +410,8 @@ try
         Log("run-target daemon stopped");
         return 0;
     }
+    if (daemonMode && options.Role is ("coding" or "review"))
+        ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
     await client.EnsureCompatibleAsync(shutdown.Token);
     // The host polls for device-login commands independently of task slots.
     // Only coding and review service identities own provider CLI homes.

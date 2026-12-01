@@ -17,6 +17,7 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class TaskIndexCacheTests : IDisposable
 {
+    private static readonly TimeSpan PublicationTimeout = TimeSpan.FromSeconds(30);
     private readonly string _watchPath;
     private readonly IConfiguration _config;
     private readonly TaskScannerService _scanner;
@@ -963,70 +964,50 @@ public class TaskIndexCacheTests : IDisposable
         Assert.Equal(3, Volatile.Read(ref scans));
     }
 
-    [Fact]
-    public async Task LaterMutation_DoesNotMoveGoalpostForAlreadyWaitingReader()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LaterMutation_DoesNotMoveGoalpostForAlreadyWaitingReader(bool mutateBeforeRegistration)
     {
-        var secondScanEntered = new ManualResetEventSlim(false);
-        var releaseSecondScan = new ManualResetEventSlim(false);
-        var thirdScanEntered = new ManualResetEventSlim(false);
-        var releaseThirdScan = new ManualResetEventSlim(false);
-        var waiterCalling = new ManualResetEventSlim(false);
-        var scans = 0;
-        var cache = new TaskIndexCache(
-            _scanner,
-            NullLogger<TaskIndexCache>.Instance,
-            _config,
-            () =>
-            {
-                var scan = Interlocked.Increment(ref scans);
-                if (scan == 2)
-                {
-                    secondScanEntered.Set();
-                    Assert.True(releaseSecondScan.Wait(TimeSpan.FromSeconds(5)));
-                }
-                if (scan == 3)
-                {
-                    thirdScanEntered.Set();
-                    Assert.True(releaseThirdScan.Wait(TimeSpan.FromSeconds(5)));
-                }
-                return [new TaskInfo { Id = $"job-{scan}", State = TaskStates.Ready }];
-            });
+        var gate = new GatedScan(Timeout.InfiniteTimeSpan);
+        var cache = NewCache(gate);
+        var initial = await BoardRead(cache, null).WaitAsync(PublicationTimeout);
+        Assert.Equal("job-1", Assert.Single(initial.Live).Id);
 
-        Assert.Equal("job-1", Assert.Single(cache.GetSnapshot()).Id);
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
-        var owner = Task.Run(() => cache.GetSnapshot());
-        Assert.True(secondScanEntered.Wait(TimeSpan.FromSeconds(5)));
-
-        var alreadyWaiting = Task.Run(() =>
-        {
-            waiterCalling.Set();
-            return cache.GetSnapshot();
-        });
-        Assert.True(waiterCalling.Wait(TimeSpan.FromSeconds(5)));
-        Assert.NotSame(alreadyWaiting, await Task.WhenAny(
-            alreadyWaiting, Task.Delay(TimeSpan.FromMilliseconds(150))));
-
-        // This mutation overlaps the waiting read. It must make a later reader
-        // refresh again, but it must not move the older reader's consistency
-        // target and serialize that reader behind another full workspace scan.
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
-
+        gate.Hold();
+        Task<IReadOnlyList<TaskInfo>>? reader = null;
         try
         {
-            releaseSecondScan.Set();
-            Assert.Equal("job-2", Assert.Single(await owner).Id);
-            Assert.Same(alreadyWaiting, await Task.WhenAny(
-                alreadyWaiting, Task.Delay(TimeSpan.FromSeconds(2))));
-            Assert.Equal("job-2", Assert.Single(await alreadyWaiting).Id);
-            Assert.False(thirdScanEntered.IsSet);
-            Assert.Equal(2, Volatile.Read(ref scans));
+            cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, null)).WaitAsync(PublicationTimeout));
+            Assert.True(gate.Entered.Wait(PublicationTimeout), "The first mutation scan did not enter.");
+
+            if (mutateBeforeRegistration) cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+            reader = Task.Run<IReadOnlyList<TaskInfo>>(() => cache.GetSnapshot());
+            // This cache has one blocking reader. Its counter advances after it
+            // captures its target and joins the in-flight refresh.
+            Assert.True(SpinWait.SpinUntil(() => cache.BlockingRefreshWaits == 1, PublicationTimeout),
+                "The snapshot reader did not register for the held refresh.");
+            if (!mutateBeforeRegistration) cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, null)).WaitAsync(PublicationTimeout));
         }
         finally
         {
-            releaseSecondScan.Set();
-            releaseThirdScan.Set();
-            await Task.WhenAll(owner, alreadyWaiting);
+            gate.Release.Set();
+            if (reader is not null) await reader.WaitAsync(PublicationTimeout);
         }
+
+        var expectedScan = mutateBeforeRegistration ? 3 : 2;
+        Assert.Equal($"job-{expectedScan}", Assert.Single(await reader).Id);
+        Assert.Equal(expectedScan, gate.Scans);
+
+        var final = await cache.WaitForCurrentMutationPublicationAsync(CancellationToken.None)
+            .WaitAsync(PublicationTimeout);
+        Assert.Equal(initial.Generation + 2, final.Generation);
+        Assert.Equal("job-3", Assert.Single(final.Live).Id);
+        Assert.Same(final, await BoardRead(cache, null).WaitAsync(PublicationTimeout));
+        Assert.Equal(3, gate.Scans);
     }
 
     [Fact]
@@ -1439,10 +1420,18 @@ public class TaskIndexCacheTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task OptimisticReorder_BoardServesPinnedOrderUntilBackgroundPublish()
     {
+        var (writersRead, published) = await ReadDuringPausedReorderAsync();
+        Assert.Equal(["a", "b"], OrderedIds(writersRead));
+        Assert.Equal(["b", "a"], OrderedIds(published));
+    }
+
+    private async Task<(TaskIndexPublication WritersRead, TaskIndexPublication Published)> ReadDuringPausedReorderAsync()
+    {
         string[] disk = ["a", "b"];
-        var gate = new GatedScan
+        var gate = new GatedScan(Timeout.InfiniteTimeSpan)
         {
             Produce = _ =>
             {
@@ -1452,33 +1441,39 @@ public class TaskIndexCacheTests : IDisposable
             },
         };
         var cache = NewCache(gate);
-        Assert.Equal(["a", "b"], OrderedIds(await BoardRead(cache, "client-x")));
+        var initial = await BoardRead(cache, "client-x").WaitAsync(PublicationTimeout);
+        Assert.Equal(["a", "b"], OrderedIds(initial));
 
-        // Watcher churn starts a background walk that reads the old order...
         gate.Hold();
-        cache.Invalidate(TaskIndexCache.InvalidationSource.External);
-        _ = await BoardRead(cache, "client-y");
-        Assert.True(gate.Entered.Wait(TimeSpan.FromSeconds(5)));
-
-        // ...and the writer's reorder lands while that walk is still running.
-        Volatile.Write(ref disk, ["b", "a"]);
-        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation, clientId: "client-x");
-        var writersRead = BoardRead(cache, "client-x");
-        Assert.Equal(["a", "b"], OrderedIds(await writersRead.WaitAsync(TimeSpan.FromSeconds(2))));
-
-        gate.Release.Set();
-        await WaitForRefreshAsync(cache);
-        var deadline = System.Diagnostics.Stopwatch.StartNew();
-        while (!OrderedIds(await BoardRead(cache, "client-x")).SequenceEqual(["b", "a"]))
+        TaskIndexPublication writersRead;
+        Task<TaskIndexPublication> publication;
+        try
         {
-            Assert.True(deadline.Elapsed < TimeSpan.FromSeconds(5), "The post-mutation index was not published.");
-            await Task.Delay(10);
-        }
-        Assert.Equal(3, gate.Scans);
+            cache.Invalidate(TaskIndexCache.InvalidationSource.External);
+            Assert.Same(initial, await Task.Run(() => BoardRead(cache, "client-y")).WaitAsync(PublicationTimeout));
+            Assert.True(gate.Entered.Wait(PublicationTimeout), "The watcher scan did not capture the old order.");
+            Volatile.Write(ref disk, ["b", "a"]);
+            cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation, clientId: "client-x");
 
-        static string[] OrderedIds(TaskIndexPublication publication)
-            => publication.Live.OrderBy(task => task.Order).Select(task => task.Id).ToArray();
+            writersRead = await Task.Run(() => BoardRead(cache, "client-x")).WaitAsync(PublicationTimeout);
+            Assert.Same(initial, writersRead);
+            publication = cache.WaitForCurrentMutationPublicationAsync(CancellationToken.None);
+            Assert.False(publication.IsCompleted);
+        }
+        finally
+        {
+            gate.Release.Set();
+        }
+
+        var published = await publication.WaitAsync(PublicationTimeout);
+        Assert.Equal(initial.Generation + 2, published.Generation);
+        Assert.Equal(3, gate.Scans);
+        Assert.Same(published, await BoardRead(cache, "client-x").WaitAsync(PublicationTimeout));
+        return (writersRead, published);
     }
+
+    private static string[] OrderedIds(TaskIndexPublication publication)
+        => publication.Live.OrderBy(task => task.Order).Select(task => task.Id).ToArray();
 
     [Fact]
     public async Task AWriteBurst_CoalescesBoardRefreshes_AndDoesNotBlockReaders()

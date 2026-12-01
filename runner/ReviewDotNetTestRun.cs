@@ -37,14 +37,19 @@ internal static class ReviewDotNetTestRun
                     (string?)result.Attribute("outcome") ?? "")).ToArray();
             var summary = root.Element(ns + "ResultSummary");
             var counters = summary?.Element(ns + "Counters");
+            var failures = cases.Where(test => test.Outcome == "Failed").Select(test => test.Name)
+                .ToHashSet(StringComparer.Ordinal);
             var completed = (string?)summary?.Attribute("outcome") is "Completed" or "Passed" or "Failed"
                 && (int?)counters?.Attribute("total") == cases.Length
                 && (int?)counters?.Attribute("passed") == cases.Count(test => test.Outcome == "Passed")
                 && (int?)counters?.Attribute("failed") == cases.Count(test => test.Outcome == "Failed")
                 && new[] { "aborted", "error", "timeout", "passedButRunAborted" }
                     .All(name => (int?)counters?.Attribute(name) is null or 0)
+                // The xUnit adapter mirrors failed case notifications into RunInfos as Error.
                 && summary?.Element(ns + "RunInfos")?.Elements(ns + "RunInfo")
-                    .Any(info => (string?)info.Attribute("outcome") == "Error") != true;
+                    .Any(info => (string?)info.Attribute("outcome") == "Error"
+                        && !ReviewTestFailureAttribution.IsXunitFailureNotice(
+                            (string?)info.Element(ns + "Text"), failures)) != true;
             return receipt with { TrxSha256 = sha, Cases = cases,
                 IncompleteReason = completed ? null : "The VSTest report did not account for a completed run." };
         }

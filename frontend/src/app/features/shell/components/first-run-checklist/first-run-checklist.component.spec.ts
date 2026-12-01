@@ -219,6 +219,36 @@ describe('FirstRunChecklistComponent probes', () => {
     fixture.destroy();
   });
 
+  it('keeps the sample pending when an explicit placement capability expires between host refreshes', () => {
+    const freshUntil = new Date(Date.now() + 60_000).toISOString();
+    host.set([onlineHost('runner-a', { capabilityHealth: [
+      codexExecution(),
+      { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth', freshUntil },
+    ] })]);
+    badges.set([readyBadge()]);
+    const fixture = TestBed.createComponent(FirstRunChecklistComponent);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/installation').flush({ installationId: 'install-a', ownerBootstrapped: true });
+    http.expectOne('/api/v1/projects').flush([{ projectId: 'PROJ-1', workspaceId: 'ws-a',
+      name: 'Demo', taskKeyPrefix: 'DM' }]);
+    http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
+      projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
+      releaseRef: null, deliveryPolicy: 'manual-publication',
+    }, codingPlacement: { requiredCapabilities: ['provider-auth:codex'] },
+    probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
+      observedAt: new Date().toISOString() }] });
+    const component = fixture.componentInstance;
+    component.demoRepositoryConfirmed.set(true);
+    expect(component.canStartProof()).toBe(true);
+    // No host refresh: the advertisement still says isFresh, but its window has passed.
+    component.nowMs.set(Date.parse(freshUntil) + 1);
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons).toEqual([
+      'Coding (runner-a): Project placement requires provider-auth:codex.',
+    ]);
+    fixture.destroy();
+  });
+
   it('creates a proof card through the networked Task Server project route', () => {
     host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution()] })]);
     badges.set([readyBadge()]);

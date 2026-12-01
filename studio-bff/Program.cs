@@ -50,6 +50,8 @@ builder.Services.AddHttpClient("task-server", client =>
     var bearerToken = ReadTaskServerToken(builder.Configuration);
     if (!string.IsNullOrWhiteSpace(bearerToken))
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+    // The Task Server must require the caller's session on interactive ledger routes.
+    client.DefaultRequestHeaders.Add(TaskServerProtocol.BrowserRequestHeader, "1");
     client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
     client.DefaultRequestHeaders.Add(TaskServerProtocol.ClientVersionHeaderName,
         typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown");

@@ -189,12 +189,13 @@ public sealed partial class TaskServerStore
         SqliteTransaction transaction,
         string runnerId,
         Action<string> onRefusal,
+        Action<SelectionResult> onRouteWait,
         [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var task in tasks.WithCancellation(ct))
         {
             var refusal = await ModelAcceptanceRefusalAsync(
-                connection, transaction, task.TaskId, runnerId, ct, requirePrimaryProvider: true);
+                connection, transaction, task.TaskId, runnerId, ct, onRouteWait, requirePrimaryProvider: true);
             if (refusal is null)
                 yield return task;
             else onRefusal(refusal);
@@ -212,13 +213,26 @@ public sealed partial class TaskServerStore
         string taskId,
         string runnerId,
         CancellationToken ct,
+        Action<SelectionResult>? onRouteWait = null,
+        Action<SelectionResult>? onRouteSelected = null,
         bool requirePrimaryProvider = false)
     {
-        var (provider, model, isPrimary, usesSavedCli) = await ReadEffectiveModelRouteAsync(
+        var (provider, model, isPrimary, thinking, fixedRoute, cleanContext, usesSavedCli) = await ReadEffectiveModelRouteAsync(
             connection, transaction, taskId, runnerId, ct);
-        var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model, null, ct);
-        if (selected is { ShouldLaunch: false }) return selected.Reason;
-        if (selected is not null) { provider = selected.Route.CliType; model = selected.Route.Model; isPrimary = !selected.IsFallback; }
+        var selected = await SelectTaskRouteAsync(connection, transaction, taskId, runnerId, provider, model,
+            thinking, ct, fixedRoute: fixedRoute);
+        if (selected is { ShouldLaunch: false })
+        {
+            onRouteWait?.Invoke(selected);
+            return selected.Reason;
+        }
+        if (selected is not null)
+        {
+            provider = selected.Route.CliType;
+            model = selected.Route.Model;
+            isPrimary = !selected.IsFallback;
+            onRouteSelected?.Invoke(selected with { RequiresCleanContext = cleanContext });
+        }
         if (string.IsNullOrWhiteSpace(model))
         {
             if (selected is not null || !requirePrimaryProvider || !usesSavedCli)
@@ -299,7 +313,10 @@ public sealed partial class TaskServerStore
     /// fresh route, an explicitly selected continuation, a provider-rejection
     /// fallback, then the card's primary fields.
     /// </summary>
-    private async Task<(string Provider, string? Model, bool IsPrimary, bool UsesSavedCli)> ReadEffectiveModelRouteAsync(
+    private sealed record EffectiveClaimRoute(string Provider, string? Model, bool IsPrimary,
+        string? Thinking, bool FixedRoute, bool CleanContext, bool UsesSavedCli = false);
+
+    private async Task<EffectiveClaimRoute> ReadEffectiveModelRouteAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string taskId,
@@ -319,40 +336,18 @@ public sealed partial class TaskServerStore
             primaryModel = found && !reader.IsDBNull(1) ? reader.GetString(1) : null;
         }
         var primaryCli = savedCli ?? "claude";
-        (string Provider, string? Model, bool IsPrimary, bool UsesSavedCli) Route(string provider, string? model)
-            => (provider, model,
-                string.Equals(provider, primaryCli, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(model, primaryModel, StringComparison.OrdinalIgnoreCase), false);
-
         var delta = await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct);
-        var previousJson = Convert.ToString(await ScalarAsync(connection, """
-            SELECT payload_json FROM events
-             WHERE task_id = $task AND kind = 'session.continuation'
-             ORDER BY rowid DESC LIMIT 1;
-            """, ct, transaction, ("$task", taskId)), CultureInfo.InvariantCulture);
-        SessionContinuationLedgerEntry? previous = null;
-        if (!string.IsNullOrWhiteSpace(previousJson))
-        {
-            try { previous = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(previousJson); }
-            catch (JsonException) { /* Corrupt evidence never selects a route. */ }
-        }
-        if (await ReadMechanicalFreshRouteAsync(connection, transaction, taskId, delta, previous, ct)
-            is { } mechanical)
-            return Route(mechanical.CliType, mechanical.Model);
-
-        if (await ReadNextContinuationAsync(connection, transaction, taskId, ct)
-            is { Receipt.ExplicitSelection: true } intent)
-        {
-            var selection = intent.Selection;
-            var cli = selection is null || selection.CliType || selection.Model || selection.ThinkingLevel
-                ? intent.CliType : null;
-            var model = selection is null || selection.Model ? intent.Model : null;
-            return Route(string.IsNullOrWhiteSpace(cli) ? primaryCli : cli.Trim().ToLowerInvariant(), model);
-        }
-
-        if (await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) is { } continuation)
-            return Route(continuation.Fallback.CliType, continuation.Fallback.To);
-        return (primaryCli, primaryModel, true, savedCli is not null);
+        var previous = await ReadPreviousSessionAsync(connection, transaction, taskId, ct);
+        var mechanical = await ReadMechanicalFreshRouteAsync(connection, transaction, taskId, delta, previous, ct);
+        var intent = mechanical is null ? await ReadNextContinuationAsync(connection, transaction, taskId, ct) : null;
+        var fallback = mechanical is null && intent?.Receipt.ExplicitSelection != true
+            ? await ReadProviderFallbackForClaimAsync(connection, transaction, taskId, runnerId, ct) : null;
+        var route = ModelSelectionPlanner.ClaimRoute(mechanical, intent, fallback?.Fallback);
+        if (!route.HasRoute) return new(primaryCli, primaryModel, true, null, false, false, savedCli is not null);
+        var provider = string.IsNullOrWhiteSpace(route.CliType) ? primaryCli : route.CliType.Trim().ToLowerInvariant();
+        return new(provider, route.Model, provider == primaryCli
+            && string.Equals(route.Model, primaryModel, StringComparison.OrdinalIgnoreCase),
+            route.ThinkingLevel, true, route.CleanContext);
     }
 
     /// <summary>

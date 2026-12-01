@@ -98,7 +98,8 @@ internal static partial class ReviewTestFailureAttribution
             for (var index = start + 1; index < raw.Length; index++)
             {
                 var heading = ConsoleHeading(raw[index]);
-                if (TestResultHeading().IsMatch(heading) || TestRunSummary().IsMatch(heading))
+                if (TestResultHeading().IsMatch(heading) || TestRunSummary().IsMatch(heading)
+                    || (process.ReviewTestReportPath is { } reportPath && heading == $"Results File: {reportPath}"))
                 {
                     // Without a stack boundary, this could be text asserted by
                     // the test. A partial message cannot prove a reproduction.
@@ -212,6 +213,17 @@ internal static partial class ReviewTestFailureAttribution
             ? heading == "Failed " + test || (heading.StartsWith("Failed " + test + " [", StringComparison.Ordinal)
                 && TestResultHeading().IsMatch(heading))
             : heading == test + " [FAIL]";
+
+    internal static bool IsXunitFailureNotice(string? text, IReadOnlySet<string> failures)
+    {
+        const string suffix = " [FAIL]";
+        if (text is null) return false;
+        var line = AnsiEscape().Replace(text, "").Trim();
+        var prefix = XunitPrefix().Match(line);
+        return prefix.Success && line.Length > prefix.Length + suffix.Length
+            && line.EndsWith(suffix, StringComparison.Ordinal)
+            && failures.Contains(line[prefix.Length..^suffix.Length].TrimStart());
+    }
 
     [GeneratedRegex(@"^(?:\x1b\[[0-?]*[ -/]*[@-~])+")]
     private static partial Regex LeadingAnsi();
