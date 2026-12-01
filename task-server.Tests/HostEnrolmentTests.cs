@@ -20,11 +20,11 @@ public sealed class HostEnrolmentTests
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         await SeedTasksAsync(store, 2);
-        await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 2);
-        await EnrolAsync(store, "host-b", "coding-b", "review-b", total: 2);
+        await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 2);
+        await EnrolAsync(store, clock, "host-b", "coding-b", "review-b", total: 2);
 
         var copied = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
-            EnrolAsync(store, "host-c", "coding-a", "review-c", total: 1));
+            EnrolAsync(store, clock, "host-c", "coding-a", "review-c", total: 1));
         Assert.Equal("principal-enrolled-elsewhere", copied.Code);
 
         // The first host's coding secret copied onto host-b registers from the
@@ -46,7 +46,7 @@ public sealed class HostEnrolmentTests
         var clock = new ManualTimeProvider(Start);
         var first = Store(temp.Path, clock);
         await first.InitializeAsync();
-        var enrolled = await EnrolAsync(first, "host-a", "coding-a", "review-a", total: 2);
+        var enrolled = await EnrolAsync(first, clock, "host-a", "coding-a", "review-a", total: 2);
 
         var restarted = Store(temp.Path, clock);
         await restarted.InitializeAsync();
@@ -64,7 +64,7 @@ public sealed class HostEnrolmentTests
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         await SeedTasksAsync(store, 1);
-        await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 2);
+        await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 2);
         await store.RegisterRunnerAsync(
             "coding-a",
             new RegisterRunnerRequest("coding-a", "host-a", "i-1", "1.0", TaskServerProtocol.Current,
@@ -107,7 +107,7 @@ public sealed class HostEnrolmentTests
         var hosts = new[] { "host-a", "host-b", "host-c", "host-d" };
         foreach (var host in hosts)
         {
-            await EnrolAsync(store, host, $"coding-{host}", $"review-{host}", total: 2, coding: 1, review: 1);
+            await EnrolAsync(store, clock, host, $"coding-{host}", $"review-{host}", total: 2, coding: 1, review: 1);
             await RegisterAndAdvertiseAsync(store, clock, $"coding-{host}", $"i-{host}", host, Coding);
         }
 
@@ -141,7 +141,7 @@ public sealed class HostEnrolmentTests
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         await SeedTasksAsync(store, 2);
-        await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 1, coding: 1, review: 1);
+        await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 1, coding: 1, review: 1);
         await RegisterAndAdvertiseAsync(store, clock, "coding-a", "c-1", "host-a", Coding);
         await RegisterAndAdvertiseAsync(store, clock, "review-a", "r-1", "host-a",
             CapabilityProtocol.ReviewExecutor);
@@ -164,8 +164,8 @@ public sealed class HostEnrolmentTests
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         await SeedTasksAsync(store, 1);
-        await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 1, coding: 1, review: 1);
-        await EnrolAsync(store, "host-b", "coding-b", "review-b", total: 1, coding: 1, review: 1);
+        await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 1, coding: 1, review: 1);
+        await EnrolAsync(store, clock, "host-b", "coding-b", "review-b", total: 1, coding: 1, review: 1);
         await RegisterAndAdvertiseAsync(store, clock, "coding-a", "a-1", "host-a", Coding);
         var original = await ClaimAsync(store, "coding-a", "a-1");
         Assert.Equal("claimed", original.Status);
@@ -213,7 +213,7 @@ public sealed class HostEnrolmentTests
         var store = Store(temp.Path, clock);
         await store.InitializeAsync();
         await SeedTasksAsync(store, 2);
-        var enrolled = await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 2);
+        var enrolled = await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 2);
         await RegisterAndAdvertiseAsync(store, clock, "coding-a", "a-1", "host-a", Coding);
 
         await store.RequestOperatorHostDrainAsync("host-a", new OperatorHostDrainRequest("maintenance"), "admin", default);
@@ -228,11 +228,11 @@ public sealed class HostEnrolmentTests
         Assert.Empty(removed.Roles);
 
         var replayedEnrolment = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
-            EnrolAsync(store, "host-a", "coding-a", "review-a", total: 2, expectedGeneration: enrolled.Generation));
+            EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 2, expectedGeneration: enrolled.Generation));
         Assert.Equal("host-enrolment-generation-mismatch", replayedEnrolment.Code);
 
         var reenrolled = await EnrolAsync(
-            store, "host-a", "coding-a2", "review-a2", total: 2, expectedGeneration: removed.Generation);
+            store, clock, "host-a", "coding-a2", "review-a2", total: 2, expectedGeneration: removed.Generation);
         Assert.Equal(HostEnrolmentStatuses.Enrolled, reenrolled.Status);
         Assert.Equal(removed.Generation + 1, reenrolled.Generation);
         Assert.Single(await store.ListHostEnrolmentsAsync(default));
@@ -251,7 +251,7 @@ public sealed class HostEnrolmentTests
         var project = await SeedTasksAsync(store, 3);
         foreach (var (host, platform) in new[] { ("host-a", "linux"), ("host-b", "linux"), ("host-w", "windows") })
         {
-            await EnrolAsync(store, host, $"coding-{host}", $"review-{host}", total: 2);
+            await EnrolAsync(store, clock, host, $"coding-{host}", $"review-{host}", total: 2);
             await RegisterAndAdvertiseAsync(store, clock, $"coding-{host}", $"i-{host}", host,
                 CapabilityProtocol.CodingExecutor, $"platform:{platform}");
         }
@@ -282,13 +282,17 @@ public sealed class HostEnrolmentTests
         await store.InitializeAsync();
         var project = await SeedTasksAsync(store, 1);
         var before = await store.GetProjectPlacementAsync(project.ProjectId, default);
-        await EnrolAsync(store, "host-a", "coding-a", "review-a", total: 8, coding: 8, review: 4);
+        await EnrolAsync(store, clock, "host-a", "coding-a", "review-a", total: 8, coding: 8, review: 4);
         var after = await store.GetProjectPlacementAsync(project.ProjectId, default);
         Assert.Equal(before, after);
     }
 
-    private static Task<HostEnrolmentDto> EnrolAsync(
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TaskServerStore, Task<StudioFactorTestHelper.OwnerStepUp>>
+        Owners = new();
+
+    private static async Task<HostEnrolmentDto> EnrolAsync(
         TaskServerStore store,
+        ManualTimeProvider clock,
         string host,
         string codingPrincipal,
         string reviewPrincipal,
@@ -296,7 +300,10 @@ public sealed class HostEnrolmentTests
         int coding = -1,
         int review = 1,
         long expectedGeneration = 0)
-        => store.EnrolHostAsync(
+    {
+        var owner = await Owners.GetValue(store, key => StudioFactorTestHelper.RegisterOwnerAsync(key, clock.GetUtcNow().UtcDateTime));
+        var session = await owner.VerifyAsync(store, clock);
+        return await store.EnrolHostAsync(
             host,
             new EnrolHostRequest(
                 "linux",
@@ -307,7 +314,8 @@ public sealed class HostEnrolmentTests
                 new HostEnvelopeDto(total, coding < 0 ? total : coding, review),
                 expectedGeneration),
             "admin",
-            default);
+            default, session);
+    }
 
     private static Task<ClaimResponse> ClaimAsync(
         TaskServerStore store, string runner, string instance, params string[] required)

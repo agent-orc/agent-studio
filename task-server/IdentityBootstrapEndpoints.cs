@@ -126,7 +126,9 @@ internal static class IdentityBootstrapEndpoints
             => await TaskServerEndpoints.InvokeAsync(async () =>
             {
                 var owner = await RequireOwnerAsync(context, store, bootstrap, ct);
-                return await store.CreateEnrolmentAsync(request, ActorOf(context, owner), ct);
+                context.Response.Headers.CacheControl = "no-store";
+                return await store.CreateEnrolmentAsync(request, ActorOf(context, owner), ct,
+                    StudioEndpoints.StudioSessionToken(context));
             }, StatusCodes.Status201Created));
 
         enrolments.MapPost("/{enrolmentId}/revoke", async (
