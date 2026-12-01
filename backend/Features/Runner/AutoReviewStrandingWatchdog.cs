@@ -137,6 +137,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var withoutOwner = TimeWithoutOwner(now, card.EnteredLaneAt, run, currentReview,
                     lastBatchEvent, latest?.DecidedAtUtc,
                     restoredOwnerLoss == default ? null : restoredOwnerLoss);
+                var gateJournal = IntegrationGateJournal.Read(card.FolderPath) is not null;
+                var gateHostWait = gateJournal ? null : GateHostWait(card, run);
+                if (gateHostWait is { } hostWait)
+                    withoutOwner = now - hostWait.Since.UtcDateTime;
                 var infraFailure = currentReview is
                     { State: AttemptLifecycleState.Failed, Outcome: ReviewTerminalOutcome.InfrastructureFailure };
                 var waitingCapability = TaskModes.IsReportOnly(card.Mode)
@@ -156,8 +160,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var facts = new AutoReviewStrandingFacts(withoutOwner, threshold,
                     _pipeline.Read(card.FolderPath)?.Steps.Any(step => step.Status == PipelineStepStatus.Running) == true
                         || _reportReviews?.IsRunning(card) == true
-                        || IntegrationGateJournal.Read(card.FolderPath) is not null
-                        || card.Phase == LifecyclePhases.Integrating
+                        || gateJournal
+                        // AGT-4694: a delivery parked on a quarantined gate host
+                        // keeps the integrating phase, but nothing integrates it.
+                        || card.Phase == LifecyclePhases.Integrating && gateHostWait is null
                         // AGT-3883: an engine decision that is still deciding or
                         // integrating owns the card, however long its gate runs.
                         || withoutOwner > threshold && EngineIntegration(card, currentReview) is
@@ -190,7 +196,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     waitingHostAvailable,
                     RetryOverdueLimit(_configuration),
                     lastUndo is null ? null : now - lastUndo.Value,
-                    _integration?.HoldsDelivery(card.ProjectName, card.Id) == true);
+                    GateHostWait: gateHostWait is not null,
+                    QueuedIntegration: _integration?.HoldsDelivery(card.ProjectName, card.Id) == true);
                 var action = MonolithTransitionAdapter.AutoReviewStranding(facts);
                 var route = new AutoReviewBatchRouteFacts(
                     currentReview?.Subject.Plan?.BuildTestDeferredToBatch == true,
@@ -206,7 +213,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     && (facts.StartedStepBefore || facts.ReenteredBatchBefore);
                 repeated |= action == AutoReviewStrandingAction.Escalate && route.IntegratedPerTaskBefore
                     && facts.PassedReview && !route.BuildTestDeferredToBatch;
-                var (done, deferred, detail) = repeated
+                var (done, deferred, detail) = gateHostWait is { } waited
+                        && action == AutoReviewStrandingAction.Escalate
+                    ? (false, false, waited.Reason)
+                    : repeated
                     ? (false, false, "The previous automatic recovery did not keep an owner for this card."
                         + (EngineIntegration(card, currentReview) is { } engineState
                             ? $" Per-task integration owned by the engine is {engineState.Describe()}." : ""))
@@ -659,6 +669,25 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             }
         }
         return count;
+    }
+
+    /// <summary>
+    /// AGT-4694: the current delivery's integration parked on a quarantined
+    /// gate host with no route to replay it. The wait starts at the later of
+    /// the park and the last replay, so a replay that failed again restarts it.
+    /// </summary>
+    private (DateTimeOffset Since, string Reason)? GateHostWait(TaskInfo card, RunAttemptDto? run)
+    {
+        if (_timeline is null) return null;
+        var deliverySha = ReviewSubjectStore.Read(card.FolderPath)?.ResultSha ?? run?.ResultSha;
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha);
+        if (!ledger.Parked || ledger.ParkedAt is not { } parkedAt) return null;
+        var since = ledger.LastAttemptAt is { } attempt && attempt > parkedAt ? attempt : parkedAt;
+        // A later integration that landed ends the wait, whichever path ran it.
+        if (_timeline.ReadAll(card.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded
+                && new DateTimeOffset(entry.Ts.Kind == DateTimeKind.Utc ? entry.Ts : entry.Ts.ToUniversalTime()) > parkedAt))
+            return null;
+        return (since, ledger.ParkedReason ?? "The integration waits for a quarantined gate host.");
     }
 
     /// <summary>A report review that waits for a model host is owned by the host-wait rule.</summary>

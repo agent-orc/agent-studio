@@ -29,6 +29,12 @@ public enum AutoReviewStrandingAction
 /// <param name="CauseBreakerWait">
 /// An open cause breaker holds the card for its release or runs it as the probe.
 /// </param>
+/// <param name="GateHostWait">
+/// AGT-4694: the delivery's integration parked on a quarantined gate host and
+/// no gate route can take it. The integrating phase it keeps is no owner, so
+/// the card escalates once <paramref name="WithoutOwner"/>, measured from that
+/// wait, passes <paramref name="Threshold"/>.
+/// </param>
 /// <param name="PassedReview">
 /// The current review settled with an outcome that admits integration: Pass,
 /// or IntegrationBranchDefect, whose red gate belongs to the branch and not to
@@ -50,6 +56,7 @@ public sealed record AutoReviewStrandingFacts(
     bool HostCapabilityWait = false, bool HostCapabilityAvailable = false,
     TimeSpan? ScheduledRetryOverdueLimit = null,
     TimeSpan? SinceUndo = null,
+    bool GateHostWait = false,
     bool QueuedIntegration = false);
 
 /// <summary>Per-card liveness decision for Auto Review. All ownership facts are read before acting.</summary>
@@ -66,7 +73,7 @@ public static class AutoReviewStrandingPolicy
     public static AutoReviewStrandingAction RouteBatch(AutoReviewStrandingAction decided,
         AutoReviewStrandingFacts facts, AutoReviewBatchRouteFacts route)
         => decided is AutoReviewStrandingAction.ReenterBatch or AutoReviewStrandingAction.Escalate
-            && facts is { PassedReview: true, HasReview: true, ReportOnly: false }
+            && facts is { PassedReview: true, HasReview: true, ReportOnly: false, GateHostWait: false }
             && !route.BuildTestDeferredToBatch
                 ? route.IntegratedPerTaskBefore ? AutoReviewStrandingAction.Escalate : AutoReviewStrandingAction.IntegratePerTask
                 : decided;
@@ -87,6 +94,10 @@ public static class AutoReviewStrandingPolicy
             || facts.InfrastructureRetryScheduled || facts.HostCapacityHeld
             || facts.HostCapabilityWait && !facts.HostCapabilityAvailable)
             return AutoReviewStrandingAction.Leave;
+        // A gate-host wait has no recovery step of its own: the gate replay
+        // already found no route, so the operator gets the card.
+        if (facts.GateHostWait)
+            return AutoReviewStrandingAction.Escalate;
         // A report review that waited for a model host gets a fresh step once
         // that capability appears, even if an earlier recovery started it.
         if (facts.ReportOnly && facts.HostCapabilityWait && facts.HostCapabilityAvailable)

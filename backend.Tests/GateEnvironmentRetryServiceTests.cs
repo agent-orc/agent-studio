@@ -188,6 +188,70 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
     }
 
+    /// <summary>
+    /// AGT-4694: no other gate host is configured, but the integration lane
+    /// integrated another delivery through its own gate route after this
+    /// delivery's failure. The parked delivery is replayed through that route
+    /// with its retained review instead of waiting for the quarantined host,
+    /// from the sweep and from the operator endpoint alike.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuarantinedHostDeliveryReplaysThroughTheLaneGateRouteWithoutANewReview(bool byOperator)
+    {
+        var stack = Build();
+        var delivery = SeedGateEnvironmentFailure(stack, "quarantined", 600, key: "AGT-4640");
+        for (var rung = 1; rung <= 3; rung++) SeedRetryReceipt(stack, "quarantined", delivery, rung);
+        Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Parked);
+
+        var job = stack.Scanner.FindJob("quarantined", _watchPath)!;
+        var waiting = stack.Integration.ReadLatestMergeStep(job)!.Reason;
+        Assert.StartsWith("Waiting for gate host unidentified-gate-host: quarantined for gate-environment fault ", waiting);
+        Assert.Contains("Tool 'node' version v24.18.0 does not match .nvmrc", waiting);
+        // Without a gate route that could take it, the endpoint keeps its 409 reason and names the host.
+        var refused = await stack.Retries.RetryNowAsync(job);
+        Assert.Equal(GateEnvironmentRetryReasons.HostQuarantined, refused.Code);
+        Assert.Contains("unidentified-gate-host", refused.Reason);
+        Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(0, stack.Gate.Invocations);
+
+        SeedLaneIntegration(stack, "lane-proof");
+        job = stack.Scanner.FindJob("quarantined", _watchPath)!;
+        if (byOperator)
+        {
+            var replay = await stack.Retries.RetryNowAsync(job);
+            Assert.Equal(GateEnvironmentRetryStatus.Replayed, replay.Status);
+            Assert.True(replay.Integrated, replay.Reason);
+        }
+        else Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Retried);
+
+        Assert.Equal(1, stack.Gate.Invocations);
+        // The lane route is the default gate transport: no shard placement scope.
+        Assert.Null(stack.Gate.RelocationSection);
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Single(stack.Authority.GetTaskProjection(stack.TaskKey("quarantined")).ReviewAttempts);
+        Assert.Contains(stack.Timeline.ReadAll(job.FolderPath), entry =>
+            entry.Details?.GetValueOrDefault("source") == "gate-lane-route-relocation");
+        Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(1, stack.Gate.Invocations);
+    }
+
+    /// <summary>A delivery the lane integrated through its own gate route, with its executed green gate receipt.</summary>
+    private void SeedLaneIntegration(Stack stack, string id)
+    {
+        var sha = SeedGateEnvironmentFailure(stack, id, 1, passedReview: false,
+            failureCode: "merged", state: TaskStates.Completed, key: "AGT-4684");
+        IntegrationGateReceipts.Record(stack.Scanner.FindJob(id, _watchPath)!.FolderPath,
+            IntegrationGateJournal.PreDevelopBuildGateStep,
+            new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 5, string.Empty, "lane gate passed", true, false)
+            {
+                ExpectedSha = sha,
+                TestedSha = sha,
+            });
+        stack.Scanner.InvalidateCache();
+    }
+
     [Fact]
     public async Task CompletedRepairWakesHeldDeliveryOnceEvenIfItsGateStillFails()
     {

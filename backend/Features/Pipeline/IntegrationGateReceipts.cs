@@ -140,6 +140,41 @@ public static class IntegrationGateReceipts
         return null;
     }
 
+    /// <summary>
+    /// AGT-4694: whether one card holds an executed (not cache-reused) gate
+    /// receipt with a passing verdict written after <paramref name="since"/>.
+    /// It is the durable proof that the lane's gate route ran a gate after a
+    /// host fault. Unreadable receipts prove nothing.
+    /// </summary>
+    internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since)
+    {
+        var dir = Path.Combine(jobFolderPath, "post-steps");
+        if (!Directory.Exists(dir)) return false;
+        foreach (var path in Directory.GetFiles(dir, $"{prefix}-*.log"))
+        {
+            try
+            {
+                if (File.GetLastWriteTimeUtc(path) <= since.UtcDateTime) continue;
+                using var reader = new StreamReader(path);
+                var verdictLine = reader.ReadLine();
+                _ = reader.ReadLine();
+                _ = reader.ReadLine();
+                var provenanceLine = reader.ReadLine() ?? string.Empty;
+                if (verdictLine is null
+                    || !Enum.TryParse<BuildTestGateVerdict>(HeaderValue(verdictLine, "verdict="), true, out var verdict)
+                    || verdict is not (BuildTestGateVerdict.Ok or BuildTestGateVerdict.Warn)
+                    || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed))
+                    continue;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable receipt proves no passed gate");
+            }
+        }
+        return false;
+    }
+
     /// <summary>Only the latest environment failure may offer a candidate for a fresh gate.</summary>
     internal static string? ReadEnvironmentCandidate(string jobFolderPath, string prefix)
     {
