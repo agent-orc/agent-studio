@@ -3073,11 +3073,15 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var (baselineSha, subjectSha) = await SeedSubjectBranchAsync();
+        var firstRunMarker = Path.Combine(_root, "candidate-ran");
         var command = BaselineCommand(
             "if ! grep -q subject product.txt; then " +
             "printf '  Passed Product.Tests.Other [1 ms]\\n'; exit 1; fi; " +
-            "if [ -f ../candidate-ran ]; then printf 'Total tests: 1\\n'; exit 0; fi; " +
-            "touch ../candidate-ran; printf '  Failed Product.Tests.Example [1 ms]\\n'; exit 1",
+            $"if [ -f '{firstRunMarker}' ]; then " +
+            "[ ! -f .git/failed-run-output ] && [ -f .git/prepared ] || exit 1; " +
+            "printf 'Total tests: 1\\n'; exit 0; fi; " +
+            $"touch '{firstRunMarker}' .git/failed-run-output; " +
+            "printf '  Failed Product.Tests.Example [1 ms]\\n'; exit 1",
             reportPassingTest: false);
         var fakeCodex = Path.Combine(_root, "fake-codex.sh");
         await File.WriteAllTextAsync(fakeCodex, """
@@ -3088,11 +3092,14 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var aspect = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
             TimeoutSeconds: 30, ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
             CliType: CliSelection.CodexCli, Model: "gpt-5.4-mini", ThinkingLevel: "high");
+        var preparation = new ReviewPreparationCommandDto("prepare-candidate", PosixShell.RequirePath(),
+            ["-c", "if grep -q subject product.txt; then touch .git/prepared; fi"]);
         var (workspace, subject) = Workspace(
             "attempt-unreadable-baseline", subjectSha, [command, aspect], 26219,
             resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
-            codexCliBin: fakeCodex, deliveryRange: new(baselineSha));
+            preparation: [preparation], codexCliBin: fakeCodex, deliveryRange: new(baselineSha));
         await workspace.PrepareAsync(null!, default);
+        var subjectTree = (await GitAsync(workspace.RepositoryPath, "rev-parse", "HEAD^{tree}")).StdOut.Trim();
 
         var evidence = await workspace.ExecutePlanAsync(default);
 
@@ -3104,6 +3111,11 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             && item is { Phase: "verification", WorkspaceRole: "candidate" });
         Assert.Equal(0, candidate.ExitCode);
         Assert.True(candidate.RetryPerformed);
+        Assert.Equal(subjectSha, candidate.HeadBefore);
+        Assert.Equal(subjectTree, candidate.TreeBefore);
+        Assert.True(File.Exists(Path.Combine(workspace.RepositoryPath, ".git", "failed-run-output")));
+        Assert.Contains(evidence.Commands, item => item.StepId == preparation.StepId && item.Phase == "preparation"
+            && item.WorkspaceRole.StartsWith(ReviewRepeatFilterPolicy.CandidateRetryRolePrefix, StringComparison.Ordinal));
         Assert.Null(candidate.BaselineExitCode);
         Assert.Contains(evidence.Commands, item => item is { WorkspaceRole: "candidate-report-first", ExitCode: 1 });
         Assert.Equal(2, evidence.Commands.Count(item => item.StepId == command.StepId

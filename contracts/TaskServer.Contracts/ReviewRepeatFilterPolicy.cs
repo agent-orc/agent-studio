@@ -4,6 +4,7 @@ namespace AgentStudio.TaskServer.Contracts;
 public static class ReviewRepeatFilterPolicy
 {
     public const string ConfirmationRole = "clean-repeat-confirmation";
+    public const string CandidateRetryRolePrefix = "candidate-retry-";
 
     // Old reports have one clean repeat. A completed passing repeat can be followed
     // by one confirmation on the same tree to resolve the split.

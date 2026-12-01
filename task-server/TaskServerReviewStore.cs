@@ -1783,6 +1783,7 @@ public sealed partial class TaskServerStore
                    && plannedPreparation.Arguments.SequenceEqual(command.Arguments, StringComparer.Ordinal)
                    && (command.WorkspaceRole == "candidate"
                        || command.WorkspaceRole is "clean-repeat" or ReviewRepeatFilterPolicy.ConfirmationRole
+                       || command.WorkspaceRole.StartsWith(ReviewRepeatFilterPolicy.CandidateRetryRolePrefix, StringComparison.Ordinal)
                        || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                        || IsTargetMergeRole(command.WorkspaceRole));
         }
@@ -1801,8 +1802,9 @@ public sealed partial class TaskServerStore
                    || (command.WorkspaceRole == "candidate-report-first" && command.Phase == "verification"
                        && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole == "clean-repeat"
-                   || (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole && command.Phase == "clean-repeat"
-                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
+                   || (command.Phase == "clean-repeat" && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind)
+                       && (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole
+                           || command.WorkspaceRole.StartsWith(ReviewRepeatFilterPolicy.CandidateRetryRolePrefix, StringComparison.Ordinal)))
                    || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                    || targetMerge);
     }

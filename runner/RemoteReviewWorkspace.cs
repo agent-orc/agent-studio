@@ -1035,15 +1035,17 @@ public sealed class RemoteReviewWorkspace
                         "verification", "candidate-report-first", null, null, false, false, null,
                         artifacts, ct, command, envelope: execution.Envelope));
                     RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
-                    await EnsureCandidateDependenciesAsync(command, ct);
-                    var repeat = await RunCommandAsync(command, RepositoryPath, ct);
-                    ThrowIfDiskFull(repeat.Process);
-                    RecordCandidateDependencyLoss(command.StepId);
-                    commands.Add(await AddCommandEvidenceAsync(
-                        command.StepId, command.Aspect, command.FileName, command.Arguments,
-                        headBefore, treeBefore, repeat.Process, repeat.StartedAt, repeat.FinishedAt,
-                        repeat.Signal, command.TimeoutSeconds, "verification", "candidate",
-                        null, null, true, false, null, artifacts, ct, command, envelope: repeat.Envelope));
+                    CommandExecution repeat;
+                    try
+                    {
+                        repeat = await RunCleanRepeatAsync(
+                            command, command, [], commands, artifacts, ct, baselineUnavailable: true);
+                    }
+                    catch (ReviewInfrastructureException exception) when (exception.Evidence is null)
+                    {
+                        throw await InfrastructureFailureAsync(
+                            exception.Classification, exception.Message, commands, artifacts, ct);
+                    }
                     if (repeat.Signal is not null || !repeat.Process.Success
                         || ReviewTestReportPolicy.Missing(command, repeat.Process)
                         || !ReviewBaselineTestResultPolicy.HasResult([], repeat.Process.StdOut, repeat.Process.StdErr)
@@ -2924,9 +2926,12 @@ public sealed class RemoteReviewWorkspace
         IReadOnlyList<string> failedTests,
         ICollection<ReviewCommandEvidenceDto> commands,
         ICollection<ReviewArtifactEvidenceDto> artifacts,
-        CancellationToken ct, string role = "clean-repeat")
+        CancellationToken ct, string role = "clean-repeat", bool baselineUnavailable = false)
     {
         var hash = CommandHash(plannedCommand);
+        var workspaceRole = baselineUnavailable
+            ? ReviewRepeatFilterPolicy.CandidateRetryRolePrefix + HashText(plannedCommand.StepId)[..12]
+            : role;
         var path = Path.Combine(AttemptRoot, $"clean-repeat-{hash[..12]}-{Guid.NewGuid():N}");
         var cloned = await ProcessRunner.RunAsync(
             "git", ["clone", "--shared", "--no-checkout", RepositoryPath, path],
@@ -2942,10 +2947,10 @@ public sealed class RemoteReviewWorkspace
             if (!checkedOut.Success)
                 throw new ReviewInfrastructureException(
                     "CleanRepeatUnavailable", $"Clean repeat subject could not be checked out: {checkedOut.StdErr.Trim()}");
-            var runtimeKey = role == "clean-repeat" ? "clean-" + hash : HashText(path);
+            var runtimeKey = workspaceRole == "clean-repeat" ? "clean-" + hash : HashText(path);
             var environment = BaselineProcessEnvironment(runtimeKey, _candidateDeclaration!);
             await ExecutePreparationAsync(
-                path, role, _subject.ExpectedResultSha, environment,
+                path, workspaceRole, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
             var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
             var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
@@ -2954,21 +2959,35 @@ public sealed class RemoteReviewWorkspace
             if (isolatedBuild is { Execution.Process.Success: false })
             {
                 if (!commands.Any(item => item.StepId == isolatedBuild.Build.StepId
-                    && item.Phase == "clean-repeat" && item.WorkspaceRole == role))
+                    && item.Phase == "clean-repeat" && item.WorkspaceRole == workspaceRole))
                     await AddIsolatedBuildEvidenceAsync(
-                        isolatedBuild, head, tree, role, _baselineSha,
+                        isolatedBuild, head, tree, workspaceRole, baselineUnavailable ? null : _baselineSha,
                         "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
             }
             var command = selectedCommand;
+            if (baselineUnavailable)
+            {
+                var trackedChanges = await GitValueAtAsync(path,
+                    ["status", "--porcelain", "--untracked-files=no"], environment, ct);
+                head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
+                tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
+                if (trackedChanges.Length > 0
+                    || !string.Equals(head, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase))
+                    throw new ReviewInfrastructureException(
+                        "CleanRepeatUnavailable", $"Candidate retry '{command.StepId}' did not have the frozen delivery checked out.");
+            }
             // AGT-3650: the repeat must show that the failed tests ran. Vitest
             // and dotnet test name passing tests only when asked to.
             var repeatEnvironment = new CommandEnvironment(environment.Declared, environment)
             {
                 [ReviewRepeatObservationPolicy.VitestReporterVariable] = "verbose",
             };
-            var execution = await RunCommandAsync(
-                ReviewTargetedRerunPolicy.WithPassedTestNames(command), path, ct, repeatEnvironment);
+            var execution = baselineUnavailable
+                ? await RunCommandAsync(command, path, ct, environment)
+                : await RunCommandAsync(
+                    ReviewTargetedRerunPolicy.WithPassedTestNames(command), path, ct, repeatEnvironment);
+            if (baselineUnavailable) ThrowIfDiskFull(execution.Process);
             string? repeatFilter = null;
             IReadOnlyList<string>? observed = null;
             string? observation = null;
@@ -3016,8 +3035,9 @@ public sealed class RemoteReviewWorkspace
             commands.Add(await AddCommandEvidenceAsync(
                 command.StepId, command.Aspect, plannedCommand.FileName, plannedCommand.Arguments,
                 head, tree, execution.Process, execution.StartedAt, execution.FinishedAt,
-                execution.Signal, command.TimeoutSeconds, "clean-repeat", role,
-                _baselineSha, comparison: null, retryPerformed: true,
+                execution.Signal, command.TimeoutSeconds, baselineUnavailable ? "verification" : "clean-repeat",
+                baselineUnavailable ? "candidate" : role,
+                baselineUnavailable ? null : _baselineSha, comparison: null, retryPerformed: true,
                 dependencyCacheHit: false, dependencyCache: null, artifacts, ct,
                 plannedCommand, execution.AgentUsage,
                 repeatFilter: repeatFilter, repeatObservedTests: observed,
