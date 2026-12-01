@@ -1,6 +1,9 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { aroundEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY, NEVER, Subject, of } from 'rxjs';
+import { routePreferenceKeys, withStorageValues } from '../../../../testing/browser-storage';
 import type { CreateTaskRequest } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { CliCatalogStore, type CliModelInfo } from '../../cli';
@@ -8,7 +11,18 @@ import { ErrorDialogService } from '../../../services/error-dialog.service';
 import { QuotaApiService } from '../../quota';
 import { CreateTaskFormService } from './create-task-form.service';
 
+const cleanRoute = {
+  ...Object.fromEntries(routePreferenceKeys.map(key => [key, null])),
+  defaultCliType: 'codex',
+};
+
 describe('CreateTaskFormService', () => {
+  // Reproduce the preference inherited from the workbench before starting the form fixture.
+  aroundEach(runTest => withStorageValues(localStorage, {
+    'defaultModel:codex': 'gpt-5.6-sol',
+    'defaultThinkingLevel:codex': 'high',
+  }, () => withStorageValues(localStorage, cleanRoute, runTest)));
+
   it.each([
     { explicit: false, expected: false },
     { explicit: true, expected: true },
@@ -87,35 +101,38 @@ describe('CreateTaskFormService', () => {
       const refreshedModels = refresh === 'empty' ? [] : [astra];
       if (refresh === 'unavailable') refreshedModels.push({ ...sol, available: false });
       const expectedModel = explicit ? sol : astra.isDefault ? astra : undefined;
-      const createJob = vi.fn(() => of({ id: 'created' }));
       TestBed.configureTestingModule({ providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
         CreateTaskFormService,
-        { provide: TaskService, useValue: {
-          createJob,
-          getRegistryProjects: () => of([{
-            storageLocation: '/workspace/demo', cliDefault: 'codex', modelDefault: explicit ? sol.id : null,
-          }]),
-          getCliModelCatalog: (cli: string, force: boolean) => of({
-            source: 'test', models: cli === 'codex' ? (force ? refreshedModels : [sol]) : [],
-          }),
-        } },
         { provide: ErrorDialogService, useValue: {} },
         { provide: QuotaApiService, useValue: {
           getModelRoutingRecommendation: (_taskType: string, cli: string) => of(source === 'recommendation' && cli === 'codex'
             ? { model: sol.id, thinkingLevel: 'medium' } : null),
         } },
       ] });
+      const http = TestBed.inject(HttpTestingController);
       const form = TestBed.inject(CreateTaskFormService);
       form.open({
         watchPaths: [{ name: 'Demo', path: '/workspace/demo', rootPath: '/workspace/demo' }],
         activeProjects: new Set(['Demo']),
       });
+      http.expectOne({ method: 'GET', url: '/api/cli/codex/models' }).flush({
+        source: 'test',
+        models: [sol, { ...sol, id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol', isDefault: false }],
+      });
+      http.expectOne({ method: 'GET', url: '/api/v1/projects' }).flush([{
+        storageLocation: '/workspace/demo', cliDefault: 'codex', modelDefault: explicit ? sol.id : null,
+      }]);
       form.newTitle = 'Draft';
       TestBed.tick();
       expect(form.newModel()).toBe(sol.id);
       expect(form.newThinkingLevel()).toBe('medium');
 
       TestBed.inject(CliCatalogStore).refresh('codex').subscribe();
+      http.expectOne({ method: 'GET', url: '/api/cli/codex/models?refresh=true' }).flush({
+        source: 'test', models: refreshedModels,
+      });
       if (settleRefresh) {
         TestBed.tick();
         expect(form.newModel()).toBe(expectedModel?.id ?? '');
@@ -128,12 +145,18 @@ describe('CreateTaskFormService', () => {
       }
       form.submit();
 
-      expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
+      const create = http.expectOne({ method: 'POST', url: '/api/tasks' });
+      expect(create.request.body).toMatchObject({
+        title: 'Draft',
+        watchPath: '/workspace/demo',
+        cliType: 'codex',
         model: expectedModel?.id,
         thinkingLevel: expectedModel?.defaultThinkingLevel,
         modelExplicit: explicit,
         thinkingLevelExplicit: explicit,
-      }));
+      });
+      create.flush({ id: 'created' });
+      http.verify();
     });
 
   it('settles defaults when a registry response arrives during open', () => {

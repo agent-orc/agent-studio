@@ -243,8 +243,7 @@ public sealed class MonolithOrchestrationApplier(
         }
         if (decision?.Action == TransitionAction.DegradeWithFollowUp)
             EnsureLinkedFollowUp(task, occurrence, decision);
-        if (decision?.Action is TransitionAction.AcceptAndIntegrate
-            or TransitionAction.DegradeWithFollowUp)
+        if (decision is not null && MonolithTransitionAdapter.RemoteDeliveryEngineAdmits(decision.Action))
         {
             var review = authority.GetReview(occurrence.AuthorityAttemptId)
                 ?? throw new InvalidOperationException("The reviewed attempt was not found.");
