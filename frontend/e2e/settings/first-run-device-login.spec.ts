@@ -257,7 +257,7 @@ test('sample checks registered origin access on the coding and review runners', 
   await confirm.check();
   const create = page.getByTestId('first-run-create-proof');
   const providers = page.getByTestId('first-run-providers');
-  await expect(providers).toContainText('Coding (coding): A fresh, ready cli-execution:codex capability is required.');
+  await expect(providers).toContainText('Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.');
   await expect(create).toBeDisabled();
   mkdirSync(shots, { recursive: true });
   await providers.screenshot({ path: join(shots, 'sample-coding-cli-missing.png') });

@@ -57,12 +57,13 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
   const codingCandidates = codingHosts.map((host): Candidate => {
     const authenticated = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
       && (!requiredProviders.length || requiredProviders.includes(badge.provider)) && providerBadgeReady(badge, now));
-    const provider = authenticated.find(badge => local || capabilityReady(host, `cli-execution:${badge.provider}`));
+    const provider = authenticated.find(badge => local
+      || (capabilityReady(host, `cli-execution:${badge.provider}`) && capabilityReady(host, `provider-auth:${badge.provider}`)));
     const missing = requirements.find(key => !capabilityReady(host, key));
     const authenticatedProvider = authenticated[0];
     return { host, provider, providerReason: missing ? `Project placement requires ${missing}.`
       : provider ? undefined
-      : authenticatedProvider ? `A fresh, ready cli-execution:${authenticatedProvider.provider} capability is required.`
+      : authenticatedProvider ? `Fresh, ready cli-execution:${authenticatedProvider.provider} and provider-auth:${authenticatedProvider.provider} capabilities are required.`
       : 'A fresh coding provider probe is required.',
       gitReason: local ? undefined : gitReason(host, true) };
   });

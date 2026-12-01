@@ -139,7 +139,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('requires an admitted fresh repository proof from a connected host', () => {
-    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution()] })]);
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -189,11 +189,16 @@ describe('FirstRunChecklistComponent probes', () => {
     component.demoRepositoryConfirmed.set(true);
     expect(component.canStartProof()).toBe(false);
     expect(component.readiness().providerReasons).toEqual([
-      'Coding (coding): A fresh, ready cli-execution:codex capability is required.',
+      'Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.',
     ]);
-    const advertiseCodingExecution = (freshUntil: string) => host.update(hosts => hosts.map(runner =>
-      runner.id === 'coding' ? { ...runner, capabilityHealth: [{ ...codexExecution(), freshUntil }] } : runner));
+    const codexAuth = { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' };
+    const advertiseCodingExecution = (freshUntil: string, auth = true) => host.update(hosts => hosts.map(runner =>
+      runner.id === 'coding' ? { ...runner, capabilityHealth: [{ ...codexExecution(), freshUntil },
+        ...(auth ? [codexAuth] : [])] } : runner));
     advertiseCodingExecution(now);
+    expect(component.canStartProof()).toBe(false);
+    // Task Server also checks provider-auth before leasing the pinned sample.
+    advertiseCodingExecution(codexExecution().freshUntil, false);
     expect(component.canStartProof()).toBe(false);
     advertiseCodingExecution(codexExecution().freshUntil);
     expect(component.canStartProof()).toBe(true);
@@ -250,7 +255,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('creates a proof card through the networked Task Server project route', () => {
-    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution()] })]);
+    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
