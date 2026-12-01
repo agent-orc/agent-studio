@@ -142,28 +142,51 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
 
         async Task<(bool CaseMatches, TargetEvidence? Target)> ReadCurrentAsync(CancellationToken cancellationToken)
         {
-            var view = await ReadCaseAsync(scope, permit.CaseId, cancellationToken);
-            var matches = view is not null && !view.Case.DetailExpired && view.Case.Provenance == "prospective"
-                && view.Case.Revision == permit.CaseRevision &&
-                view.Revisions.FirstOrDefault()?.FactDigest == permit.FactDigest;
-            return (matches, await ReadAsync(handler, scope, permit.Arguments, cancellationToken));
+            // Read the target first so the case read is the latest evidence
+            // the decision uses.
+            var target = await ReadAsync(handler, scope, permit.Arguments, cancellationToken);
+            return (await CaseMatchesAsync(cancellationToken), target);
         }
 
-        async Task<OperatorKeyedResult> CommitAsync(Func<CancellationToken, Task<OperatorKeyedResult>> write,
-            CancellationToken cancellationToken)
+        async Task<bool> CaseMatchesAsync(CancellationToken cancellationToken)
         {
-            var (caseMatches, target) = await ReadCurrentAsync(cancellationToken);
+            var view = await ReadCaseAsync(scope, permit.CaseId, cancellationToken);
+            return view is not null && !view.Case.DetailExpired && view.Case.Provenance == "prospective"
+                && view.Case.Revision == permit.CaseRevision &&
+                view.Revisions.FirstOrDefault()?.FactDigest == permit.FactDigest;
+        }
+
+        async Task<OperatorKeyedResult> CommitAsync(
+            Func<OperatorEffectAdmit, CancellationToken, Task<OperatorKeyedResult>> write, CancellationToken cancellationToken)
+        {
             // The journal lock fences family controls; the authority fence
             // keeps grant, persona and kill changes out until the receiver
-            // has committed, so the final check stays current at the commit.
-            return await journal.CommitEffectAsync(state => authority.CommitAsync(() =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var decision = Decide(state, family, handler, permit, target, caseMatches, expected, undo, clock.GetUtcNow());
-                    return decision.Outcome == OperatorAdmissionOutcome.WouldApply ? null
-                        : new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: decision.Reason);
-                }, () => write(cancellationToken),
-                new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: "authority-changed"), cancellationToken));
+            // has committed, and the receiver fences its own target. Neither
+            // fence covers the case store or the clock, so the receiver's
+            // admit check reads the case again and tests expiry right before
+            // its mutation. It must not read IAM state: an authority change
+            // waiting on the fence may hold the security store.
+            return await journal.CommitEffectAsync(async state =>
+            {
+                var current = await ReadCurrentAsync(cancellationToken);
+                return await authority.CommitAsync(() => Refuse(state, current),
+                    () => write(async admitCancellation =>
+                    {
+                        var matches = await CaseMatchesAsync(admitCancellation);
+                        if (permit.ExpiresAt <= clock.GetUtcNow()) return "permit-expired";
+                        return matches ? null : "case-revision-changed";
+                    }, cancellationToken),
+                    new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: "authority-changed"), cancellationToken);
+            });
+        }
+
+        OperatorKeyedResult? Refuse(OperatorAdmissionState state, (bool CaseMatches, TargetEvidence? Target) current)
+        {
+            ct.ThrowIfCancellationRequested();
+            var decision = Decide(state, family, handler, permit, current.Target, current.CaseMatches, expected, undo,
+                clock.GetUtcNow());
+            return decision.Outcome == OperatorAdmissionOutcome.WouldApply ? null
+                : new OperatorKeyedResult(OperatorKeyedStatus.NotApplied, Refusal: decision.Reason);
         }
     }
 

@@ -61,8 +61,14 @@ internal sealed record OperatorKeyedCommand(string WriteKey, OperatorAdmissionPe
         ? new(attempt, target.AttemptFence, target.AuthorityEpoch, WriteKey) : null;
 }
 
+// The receiver awaits the admit check inside its mutation, after every wait
+// and immediately before it writes. A non-null refusal means the permit
+// expired or the case, family or target changed; the receiver must then not
+// write and returns NotApplied with that refusal.
+internal delegate Task<string?> OperatorEffectAdmit(CancellationToken ct);
+
 internal delegate Task<OperatorKeyedResult> OperatorEffectCommit(
-    Func<CancellationToken, Task<OperatorKeyedResult>> write, CancellationToken ct);
+    Func<OperatorEffectAdmit, CancellationToken, Task<OperatorKeyedResult>> write, CancellationToken ct);
 
 /// <summary>
 /// A family adapter calls its existing keyed platform writer with the expected
@@ -80,7 +86,8 @@ internal interface IOperatorFamilyEffect
     // cannot still commit. Unknown keeps the intent and target reserved.
     Task<OperatorKeyedResult> ReconcileAsync(OperatorKeyedCommand command, CancellationToken ct);
     // Invoke commit at the receiving writer after its waits. The write callback
-    // verifies the target fences and owns the entire mutation and receipt write.
+    // awaits admit with no wait between it and the mutation, verifies the
+    // target fences and owns the entire mutation and receipt write.
     // The receiver must finish committing before that callback exits, including on failure.
     Task<OperatorKeyedResult> ApplyAsync(OperatorKeyedCommand command, OperatorEffectCommit commit, CancellationToken ct);
 }

@@ -201,6 +201,35 @@ public sealed class OperatorAdmissionTests
         Assert.Equal("shadow", f.Reviews.Current(f.Scope, f.Artifact).State);
     }
 
+    [Theory]
+    [InlineData("expired", "permit-expired")]
+    [InlineData("case-changed", "case-revision-changed")]
+    public async Task Expiry_or_case_change_during_the_receiver_wait_refuses_the_keyed_write(string change, string reason)
+    {
+        using var f = new Fixture();
+        await f.EnableAsync(f.Artifact);
+        var permit = await f.PermitAsync(f.Artifact);
+        var commit = new CommitPause();
+        f.ArtifactWriter.Commit = commit;
+        var pending = f.ApplyAsync(permit);
+        try
+        {
+            await commit.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (change == "expired") f.Clock.Advance(TimeSpan.FromMinutes(11));
+            else f.Coordination.LocalOperatorCases!.Append(f.Scope.Project, permit.CaseId, f.Actor.Id, Body(new
+            {
+                kind = "annotation", expectedRevision = permit.CaseRevision, idempotencyKey = "receiver-wait",
+                detail = new { targetRevision = permit.CaseRevision, text = "Changed while the receiver waited" },
+            }), "reviews");
+        }
+        finally { commit.Release.TrySetResult(); }
+
+        var receipt = await pending;
+        Assert.Equal("refused", receipt.Status);
+        Assert.Equal(reason, receipt.Reason);
+        Assert.Empty(f.ArtifactWriter.Keys);
+    }
+
     [Fact]
     public async Task Crash_after_the_keyed_write_reconciles_before_expiry_or_replay()
     {
@@ -679,13 +708,15 @@ public sealed class OperatorAdmissionTests
             Started.TrySetResult();
             if (Block) await Release.Task.WaitAsync(ct);
             if (Crash == FixtureCrash.Before) throw new IOException("Fixture crash before receiving write.");
-            return await commit(async cancellationToken =>
+            return await commit(async (admit, cancellationToken) =>
             {
                 if (Commit is { } pause)
                 {
                     pause.Started.TrySetResult();
                     await pause.Release.Task.WaitAsync(cancellationToken);
                 }
+                if (await admit(cancellationToken) is { } refusal)
+                    return new(OperatorKeyedStatus.NotApplied, Refusal: refusal);
                 return Write(command);
             }, ct);
         }
