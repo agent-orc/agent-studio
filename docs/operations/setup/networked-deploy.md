@@ -42,7 +42,7 @@ push markers.
 ## Traffic switch behind the stable edge
 
 The edge and frontend containers stay in front of the switch (AGT-4548). The
-frontend Caddy holds API requests for up to 90 seconds while the API container
+frontend Caddy holds API requests for up to 240 seconds (longer than the 30 s stop grace plus 180 s health wait) while the API container
 is stopped and its successor starts, and the edge holds requests the same way
 while the frontend container is replaced. Caddy retries only requests it could
 not dial, so a write that reached the old API settles there and is never sent
