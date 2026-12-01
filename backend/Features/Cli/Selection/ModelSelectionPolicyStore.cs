@@ -1,5 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using AgentStudio.Operator;
+using AgentStudio.Persistence;
 using AgentStudio.Projects;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
@@ -58,9 +61,30 @@ public sealed record WindowPaceSetting(string CliType, string WindowLabel, Quota
         && string.Equals(WindowLabel, window, StringComparison.OrdinalIgnoreCase);
 }
 
+public sealed record SubscriptionWindowCap(string Provider, string SubscriptionKey, string Window, int Percent)
+{
+    internal bool Matches(string provider, string? subscription, string window) =>
+        SubscriptionKey == subscription && string.Equals(Provider, provider, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Window, window, StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed record ModelSelectionPolicy
 {
     public int Version { get; init; } = 1;
+    public long Revision { get; init; }
+    internal IReadOnlyList<QuotaChangeRecord> QuotaChanges { get; set; } = [];
+    public IReadOnlyList<SubscriptionWindowCap> SubscriptionCaps { get; init; } = [];
+
+    public int CapFor(string provider, string window, string? subscription = null) =>
+        ConfiguredCap(provider, window, subscription)
+        ?? (subscription is null ? null : ConfiguredCap(provider, window, null))
+        ?? QuotaCapDefaults.CapPct;
+
+    internal int? ConfiguredCap(string provider, string window, string? subscription) =>
+        subscription is not null
+            ? SubscriptionCaps.FirstOrDefault(cap => cap.Matches(provider, subscription, window))?.Percent
+            : Caps.TryGetValue(provider, out var windows) && windows.TryGetValue(window, out var cap) ? cap : null;
+
     public Dictionary<string, ConsumerModelPolicy> Consumers { get; init; } = Defaults();
     public Dictionary<string, Dictionary<string, int>> Caps { get; init; } = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -107,11 +131,41 @@ public sealed record ModelSelectionPolicy
 
 /// <summary>One workspace policy, with a one-time migration of legacy routes and step pins.</summary>
 public sealed class ModelSelectionPolicyStore(
-    IConfiguration config, ProjectSettingsService projects, IModelSelectionLedger ledger)
+    IConfiguration config, ProjectSettingsService projects, IModelSelectionLedger ledger,
+    IAtomicJsonFileWriter? writer = null) : IQuotaChangePolicyStore
 {
     private readonly object _lock = new();
     private ModelSelectionPolicy? _cached;
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private readonly IAtomicJsonFileWriter _writer = writer ?? new AtomicJsonFileWriter();
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { IncludeQuotaChanges },
+        },
+    };
+
+    // Request details belong to the Owner-only quota route, not policy readers.
+    private static void IncludeQuotaChanges(JsonTypeInfo type)
+    {
+        if (type.Type != typeof(ModelSelectionPolicy)) return;
+        var property = type.CreateJsonPropertyInfo(typeof(IReadOnlyList<QuotaChangeRecord>), "quotaChanges");
+        property.Get = value => ((ModelSelectionPolicy)value).QuotaChanges;
+        property.Set = (value, requests) => ((ModelSelectionPolicy)value).QuotaChanges =
+            (IReadOnlyList<QuotaChangeRecord>)requests!;
+        type.Properties.Add(property);
+    }
+
+    T IQuotaChangePolicyStore.Transact<T>(Func<ModelSelectionPolicy, (ModelSelectionPolicy? Update, T Result)> change)
+    {
+        lock (_lock)
+        {
+            var (update, result) = change(Get());
+            if (update is not null) Save(update);
+            return result;
+        }
+    }
 
     public ModelSelectionPolicy Get()
     {
@@ -121,6 +175,7 @@ public sealed class ModelSelectionPolicyStore(
             var path = Path.Combine(Root(), "model-selection-policy.json");
             if (File.Exists(path))
             {
+                AtomicJsonFileWriter.FlushDirectory(path);
                 var stored = JsonSerializer.Deserialize<ModelSelectionPolicy>(File.ReadAllText(path), Json)
                     ?? throw new InvalidDataException($"Invalid model selection policy: {path}");
                 var policyWithComparers = stored with
@@ -133,7 +188,7 @@ public sealed class ModelSelectionPolicyStore(
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
                 };
                 if (policyWithComparers.Consumers.TryAdd(SelectionConsumers.Persona, ModelSelectionPolicy.DefaultPersona))
-                    Persist(policyWithComparers);
+                    policyWithComparers = SavePolicyEdit(policyWithComparers);
                 return _cached = policyWithComparers;
             }
 
@@ -154,8 +209,7 @@ public sealed class ModelSelectionPolicyStore(
             }
             var migration = projects.MigrateModelSelectionSteps(policy.LegacyProfiles);
             policy = policy with { Migration = migration };
-            Persist(policy);
-            _cached = policy;
+            Save(policy);
             ledger.Record(new SelectionLedgerEntry(Guid.CreateVersion7().ToString("N"), DateTime.UtcNow,
                 "policy-migrated", "workspace", null, null, null, null, null, null, null,
                 "policy-migration", new SelectionRoute("", null, null), new SelectionRoute("", null, null),
@@ -175,9 +229,7 @@ public sealed class ModelSelectionPolicyStore(
             {
                 [consumer] = setting,
             };
-            var updated = current with { Consumers = consumers };
-            Persist(updated);
-            return _cached = updated;
+            return SavePolicyEdit(current with { Consumers = consumers });
         }
     }
 
@@ -190,62 +242,70 @@ public sealed class ModelSelectionPolicyStore(
             {
                 [profile.CliType] = profile,
             };
-            _cached = current with { LegacyProfiles = profiles };
-            Persist(_cached);
-            return _cached;
+            return SavePolicyEdit(current with { LegacyProfiles = profiles });
         }
     }
 
     public ModelSelectionPolicy SetCap(string cli, string window, int value)
     {
-        lock (_lock)
+        lock (_lock) return SavePolicyEdit(WithCap(Get(), cli, window, null, value));
+    }
+
+    internal static ModelSelectionPolicy WithCap(ModelSelectionPolicy current,
+        string cli, string window, string? subscription, int? value)
+    {
+        if (subscription is not null)
         {
-            var current = Get();
-            var caps = current.Caps.ToDictionary(pair => pair.Key,
-                pair => new Dictionary<string, int>(pair.Value, StringComparer.OrdinalIgnoreCase),
-                StringComparer.OrdinalIgnoreCase);
-            if (!caps.TryGetValue(cli, out var windows)) caps[cli] = windows = new(StringComparer.OrdinalIgnoreCase);
-            windows[window] = value;
-            _cached = current with { Caps = caps };
-            Persist(_cached);
-            return _cached;
+            var entries = current.SubscriptionCaps.Where(cap => !cap.Matches(cli, subscription, window)).ToList();
+            if (value is { } percent) entries.Add(new(cli, subscription, window, percent));
+            return current with { SubscriptionCaps = entries };
         }
+
+        var caps = new Dictionary<string, Dictionary<string, int>>(current.Caps, StringComparer.OrdinalIgnoreCase);
+        var windows = new Dictionary<string, int>(caps.GetValueOrDefault(cli) ?? new(), StringComparer.OrdinalIgnoreCase);
+        if (value is { } configured) windows[window] = configured;
+        else windows.Remove(window);
+        if (windows.Count == 0) caps.Remove(cli);
+        else caps[cli] = windows;
+        return current with { Caps = caps };
     }
 
     public ModelSelectionPolicy SetPace(WindowPaceSetting setting)
     {
-        lock (_lock)
-        {
-            var current = Get();
-            var updated = current with
-            {
-                WindowPaces = [.. current.WindowPaces.Where(entry => !entry.Matches(setting.CliType, setting.WindowLabel)), setting],
-            };
-            Persist(updated);
-            return _cached = updated;
-        }
+        lock (_lock) return SavePolicyEdit(WithPace(Get(), setting.CliType, setting.WindowLabel, setting.Pace));
+    }
+
+    internal static ModelSelectionPolicy WithPace(ModelSelectionPolicy current, string cli, string window, QuotaPace? pace)
+    {
+        var settings = current.WindowPaces.Where(entry => !entry.Matches(cli, window)).ToList();
+        if (pace is not null) settings.Add(new(cli, window, pace));
+        return current with { WindowPaces = settings };
     }
 
     public ModelSelectionPolicy SetReserve(int points)
     {
         if (points is < 0 or > 50) throw new ArgumentOutOfRangeException(nameof(points));
-        lock (_lock)
-        {
-            _cached = Get() with { ShortStepReservePoints = points };
-            Persist(_cached);
-            return _cached;
-        }
+        lock (_lock) return SavePolicyEdit(Get() with { ShortStepReservePoints = points });
     }
+
+    private ModelSelectionPolicy SavePolicyEdit(ModelSelectionPolicy policy) =>
+        Save(policy with { Revision = checked(policy.Revision + 1) });
 
     private string Root() => string.IsNullOrWhiteSpace(config["TaskRepository"])
         ? LocalStateRoot.Combine("agent-taskboard") : config["TaskRepository"]!;
 
-    private void Persist(ModelSelectionPolicy policy)
+    private ModelSelectionPolicy Save(ModelSelectionPolicy policy)
     {
-        var path = Path.Combine(Root(), "model-selection-policy.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(policy, Json));
-        File.Move(temporary, path, true);
+        try
+        {
+            _writer.WriteJson(Path.Combine(Root(), "model-selection-policy.json"), policy, Json);
+            return _cached = policy;
+        }
+        catch (DirectoryDurabilityException)
+        {
+            // The rename may have completed. Re-read and flush before replaying a receipt.
+            _cached = null;
+            throw;
+        }
     }
 }

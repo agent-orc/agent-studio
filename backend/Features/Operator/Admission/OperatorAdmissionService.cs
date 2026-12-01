@@ -14,8 +14,6 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
     OperatorCoordinationStore coordination, TaskScannerService scanner, ProjectRegistry projects, BatchIsolationGuard isolation,
     ActiveBatchMemberGuard batchMembers, TimeProvider clock)
 {
-    private static readonly TimeSpan PermitLifetime = TimeSpan.FromMinutes(10);
-
     internal async Task<OperatorPreviewReceipt> PreviewAsync(OperatorFamilyScope scope, string familyId,
         OperatorPreviewRequest request, OperatorRequestActor actor, CancellationToken ct)
     {
@@ -70,8 +68,8 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         OperatorPreviewRequest request, OperatorRequestActor actor, string generation, string factDigest,
         JsonElement normalized, TargetEvidence? evidence, OperatorFamilyAuthorization? issued, DateTimeOffset now)
     {
-        var expires = issued is not null && issued.ExpiresAt < now + PermitLifetime
-            ? issued.ExpiresAt : now + PermitLifetime;
+        var expires = issued is not null && issued.ExpiresAt < now + OperatorAdmissionPolicy.PermitLifetime
+            ? issued.ExpiresAt : now + OperatorAdmissionPolicy.PermitLifetime;
         var permit = new OperatorAdmissionPermit(Guid.NewGuid(), family.Id, scope, family.OperationId,
             family.Operation.Tier, request.CaseId, request.CaseRevision, request.AdviceRevision, factDigest, generation,
             normalized, actor, evidence?.Facts, evidence?.Attention, 1, expires, issued?.Id, issued?.Owner,

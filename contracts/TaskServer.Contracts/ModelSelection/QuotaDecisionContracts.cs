@@ -10,6 +10,8 @@ public interface IQuotaCapTable
 {
     /// <summary>The cap for one window; <see cref="QuotaCapDefaults.CapPct"/> when none is configured.</summary>
     int GetCap(string cliType, string windowLabel);
+
+    int GetCap(string cliType, string windowLabel, string? subscriptionKey) => GetCap(cliType, windowLabel);
 }
 
 /// <summary>Operator pacing for one provider window. UseBy is an absolute instant.</summary>

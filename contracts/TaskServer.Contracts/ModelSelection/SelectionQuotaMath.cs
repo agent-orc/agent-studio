@@ -67,7 +67,7 @@ public static class SelectionQuotaMath
                 Blocked: true,
                 CliType: snapshot.CliType,
                 WindowLabel: worstSuspect?.Label ?? "quota",
-                CapPct: worstSuspect?.Label is { } wl ? caps.GetCap(snapshot.CliType, wl) : QuotaCapDefaults.CapPct,
+                CapPct: worstSuspect?.Label is { } wl ? caps.GetCap(snapshot.CliType, wl, snapshot.SubscriptionKey) : QuotaCapDefaults.CapPct,
                 UsedPct: worstSuspect?.UsedPct ?? 100d,
                 Suspicious: true,
                 SuspiciousReason: snapshot.SuspiciousReason);
@@ -80,7 +80,7 @@ public static class SelectionQuotaMath
         foreach (var w in snapshot.Windows)
         {
             if (string.IsNullOrWhiteSpace(w.Label) || w.UsedPct is null) continue;
-            var cap = caps.GetCap(snapshot.CliType, w.Label);
+            var cap = caps.GetCap(snapshot.CliType, w.Label, snapshot.SubscriptionKey);
             if (w.UsedPct.Value < cap) continue;
             var ev = new CapEvaluation(
                 Blocked: true,
@@ -216,7 +216,7 @@ public static class SelectionQuotaMath
         foreach (var w in snapshot.Windows)
         {
             if (string.IsNullOrWhiteSpace(w.Label)) continue;
-            var cap = caps.GetCap(snapshot.CliType, w.Label);
+            var cap = caps.GetCap(snapshot.CliType, w.Label, snapshot.SubscriptionKey);
             var proj = Project(w, nowUtc, cap, paceFor?.Invoke(snapshot.CliType, w.Label));
             if (proj is null || !proj.BreachesBeforeReset) continue;
             var overshoot = proj.ProjectedUsedPct - proj.CapPct;
@@ -250,7 +250,7 @@ public static class SelectionQuotaMath
         foreach (var w in snapshot.Windows)
         {
             if (string.IsNullOrWhiteSpace(w.Label)) continue;
-            var proj = Project(w, nowUtc, caps.GetCap(snapshot.CliType, w.Label), paceFor?.Invoke(snapshot.CliType, w.Label));
+            var proj = Project(w, nowUtc, caps.GetCap(snapshot.CliType, w.Label, snapshot.SubscriptionKey), paceFor?.Invoke(snapshot.CliType, w.Label));
             if (proj is null) continue;
             if (worst is null || proj.ProjectedUsedPct > worst.ProjectedUsedPct) worst = proj;
         }
@@ -293,7 +293,7 @@ public static class SelectionQuotaMath
             if (blockedOnly)
             {
                 if (w.UsedPct is null) continue;
-                if (w.UsedPct.Value < caps.GetCap(snapshot.CliType, w.Label)) continue;
+                if (w.UsedPct.Value < caps.GetCap(snapshot.CliType, w.Label, snapshot.SubscriptionKey)) continue;
             }
             if (best is null || w.ResetAt < best.ResetAt) best = w;
         }
