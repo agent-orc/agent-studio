@@ -1217,7 +1217,8 @@ public static class TaskCrudEndpoints
                         catalogue,
                         routingMode.EconomyMode,
                         req.Title,
-                        req.PromptMarkdown);
+                        req.PromptMarkdown,
+                        modelRouting.EstimatedSize(req.Tags));
                     var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                     var effectiveThinking = thinkingExplicit
                         ? req.ThinkingLevel

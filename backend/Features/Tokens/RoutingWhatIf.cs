@@ -61,7 +61,8 @@ public static class RoutingWhatIf
         var catalogue = new CliModelCatalog { Models = ModelMetadataRegistry.All
             .Where(model => model.Vendor == vendor && model.Available && !model.Deprecated)
             .Select(model => ModelMetadataRegistry.ToCliModelInfo(model, cli)).ToList() };
-        return policy.Recommend(card.Info.TaskType, catalogue, enabled, card.Info.Title, card.PromptMarkdown).Model;
+        return policy.Recommend(card.Info.TaskType, catalogue, enabled, card.Info.Title, card.PromptMarkdown,
+            policy.EstimatedSize(card.Info.Tags)).Model;
     }
 
     internal static string Consumer(OrchestratorLogEntry entry)

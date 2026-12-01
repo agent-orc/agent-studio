@@ -109,7 +109,7 @@ public sealed class ModelRoutingPolicyGuardTests
         var registry = new ModelRoutingPolicyRegistry();
         string ModelOf(string tier) => registry.Policy.Tiers.Single(t => t.Id == tier).Model;
 
-        Assert.Equal("2026-11-28", registry.Policy.Version);
+        Assert.Equal("2026-12-01", registry.Policy.Version);
         Assert.Equal(6, registry.Policy.Tiers.Count);
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("luna-medium"));
         Assert.Equal(ModelIds.Gpt62Sol, ModelOf("sonnet-low"));
@@ -134,7 +134,7 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.Equal("sol-medium", codex.Tier);
         Assert.Equal(ModelIds.Gpt62Sol, codex.Model);
         Assert.Equal("medium", codex.ThinkingLevel);
-        Assert.Equal("2026-11-28", codex.PolicyVersion);
+        Assert.Equal("2026-12-01", codex.PolicyVersion);
         // The Anthropic override for Sol/medium is the same Sonnet 5/medium route Terra used.
         Assert.Equal("sol-medium", claude.Tier);
         Assert.Equal(ModelIds.ClaudeSonnet5, claude.Model);
@@ -205,6 +205,80 @@ public sealed class ModelRoutingPolicyGuardTests
         Assert.True(registry.RouteMeetsFloor(ModelIds.Gpt56Sol, "xhigh", critical));
         Assert.False(registry.RouteMeetsFloor(ModelIds.Gpt56Sol, "medium", critical));
         Assert.False(registry.RouteMeetsFloor(ModelIds.Gpt56Luna, "max", critical));
+    }
+
+    // AGT-4659 (research AGT-4646): coding defaults to gpt-6.2-sol medium,
+    // a card the intake marks as large gets gpt-6.2-sol high, and astra-high
+    // is never chosen automatically.
+    [Theory]
+    [InlineData(TaskTypes.Chore, TaskComplexity.Small, "luna-medium", "medium")]
+    [InlineData(TaskTypes.Bug, TaskComplexity.Small, "sol-medium", "medium")]
+    [InlineData(TaskTypes.Feature, TaskComplexity.Small, "sol-medium", "medium")]
+    [InlineData(TaskTypes.Chore, TaskComplexity.Large, "sol-high", "high")]
+    [InlineData(TaskTypes.Bug, TaskComplexity.Large, "sol-high", "high")]
+    [InlineData(TaskTypes.Feature, TaskComplexity.Large, "sol-high", "high")]
+    public void Coding_tier_follows_task_type_and_estimated_size(
+        string taskType, TaskComplexity size, string tier, string thinking)
+    {
+        var recommendation = new ModelRoutingPolicyRegistry()
+            .Recommend(taskType, GptCatalogue, economyMode: false, estimatedSize: size);
+
+        Assert.Equal(tier, recommendation.Tier);
+        Assert.Equal(ModelIds.Gpt62Sol, recommendation.Model);
+        Assert.Equal(thinking, recommendation.ThinkingLevel);
+    }
+
+    [Fact]
+    public void Intake_large_tag_marks_the_estimated_size()
+    {
+        var registry = new ModelRoutingPolicyRegistry();
+        Assert.Equal(TaskComplexity.Large, registry.EstimatedSize(["area-x", "size-large"]));
+        Assert.Equal(TaskComplexity.Small, registry.EstimatedSize(["area-x"]));
+        Assert.Equal(TaskComplexity.Small, registry.EstimatedSize(null));
+    }
+
+    public static IEnumerable<object[]> AutomaticEscalationMatrix()
+    {
+        string[] texts =
+        [
+            "",
+            "Protect distributed lease ownership against stale-write data-loss and a security P0.",
+            "Schema migration across frontend, backend, runner and database.",
+        ];
+        foreach (var taskType in TaskTypes.All)
+        foreach (var size in new[] { TaskComplexity.Small, TaskComplexity.Large })
+        foreach (var economyMode in new[] { true, false })
+        foreach (var text in texts)
+            yield return [taskType, size, economyMode, text];
+    }
+
+    [Theory]
+    [MemberData(nameof(AutomaticEscalationMatrix))]
+    public void Astra_high_is_never_reached_automatically(
+        string taskType, TaskComplexity size, bool economyMode, string text)
+    {
+        var registry = new ModelRoutingPolicyRegistry();
+        var recommendation = registry.Recommend(taskType, GptCatalogue, economyMode, "Card", text, size);
+
+        Assert.NotEqual("astra-high", recommendation.Tier);
+        Assert.NotEqual(ModelIds.Gpt62Astra, recommendation.Model);
+        Assert.NotEqual("astra-high", recommendation.CorrectnessFloorTier);
+        Assert.NotEqual("astra-high", registry.CorrectnessFloor(taskType, "Card", text)?.Id);
+        Assert.True(registry.IsPinOnly("astra-high"));
+    }
+
+    [Fact]
+    public void A_policy_that_routes_to_a_pin_only_tier_does_not_load()
+    {
+        var policy = new ModelRoutingPolicyRegistry().Policy;
+        var broken = policy with
+        {
+            TaskTypeDefaults = new Dictionary<string, ModelRoutingTaskTypeDefault>(policy.TaskTypeDefaults)
+            {
+                [TaskTypes.Bug] = policy.TaskTypeDefaults[TaskTypes.Bug] with { LargeCardTier = "astra-high" },
+            },
+        };
+        Assert.Throws<InvalidOperationException>(() => new ModelRoutingPolicyRegistry(broken));
     }
 
     [Fact]

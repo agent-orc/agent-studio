@@ -147,7 +147,8 @@ public sealed class ModelQualificationService
             catalogue,
             _routingMode.EconomyMode,
             task.Title,
-            prompt);
+            prompt,
+            _policy.EstimatedSize(task.Tags));
         var complexity = recommendation.Tier switch
         {
             "luna-medium" => TaskComplexity.Small,
