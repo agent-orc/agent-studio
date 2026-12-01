@@ -123,10 +123,95 @@ public sealed class ReviewAttemptReplanServiceTests : IDisposable
         Assert.Same(original, authority.GetReview(review.AttemptId)!.Subject.Plan);
     }
 
+    /// <summary>
+    /// AGT-4655 (research AGT-4644): 685 re-planned events in 48 hours, 75 on
+    /// one card and four within three minutes on another. A settings save that
+    /// rebuilds the plan the attempt already holds must not count as a re-plan,
+    /// and a repeated save of one change re-plans at most once.
+    /// </summary>
+    [Fact]
+    public void Settings_change_that_keeps_the_plan_digest_records_no_replanned_event()
+    {
+        const string id = "replan-same-digest";
+        const string key = "AGT-REPLAN-SAME-DIGEST";
+        _fixture.SeedTask(TaskStates.AutoReview, id, key: key);
+        var authority = _fixture.CreateAttemptAuthority(() => FixedUtc);
+        var review = CreateOpenReviewAttempt(authority, key, "same-digest", ProfilePlan("profile-a"));
+        var lifecycle = _fixture.CreateReviewAttemptLifecycle(authority);
+        var original = authority.GetReview(review.AttemptId)!.Subject.Plan;
+
+        // A fresh instance with equal content, as a settings save rebuilds it.
+        Assert.Empty(lifecycle.ReplanQueuedReviewAttempts(TaskLanePipelineFixture.Project, _ => ProfilePlan("profile-a")));
+        Assert.Same(original, authority.GetReview(review.AttemptId)!.Subject.Plan);
+        Assert.Equal(0, ReplannedEvents(id));
+
+        // A change that alters the plan re-plans once; saving it again does not.
+        Assert.Single(lifecycle.ReplanQueuedReviewAttempts(TaskLanePipelineFixture.Project, _ => ProfilePlan("profile-b")));
+        Assert.Empty(lifecycle.ReplanQueuedReviewAttempts(TaskLanePipelineFixture.Project, _ => ProfilePlan("profile-b")));
+        Assert.Equal("profile-b", authority.GetReview(review.AttemptId)!.Subject.Plan!.BuildProfileFingerprint);
+        Assert.Equal(1, ReplannedEvents(id));
+    }
+
+    /// <summary>
+    /// AGT-4655: replay of the AGT-4430 timeline. Every poll rebuilt the same
+    /// plan before the claim (a skew-pinned or settings-driven rebuild), and
+    /// every claim failed at hand-out with the same JSON exception. The rebuild
+    /// used to clear the recorded plan failure, so the attempt was offered again
+    /// after each backoff. Now the third identical hand-out failure holds it
+    /// with a typed cause and no later poll claims it.
+    /// </summary>
+    [Fact]
+    public void Replayed_handout_failures_with_unchanged_rebuilds_stop_after_three_claims()
+    {
+        const string id = "handout-replay";
+        const string key = "AGT-HANDOUT-REPLAY";
+        const string error = "The JSON value could not be converted to System.String[]. Path: $[0].requiredClasses";
+        _fixture.SeedTask(TaskStates.AutoReview, id, key: key);
+        var now = FixedUtc;
+        var authority = _fixture.CreateAttemptAuthority(() => now);
+        var review = CreateOpenReviewAttempt(authority, key, "handout-replay", ProfilePlan("profile-a"));
+        // Past the result-envelope grace, so the attempt is claimable from the first poll.
+        now = now.AddMinutes(20);
+
+        var claims = 0;
+        for (var poll = 0; poll < 12; poll++)
+        {
+            Assert.True(authority.ReplanPendingReview(review.AttemptId, ProfilePlan("profile-a")).Accepted);
+            var claimed = authority.ClaimNextReview("reviewer", "review-host", "review-instance", 60);
+            if (claimed.Status == AttemptWriteStatus.Accepted)
+            {
+                claims++;
+                Assert.True(authority.DeferReviewClaim(review.AttemptId, "reviewer", "review-instance",
+                    claimed.ReviewAttempt!.LastFence, planError: error));
+            }
+            else Assert.Equal(AttemptWriteStatus.NotFound, claimed.Status);
+            now = now.AddMinutes(10);
+        }
+
+        Assert.Equal(3, claims);
+        var held = authority.PlanFailure(review.AttemptId)!;
+        Assert.Null(held.RetryAtUtc);
+        Assert.Equal(3, held.Count);
+        Assert.Equal(AgentStudio.OrchestrationDecisions.ReviewPlanFailure.HandOutStage, held.Stage);
+        Assert.Equal(error, held.Reason);
+        Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(review.AttemptId)!.State);
+        Assert.Contains("review-handout-failed", ReviewInfrastructureRetryScheduler.HeldPlanFailureSummary(
+            review.AttemptId, held));
+    }
+
+    private static AgentStudio.TaskServer.Contracts.ReviewPlanDto ProfilePlan(string fingerprint)
+        => new([new AgentStudio.TaskServer.Contracts.ReviewCommandDto("build", "build", "dotnet", ["build"])],
+            ["build"], BuildProfileFingerprint: fingerprint);
+
+    private int ReplannedEvents(string id)
+        => _fixture.Timeline.ReadAll(_fixture.Scanner.FindJob(id, _fixture.WatchPath)!.FolderPath)
+            .Count(item => item.Kind == TimelineEventKinds.ReviewAttemptReplanned);
+
     private static ReviewAttemptDto CreateOpenReviewAttempt(
         AttemptAuthorityService authority,
         string taskKey,
-        string suffix)
+        string suffix,
+        AgentStudio.TaskServer.Contracts.ReviewPlanDto? plan = null)
     {
         var run = authority.AcquireRun(
             taskKey, "PROJ-002", null, "runner-a", "host-a", 60, $"run-claim-{suffix}").RunAttempt!;
@@ -138,6 +223,6 @@ public sealed class ReviewAttemptReplanServiceTests : IDisposable
         });
         return authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             taskKey, "PROJ-002", $"sha-{suffix}", run.AttemptId, "requirements", "policy", [],
-            $"review-create-{suffix}")).ReviewAttempt!;
+            $"review-create-{suffix}", Plan: plan)).ReviewAttempt!;
     }
 }
