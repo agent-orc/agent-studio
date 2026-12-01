@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shutil
 import signal
 import socket
 import subprocess
@@ -307,6 +308,7 @@ class Attempt:
 
     def finalize(self, final_reason, completed_status, host_at_finish):
         receipt_path = self.directory / "receipt.json"
+        temporary = receipt_path.with_suffix(".tmp")
         backup = self.directory / "receipt.checkpoint"
         log_end = self.log.tell()
         published = False
@@ -344,9 +346,18 @@ class Attempt:
                 except OSError:
                     if self.interruption is None:
                         raise
-                    # Withdraw the superseded verdict when its incomplete checkpoint cannot be restored.
-                    with suppress(OSError):
-                        receipt_path.unlink(missing_ok=True)
+                    # Preserve the checkpoint even if moving the backup itself fails.
+                    try:
+                        shutil.copyfile(backup, temporary)
+                        temporary.replace(receipt_path)
+                    except OSError:
+                        try:
+                            receipt_path.unlink(missing_ok=True)
+                        except OSError as withdrawal_error:
+                            error = withdrawal_error
+                    else:
+                        with suppress(OSError):
+                            backup.unlink(missing_ok=True)
             else:
                 with suppress(OSError):
                     backup.unlink(missing_ok=True)
@@ -358,13 +369,13 @@ class Attempt:
                     raise
             if self.interruption is None:
                 raise
-            # The incomplete checkpoint stays published; the caught signal still decides the exit code.
+            # The caught signal still decides the exit code after rollback.
             with suppress(OSError):
                 os.write(sys.stderr.fileno(), f"verify-full: terminal publication failed: {error}\n".encode("utf-8"))
             return 128 + self.interruption
         finally:
             with suppress(OSError):
-                receipt_path.with_suffix(".tmp").unlink(missing_ok=True)
+                temporary.unlink(missing_ok=True)
         with suppress(OSError):
             backup.unlink(missing_ok=True)
         # The archived log is authoritative. A closed console cannot change the published verdict.

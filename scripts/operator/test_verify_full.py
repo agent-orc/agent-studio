@@ -288,27 +288,38 @@ class VerifyFullTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "incomplete")
         self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
 
-    def test_late_signal_with_failed_restore_withdraws_green_receipt(self):
-        attempt = self.make_attempt()
-        previous = signal.signal(signal.SIGTERM, attempt.interrupt)
-        self.addCleanup(signal.signal, signal.SIGTERM, previous)
-        replace = Path.replace
+    def test_late_signal_with_failed_restore_preserves_incomplete_checkpoint(self):
+        for copy_publish_fails in (False, True):
+            with self.subTest(copy_publish_fails=copy_publish_fails):
+                attempt = self.make_attempt()
+                previous = signal.signal(signal.SIGTERM, attempt.interrupt)
+                self.addCleanup(signal.signal, signal.SIGTERM, previous)
+                replace = Path.replace
 
-        def interrupt_then_fail_restore(source, target):
-            if source.name == "receipt.checkpoint":
-                raise OSError(errno.EIO, "Fixture restore failed")
-            result = replace(source, target)
-            if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
-                signal.raise_signal(signal.SIGTERM)
-            return result
+                def interrupt_then_fail_restore(source, target):
+                    if source.name == "receipt.checkpoint":
+                        raise OSError(errno.EIO, "Fixture restore failed")
+                    if copy_publish_fails and attempt.interruption and source.name == "receipt.tmp":
+                        raise OSError(errno.EIO, "Fixture checkpoint copy publication failed")
+                    result = replace(source, target)
+                    if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
+                        signal.raise_signal(signal.SIGTERM)
+                    return result
 
-        with patch.object(Path, "replace", autospec=True, side_effect=interrupt_then_fail_restore):
-            self.assertEqual(attempt.run(self.commit), 143)
+                with patch.object(Path, "replace", autospec=True, side_effect=interrupt_then_fail_restore):
+                    self.assertEqual(attempt.run(self.commit), 143)
 
-        receipt_path = attempt.directory / "receipt.json"
-        if receipt_path.exists():
-            self.assertNotEqual(json.loads(receipt_path.read_text())["status"], "green")
-        self.assertNotIn("status=green", Path(attempt.log.name).read_text())
+                receipt_path = attempt.directory / "receipt.json"
+                backup = attempt.directory / "receipt.checkpoint"
+                self.assertEqual(receipt_path.exists(), not copy_publish_fails)
+                self.assertEqual(backup.exists(), copy_publish_fails)
+                receipt = json.loads((backup if copy_publish_fails else receipt_path).read_text())
+                self.assertEqual(receipt["status"], "incomplete")
+                self.assertIsNone(receipt["exitCode"])
+                self.assertIsNone(receipt["finishedAtUtc"])
+                self.assertEqual(receipt["steps"][0]["status"], "green")
+                self.assertFalse((attempt.directory / "receipt.tmp").exists())
+                self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
 
     def test_signal_during_final_host_sample_controls_receipt_log_and_exit(self):
         attempt = self.make_attempt()

@@ -4092,6 +4092,13 @@
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
         </tr>
+        <tr id="case-agt-4616-verifier-sigterm-rollback">
+          <td>2026-12-01</td>
+          <td><code>AGT-4616</code><br><span class="small">verifier-sigterm-rollback</span></td>
+          <td>Review of AGT-4559 found that filesystem errors during terminal receipt publication or rollback could make the full verification CLI exit 1 after SIGTERM.</td>
+          <td>Publication and rollback could let a filesystem error escape before signal exit handling. The integrated fix retained the signal exit code, but failed backup renames could still remove the public receipt.</td>
+          <td>The regression fixture exits 143, republishes the incomplete checkpoint after both backup renames fail, and removes the superseded terminal log record.</td>
+        </tr>
       </tbody>
     </table>
 
