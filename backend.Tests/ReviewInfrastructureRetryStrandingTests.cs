@@ -474,11 +474,18 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var attempt = SeedReviewAttempt(factory.Services);
         if (settingsWrite)
         {
-            var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
-                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = "codex", Model = ModelIds.Gpt6Sol });
-            saved.EnsureSuccessStatusCode();
+            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+            foreach (var stepId in new[] { "aspect-code-quality", Contract.ReviewFindingVerificationPolicy.StepId })
+            {
+                using var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                    new SetPipelineStepRequest { StepId = stepId, CliType = "codex", Model = ModelIds.Gpt6Sol });
+                Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            }
             var plan = factory.Services.GetRequiredService<AttemptAuthorityService>().GetReview(attempt)!.Subject.Plan;
             ReviewRepositoryCompatibilityFixture.AssertRead(plan!, "nextField");
+            var finder = Assert.Single(plan!.Commands, command => command.Aspect == "code-quality");
+            Assert.Equal(ModelIds.Gpt6Sol, finder.Model);
+            Assert.Equal(ModelIds.Gpt6Sol, finder.FindingVerifier?.Model);
         }
         else
         {

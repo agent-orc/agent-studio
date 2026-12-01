@@ -1245,7 +1245,8 @@ public static class V1ReviewPlaneEndpoints
                 if (!TryOutcome(request.Outcome, out var engineOutcome))
                     return Results.BadRequest(new Contract.ApiError("invalid-review-outcome", "Review outcome is invalid."));
                 if (!acceptedReplay)
-                    request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome);
+                    request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome)
+                        .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
                 var engineReportHash = RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
@@ -1440,7 +1441,8 @@ public static class V1ReviewPlaneEndpoints
                 return Results.Json(new Contract.ApiError("task-not-found", "Review task was not found in the monolith store."),
                     statusCode: StatusCodes.Status404NotFound);
             if (!acceptedReplay)
-                request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome);
+                request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome)
+                    .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
             request = request with { Verdicts = MonolithTransitionAdapter.MergeReviewVerdicts(request.Verdicts) };
             var originalVerdicts = request.Verdicts;
             var previousRounds = projections.Read(preparedTask).Attempts

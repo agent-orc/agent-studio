@@ -590,7 +590,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 ? ConceptFitDefinition
                 : AspectRunnerService.Catalogue[aspectId];
 
-            var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRoute(hostDefault, settings, step);
+            var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, step);
             if (choice.Fault is not null)
                 _logger?.LogWarning(
                     "remote-review-plan-model-pair-fallback task={TaskKey} step={StepId} cli={Cli} model={Model}: {Fault}",
@@ -626,6 +626,14 @@ public sealed partial class RemoteReviewPlanBuilder
                 thinking,
                 Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt),
                 _configuration);
+            Contract.ReviewFindingVerifierRoute? verifier = null;
+            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId)
+            {
+                var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
+                var (route, effort, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, verifierStep);
+                verifier = new(route.CliType, route.Model, effort,
+                    PipelineStepConfigResolver.ShouldRun(settings, verifierStep, condition));
+            }
             commands.Add(new Contract.ReviewCommandDto(
                 step.Id,
                 aspectId,
@@ -636,7 +644,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 Prompt: prompt,
                 CliType: cliType,
                 Model: model,
-                ThinkingLevel: thinking));
+                ThinkingLevel: thinking) { FindingVerifier = verifier });
         }
 
         var deepDecision = isConcept ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,

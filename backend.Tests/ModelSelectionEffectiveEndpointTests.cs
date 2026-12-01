@@ -484,11 +484,11 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             command.CliType, command.Model, command.ThinkingLevel, task.ProjectName, 0,
             "remote-review-claim", SameClassOnly: true, StepId: command.StepId));
         Assert.True(admitted.ShouldLaunch, admitted.Reason);
-        Assert.Equal(new EffectiveModelRoute("codex", CodexCliRelease.Gpt62Sol, "medium"), row.Effective);
+        Assert.Equal(new EffectiveModelRoute("codex", CodexCliRelease.Gpt62Sol, "high"), row.Effective);
         Assert.Equal(row.Effective, new EffectiveModelRoute(admitted.CliType, admitted.Model, admitted.ThinkingLevel));
         Assert.Equal(row.Effective, new EffectiveModelRoute(command.CliType!, command.Model, command.ThinkingLevel));
         var grade = Assert.Single(preview, item => item.StepId == PipelineCatalogue.CodeReviewGradeStepId);
-        Assert.Equal(row.Effective, grade.Effective);
+        Assert.Equal(new EffectiveModelRoute("codex", CodexCliRelease.Gpt62Sol, "medium"), grade.Effective);
     }
 
     public void Dispose()

@@ -13,6 +13,7 @@ public static class PipelineStepModelDefaults
     public static string? RuntimeDefaultFor(PipelineStep step) => step.Kind switch
     {
         StepKind.Orchestrator when IsSummaryAssessment(step) => ModelIds.ClaudeHaiku55,
+        StepKind.Aspect when step.Id == PipelineCatalogue.CodeQualityVerifierStep.Id => ModelIds.ClaudeOpus55,
         StepKind.Aspect => QualityModel,
         StepKind.Drift when step.Id != PipelineCatalogue.DriftCodePatternStepId => QualityModel,
         StepKind.Module when step.Id == PipelineCatalogue.PreOrchestratorPrepStepId => SupportModel,
@@ -27,14 +28,19 @@ public static class PipelineStepModelDefaults
     };
 
     /// <summary>The runtime-default CLI for an LLM-backed step.</summary>
-    public static string? RuntimeDefaultCliFor(PipelineStep step) =>
-        !UsesModel(step) ? null : IsSummaryAssessment(step) ? CliTypes.Claude : DefaultCli;
+    public static string? RuntimeDefaultCliFor(PipelineStep step)
+    {
+        if (!UsesModel(step)) return null;
+        return IsSummaryAssessment(step) || step.Id == PipelineCatalogue.CodeQualityVerifierStep.Id
+            ? CliTypes.Claude : DefaultCli;
+    }
 
     /// <summary>The runtime-default reasoning level for an LLM-backed step.</summary>
     public static string? RuntimeDefaultThinkingLevelFor(PipelineStep step)
     {
         if (!UsesModel(step)) return null;
         if (IsSummaryAssessment(step)) return PipelineCatalogue.SummaryAssessmentThinkingLevel;
+        if (step.Id == PipelineCatalogue.CodeQualityFinderStepId) return "high";
         return step.Id == PipelineCatalogue.PreOrchestratorPrepStepId
             ? SupportThinkingLevel
             : QualityThinkingLevel;
@@ -45,7 +51,7 @@ public static class PipelineStepModelDefaults
     {
         if (step.Kind == StepKind.Aspect)
         {
-            var (choice, thinking, source) = ReviewAspectModelPolicy.ResolveRoute(host ?? ReviewAspectModelPolicy.ResolveHost(configuration), settings, step);
+            var (choice, thinking, source) = ReviewAspectModelPolicy.ResolveRemoteRoute(host ?? ReviewAspectModelPolicy.ResolveHost(configuration), settings, step);
             return ((choice.CliType, choice.Model, thinking), source);
         }
 
