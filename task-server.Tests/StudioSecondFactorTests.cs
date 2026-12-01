@@ -65,7 +65,9 @@ public sealed class StudioSecondFactorTests
         var stepChallenge = await store.BeginStudioPasskeyStepUpAsync(login.SessionToken, default);
         await store.VerifyStudioPasskeyStepUpAsync(login.SessionToken,
             Assertion(key, credentialId, stepChallenge, origin, rpId, 2), origin, rpId, default);
-        await store.RevokeStudioSessionsAsync(login.SessionToken, bootstrap.Status.User!.UserId, null, default);
+        await store.CreateEnrolmentAsync(
+            new CreateEnrolmentRequest("runner:passkey-host", TaskServerPrincipalKinds.Runner, "passkey-host", Role: "coding"),
+            "fixture", default, login.SessionToken);
         Assert.Equal("step-up-required", (await Assert.ThrowsAsync<StudioAuthenticationException>(() =>
             store.RevokeStudioSessionsAsync(login.SessionToken, bootstrap.Status.User!.UserId, null, default))).Code);
     }

@@ -149,7 +149,165 @@ def verify_serving_candidate(image, workspace, home):
     return probe["nextGeneration"]
 
 
-def switch_server(host, api_image, changes):
+RETAINED_WEB_RELEASES = 3
+# Edge hold (lb_try_duration in Caddyfile.frontend) must exceed stop + wait
+# and stay below the 100 s Cloudflare origin timeout, so a held request is
+# answered by the replacement before any outer proxy gives up. A candidate
+# that is not healthy inside the wait fails the switch.
+EDGE_HOLD_SECONDS = 90
+API_STOP_SECONDS = 10
+API_WAIT_SECONDS = 70
+
+
+def retain_web_assets(root, staged, release):
+    """Copy one release's bundle and record it as the newest retained release."""
+    names = copy_web_assets(root, staged, release)
+    record_web_releases(root, [(release, names)])
+    return names
+
+
+def copy_web_assets(root, staged, release, claimed=(), write=True):
+    """Copy one release's static files into the retained set without pruning.
+
+    Files land atomically so the frontend never serves a partial asset.
+    index.html is never retained because the shell must come from the serving
+    release. A path claimed by a kept release (or by a release staged earlier
+    in the same switch, passed in `claimed`) is never overwritten: a release
+    that brings different bytes for it is refused, because one URL can serve
+    only one of them and a retained or serving client would receive foreign
+    bytes. Files no kept release claims may be replaced.
+    With `write=False` the release is only checked and nothing is copied, so
+    a candidate's files stay private until its cutover succeeded.
+    Returns the paths this release claims.
+    """
+    root, staged = Path(root), Path(staged)
+    files = root / "files"
+    if not re.fullmatch(r"[0-9a-f]{12,64}", release):
+        fail("retained web release needs a hex image identity")
+    files.mkdir(parents=True, exist_ok=True)
+    claimed = set(claimed) | claimed_web_paths(root)
+    names = []
+    for source in sorted(staged.rglob("*")):
+        relative = source.relative_to(staged)
+        if source.is_symlink():
+            fail(f"web bundle contains a symbolic link: {relative}")
+        if not source.is_file() or relative.as_posix() == "index.html":
+            continue
+        target = files / relative
+        if target.is_file():
+            if digest(target) == digest(source):
+                names.append(relative.as_posix())
+                continue
+            if relative.as_posix() in claimed:
+                fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
+                     "give changed static files a new name")
+        if not write:
+            names.append(relative.as_posix())
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(target.parent, 0o755)
+        descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as stream, source.open("rb") as content:
+                shutil.copyfileobj(content, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        names.append(relative.as_posix())
+    return names
+
+
+def claimed_web_paths(root):
+    """Paths claimed by the kept releases' manifests."""
+    releases = Path(root) / "releases"
+    manifests = [json.loads(path.read_text()) for path in releases.glob("*.json")] if releases.is_dir() else []
+    return {name for manifest in manifests for name in manifest["files"]}
+
+
+def record_web_releases(root, staged_releases):
+    """Record releases as newest (in order) and prune files no kept release claims.
+
+    Called only after the switch has cut over, so a rejected candidate never
+    evicts a bundle that open tabs of the serving release still need. Files
+    copied for a rejected candidate stay unclaimed until the next recorded
+    switch prunes them; they are never served instead of a claimed file.
+    """
+    root = Path(root)
+    files, releases = root / "files", root / "releases"
+    files.mkdir(parents=True, exist_ok=True)
+    releases.mkdir(parents=True, exist_ok=True)
+    manifests = {path.stem: json.loads(path.read_text()) for path in releases.glob("*.json")}
+    for release, names in staged_releases:
+        sequence = max((value["sequence"] for value in manifests.values()), default=0) + 1
+        manifests[release] = {"sequence": sequence, "files": names}
+        descriptor, temporary = tempfile.mkstemp(prefix=".release-", dir=releases)
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(manifests[release], stream)
+        os.replace(temporary, releases / f"{release}.json")
+
+    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-RETAINED_WEB_RELEASES:]
+    referenced = {name for key in kept for name in manifests[key]["files"]}
+    for key in set(manifests) - set(kept):
+        (releases / f"{key}.json").unlink()
+    for path in sorted(files.rglob("*"), reverse=True):
+        relative = path.relative_to(files).as_posix()
+        if path.is_file() and relative not in referenced:
+            path.unlink()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+
+
+def stage_web_assets(root, source, release, from_image, claimed=(), write=True):
+    """Copy /srv/studio out of a web image or running container into the retained set."""
+    created = run(["docker", "create", source]) if from_image else None
+    with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
+        try:
+            run(["docker", "cp", f"{created or source}:/srv/studio/.", staged], timeout=300)
+        finally:
+            if created:
+                subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
+        return release, copy_web_assets(root, staged, release, claimed, write)
+
+
+def stage_switch_web_assets(directory, env_file, data, web_image):
+    """Stage both bundles before any container stops (AGT-4548).
+
+    Open tabs of the serving release keep loading their lazy chunks after the
+    switch. The running bundle (already public) is copied first. The
+    candidate is only checked here, so a rejected switch never publishes its
+    files through the retained mount; the candidate frontend serves its own
+    bundle from /srv/studio. A bundle that changes the bytes of a path the
+    running or a kept release claims is refused.
+    Returns a commit callable that copies the candidate, records both
+    releases and prunes; call it only after the cutover succeeded.
+    """
+    if not data.is_absolute():
+        fail("server switch needs an absolute STUDIO_DATA_DIR")
+    retained = data / "web-assets"
+    staged = []
+    running_web = compose_ps(directory, env_file, "frontend")
+    if running_web:
+        running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
+        staged.append(stage_web_assets(retained, running_web, running_image, from_image=False))
+    claimed = {name for _, names in staged for name in names}
+    candidate = image_identity(web_image)
+    stage_web_assets(retained, web_image, candidate, from_image=True, claimed=claimed, write=False)
+
+    def commit():
+        staged.append(stage_web_assets(retained, web_image, candidate, from_image=True, claimed=claimed))
+        record_web_releases(retained, staged)
+    return commit
+
+
+def image_identity(reference):
+    return run(["docker", "image", "inspect", "--format", "{{.Id}}", reference]).removeprefix("sha256:")
+
+
+def switch_server(host, api_image, web_image, changes):
     env_file = Path(host["envFile"]).resolve()
     # Keep one lock inode across environment replacements and release changes.
     with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
@@ -157,10 +315,10 @@ def switch_server(host, api_image, changes):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("another server switch is in progress")
-        switch_server_locked(host, api_image, changes, str(env_file))
+        switch_server_locked(host, api_image, web_image, changes, str(env_file))
 
 
-def switch_server_locked(host, api_image, changes, env_file):
+def switch_server_locked(host, api_image, web_image, changes, env_file):
     directory = host["composeDir"]
     env = env_read(env_file)
     data = Path(env.get("STUDIO_DATA_DIR", ""))
@@ -173,6 +331,7 @@ def switch_server_locked(host, api_image, changes, env_file):
     managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
     if managed:
         generation = verify_serving_candidate(api_image, workspace, data / "home")
+        commit_web_assets = stage_switch_web_assets(directory, env_file, data, web_image)
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
         # Render the same environment that will be installed before stopping the owner.
         with staged_env(env_file, changes) as staged:
@@ -183,11 +342,20 @@ def switch_server_locked(host, api_image, changes, env_file):
                 fail("installed Compose file does not configure the verified serving generation")
             os.replace(staged, env_file)
         args = ["docker", "compose", "--env-file", env_file]
-        run([*args, "stop", "api"], cwd=directory)
-        compose(directory, env_file, "--wait", "--wait-timeout", "180", "api", "frontend")
+        # The fenced writer handover needs the old owner gone before the new one
+        # starts. Stop grace plus the health wait must stay inside the edge's
+        # lb_try_duration (Caddyfile.frontend, EDGE_HOLD_SECONDS) so held
+        # requests reach the replacement instead of failing. The frontend that
+        # holds those requests stays up through the handover and is replaced
+        # only after the API is healthy, so no held request loses its proxy.
+        run([*args, "stop", "--timeout", str(API_STOP_SECONDS), "api"], cwd=directory)
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api")
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
     else:
+        commit_web_assets = stage_switch_web_assets(directory, env_file, data, web_image)
         env_set(env_file, changes)
         compose(directory, env_file, "api", "frontend")
+    commit_web_assets()
 
 
 def check_serving_generation(container, generation):
@@ -323,6 +491,25 @@ def running_image(container, repository):
     return {"image": original, "digest": pinned.rsplit("@sha256:", 1)[1], "imageId": image_id}
 
 
+CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
+CODING_REVIEW_SERVICE = "agent-runner-review.service"
+
+
+def coding_services(host):
+    """Native systemd units the coding host runs; defaults to the runner pair."""
+    services = host.get("services", list(CODING_SERVICES))
+    if not isinstance(services, list) or not all(isinstance(item, str) for item in services) \
+            or "agent-runner.service" not in services \
+            or not set(services) <= set(CODING_SERVICES) or len(set(services)) != len(services):
+        fail("coding services must list agent-runner.service and optionally agent-runner-review.service")
+    return services
+
+
+def require_active(services):
+    for service in services:
+        run(["systemctl", "is-active", "--quiet", service])
+
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -393,7 +580,7 @@ def main(request):
             fail("server switch needs a gate SSH host and absolute worker path")
         run(["docker", "pull", api])
         run(["docker", "pull", web])
-        switch_server(host, api, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
+        switch_server(host, api, web, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
                                   "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
                                   "STUDIO_GATE_WORKER_PATH": worker})
         return {"switched": True}
@@ -428,6 +615,7 @@ def main(request):
         return {"healthy": True, "commit": expected}
     if action == "coding_install":
         archive, original, expected, commit = fields
+        services = coding_services(host)
         incoming = Path(host["runnerIncoming"])
         if not re.fullmatch(r"[0-9a-f]{64}", expected) or digest(archive) != expected:
             fail("transferred coding release digest mismatch")
@@ -451,14 +639,16 @@ def main(request):
                 stream.extractall(incoming, filter="data")
             (incoming / "COMMIT").write_text(commit + "\n")
             (incoming / "release-id").write_text(release_id + "\n")
-        run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        if CODING_REVIEW_SERVICE in services:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        else:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy"])
         return {"installed": True}
     if action == "coding_health":
         expected = fields[0]
         if installed_commit(host["runnerCurrent"]) != expected:
             fail("coding release commit mismatch")
-        run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-        run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+        require_active(coding_services(host))
         return {"healthy": True, "commit": expected}
     if action == "model_probe":
         probes = host.get("modelProbes")
@@ -566,11 +756,12 @@ def main(request):
             release = Path(previous["agentHostRelease"])
             if not release.is_dir() or not release.is_relative_to(host["runnerReleaseRoot"]):
                 fail("coding rollback release is outside the release root")
+            services = coding_services(host)
             run(["sudo", "ln", "-sfnT", str(release), host["runnerCurrent"]])
-            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
+            if CODING_REVIEW_SERVICE in services:
+                run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
             run(["sudo", "systemctl", "restart", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+            require_active(services)
         elif role == "server":
             api = previous["apiDigest"]
             web = previous["webDigest"]
@@ -578,8 +769,9 @@ def main(request):
                 fail("server rollback snapshot has invalid image digests")
             api_image = f'{config["images"]["api"]}@sha256:{api}'
             run(["docker", "pull", api_image])
-            run(["docker", "pull", f'{config["images"]["web"]}@sha256:{web}'])
-            switch_server(host, api_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+            web_image = f'{config["images"]["web"]}@sha256:{web}'
+            run(["docker", "pull", web_image])
+            switch_server(host, api_image, web_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
                                            "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
                                            "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
             run(["curl", "-fsS", host["healthUrl"]])

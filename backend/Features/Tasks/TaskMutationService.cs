@@ -624,6 +624,51 @@ public class TaskMutationService
     }
 
     /// <summary>
+    /// Records an explicit unpriced marker for a remote attempt that ended
+    /// without priceable usage (AGT-4660). Usage rows already saved for the
+    /// attempt win: a replay that finds no frames, for example after the log
+    /// rotated, never replaces them, and only the status counters are updated.
+    /// </summary>
+    public bool SetRemoteUnpricedMarkerOnFolder(
+        string folderPath,
+        string runAttemptId,
+        TaskTokenCall marker,
+        StatusCommandSummary? statusCommands = null)
+    {
+        if (string.IsNullOrWhiteSpace(runAttemptId) || string.IsNullOrWhiteSpace(marker.UnpricedReason)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (!Directory.Exists(folderPath)) return false;
+            var participant = $"{TokenUsageHost.RemoteRunnerParticipantPrefix}{runAttemptId}";
+            bool hasUsage;
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
+                var persisted = document.RootElement.TryGetProperty("tokenSummary", out var tokenSummary)
+                                && tokenSummary.ValueKind == JsonValueKind.Object
+                    ? tokenSummary.Deserialize<TaskTokenSummary>(TaskJsonFile.ReadOpts)
+                    : null;
+                // Usage rows win, and a marker with the same reason is kept as
+                // written, so a replay does not move its timestamp.
+                hasUsage = (persisted?.Entries ?? []).Any(entry =>
+                    (entry.UnpricedReason is null || entry.UnpricedReason == marker.UnpricedReason)
+                    && (string.Equals(entry.ParticipantId, participant, StringComparison.Ordinal)
+                        || (entry.ParticipantId?.StartsWith(participant + ":usage:", StringComparison.Ordinal) ?? false)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _logger.LogError(ex, "Failed to read the token receipt in {Folder}", folderPath);
+                return false;
+            }
+            if (!hasUsage)
+                return SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId,
+                    new TaskTokenSummary { Entries = [marker with { ParticipantId = participant }] }, statusCommands);
+            return statusCommands is not { IsValid: true }
+                   || SetRemoteTokenSummaryOnFolder(folderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
+        }
+    }
+
+    /// <summary>
     /// Replace every receipt row owned by <paramref name="participantId"/> in
     /// <c>task.json.tokenSummary</c> with <paramref name="entries"/> and
     /// rebuild the totals. One participant id per attempt keeps completion
@@ -1711,7 +1756,10 @@ public class TaskMutationService
             && WriteJobTitle(jobId, title, watchPath).Status == TaskJsonWriteStatus.Persisted;
 
     internal TaskTextMutationResult WriteJobTitle(string jobId, string title, string? watchPath)
-        => WriteTaskText(jobId, watchPath, "title", title.Trim());
+    {
+        using var work = _scanner.BeginIndexWork("one-card-edit");
+        return WriteTaskText(jobId, watchPath, "title", title.Trim());
+    }
 
     private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string value)
     {
@@ -1774,6 +1822,23 @@ public class TaskMutationService
     /// string clears the field. Validation against the state happens at the
     /// scanner so a corrupt write is rendered inert rather than fatal.
     /// </summary>
+    /// <summary>Persists the intake's size estimate on task.json (AGT-4659).</summary>
+    public bool SetJobEstimatedSize(string folderPath, string estimatedSize)
+    {
+        if (!Directory.Exists(folderPath)) return false;
+        lock (TaskJsonFile.SyncRoot(folderPath))
+        {
+            if (TaskJsonFile.TryReadStringField(folderPath, "estimatedSize", _logger, out var current)
+                && string.Equals(current, estimatedSize, StringComparison.Ordinal))
+                return true;
+            if (!TaskJsonFile.UpdateFields(
+                folderPath,
+                new Dictionary<string, object> { ["estimatedSize"] = estimatedSize },
+                _logger, _keyFileWriter)) return false;
+        }
+        return Updated(folderPath);
+    }
+
     public bool SetJobPhase(string folderPath, string? phase)
     {
         if (!Directory.Exists(folderPath)) return false;
@@ -2383,8 +2448,9 @@ public class TaskMutationService
         return Results.Ok(declaration);
     }
 
-    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration)
-        => CreateJob(request, initialReferences: null, declaration: declaration);
+    internal string? CreateJobWithMagazineDeclaration(CreateTaskRequest request, MagazineDeliverableDeclaration? declaration,
+        WatchPathEntry destination)
+        => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
 
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
@@ -2397,8 +2463,7 @@ public class TaskMutationService
         }, initialReferences: null,
             authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
 
-    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null)
+    internal WatchPathEntry? ResolveCreationProject(CreateTaskRequest req)
     {
         var watchPaths = _scanner.GetWatchPaths();
         // D1: a caller addresses the target project by a path-free handle — a
@@ -2417,10 +2482,15 @@ public class TaskMutationService
         // slashes / a trailing separator / different drive-letter case matched
         // no entry and returned null → 409 "already exists or invalid input".
         // See WatchPathComparison (AGT-1940).
-        var entry = string.IsNullOrEmpty(requestedPath)
+        return string.IsNullOrEmpty(requestedPath)
             ? watchPaths.FirstOrDefault()
             : watchPaths.FirstOrDefault(w => WatchPathComparison.PathsEqual(w.Path, requestedPath));
+    }
 
+    private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
+        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null)
+    {
+        var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
             || TimelineActors.IsPersona(req.CreatedBy))) return null;

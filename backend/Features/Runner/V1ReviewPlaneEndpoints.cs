@@ -498,6 +498,7 @@ public static class V1ReviewPlaneEndpoints
                     + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}")
                     with { AdmissionReason = pause.CapabilityKey });
 
+            using var work = scanner.BeginIndexWork("review-claim");
             // Card state owns admission. Revoke stale terminal-card attempts
             // before the legacy-envelope sweep can classify them as an
             // infrastructure failure instead of Superseded authority.
@@ -1064,6 +1065,7 @@ public static class V1ReviewPlaneEndpoints
             TimeProvider time,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
+            RemoteReviewChangeSizeMeter changeSizes,
             CancellationToken ct) =>
         {
             var reportStopwatch = Stopwatch.StartNew();
@@ -1307,6 +1309,7 @@ public static class V1ReviewPlaneEndpoints
                                 SubmittedReportSha256 = submittedReportHash,
                                 Report = request,
                                 ReceivedAtUtc = DateTime.UtcNow,
+                                ChangeSize = changeSizes.Measure(reviewTask, request, currentReview),
                             },
                             () => authority.GetReview(attemptId)?.Reports
                                 .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
@@ -1625,6 +1628,7 @@ public static class V1ReviewPlaneEndpoints
                                 ? cardBudget : null,
                             Continuation = continuation,
                             ReceivedAtUtc = DateTime.UtcNow,
+                            ChangeSize = changeSizes.Measure(preparedTask, request, currentReview),
                         },
                         () => authority.GetReview(attemptId)?.Reports
                             .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
@@ -4035,10 +4039,22 @@ public static class V1ReviewPlaneEndpoints
     }
 
     internal static TaskInfo? FindTask(TaskScannerService scanner, string taskKey)
-        => scanner.ScanAllJobsWithArchive().FirstOrDefault(task =>
-            string.Equals(task.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(task.Key, taskKey, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(task.Id, taskKey, StringComparison.OrdinalIgnoreCase));
+    {
+        var inspected = 0;
+        foreach (var task in scanner.ScanAllJobsWithArchive())
+        {
+            inspected++;
+            if (string.Equals(task.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(task.Key, taskKey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(task.Id, taskKey, StringComparison.OrdinalIgnoreCase))
+            {
+                TaskIndexWork.IdentityRows(inspected);
+                return task;
+            }
+        }
+        TaskIndexWork.IdentityRows(inspected);
+        return null;
+    }
 
     private static void AppendReviewRestartAdvisories(
         string runnerId,

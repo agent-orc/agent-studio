@@ -745,8 +745,12 @@ public sealed partial class TaskServerStore
             }
             HostTelemetrySnapshotDto? telemetry = null;
             await using (var telemetryCommand = Command(connection, """
-                SELECT payload_json FROM runner_telemetry_latest WHERE runner_id = $runner;
-                """, ("$runner", runner.Id)))
+                SELECT t.payload_json
+                  FROM runner_telemetry_latest t
+                  JOIN runners r ON r.id = t.runner_id
+                 WHERE t.runner_id = $runner AND r.instance_id = $instance
+                   AND (r.instance_started_at IS NULL OR t.observed_at >= r.instance_started_at);
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             {
                 var json = Convert.ToString(await telemetryCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 if (!string.IsNullOrWhiteSpace(json))
