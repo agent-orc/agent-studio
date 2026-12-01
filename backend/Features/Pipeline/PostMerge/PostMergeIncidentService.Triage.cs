@@ -460,6 +460,87 @@ public sealed partial class PostMergeIncidentService
         }
     }
 
+    internal sealed record RecoveryRed(PostMergeRunRecord Run, string Test, string? Repair, string? Baseline);
+
+    internal RecoveryRed? FindRecoveryRed(ProjectRecord project, string? id, string? testedSha, string? name)
+    {
+        var state = _store.Read(project.Id);
+        var run = state.Runs.LastOrDefault(item => item.Status is "red" or "green");
+        if (run is null || run.Id != id || !string.Equals(run.TipSha, testedSha, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(name)) return null;
+
+        var test = run.TestVerdicts?.FirstOrDefault(item => item.Test == name);
+        if (test?.Quarantined == true) return null;
+        var named = test is not null || run.Failure?.FailingTests.Contains(name) == true;
+        var repair = (state.Incidents ?? []).LastOrDefault(item => item.ResolvedAtUtc is null
+            && (item.TestId == name || item.TestId is null && item.FailingTests.Contains(name))
+            && _scanner.FindJob(item.RepairCardId, project.StorageLocation) is { } card
+            && MonolithTransitionAdapter.RecurringRepairCard(card.State) != RecurringRepairCardAction.CreateNew);
+        var repeat = test?.Attempts.Any(item => item.Sha == run.TipSha && item.Phase == PostMergeRunPhases.Repeat
+            && item.Result == PostMergeTestResults.Fail) == true;
+        var regression = _guardian.Read(project.Id).Decisions.Any(item => item.Log.RunId == run.Id
+            && item.Log.Test == name && item.Applied.Classification == RedTestClassification.Regression);
+        if (!MonolithTransitionAdapter.ConfirmedRedHandoff(state.DevelopState == "red" && run.Status == "red"
+                && run.FinishedAtUtc is not null && run.Failure?.AllFailuresQuarantined != true,
+                run.Id == id, named, repeat, regression, repair is not null))
+            return null;
+        return new(run, name, repair?.RepairCardId, state.LastGreenSha);
+    }
+
+    internal AgentStudio.Personas.GuardianRecoveryHandoff? HandoffRecovery(ProjectRecord project, string key,
+        RecoveryRed red, string? dependency, string evidence)
+    {
+        lock (_gate)
+        {
+            if (_guardian.Read(project.Id).RecoveryHandoffs.FirstOrDefault(item => item.Key == key) is { } prior)
+                return prior;
+            var current = FindRecoveryRed(project, red.Run.Id, red.Run.TipSha, red.Test);
+            if (current is null) return null;
+            var draftId = RecoveryDraftId(project, current.Run.TipSha, current.Test);
+            if (_guardian.IsWithdrawnDraft(project.Id, draftId) && current.Repair is null) return null;
+            var principal = AgentStudio.Personas.LineGuardianStore.Principal(project.Id);
+            var repair = current.Repair ?? _scanner.FindJob(draftId, project.StorageLocation)?.Id
+                ?? CreateTestRepair(project, draftId, current.Test, principal, MonolithTransitionAdapter.RedRepairDraftLane,
+                    $"Reproduce and repair {current.Test} using the recorded command and baseline. Keep changes scoped to the named failure.\n\n{evidence}");
+            return _guardian.RecordRecovery(project.Id, new(key, repair, current.Run.Id, dependency,
+                "linked", _clock.GetUtcNow(), Draft: repair == draftId));
+        }
+    }
+
+    internal AgentStudio.Personas.GuardianRecoveryHandoff? ReconcileRecovery(ProjectRecord project, string key,
+        AgentStudio.Operator.FailureRecoveryEvidence evidence)
+    {
+        lock (_gate)
+        {
+            if (_guardian.Read(project.Id).RecoveryHandoffs.FirstOrDefault(item => item.Key == key) is { } prior)
+                return prior;
+            if (evidence is not { TestedSha: { } tip, Test: { } test, ResultRef: { } run }) return null;
+            var draftId = RecoveryDraftId(project, tip, test);
+            var card = _scanner.FindJob(draftId, project.StorageLocation);
+            if (card?.CreationSource != HumanReviewEscalationCategories.PostMergeRepairCreationSource) return null;
+            return _guardian.RecordRecovery(project.Id, new(key, draftId, run, evidence.Dependency,
+                "linked", _clock.GetUtcNow(), Draft: true));
+        }
+    }
+
+    private static string RecoveryDraftId(ProjectRecord project, string tip, string test) =>
+        "post-merge-draft-" + Digest(JsonSerializer.Serialize(new { project.Id, Tip = tip, Test = test }))[..24];
+
+    internal AgentStudio.Personas.GuardianRecoveryHandoff? WithdrawRecovery(ProjectRecord project, string key)
+    {
+        lock (_gate)
+        {
+            var handoff = _guardian.Read(project.Id).RecoveryHandoffs.FirstOrDefault(item => item.Key == key);
+            if (handoff is null) return null;
+            var card = _scanner.FindJob(handoff.Repair, project.StorageLocation);
+            var run = card is null ? null : _attempts?.GetTaskProjection(TaskIdentity.AuthorityKey(card)).CurrentRunAttempt;
+            // An existing incident keeps its repair. A draft can be withdrawn
+            // while it is still in Preparation and has never been picked up.
+            return _guardian.WithdrawRecovery(project.Id, key,
+                started: !handoff.Draft || card?.State != TaskStates.Preparation || run is not null, _clock.GetUtcNow());
+        }
+    }
+
     private string RepairCard(ProjectRecord project, PostMergeRunRecord run, PostMergeTestVerdict test,
         string fingerprint, bool relapse, bool proposeRevert, string principal)
     {
@@ -488,24 +569,33 @@ public sealed partial class PostMergeIncidentService
         var title = "Repair red test: " + test.Test;
         var prior = relapse ? null : _scanner.ScanAllJobsWithArchive().FirstOrDefault(card => card.ProjectName == project.DisplayName
             && card.Title == title && card.CreationSource == HumanReviewEscalationCategories.PostMergeRepairCreationSource
+            && !_guardian.IsWithdrawnDraft(project.Id, card.Id)
             && MonolithTransitionAdapter.RecurringRepairCard(card.State) != RecurringRepairCardAction.CreateNew);
         if (prior is not null)
         {
             ReadyQueuedRepair(project, prior.Id);
             return prior.Id;
         }
+        var cardId = CreateTestRepair(project, repairId, test.Test, principal, MonolithTransitionAdapter.RedRepairCreationLane,
+            Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
+                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint)
+            + $"\nTest: {test.Test}\nInitial reasoning: medium\n");
+        _states.SetOrderInLane(cardId, project.StorageLocation, 0);
+        return cardId;
+    }
+
+    private string CreateTestRepair(ProjectRecord project, string id, string test, string principal,
+        string lane, string prompt)
+    {
         var route = RepairRoute(project, RedTestModelRung.Medium);
-        var cardId = _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
+        return _mutations.CreatePostMergeTestRepair(project.Id, new AgentStudio.Shared.CreateTaskRequest
         {
-            Id = repairId, Title = title, TargetState = MonolithTransitionAdapter.RedRepairCreationLane, TaskType = TaskTypes.Bug,
+            Id = id, Title = "Repair red test: " + test, TargetState = lane, TaskType = TaskTypes.Bug,
             Order = 0, CreatedBy = principal,
             CliType = route.Cli, Agent = route.Cli, Model = route.Model, ThinkingLevel = route.Thinking,
             ModelExplicit = true, ThinkingLevelExplicit = true,
-            PromptMarkdown = Prompt(project, run, _store.Read(project.Id).LastGreenSha, run.Failure,
-                proposeRevert ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward, fingerprint) + $"\nTest: {test.Test}\nInitial reasoning: medium\n",
+            PromptMarkdown = prompt,
         }) ?? throw new InvalidOperationException("The red-test repair card could not be created.");
-        _states.SetOrderInLane(cardId, project.StorageLocation, 0);
-        return cardId;
     }
 
     private ModelRoutingTier RepairTier(RedTestModelRung rung)

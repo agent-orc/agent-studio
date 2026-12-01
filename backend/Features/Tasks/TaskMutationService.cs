@@ -3018,7 +3018,7 @@ public class TaskMutationService
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? intentId = null)
+        string? intentId = null, bool protectExisting = false)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
@@ -3039,6 +3039,15 @@ public class TaskMutationService
         try
         {
             var path = Path.Combine(info.FolderPath, "pending-intent.json");
+            if (protectExisting)
+            {
+                if (File.Exists(Path.Combine(info.FolderPath, "pending-intent.consumed.json"))) return null;
+                if (File.Exists(path))
+                {
+                    var existing = JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(path), TaskJsonFile.ReadOpts);
+                    return existing?.IntentId == intentId && existing?.Prompt == prompt ? existing : null;
+                }
+            }
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
                 path, JsonSerializer.Serialize(intent, _pendingIntentWriteOpts));
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
@@ -3242,6 +3251,22 @@ public class TaskMutationService
             _logger.LogWarning(ex, "Failed to supersede pending intent at {Folder}", jobFolder);
             return false;
         }
+    }
+
+    internal bool WithdrawDiagnosticIntent(TaskInfo card, string key)
+    {
+        using var pendingIntentLock = AcquireRoutingLock(card.FolderPath);
+        var path = Path.Combine(card.FolderPath, "pending-intent.json");
+        var stash = Path.Combine(card.FolderPath, "pending-intent.consumed.json");
+        if (Matches(stash)) return false;
+        if (Matches(path)) File.Delete(path);
+        ContinuationBaseStore.ClearRecoveryOperation(card.FolderPath, key);
+        _scanner.InvalidateCache(changedPath: path);
+        _scanner.PublishCoreFromKnownFolder(card.FolderPath);
+        return true;
+
+        bool Matches(string file) => File.Exists(file) &&
+            JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(file), TaskJsonFile.ReadOpts)?.IntentId == key;
     }
 
     private static Dictionary<string, string> PendingIntentDetails(

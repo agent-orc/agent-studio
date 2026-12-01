@@ -165,6 +165,16 @@ public static class MonolithTransitionAdapter
         => EngineDeliveryIntegrationPolicy.IsPublishedOutcome(integrationOutcome);
 
     public static TransitionDecision Decide(TransitionFacts facts) => TransitionDecisionPolicy.Decide(facts);
+    public static FailureRecoveryAction FailureRecovery(FailureRecoveryFacts facts)
+        => FailureRecoveryPolicy.Decide(facts);
+
+    public static bool ConfirmedRedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => RedDevelopRepairPolicy.ConfirmedHandoff(red, currentReceipt, namedTest, sameTipFailure,
+            provenRegression, existingRepair);
+
+    public static string RedRepairDraftLane => RedDevelopRepairPolicy.DraftLane;
+
     public static string RedRepairCreationLane => RedDevelopRepairPolicy.CreationLane;
     public static RedTestModelRung SharedRedRepairRung(RedTestModelRung requested, IEnumerable<RedTestModelRung> active)
         => RedDevelopRepairPolicy.SharedRepairRung(requested, active);
