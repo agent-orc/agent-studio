@@ -287,6 +287,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
     {
         _clock.Advance(TimeSpan.FromDays(9));
@@ -377,6 +378,7 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal(card.Id, Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray())
             .GetProperty("reservation").GetProperty("card").GetString());
     }
+    [Trait("Category", "MachineBound")]
 
     [Fact]
     public async Task Installation_assignment_recovery_links_written_cards_and_cancel_keeps_their_finish_receipt()

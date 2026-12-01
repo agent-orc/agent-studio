@@ -36,6 +36,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void ConflictingLinearDelivery_ReturnsTheLaneReceiptAndChangesNoRefOrCheckout()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -62,6 +63,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DisjointDelivery_IsClean()
     {
         var delivery = Branch("delivery", "other.txt", "delivery\n");
@@ -74,6 +76,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DeliveryWithMergeCommits_UsesTheNetChangeReplay()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -94,6 +97,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void RecordedRerereResolution_LeavesTheDecisionToTheLane()
     {
         var delivery = Branch("delivery", "shared.txt", "one\ndelivery\nthree\n");
@@ -113,6 +117,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void UnrelatedRerereResolution_StillReportsTheConflict()
     {
         Git(_repo, "checkout", "-q", "-b", "elsewhere", _base);
@@ -131,6 +136,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void RegisteredAppendOnlyFile_LeavesTheDecisionToTheLane()
     {
         Directory.CreateDirectory(Path.Combine(_repo, ".agent-studio", "append-only-registries"));
@@ -149,6 +155,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void DeliveryTheRebaseFallbackResolves_IsClean()
     {
         // As one merge the delivery conflicts with the lane; replayed commit by
@@ -167,6 +174,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void MissingDeliveryObject_IsUndecided()
     {
         var tip = Commit("shared.txt", "one\nlane\nthree\n", "lane moved");
@@ -177,6 +185,7 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void RerereConflictId_MatchesGitForNestedAndAncestorSections()
     {
         const string text = "a\n<<<<<<< ours\nz\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";

@@ -3450,6 +3450,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, taskKey)));
         Assert.Null(factory.Services.GetRequiredService<RunLeaseService>().Peek(taskKey).Lease);
 
+        using var rejectionPublication = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await factory.Services.GetRequiredService<TaskIndexCache>()
+            .WaitForCurrentMutationPublicationAsync(rejectionPublication.Token);
         using var grouped = await http.GetAsync("/api/tasks/grouped");
         grouped.EnsureSuccessStatusCode();
         using var groupedJson = JsonDocument.Parse(await grouped.Content.ReadAsStringAsync());
