@@ -659,7 +659,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 reservation = existing;
             // Keep the reserved destination first while it still passes the host eligibility checks.
             relocationSection = _configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
-                .OrderByDescending(section => section.Path == reservation?.RelocationSection)
+                .OrderByDescending(section => section.Path == reservation?.RelocationSection
+                    && (reservation.RelocationHost is null || string.Equals(section["SshHost"]?.Trim(),
+                        reservation.RelocationHost, StringComparison.OrdinalIgnoreCase)))
                 .ThenBy(section => section.Key, StringComparer.Ordinal)
                 .FirstOrDefault(section => !string.IsNullOrWhiteSpace(section["SshHost"])
                     && !string.Equals(section["SshHost"]!.Trim(), host.Host, StringComparison.OrdinalIgnoreCase)
@@ -861,7 +863,14 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             : evaluation.Host is { Quarantined: true }
             && (!evaluation.Facts.HostRepairSucceeded || evaluation.Facts.HostRecoverySpent)
             ? evaluation.RelocationSection : null;
-        if (relocationSection is not null && relocationSection != evaluation.RelocationSection)
+        // The reservation pins the destination host, not only its configuration
+        // section: a section whose SshHost was replaced is a different host and
+        // must not run under the original reservation and budget charge.
+        var relocationHost = relocationSection is null ? null : _configuration[relocationSection + ":SshHost"]?.Trim();
+        if (relocationSection is not null && (relocationSection != evaluation.RelocationSection
+            || string.IsNullOrEmpty(relocationHost)
+            || reservation is { RelocationHost: { } pinnedHost }
+                && !string.Equals(pinnedHost, relocationHost, StringComparison.OrdinalIgnoreCase)))
             return Refused(evaluation, GateEnvironmentRetryReasons.ReplayChanged);
         if (reservation is not null) source = reservation.Source;
         if (!GateEnvironmentRetrySources.RestartsLadder(source) && evaluation.ShutdownInterruption)
@@ -878,7 +887,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             // original failure is current, either caller can resume this ID.
             reservation = new(Guid.NewGuid().ToString("N"),
                 ReplaySubjectKey(subject, evaluation.IntegrationBranch, evaluation.ReviewLookup, evaluation.MergeStep),
-                source, rung, host.Quarantined, relocationSection);
+                source, rung, host.Quarantined, relocationSection, relocationHost);
             var next = host.Quarantined
                 ? relocationSection is not null
                     ? host with { RelocatedDeliveries = [.. host.RelocatedDeliveries, deliveryIdentity] }
@@ -966,7 +975,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             if (!GateEnvironmentRetryFactsReader.IsTransportFailure(relocatedStatus)
                 && !GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(relocatedStatus))
             {
-                var failedHost = _configuration[relocationSection + ":SshHost"]!.Trim();
+                var failedHost = relocationHost!;
                 lock (GateEnvironmentHostRepairs.Sync)
                 {
                     var failed = GateEnvironmentHostRepairs.Read(job.WatchPath, failedHost, evaluation.Host!.Fingerprint);
@@ -977,7 +986,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         }
         if (relocationSection is not null)
             _timeline.Append(job.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued, TimelineActors.System,
-                $"Relocated exact delivery {deliverySha} to {_configuration[relocationSection + ":SshHost"]}; passed review retained.",
+                $"Relocated exact delivery {deliverySha} to {relocationHost}; passed review retained.",
                 details: new Dictionary<string, string> { ["source"] = "gate-host-relocation", ["deliverySha"] = deliverySha });
         RecordOutcome(job, evaluation, result, rung, maximum, source, reservation?.Id);
         if (reservation is not null && evaluation.Host is { } replayHost)
@@ -1228,7 +1237,9 @@ internal sealed record GateEnvironmentRetryEvaluation(
     GateEnvironmentReplayReservation? Reservation = null);
 
 internal sealed record GateEnvironmentReplayReservation(
-    string Id, string SubjectKey, string Source, int Rung, bool Quarantined, string? RelocationSection);
+    string Id, string SubjectKey, string Source, int Rung, bool Quarantined, string? RelocationSection,
+    // Null on reservations written before the host pin; those keep the section-only check.
+    string? RelocationHost = null);
 
 /// <summary>Durable host/fingerprint budget. Product delivery identities only fence the single repair wake.</summary>
 internal sealed record GateEnvironmentHostRepair(string Host, string Fingerprint)

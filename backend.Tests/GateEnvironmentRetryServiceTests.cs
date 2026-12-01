@@ -260,6 +260,15 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             Assert.Equal(0, (await unavailable.Retries.RunOnceAsync()).Retried);
             Assert.Equal(0, unavailable.Gate.Invocations);
         }
+        if (relocate)
+        {
+            // Same reserved section, different SshHost: the reservation pins the host.
+            var replaced = Build(secondAlternateHost: "replaced-gate");
+            var blocked = await replaced.Retries.RetryNowAsync(replaced.Scanner.FindJob(id, _watchPath)!);
+            Assert.Equal(GateEnvironmentRetryReasons.ReplayChanged, blocked.Code);
+            Assert.Equal(0, (await replaced.Retries.RunOnceAsync()).Retried);
+            Assert.Equal(0, replaced.Gate.Invocations);
+        }
 
         var restarted = Build(alternateHost: relocate ? "new-gate" : null,
             secondAlternateHost: relocate ? reservedHost : null);
