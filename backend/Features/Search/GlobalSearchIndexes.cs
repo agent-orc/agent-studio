@@ -147,7 +147,7 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
             var remaining = MaxTaskTextChars - text.Length;
             if (remaining <= 0) break;
             var path = Path.Combine(task.FolderPath, name);
-            if (!File.Exists(path)) continue;
+            if (!TaskIndexWork.Exists(path)) continue;
             text.Append(ReadHead(path, remaining)).Append('\n');
         }
         return text.ToString();
@@ -162,7 +162,9 @@ public sealed class GlobalSearchIndexes(IConfiguration config, GitService git, I
     {
         using var reader = new StreamReader(path);
         var buffer = new char[maxChars];
-        return new string(buffer, 0, reader.ReadBlock(buffer, 0, maxChars));
+        var count = reader.ReadBlock(buffer, 0, maxChars);
+        TaskIndexWork.Read(reader.BaseStream);
+        return new string(buffer, 0, count);
     }
 
     private string RunGit(string root, IReadOnlyList<string> args)

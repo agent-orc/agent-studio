@@ -37,7 +37,7 @@ public sealed class PostWorkDaemonTests : IDisposable
             "registry/post@sha256:abc", "none", "/state/post-work/pwa_1-3");
 
         Assert.Equal("run", argv[0]);
-        Assert.Contains("--rm", argv);
+        Assert.DoesNotContain("--rm", argv);
         Assert.Contains("--read-only", argv);
         Assert.Equal("1.0", argv[argv.ToList().IndexOf("--cpus") + 1]);
         Assert.Equal("2g", argv[argv.ToList().IndexOf("--memory") + 1]);
@@ -46,6 +46,51 @@ public sealed class PostWorkDaemonTests : IDisposable
         Assert.DoesNotContain(argv, item => item.Contains("docker.sock", StringComparison.Ordinal));
         Assert.Equal(["registry/post@sha256:abc", "npm", "run", "lint"], argv.TakeLast(4));
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("max 100000\n134217728\n180", false)]
+    [InlineData("150000 100000\n67108864\n180", false)]
+    [InlineData("150000 100000\n134217728\n179", false)]
+    [InlineData("75000 50000\n134217728\n180", true)]
+    public void Post_readiness_requires_the_pinned_container_limits(string? launchOutput, bool ready)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var settings = new PostWorkHostOptions("container", "podman", "registry/post@sha256:abc", "none", 120);
+        var grant = new PhysicalHostGrant("parent", 12, 3, new(128L << 20, 180));
+        var calls = new List<IReadOnlyList<string>>();
+        string? Probe(string runtime, IReadOnlyList<string> argv)
+        {
+            Assert.Equal(settings.ContainerRuntime, runtime);
+            calls.Add(argv);
+            return argv[0] == "info" ? "v2" : argv[0] == "run" ? launchOutput : "";
+        }
+
+        if (ready) PhysicalLaunch.VerifyPostContainer(grant, settings, Probe);
+        else Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(
+            () => PhysicalLaunch.VerifyPostContainer(grant, settings, Probe)).Grant);
+
+        Assert.Equal(new[] { "info", "run", "rm" }, calls.Select(args => args[0]));
+        var command = calls[1].ToList();
+        Assert.Contains("--pull=never", command);
+        Assert.Equal("1.5", command[command.IndexOf("--cpus") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory-swap") + 1]);
+        Assert.Equal("180", command[command.IndexOf("--pids-limit") + 1]);
+        Assert.Equal(settings.Image, command[^4]);
+        Assert.Equal(["rm", "-f", command[command.IndexOf("--name") + 1]], calls[2]);
+    }
+
+    [Theory]
+    [InlineData(125, 0, "2026-11-30T18:00:00.123Z", false)] // clock-independent: inspect output is parsed, never compared with now
+    [InlineData(125, 0, "0001-01-01T00:00:00Z", true)]
+    [InlineData(125, 0, "", true)]
+    [InlineData(125, 1, "", true)]
+    [InlineData(1, 1, "", false)]
+    [InlineData(0, 0, "0001-01-01T00:00:00Z", false)]
+    public void Only_a_container_that_never_started_counts_as_a_launch_refusal(
+        int exitCode, int inspectExitCode, string startedAt, bool refused)
+        => Assert.Equal(refused, PostWorkContainerCommand.IsLaunchRefusal(exitCode, inspectExitCode, startedAt));
 
     [Theory]
     [InlineData(new[] { "passed", "passed" }, 2, "decided", "steps-passed")]

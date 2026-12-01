@@ -63,7 +63,9 @@ public sealed class StructureSnapshotService : BackgroundService
     private int _measuring;
     private readonly StructureRuntimeSampler _runtime;
     private readonly StructureReportCache _reports;
-    private (IReadOnlyList<RunnerCapabilitySnapshotDto> Hosts, StructureInstallationFacts Facts)? _reading;
+    private readonly StructureExecutionHistory _execution = new();
+    private (IReadOnlyList<RunnerCapabilitySnapshotDto> Hosts, StructureInstallationFacts Facts,
+        IReadOnlyList<RunnerCapabilitySnapshotDto>? Live)? _reading;
     private readonly SemaphoreSlim _runtimeGate = new(1, 1);
 
     public StructureSnapshotService(IConfiguration configuration, ProjectRegistry projects, WorkspaceRegistry workspaces,
@@ -113,11 +115,23 @@ public sealed class StructureSnapshotService : BackgroundService
         using var timer = new PeriodicTimer(RefreshInterval, _clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            try { await RuntimeAsync(stoppingToken); }
+            try { await RefreshExecutionAsync(stoppingToken); }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             { _logger.LogWarning(ex, "structure-sample-failed"); }
             await RefreshDueAsync(stoppingToken);
         }
+    }
+
+    internal StructureExecutionSnapshot ReadExecution(string? projectId, Func<string, bool> visible)
+        => _execution.Read(_clock.GetUtcNow().UtcDateTime, projectId, id =>
+            (projectId is null || string.Equals(id, projectId, StringComparison.OrdinalIgnoreCase)) && visible(id));
+
+    internal async Task RefreshExecutionAsync(CancellationToken ct)
+    {
+        var (_, _, live) = await RuntimeAsync(ct);
+        if (!_execution.IsDue(_clock.GetUtcNow().UtcDateTime)) return;
+        var leases = await _runtime.ReadExecutionLeasesAsync(ct);
+        _execution.Sample(_clock.GetUtcNow().UtcDateTime, live, leases, _self.MachineId, _self.KernelId);
     }
 
     /// <summary>One background pass: every scope in demand is rebuilt once and its delta published.</summary>
@@ -219,7 +233,7 @@ public sealed class StructureSnapshotService : BackgroundService
         {
             var now = _clock.GetUtcNow().UtcDateTime;
             if (_inputs is { } cached && now - cached.At < RefreshInterval - TimeSpan.FromSeconds(1)) return cached.Inputs;
-            var (hosts, facts) = await RuntimeAsync(cancellationToken);
+            var (hosts, facts, _) = await RuntimeAsync(cancellationToken);
             Dictionary<string, IReadOnlyList<string>>? running = null;
             if (_authority is not null && !TaskServerPlaneProxy.IsConfigured(_configuration))
                 running = hosts.Select(host => host.RunnerId).Distinct(StringComparer.Ordinal).ToDictionary(id => id,
@@ -242,7 +256,8 @@ public sealed class StructureSnapshotService : BackgroundService
         finally { _inputGate.Release(); }
     }
 
-    private async Task<(IReadOnlyList<RunnerCapabilitySnapshotDto> Hosts, StructureInstallationFacts Facts)> RuntimeAsync(CancellationToken ct)
+    private async Task<(IReadOnlyList<RunnerCapabilitySnapshotDto> Hosts, StructureInstallationFacts Facts,
+        IReadOnlyList<RunnerCapabilitySnapshotDto>? Live)> RuntimeAsync(CancellationToken ct)
     {
         await _runtimeGate.WaitAsync(ct);
         try
@@ -250,10 +265,11 @@ public sealed class StructureSnapshotService : BackgroundService
             var now = _clock.GetUtcNow().UtcDateTime;
             if (_reading is { } cached && now - cached.Facts.Api.Sample.ObservedAt < RefreshInterval - TimeSpan.FromMilliseconds(250))
                 return cached;
-            var hosts = _reports.Merge(await HostsAsync(ct), now, _self.MachineId, _self.KernelId);
+            var live = await HostsAsync(ct);
+            var hosts = _reports.Merge(live, now, _self.MachineId, _self.KernelId);
             var facts = await _runtime.ReadAsync(now, hosts, ct);
-            _reading = (hosts, facts);
-            return (hosts, facts);
+            _reading = (hosts, facts, live);
+            return _reading.Value;
         }
         finally { _runtimeGate.Release(); }
     }
@@ -270,7 +286,8 @@ public sealed class StructureSnapshotService : BackgroundService
                     .GetFromJsonAsync<RunnerCapabilitySnapshotDto[]>("/api/v1/management/remote-hosts",
                         deadline.Token) ?? [];
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                && ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
             {
                 SilentCatch.Warn(ex, "StructureProjection: remote host reports unavailable");
                 return null;

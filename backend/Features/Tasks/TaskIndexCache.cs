@@ -189,6 +189,7 @@ public sealed class TaskIndexCache
     public long StaleHits;
     public long ExternalInvalidations;
     public long MutationInvalidations;
+    internal TaskIndexWork? Work { get; }
     internal long FullRawScans;
     internal long FolderReloads;
     internal long FolderStampProbes;
@@ -224,6 +225,7 @@ public sealed class TaskIndexCache
         _incremental = incremental;
         _beforeRefreshGenerationCapture = beforeRefreshGenerationCapture;
         _logger = logger;
+        if (config.GetValue<bool>("TaskIndexCache:ReaderDiagnostics")) Work = new();
         var ttlSec = int.TryParse(config["TaskIndexCache:SafetyTtlSeconds"], out var v) ? v : 30;
         _safetyTtl = incremental ? TimeSpan.MaxValue : TimeSpan.FromSeconds(Math.Max(1, ttlSec));
         var reconcileSec = int.TryParse(config["TaskIndexCache:ReconciliationSeconds"], out var r) ? r : 900;
@@ -1471,6 +1473,7 @@ public sealed class TaskIndexCache
 
     private void Refresh(TaskCompletionSource<bool> completion, bool background = false)
     {
+        IDisposable? work = null;
         try
         {
             // Every invalidation during this disk walk advances the generation.
@@ -1488,6 +1491,8 @@ public sealed class TaskIndexCache
                 // be captured atomically. Reading them separately allowed a
                 // mutation between the reads to look both included and racy,
                 // forcing an unnecessary second full scan.
+                work = Work?.Begin(!_hasSnapshot ? "cold-publication"
+                    : !_incremental || _enumerateFolders ? "reconciliation" : "targeted-publication");
                 genBefore = _invalidationGen;
                 mutationGenBefore = _requiredMutationGen;
                 coreWriteGenBefore = _coreWriteGeneration;
@@ -1498,6 +1503,7 @@ public sealed class TaskIndexCache
             var fresh = _incremental ? ScanIndexedFolders() : _scanAllJobsRaw();
             refreshTimer.Stop();
             BatchMoveOperationTelemetry.RecordScannerRefresh(refreshTimer.Elapsed);
+            TaskIndexWork.SnapshotRows(fresh.Count);
             var board = new List<TaskInfo>(fresh.Count);
             var archive = new List<TaskInfo>();
             foreach (var job in fresh)
@@ -1669,10 +1675,12 @@ public sealed class TaskIndexCache
             if (push) SchedulePush();
             try { CoreRescanCompleted?.Invoke(coreScanSequence, completedCoreFacts); }
             catch (Exception ex) { _logger.LogWarning(ex, "task-core-rescan-listener-failed"); }
+            work?.Dispose();
             completion.TrySetResult(true);
         }
         catch (Exception ex)
         {
+            work?.Dispose();
             lock (_lock)
             {
                 if (ReferenceEquals(_refreshCompletion, completion))
@@ -1766,6 +1774,7 @@ public sealed class TaskIndexCache
         }
         foreach (var (folder, source) in candidates)
         {
+            TaskIndexWork.FolderRows(1);
             Interlocked.Increment(ref FolderStampProbes);
             var stamp = _scanner.CaptureFolderStamp(folder);
             if (stamp is null)
@@ -1821,7 +1830,7 @@ public sealed class TaskIndexCache
         }
     }
 
-    private void QueueReconciliation()
+    internal Task QueueReconciliation()
     {
         lock (_lock)
         {
@@ -1829,6 +1838,7 @@ public sealed class TaskIndexCache
             _invalidationGen++;
             _dirty = true;
             StartBackgroundRefreshLocked();
+            return _refreshCompletion!.Task;
         }
     }
 

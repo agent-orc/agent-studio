@@ -361,7 +361,8 @@ internal sealed class PendingGitProbeCleanup(
     internal sealed class ProbeLease(string reference, string marker, FileStream file)
         : IDisposable
     {
-        private const byte SettledMarker = 1;
+        // The previous format wrote 1 after observing absence, while publication was still uncertain.
+        private const byte SettledMarker = 2;
         private Task _stopped = Task.CompletedTask;
 
         public string Reference { get; } = reference;

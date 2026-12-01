@@ -241,6 +241,14 @@ public static class TaskServerPlaneProxy
             return;
         }
         var target = (author.Route ?? path) + context.Request.QueryString;
+        // Check the outgoing path after URI resolution. Only the Studio execution
+        // projection may return workload identities to browsers.
+        if (client.BaseAddress is { } upstream && Uri.TryCreate(upstream, target, out var destination)
+            && PathString.FromUriComponent(destination.AbsolutePath).StartsWithSegments(ExecutionLeaseObservation.TaskServerPath))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
         using var request = new HttpRequestMessage(
             new HttpMethod(context.Request.Method),
             target);

@@ -427,7 +427,7 @@ public sealed partial class TaskServerStore
             {
                 var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
                     ReservationRole.AuthorCheck, request.RuntimeCapacityAppliedVersion, capacity, reservations,
-                    ct, check.Profile.HalfCores);
+                    ct, check.Profile.HalfCores, physicalLaunchReady: request.PhysicalLaunchReady);
                 if (!reservation.Admission.Admitted) continue;
                 physicalGrant = reservation.Grant;
             }
@@ -435,7 +435,7 @@ public sealed partial class TaskServerStore
             var lease = await AcquirePostWorkAttemptAsync(connection, tx, subject, PostWorkExecutorKinds.Host,
                 request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
                 physicalGrant?.AllocationVersion ?? capacity.AllocationVersion,
-                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct);
+                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct, physicalGrant);
             var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var executionDeadline = now.AddSeconds(plan?.TimeoutSeconds ?? check.Profile.TimeoutSeconds);
             var deadline = executionDeadline.AddSeconds(AuthorCheckProtocol.SettlementSeconds);

@@ -102,6 +102,34 @@ public sealed class GitPushProbeTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repair_keeps_abandoned_legacy_records_until_the_ref_appears(bool absenceWasRecorded)
+    {
+        Directory.CreateDirectory(_root);
+        var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var refExists = false;
+        var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
+            (args, _, _) => Task.FromResult(args[0] == "push"
+                ? new ProcessResult(refExists ? 0 : 1, "", "")
+                : new ProcessResult(refExists ? 0 : 2, "", "")));
+
+        probes.Track().Dispose();
+        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        if (absenceWasRecorded)
+            await File.WriteAllBytesAsync(marker, new byte[] { 1 });
+        File.SetLastWriteTimeUtc(marker, DateTime.UnixEpoch);
+
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.True(File.Exists(marker));
+
+        refExists = true;
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+    }
+
+    [Theory]
     [InlineData("[remote rejected] (pre-receive hook declined)", true)]
     [InlineData("[remote failure] (remote failed to report status)", false)]
     public async Task Repair_uses_the_persisted_publish_outcome_when_the_ref_is_absent(

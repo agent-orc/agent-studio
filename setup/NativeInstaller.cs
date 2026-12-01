@@ -900,7 +900,7 @@ internal sealed class NativeInstaller(
             # gives every detached worker its own cpu.max / cpu.weight / pids.max
             # envelope there. Only cpu and pids are delegated; the role aggregate
             # below stays systemd-owned.
-            Delegate=cpu pids
+            Delegate=cpu pids memory
             # systemd (254+) parks the daemon itself in this subgroup; cgroup v2
             # refuses to put a process into a cgroup that distributes controllers.
             DelegateSubgroup=daemon
