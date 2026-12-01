@@ -2610,3 +2610,17 @@ is a completed empty guard selection, even when the delivery adds test files.
 It records no passing tests. Silent commands, nonzero exits and empty ordinary
 or acceptance test selections still require a completed-test report. Guard
 failures retain the existing failure-name comparison against the baseline.
+
+## Non-blocking reviewers
+
+In Deploy / Run steps, open a delivery review aspect and choose a model under
+**Non-blocking reviewer** for the selected pipeline type. The setting defaults
+to **Off**. The review plan freezes both model routes. The additional model
+reviews the same delivery material in the aspect's worker slot. If an aspect
+has an additional reviewer, the pair runs again when a new review would
+otherwise carry the aspect forward.
+
+The settled report and the card's Result view identify both reviewers. An
+additional reviewer's block appears as a concern. Its findings and execution
+errors are informational. Only the primary aspect verdict feeds grading,
+delivery admission, and automatic fix rounds.

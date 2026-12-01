@@ -591,46 +591,9 @@ public sealed class RemoteReviewWorkspace
             // the budget is re-derived against what the model actually has to
             // read. The executed budget - never the frozen one - is what the
             // evidence and any violation report.
-            var command = plannedCommand;
-            var launch = ReviewAspectLaunch.Plain;
-            if (ReviewCommandKinds.IsAgent(command.ExecutionKind))
-            {
-                var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
-                    ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath)
-                    : string.Empty;
-                var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
-                    ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
-                    : command.Prompt!;
-                if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
-                    authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
-                var input = ReviewAspectInputBudget.Compose(
-                    authored,
-                    reviewMaterial!,
-                    screenshots);
-                var prompt = input.Prompt;
-                if (input.Report != "No review input omitted.")
-                    artifacts.Add(await WriteArtifactAsync(
-                        $"review-input-budget-{SafeSegment(command.StepId)}.txt",
-                        input.Report, includeContent: true, ct));
-                _log($"review-aspect-input step={command.StepId} characters={prompt.Length} " +
-                     $"limit={ReviewAspectInputBudget.MaximumCharacters} omissions={input.Report != "No review input omitted."}");
-                var budget = ReviewAspectBudgetPolicy.Derive(
-                    command.CliType,
-                    command.Model,
-                    command.ThinkingLevel,
-                    ReviewAspectBudgetPolicy.MaterialCharacters(prompt));
-                command = command with
-                {
-                    Prompt = prompt,
-                    TimeoutSeconds = Math.Max(plannedCommand.TimeoutSeconds, budget.Seconds),
-                };
-                launch = new ReviewAspectLaunch(
-                    input.SharedPrefixLength,
-                    firstUsageObservers.TryRemove(command.StepId, out var observer) ? observer : null);
-                _log(
-                    $"review-aspect-budget step={command.StepId} {budget.Describe()} " +
-                    $"planned={plannedCommand.TimeoutSeconds}s effective={command.TimeoutSeconds}s");
-            }
+            var (command, launch) = ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind)
+                ? await PrepareAgentCommandAsync(plannedCommand, artifacts, ct)
+                : (plannedCommand, ReviewAspectLaunch.Plain);
 
             if (ComposeScenarioDiskAdmission.IsComposeScenario(command))
             {
@@ -1385,6 +1348,84 @@ public sealed class RemoteReviewWorkspace
                 PurgeStepTemp(command.StepId);
         }
 
+        async Task<(ReviewCommandDto Command, ReviewAspectLaunch Launch)> PrepareAgentCommandAsync(
+            ReviewCommandDto plannedCommand, List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
+        {
+            var command = plannedCommand;
+            var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
+                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath)
+                : string.Empty;
+            var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
+                ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
+                : command.Prompt!;
+            if (string.Equals(command.Aspect, ReviewFindingIdentity.Aspect, StringComparison.OrdinalIgnoreCase))
+                authored += ReviewFindingIdentity.ReviewInstructions(_subject.OpenFindings);
+            var input = ReviewAspectInputBudget.Compose(
+                authored,
+                reviewMaterial!,
+                screenshots);
+            var prompt = input.Prompt;
+            if (input.Report != "No review input omitted.")
+                artifacts.Add(await WriteArtifactAsync(
+                    $"review-input-budget-{SafeSegment(command.StepId)}.txt",
+                    input.Report, includeContent: true, ct));
+            _log($"review-aspect-input step={command.StepId} characters={prompt.Length} " +
+                 $"limit={ReviewAspectInputBudget.MaximumCharacters} omissions={input.Report != "No review input omitted."}");
+            var budget = ReviewAspectBudgetPolicy.Derive(
+                command.CliType,
+                command.Model,
+                command.ThinkingLevel,
+                ReviewAspectBudgetPolicy.MaterialCharacters(prompt));
+            command = command with
+            {
+                Prompt = prompt,
+                TimeoutSeconds = Math.Max(plannedCommand.TimeoutSeconds, budget.Seconds),
+            };
+            var launch = new ReviewAspectLaunch(
+                input.SharedPrefixLength,
+                firstUsageObservers.TryRemove(command.StepId, out var observer) ? observer : null);
+            _log(
+                $"review-aspect-budget step={command.StepId} {budget.Describe()} " +
+                $"planned={plannedCommand.TimeoutSeconds}s effective={command.TimeoutSeconds}s");
+            return (command, launch);
+        }
+
+        async Task<NonBlockingReviewResult> RunNonBlockingReviewerAsync(
+            ReviewCommandDto reviewer, ReviewCommandEvidenceDto primary,
+            List<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
+        {
+            ReviewCommandEvidenceDto? receipt = null;
+            ReviewVerdictDto finding;
+            try
+            {
+                var (command, launch) = await PrepareAgentCommandAsync(reviewer, artifacts, ct);
+                var execution = await _agentCommands.RunAsync(command, launch, ct);
+                receipt = await AddCommandEvidenceAsync(command.StepId, command.Aspect, command.FileName,
+                    command.Arguments, primary.HeadBefore, primary.TreeBefore, execution.Process,
+                    execution.StartedAt, execution.FinishedAt, execution.Signal, command.TimeoutSeconds,
+                    "verification", "candidate", null, null, false, false, null, artifacts, ct,
+                    command, execution.AgentUsage, envelope: execution.Envelope);
+                finding = execution.CheckoutReadFailure is not null
+                    ? Unavailable(ReviewCheckoutReadPolicy.FailureClassification)
+                    : execution.Signal is not null || !execution.Process.Success
+                        ? Unavailable(execution.Signal ?? "CommandFailed")
+                        : ParseVerdict(command, execution.Process);
+            }
+            catch (Exception exception) when (exception is ReviewInfrastructureException
+                or IOException or UnauthorizedAccessException)
+            {
+                _log($"non-blocking-review-unavailable step={reviewer.StepId} {exception.Message}");
+                finding = Unavailable((exception as ReviewInfrastructureException)?.Classification ?? "EvidenceUnavailable");
+            }
+
+            return new(reviewer.Model!, finding.Status.Trim().ToLowerInvariant() is "pass" or "approve" or "approved"
+                ? "pass" : "concerns", finding.Classification, finding.Summary,
+                finding.EvidenceChecked, finding.Missing, receipt);
+
+            ReviewVerdictDto Unavailable(string reason) => new(reviewer.Aspect, "concerns", reason,
+                $"The non-blocking review could not complete ({reason}).");
+        }
+
         async Task RunAspectsAsync(IReadOnlyList<ReviewCommandDto> aspects)
         {
             using var ledgerGate = new SemaphoreSlim(1, 1);
@@ -1455,6 +1496,15 @@ public sealed class RemoteReviewWorkspace
                 try
                 {
                     await ExecuteCommandAsync(aspect, aspectCommands, aspectArtifacts, aspectVerdicts, aspectCt);
+                    if (aspect.NonBlockingReviewer is { } reviewer
+                        && aspectCommands.Count == 1 && aspectVerdicts.Count == 1)
+                    {
+                        aspectVerdicts[0] = aspectVerdicts[0] with
+                        {
+                            NonBlockingReview = await RunNonBlockingReviewerAsync(
+                                reviewer, aspectCommands[0], aspectArtifacts, aspectCt),
+                        };
+                    }
                     completed = true;
                 }
                 finally
@@ -1660,6 +1710,7 @@ public sealed class RemoteReviewWorkspace
             {
                 var command = planned;
                 if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                    || command.NonBlockingReviewer is not null
                     || !decisions.TryGetValue(command.Aspect, out var decision)
                     || decision.Run
                     || string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
@@ -1681,6 +1732,7 @@ public sealed class RemoteReviewWorkspace
                 carried.Add(prior with
                 {
                     Classification = "carried-over",
+                    NonBlockingReview = null,
                     CarriedOverFrom = source.FromAttemptId,
                 });
             }

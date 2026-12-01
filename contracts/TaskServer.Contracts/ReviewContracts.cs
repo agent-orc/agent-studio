@@ -109,7 +109,11 @@ public sealed record ReviewCommandDto(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? RequiresCheckoutReads = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    ReviewTestSelectionDto? RequiredTests = null);
+    ReviewTestSelectionDto? RequiredTests = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewCommandDto? NonBlockingReviewer { get; init; }
+}
 
 public sealed record ReviewPlanDto(
     IReadOnlyList<ReviewCommandDto> Commands,
@@ -747,6 +751,10 @@ public sealed record ReviewVerdictDto(
     DeliveryFailureDiagnosisResult? Diagnosis = null,
     string? CarriedOverFrom = null)
 {
+    /// <summary>Display evidence only. The parent verdict has sole grading authority.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NonBlockingReviewResult? NonBlockingReview { get; init; }
+
     /// <summary>On a settled block, null permits aspect-level fallback and an empty list records that no structured claim qualified.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingClaim>? FindingClaims { get; init; }
@@ -763,6 +771,10 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousRecheck { get; init; }
 }
+
+public sealed record NonBlockingReviewResult(
+    string Model, string Status, string Classification, string Summary,
+    string? EvidenceChecked, string? Missing, ReviewCommandEvidenceDto? Command);
 
 /// <summary>
 /// Enforces the citation contract for semantic review blocks. A model may

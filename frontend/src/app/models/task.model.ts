@@ -2657,6 +2657,7 @@ export type ReviewPlane = 'local' | 'remote';
 
 /** One row of a Remote Review attempt's aspect verdict table. */
 export interface ReviewAspectVerdict {
+  reviewer?: string | null;
   aspect: string;
   status: string;
   classification: string;
