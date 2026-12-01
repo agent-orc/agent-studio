@@ -541,7 +541,7 @@ public static class ProjectSettingsEndpoints
                 var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
                         projectSettings, s, cliType, resolved.Route.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s)).Source;
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s, projectSettings)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -586,8 +586,7 @@ public static class ProjectSettingsEndpoints
                     // opt-out toggle - making it disable-able would let a project
                     // hide a loop the breaker still acts on.
                     canDisable = PipelineStepConfigResolver.CanDisable(s),
-                    // The drift post-steps default off (opt-in); every other step
-                    // defaults on. The Settings UI uses this to render the toggle's
+                    // The Settings UI uses the catalogue default to render the toggle's
                     // initial state when the project has no explicit override.
                     defaultEnabled = s.DefaultEnabled,
                     supportsCondition = s.Kind is not (StepKind.Core or StepKind.Analysis),

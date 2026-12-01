@@ -36,11 +36,12 @@ public static class PipelineStepModelDefaults
     }
 
     /// <summary>The runtime-default reasoning level for an LLM-backed step.</summary>
-    public static string? RuntimeDefaultThinkingLevelFor(PipelineStep step)
+    public static string? RuntimeDefaultThinkingLevelFor(PipelineStep step, ProjectSettings? settings = null)
     {
         if (!UsesModel(step)) return null;
         if (IsSummaryAssessment(step)) return PipelineCatalogue.SummaryAssessmentThinkingLevel;
-        if (step.Id == PipelineCatalogue.CodeQualityFinderStepId) return "high";
+        if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
+            && PipelineStepConfigResolver.IsEnabled(settings, PipelineCatalogue.CodeQualityVerifierStep)) return "high";
         return step.Id == PipelineCatalogue.PreOrchestratorPrepStepId
             ? SupportThinkingLevel
             : QualityThinkingLevel;

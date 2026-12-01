@@ -685,11 +685,12 @@ policy, authority, settlement and completion boundaries.
 
 ## Concern fix and scoped re-review contract
 
-New Remote Review plans run code quality with a finder and a verifier. The
-project pipeline step `aspect-code-quality` configures the finder, which
-defaults to GPT-6.2 Sol with high reasoning. Existing explicit finder overrides
-still apply. `aspect-code-quality-verify` configures the verifier, which defaults
-to Claude Opus 5.5 with medium effort. Plans freeze both routes. The verifier
+Remote Review uses one code-quality reviewer by default. To enable verification,
+turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
+selected project pipeline. In that mode, `aspect-code-quality` configures the
+finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
+still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+Plans freeze both routes. The verifier
 inspects the delivery checkout and returns a verdict for each proposed blocker.
 A confirmed blocker needs a source location on the cited changed file.
 Unconfirmed findings and findings the verifier could not check settle as

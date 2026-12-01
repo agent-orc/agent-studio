@@ -30,7 +30,7 @@ public static class ReviewCapabilityBlockerPolicy
                         FileName = route.FileName,
                         Model = route.Model,
                         ThinkingLevel = route.ThinkingLevel,
-                        FindingVerifier = route.FindingVerifier ?? command.FindingVerifier,
+                        FindingVerifier = route.FindingVerifier,
                         ModelSelection = null,
                         LibraryStep = null,
                     }

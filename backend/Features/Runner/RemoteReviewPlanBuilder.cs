@@ -627,9 +627,10 @@ public sealed partial class RemoteReviewPlanBuilder
                 Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt),
                 _configuration);
             Contract.ReviewFindingVerifierRoute? verifier = null;
-            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId)
+            var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
+            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
+                && PipelineStepConfigResolver.IsEnabled(settings, verifierStep))
             {
-                var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
                 var (route, effort, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, verifierStep);
                 verifier = new(route.CliType, route.Model, effort,
                     PipelineStepConfigResolver.ShouldRun(settings, verifierStep, condition));

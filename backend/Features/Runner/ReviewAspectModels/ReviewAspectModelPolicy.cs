@@ -43,11 +43,13 @@ public static class ReviewAspectModelPolicy
     internal static (ReviewAspectModelChoice Choice, string? Thinking, string Source) ResolveRemoteRoute(
         ReviewAspectModelChoice host, ProjectSettings? settings, PipelineStep step)
     {
-        if (step.Id != PipelineCatalogue.CodeQualityFinderStepId && step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id)
+        if (step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id
+            && (step.Id != PipelineCatalogue.CodeQualityFinderStepId
+                || !PipelineStepConfigResolver.IsEnabled(settings, PipelineCatalogue.CodeQualityVerifierStep)))
             return ResolveRoute(host, settings, step);
         var defaults = new ReviewAspectModelChoice(PipelineStepModelDefaults.RuntimeDefaultCliFor(step)!,
             PipelineStepModelDefaults.RuntimeDefaultFor(step)!);
-        return ResolveRoute(defaults, settings, step, PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step));
+        return ResolveRoute(defaults, settings, step, PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step, settings));
     }
 
     /// <summary>

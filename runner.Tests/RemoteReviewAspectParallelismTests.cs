@@ -268,8 +268,9 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
     [InlineData("confirmed", "ProductFailure", "block")]
     [InlineData("unconfirmed", "Pass", "concern")]
     [InlineData("unavailable", "Pass", "concern")]
+    [InlineData(null, "ProductFailure", "block")]
     public async Task Code_quality_only_blocks_corroborated_findings_and_checkpoints_the_receipt(
-        string reply, string outcome, string disposition)
+        string? reply, string outcome, string disposition)
     {
         const string finderId = "aspect-code-quality";
         var verifierId = ReviewFindingVerificationPolicy.StepId;
@@ -277,7 +278,7 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         {
             StepId = finderId,
             Aspect = "code-quality",
-            FindingVerifier = new("claude", "claude-opus-5-5", "medium", true),
+            FindingVerifier = reply is null ? null : new("claude", "claude-opus-5-5", "medium", true),
         };
         var runner = new FakeAspectRunner(_time);
         runner.Reply = command =>
@@ -309,6 +310,13 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
 
         Assert.Equal(outcome, evidence.Outcome);
         var verdict = Assert.Single(evidence.Verdicts);
+        if (reply is null)
+        {
+            Assert.Equal("block", verdict.Status);
+            Assert.Null(verdict.FindingVerification);
+            Assert.Equal([finderId], runner.Started);
+            return;
+        }
         var verification = Assert.IsType<ReviewFindingVerification>(verdict.FindingVerification);
         Assert.Equal("block", verification.FinderStatus);
         var finding = Assert.Single(verification.Findings);

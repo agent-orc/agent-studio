@@ -169,9 +169,36 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
     }
 
     [Fact]
+    public void Coding_plan_keeps_the_legacy_route_when_verification_is_off()
+    {
+        var plan = BuildPlan(new()
+        {
+            [ReviewAspectModelPolicy.CliSetting] = CliTypes.Claude,
+            [ReviewAspectModelPolicy.ModelSetting] = ModelIds.ClaudeOpus55,
+        }, new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                [PipelineTypes.Bug] = new() { [ReviewFindingVerificationPolicy.StepId] = new() { Enabled = true } },
+            },
+        }, mode: TaskModes.Coding);
+
+        var reviewer = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"),
+            (reviewer.CliType, reviewer.Model, reviewer.ThinkingLevel));
+        Assert.Null(reviewer.FindingVerifier);
+    }
+
+    [Fact]
     public void Coding_plan_seals_distinct_finder_and_verifier_routes()
     {
-        var plan = BuildPlan(new(), mode: TaskModes.Coding);
+        var plan = BuildPlan(new() { [ReviewAspectModelPolicy.CliSetting] = CliTypes.Claude }, new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                [PipelineTypes.Bug] = new() { [ReviewFindingVerificationPolicy.StepId] = new() { Enabled = true } },
+            },
+        }, mode: TaskModes.Coding, taskType: TaskTypes.Bug);
         var finder = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
         Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"), (finder.CliType, finder.Model, finder.ThinkingLevel));
         Assert.Equal(new ReviewFindingVerifierRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium", true),
@@ -182,7 +209,10 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
             PipelineSteps = new()
             {
                 [PipelineCatalogue.CodeQualityFinderStepId] = new() { CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus55, ThinkingLevel = "low" },
-                [ReviewFindingVerificationPolicy.StepId] = new() { CliType = CliTypes.Codex, Model = ModelIds.Gpt62Sol, ThinkingLevel = "medium" },
+                [ReviewFindingVerificationPolicy.StepId] = new()
+                {
+                    Enabled = true, CliType = CliTypes.Codex, Model = ModelIds.Gpt62Sol, ThinkingLevel = "medium",
+                },
             },
         }, mode: TaskModes.Coding);
         finder = Assert.Single(overridden.Commands, command => command.Aspect == "code-quality");
@@ -195,7 +225,8 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         Dictionary<string, string?> configuration,
         ProjectSettings? settings = null,
         CapturingLogger? logger = null,
-        string mode = TaskModes.Concept)
+        string mode = TaskModes.Concept,
+        string? taskType = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
@@ -203,7 +234,7 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         var task = new TaskInfo
         {
             Id = "AOW-15", TaskKey = "AOW-15", Title = "Review delivery", Mode = mode,
-            FolderPath = _folder, ProjectName = "Test",
+            FolderPath = _folder, ProjectName = "Test", TaskType = taskType,
         };
         return new RemoteReviewPlanBuilder(aspects, config, logger: logger)
             .Build(task, null, settings, "refs/heads/main");

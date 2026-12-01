@@ -69,7 +69,7 @@ public static class PipelineCatalogue
         DisplayName = "Code quality verifier",
         Kind = StepKind.Aspect,
         DependsOn = [CodeQualityFinderStepId],
-        DefaultEnabled = true,
+        DefaultEnabled = false,
         Idempotent = true,
     };
 

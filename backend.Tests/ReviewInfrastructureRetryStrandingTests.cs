@@ -475,17 +475,30 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         if (settingsWrite)
         {
             await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
-            foreach (var stepId in new[] { "aspect-code-quality", Contract.ReviewFindingVerificationPolicy.StepId })
-            {
-                using var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
-                    new SetPipelineStepRequest { StepId = stepId, CliType = "codex", Model = ModelIds.Gpt6Sol });
-                Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
-            }
-            var plan = factory.Services.GetRequiredService<AttemptAuthorityService>().GetReview(attempt)!.Subject.Plan;
-            ReviewRepositoryCompatibilityFixture.AssertRead(plan!, "nextField");
-            var finder = Assert.Single(plan!.Commands, command => command.Aspect == "code-quality");
+            factory.Services.GetRequiredService<ProjectSettingsService>().SetPipelineStep(ProjectName,
+                "aspect-code-quality", new() { CliType = "codex", Model = ModelIds.Gpt6Sol });
+            using var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                new SetPipelineStepRequest
+                {
+                    StepId = Contract.ReviewFindingVerificationPolicy.StepId, Enabled = true,
+                    CliType = "codex", Model = ModelIds.Gpt6Sol,
+                });
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+            var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+            var plan = authority.GetReview(attempt)!.Subject.Plan!;
+            ReviewRepositoryCompatibilityFixture.AssertRead(plan, "nextField");
+            var finder = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
             Assert.Equal(ModelIds.Gpt6Sol, finder.Model);
-            Assert.Equal(ModelIds.Gpt6Sol, finder.FindingVerifier?.Model);
+            Assert.Equal(new Contract.ReviewFindingVerifierRoute("codex", ModelIds.Gpt6Sol, "medium", true),
+                finder.FindingVerifier);
+
+            using var cleared = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                new SetPipelineStepRequest { StepId = Contract.ReviewFindingVerificationPolicy.StepId });
+            Assert.True(cleared.IsSuccessStatusCode, await cleared.Content.ReadAsStringAsync());
+            var reviewer = Assert.Single(authority.GetReview(attempt)!.Subject.Plan!.Commands,
+                command => command.Aspect == "code-quality");
+            Assert.Equal(ModelIds.Gpt6Sol, reviewer.Model);
+            Assert.Null(reviewer.FindingVerifier);
         }
         else
         {
