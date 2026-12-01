@@ -2765,22 +2765,27 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>
-    /// Run attempts that ended at or after <paramref name="sinceUtc"/>: a
-    /// terminal state, or a lease that expired before
-    /// <paramref name="leaseExpiredBeforeUtc"/> without a renewal. Used to
-    /// write the usage receipt of attempts whose completion never arrived
-    /// (AGT-4660). Attempts already compacted into archives are not listed.
+    /// Run attempts in a terminal state, including archived attempts, and
+    /// live attempts whose lease expired before <paramref name="leaseExpiredBeforeUtc"/>.
+    /// Used to recover usage receipts after missed completions (AGT-4660).
     /// </summary>
     public IReadOnlyList<(string TaskKey, string AttemptId)> EndedRunAttempts(
-        DateTime sinceUtc, DateTime leaseExpiredBeforeUtc)
+        DateTime leaseExpiredBeforeUtc)
     {
+        List<(string TaskKey, string AttemptId)> live;
         lock (_gate)
-            return _state.RunAttempts
+            live = _state.RunAttempts
                 .Where(run => Terminal(run.State)
-                    ? (run.TerminalAt ?? run.CreatedAt) >= sinceUtc
-                    : run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc && lease.ExpiresAt >= sinceUtc)
+                    || (run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc))
                 .Select(run => (run.TaskKey, run.AttemptId))
                 .ToList();
+
+        // Take the live snapshot first so a concurrent compaction can only
+        // duplicate an attempt across the snapshots, never hide it.
+        return live.Concat(ArchiveIndex("run-receipt-sweep").Values
+                .SelectMany(entry => entry.RunTaskKeys.Select(run => (run.Value, run.Key))))
+            .Distinct()
+            .ToList();
     }
 
     /// <summary>One pass over the run records for a read of card quota waits.</summary>
@@ -4154,7 +4159,7 @@ public sealed partial class AttemptAuthorityService
 
     private RunAttemptRecord? FindArchivedRun(string attemptId)
         => ArchiveIndex("attempt-read", waitForBuild: false)
-            .Where(entry => entry.Value.RunIds.Contains(attemptId))
+            .Where(entry => entry.Value.RunTaskKeys.ContainsKey(attemptId))
             .Select(entry => entry.Key)
             .Where(File.Exists)
             .OrderBy(path => path, StringComparer.Ordinal)
@@ -4299,13 +4304,19 @@ public sealed partial class AttemptAuthorityService
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)
-        => new(
+    {
+        var runTaskKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var run in archive.RunAttempts)
+            runTaskKeys.TryAdd(run.AttemptId, run.TaskKey);
+
+        return new(
             archive.RunAttempts.Select(run => run.TaskKey)
                 .Concat(archive.ReviewAttempts.Select(review => review.TaskKey))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
-            archive.RunAttempts.Select(run => run.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            runTaskKeys,
             archive.ReviewAttempts.Select(review => review.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
             DeliveryRefs(archive.RunAttempts, archive.ReviewAttempts).ToList());
+    }
 
     private AuthorityArchive LoadArchive(string path)
     {
@@ -4630,7 +4641,7 @@ public sealed partial class AttemptAuthorityService
 
     private sealed record ArchiveIndexEntry(
         IReadOnlySet<string> TaskKeys,
-        IReadOnlySet<string> RunIds,
+        IReadOnlyDictionary<string, string> RunTaskKeys,
         IReadOnlySet<string> ReviewIds,
         IReadOnlyList<AttemptIndexedDeliveryRef> DeliveryRefs);
 
