@@ -81,7 +81,11 @@ case "$action" in
     fi ;;
   resume) printf '{"admitting":true}\n' ;;
   server_health) rm -f "$FAKE_EDGE_DOWN"; printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
-  engine_health|coding_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
+  coding_health)
+    # AGT-4662: force the coding-only second host to fail health.
+    if [[ "$2" == "kori" && "${FAKE_KORI_UNHEALTHY:-0}" == 1 ]]; then exit 7; fi
+    printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
+  engine_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   model_probe) printf '{"accepted":true}\n' ;;
   review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s"}\n' "$1" "$digest" "$digest" ;;
   review_idle)
@@ -261,4 +265,38 @@ assert record['previous']['server']['value']['workerPath'] is None
 assert record['externalAvailability'][0]['available'] is True
 PY
 bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/legacy.json" >"$scratch/legacy-rollback.out"
+# AGT-4662: a second, coding-only host joins the deploy and its rollback.
+export FAKE_LEGACY_SNAPSHOT=0
+python3 - "$MANIFEST" "$scratch/two-coding.json" <<'PY'
+import json, sys
+value = json.load(open(sys.argv[1]))
+value['hosts'].insert(4, {'id': 'kori', 'role': 'coding', 'target': 'kori',
+                          'services': ['agent-runner.service'], 'drainClients': ['kori-coding']})
+with open(sys.argv[2], 'w') as file: json.dump(value, file)
+PY
+bash "$root/deploy.sh" deploy "$commit" --manifest "$scratch/two-coding.json" --journal "$scratch/two.json" >"$scratch/two.out"
+python3 - "$scratch/two.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+names = [step['step'] for step in record['steps']]
+assert record['status'] == 'passed'
+for host in ('coding', 'kori'):
+    assert f'coding_install:{host}' in names and f'coding_health:{host}' in names, names
+PY
+export FAKE_KORI_UNHEALTHY=1
+if bash "$root/deploy.sh" deploy "$commit" --manifest "$scratch/two-coding.json" --journal "$scratch/kori.json" >"$scratch/kori.out" 2>"$scratch/kori.err"; then
+  echo 'unhealthy coding host unexpectedly passed' >&2
+  exit 1
+fi
+export FAKE_KORI_UNHEALTHY=0
+bash "$root/deploy.sh" rollback "$commit" --manifest "$scratch/two-coding.json" --journal "$scratch/kori.json" >"$scratch/kori-rollback.out"
+python3 - "$scratch/kori.json" <<'PY'
+import json, sys
+record = json.load(open(sys.argv[1]))
+names = [step['step'] for step in record['steps']]
+assert record['status'] == 'rolled-back'
+assert 'review_copy:review' not in names
+assert [name for name in names if name.startswith('rollback:')] == [
+    'rollback:kori', 'rollback:coding', 'rollback:engine', 'rollback:server', 'rollback:gate'], names
+PY
 echo 'networked deploy shell tests passed'

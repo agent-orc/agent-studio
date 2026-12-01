@@ -110,7 +110,7 @@ public sealed class OrchestratorEngineService : BackgroundService
             var decision = await handler.ExecuteAsync(run, stageLifetime.Token);
             stageLifetime.Cancel();
             await renewal;
-            var completed = await _client.CompleteStageAsync(
+            var submitted = await _client.CompleteStageAsync(
                 run.RunId,
                 new CompleteOrchestrationStageRequest(
                     _options.ClientId,
@@ -123,11 +123,11 @@ public sealed class OrchestratorEngineService : BackgroundService
                     $"engine:{run.RunId}:{handler.Stage}:{lease.Fence}"),
                 ct);
             _logger.LogInformation(
-                "orchestration stage settled; run={RunId} stage={Stage} action={Action} status={Status}",
+                "orchestration decision submitted; run={RunId} stage={Stage} action={Action} status={Status}",
                 run.RunId,
                 handler.Stage,
                 decision.Action,
-                completed.Status);
+                submitted.Status);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

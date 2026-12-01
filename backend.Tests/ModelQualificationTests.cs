@@ -78,7 +78,7 @@ public sealed class ModelQualificationTests
 
         var result = service.Qualify(task, "Add a bounded settings panel.", Catalogue, []);
 
-        Assert.Equal("2026-11-28", result.PolicyVersion);
+        Assert.Equal("2026-11-29", result.PolicyVersion);
         Assert.Equal("sol-medium", result.PolicyTier);
         Assert.Equal(ModelIds.Gpt62Sol, result.RecommendedModel);
         Assert.Equal("medium", result.RecommendedThinkingLevel);

@@ -23,8 +23,8 @@ public static class OlderBriefDeliveryStore
     public static OlderBriefDeliveryOffer? Read(string folder)
     {
         var path = Path.Combine(folder, RelativePath);
-        return File.Exists(path)
-            ? JsonSerializer.Deserialize<OlderBriefDeliveryOffer>(File.ReadAllText(path), Json)
+        return TaskIndexWork.Exists(path)
+            ? JsonSerializer.Deserialize<OlderBriefDeliveryOffer>(TaskIndexWork.ReadText(path), Json)
             : null;
     }
 

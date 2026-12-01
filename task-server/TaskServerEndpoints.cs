@@ -1311,7 +1311,7 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(
-                () => store.CreatePrincipalAsync(request, Actor(context), ct),
+                () => store.CreatePrincipalAsync(request, Actor(context), ct, StudioEndpoints.StudioSessionToken(context)),
                 StatusCodes.Status201Created))
             .RequireStudioRole(StudioUserRoles.Owner);
         management.MapPost("/principals/{principalId}/rotate", async (
@@ -1406,6 +1406,8 @@ public static class TaskServerEndpoints
             => await InvokeAsync(() => store.ListAuditAsync(after ?? 0, ct)));
         management.MapGet("/invariants", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.GetInvariantRegistryAsync(ct)));
+        management.MapGet(ExecutionLeaseObservation.TaskServerSegment, async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadExecutionLeasesAsync(ct)));
         management.MapGet("/remote-hosts", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListRunnerCapabilitySnapshotsAsync(ct)));
         management.MapGet("/credentials", async (TaskServerStore store, CancellationToken ct)
@@ -1465,7 +1467,8 @@ public static class TaskServerEndpoints
             EnrolHostRequest request,
             TaskServerStore store,
             CancellationToken ct)
-            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct)));
+            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/enrolment/remove", async (
             HttpContext context,
             string hostId,

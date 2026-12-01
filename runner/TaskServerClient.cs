@@ -1426,7 +1426,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         try
         {
             return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
+                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
         {

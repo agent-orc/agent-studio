@@ -482,6 +482,25 @@ def running_image(container, repository):
     return {"image": original, "digest": pinned.rsplit("@sha256:", 1)[1], "imageId": image_id}
 
 
+CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
+CODING_REVIEW_SERVICE = "agent-runner-review.service"
+
+
+def coding_services(host):
+    """Native systemd units the coding host runs; defaults to the runner pair."""
+    services = host.get("services", list(CODING_SERVICES))
+    if not isinstance(services, list) or not all(isinstance(item, str) for item in services) \
+            or "agent-runner.service" not in services \
+            or not set(services) <= set(CODING_SERVICES) or len(set(services)) != len(services):
+        fail("coding services must list agent-runner.service and optionally agent-runner-review.service")
+    return services
+
+
+def require_active(services):
+    for service in services:
+        run(["systemctl", "is-active", "--quiet", service])
+
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -587,6 +606,7 @@ def main(request):
         return {"healthy": True, "commit": expected}
     if action == "coding_install":
         archive, original, expected, commit = fields
+        services = coding_services(host)
         incoming = Path(host["runnerIncoming"])
         if not re.fullmatch(r"[0-9a-f]{64}", expected) or digest(archive) != expected:
             fail("transferred coding release digest mismatch")
@@ -610,14 +630,16 @@ def main(request):
                 stream.extractall(incoming, filter="data")
             (incoming / "COMMIT").write_text(commit + "\n")
             (incoming / "release-id").write_text(release_id + "\n")
-        run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        if CODING_REVIEW_SERVICE in services:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        else:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy"])
         return {"installed": True}
     if action == "coding_health":
         expected = fields[0]
         if installed_commit(host["runnerCurrent"]) != expected:
             fail("coding release commit mismatch")
-        run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-        run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+        require_active(coding_services(host))
         return {"healthy": True, "commit": expected}
     if action == "model_probe":
         probes = host.get("modelProbes")
@@ -725,11 +747,12 @@ def main(request):
             release = Path(previous["agentHostRelease"])
             if not release.is_dir() or not release.is_relative_to(host["runnerReleaseRoot"]):
                 fail("coding rollback release is outside the release root")
+            services = coding_services(host)
             run(["sudo", "ln", "-sfnT", str(release), host["runnerCurrent"]])
-            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
+            if CODING_REVIEW_SERVICE in services:
+                run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
             run(["sudo", "systemctl", "restart", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+            require_active(services)
         elif role == "server":
             api = previous["apiDigest"]
             web = previous["webDigest"]

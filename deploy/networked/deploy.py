@@ -136,6 +136,9 @@ def command(manifest, name, role=None):
     return value
 
 
+CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
+
+
 def validate(manifest):
     if manifest.get("schema") != 1 or not isinstance(manifest.get("commands"), dict):
         raise DeployError("manifest schema must be 1 with commands")
@@ -160,6 +163,15 @@ def validate(manifest):
         if not isinstance(clients, list) or not clients \
                 or not all(isinstance(item, str) and CLIENT_ID.fullmatch(item) for item in clients):
             raise DeployError(f"{host['id']} needs drainClients: the runner identities it hosts")
+    for host in hosts:
+        services = host.get("services", list(CODING_SERVICES))
+        if host["role"] == "coding" and (
+                not isinstance(services, list)
+                or not all(isinstance(item, str) for item in services)
+                or "agent-runner.service" not in services
+                or not set(services) <= set(CODING_SERVICES) or len(set(services)) != len(services)):
+            raise DeployError(f"{host['id']} services must list agent-runner.service "
+                              "and optionally agent-runner-review.service")
     quiet_policy(manifest)
     if "availability_probe" in manifest["commands"]:
         command(manifest, "availability_probe")

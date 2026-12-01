@@ -885,8 +885,10 @@ public sealed class RecoveryDrillTests(ITestOutputHelper output)
         var workspace = await source.CreateWorkspaceAsync(new CreateWorkspaceRequest("Recovery"), "test", default);
         var project = await source.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Recovery", "RCV"), "test", default);
         await source.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Archived task", State: "2-ready"), "test", default);
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(source, clock.GetUtcNow().UtcDateTime);
         var runner = await source.CreatePrincipalAsync(
-            new CreatePrincipalRequest(RunnerPrincipal, TaskServerPrincipalKinds.Runner, RunnerId: "runner-full"), "test", default);
+            new CreatePrincipalRequest(RunnerPrincipal, TaskServerPrincipalKinds.Runner, RunnerId: "runner-full", HostId: "host-full"),
+            "test", default, await owner.VerifyAsync(source, clock));
         var studio = includeLostStudio
             ? await source.CreatePrincipalAsync(new CreatePrincipalRequest("studio:recovery", TaskServerPrincipalKinds.Studio), "test", default)
             : null;
