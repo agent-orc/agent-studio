@@ -90,7 +90,7 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 "cancel" when row.State is "active" or "paused" => row with
                 {
                     State = "cancelled", NextDueUtc = null, EarliestAtUtc = null,
-                    Occurrences = row.Occurrences.Select(Cancel).ToArray(),
+                    Occurrences = row.Occurrences.Select(item => Cancel(row, item)).ToArray(),
                 },
                 "run-next" when row.State == "active" && row.NextDueUtc is not null => row with { EarliestAtUtc = now },
                 "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
@@ -206,7 +206,12 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             || !activation.Scope.Areas.Contains(draft.Scope)
             || !security.CanDraftInstallationAssignment(revision.Requester, principal, project.Id))
             return Hold(state, id, key, "persona-authority-unavailable");
-        if (item.Reservation is not null) return (state, item);
+        if (item.Reservation is not null)
+        {
+            // A retried hold keeps its durable reservation; restore it so the card write can resume.
+            var resumed = item with { State = "reserved", Reason = null };
+            return (state.Put(row.Update(resumed)), resumed);
+        }
         var (tokens, usd, hold) = research.AssignmentEnvelope(draft.Persona, activation, key, draft.CostCapUsd, now);
         if (hold is not null) return Hold(state, id, key, hold);
         var reserved = item with
@@ -273,12 +278,15 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         var row = state.Find(id);
         var item = row.Occurrences.Single(candidate => candidate.Key == key);
         if (item.State is not ("pending" or "reserved") || item.Reservation is not { } action) return (state, false);
-        if (card.CreationSource != AssignmentCardPolicy.SourcePrefix + key || card.OwnerClientId != revision.Requester
-            || card.CreatedBy != TimelineActors.Persona(revision.Preview.Draft.Persona, key)
-            || !File.Exists(Path.Combine(card.FolderPath, "prompt.md")))
+        if (!Matches(card, key, revision))
             return (Hold(state, id, key, "card-reconciliation-required").Item1, true);
         return (state.Put(row.Update(Drafted(item, action, card.Id))), true);
     }
+
+    private static bool Matches(TaskInfo card, string key, AssignmentRevision revision)
+        => card.CreationSource == AssignmentCardPolicy.SourcePrefix + key && card.OwnerClientId == revision.Requester
+            && card.CreatedBy == TimelineActors.Persona(revision.Preview.Draft.Persona, key)
+            && File.Exists(Path.Combine(card.FolderPath, "prompt.md"));
 
     private static AssignmentOccurrence Drafted(AssignmentOccurrence item, InstallationResearch action, string card)
         => item with { State = "awaiting-evidence", Reason = ExecutionHold, Reservation = action with { Status = "drafted", Card = card } };
@@ -292,15 +300,19 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         return (state.Put(row.Update(item with { State = "held", Reason = reason })), null);
     }
 
-    private AssignmentOccurrence Cancel(AssignmentOccurrence item)
+    private AssignmentOccurrence Cancel(InstallationAssignment row, AssignmentOccurrence item)
     {
         // Cancelling stops future admissions; a card already admitted keeps its finish-receipt path.
         if (item.State is "accepted" or "awaiting-evidence") return item;
         var action = item.Reservation;
         if (action is { Card: null, Project: { } project } && projects.FindById(project) is { } target
-            && research.FindReservedCard(action, target) is { } card
-            && card.CreationSource == AssignmentCardPolicy.SourcePrefix + item.Key)
-            return Drafted(item, action, card.Id);
+            && research.FindReservedCard(action, target) is { } card)
+        {
+            // A written card is linked only when it matches its confirmed occurrence, as recovery requires.
+            return Matches(card, item.Key, row.Revisions[item.Revision - 1])
+                ? Drafted(item, action, card.Id)
+                : item with { State = "held", Reason = "card-reconciliation-required" };
+        }
         return item with
         {
             State = "cancelled", Reason = "owner-cancelled",

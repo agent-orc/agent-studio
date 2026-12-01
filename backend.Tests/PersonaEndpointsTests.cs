@@ -371,6 +371,69 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_assignment_retry_reuses_its_reservation_and_cancel_links_only_matching_cards()
+    {
+        _clock.Advance(TimeSpan.FromDays(9));
+        WorktreeRepositorySeed.CopySeedTo(_workspace);
+        using var factory = BuildFactory(maintenanceProject: "alpha");
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/activate", new { }));
+        var assignments = factory.Services.GetRequiredService<InstallationAssignments>();
+        var ledger = factory.Services.GetRequiredService<PersonaSchedulingService>();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        const string path = "/api/personas/installation/assignments";
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare the retry evidence.",
+            "List matched failures and cite their receipts.", 1m, _clock.GetUtcNow().AddMinutes(1));
+        var preview = await ReadOk(owner.PostAsJsonAsync(path + "/preview", request));
+        var id = (await ReadOk(owner.PostAsJsonAsync(path + "/confirm/" + preview.GetProperty("id").GetString(), new { })))
+            .GetProperty("id").GetString()!;
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var admitted = ledger.AssignmentLedger(state => (state, Assert.Single(state.Find(id).Occurrences)));
+        Assert.True(admitted.State == "awaiting-evidence", $"Occurrence {admitted.State}: {admitted.Reason}");
+
+        // The reservation is durable but its card write failed, so the occurrence was held.
+        var retryCard = "persona-assignment-" + InstallationResearchCards.Hash("retry/" + admitted.Key);
+        ledger.AssignmentLedger(state =>
+        {
+            var row = state.Find(id);
+            return (state.Put(row.Update(admitted with
+            {
+                State = "held", Reason = "card-draft-unavailable",
+                Reservation = admitted.Reservation! with { Id = retryCard, Status = "reserved", Card = null },
+            })), true);
+        });
+        await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control",
+            new { action = "retry", revision = 1, occurrence = admitted.Key }));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var retried = ledger.AssignmentLedger(state => (state, Assert.Single(state.Find(id).Occurrences)));
+        Assert.True(retried.State == "awaiting-evidence", $"Occurrence {retried.State}: {retried.Reason}");
+        Assert.Equal(retryCard, retried.Reservation!.Card);
+        var written = scanner.FindJob(retryCard, project.StorageLocation);
+        Assert.NotNull(written);
+
+        // The card exists but no longer matches its confirmed occurrence when the owner cancels.
+        ledger.AssignmentLedger(state =>
+        {
+            var row = state.Find(id);
+            return (state.Put(row.Update(retried with
+            {
+                State = "reserved", Reason = null,
+                Reservation = retried.Reservation with { Status = "reserved", Card = null },
+            })), true);
+        });
+        File.Delete(Path.Combine(written.FolderPath, "prompt.md"));
+        var cancelled = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control", new { action = "cancel", revision = 1 }));
+        Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
+        var occurrence = Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray());
+        Assert.Equal("held", occurrence.GetProperty("state").GetString());
+        Assert.Equal("card-reconciliation-required", occurrence.GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, occurrence.GetProperty("reservation").GetProperty("card").ValueKind);
+    }
+
+    [Fact]
     public async Task Installation_assignment_drafts_require_authority_and_budget_again_at_admission()
     {
         _clock.Advance(TimeSpan.FromDays(9));
