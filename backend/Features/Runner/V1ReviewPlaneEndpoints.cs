@@ -804,6 +804,15 @@ public static class V1ReviewPlaneEndpoints
                     mutations,
                     timeline,
                     loggerFactory.CreateLogger(LoggerName));
+                var canaryType = subjectTask is null ? null : PipelineTypes.Resolve(subjectTask);
+                if (subjectTask is not null && canaryType is not null &&
+                    subject.Plan.Commands.Any(command => command.RouteCanaryOccurrence is not null))
+                    subject = subject with
+                    {
+                        Plan = settings.SelectReviewCanaries(subjectTask.ProjectName, canaryType, runnerId, subject.Plan,
+                            (cli, model) => registry.ModelAdmission(runnerId, request.InstanceId, cli, model)
+                                == Contract.ModelAcceptanceAdmission.Accepted, DateTimeOffset.UtcNow),
+                    };
                 // Library plans remain immutable. Check their frozen deep-review
                 // route against live quota before handing out the lease.
                 string? quotaDeferredReason;
@@ -886,6 +895,15 @@ public static class V1ReviewPlaneEndpoints
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
                         $"Codex checkout reads are unavailable on host '{executor.HostId}'."));
+                }
+                if (subjectTask is not null && canaryType is not null &&
+                    !settings.TryClaimReviewCanaries(subjectTask.ProjectName, canaryType, runnerId, review.AttemptId,
+                        subject.Plan, context.RequestServices.GetRequiredService<TimeProvider>()))
+                {
+                    const string reason = "The scoped review route changed before claim. Retry the claim.";
+                    return Defer(reason)
+                        ? Results.Ok(Contract.ReviewClaimEmptyResponses.Empty("review-route-changed", reason))
+                        : Results.Conflict(new Contract.ApiError("review-route-defer-failed", reason));
                 }
                 unclaimableLog.Clear(review.AttemptId);
                 var lease = ToLease(authority, review);
@@ -3129,6 +3147,7 @@ public static class V1ReviewPlaneEndpoints
                         is Contract.ModelAcceptanceAdmission.Accepted or Contract.ModelAcceptanceAdmission.Legacy,
                 ClaimingHost: claimingHost,
                 SameClassOnly: true,
+                PinMode: command.RouteCanaryPin == "hard" ? Contract.SelectionPinMode.Hard : Contract.SelectionPinMode.Preference,
                 StepId: command.StepId,
                 TaskKey: task.Key ?? task.TaskKey ?? task.Id,
                 WorkClass: command.Aspect == "deep-review" ? Contract.SelectionWorkClasses.Analysis : Contract.SelectionWorkClasses.Review,

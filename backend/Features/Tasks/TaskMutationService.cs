@@ -24,7 +24,7 @@ namespace AgentStudio.Tasks;
 /// surface easy to grep when a "where do we touch this field" question
 /// comes up.
 /// </summary>
-public class TaskMutationService
+public partial class TaskMutationService
 {
     private readonly TaskScannerService _scanner;
     private readonly ClientIdentityStore _clients;
@@ -55,9 +55,11 @@ public class TaskMutationService
     private readonly bool _guardedDelivery;
     private readonly AgentStudio.Projects.ProjectSettingsService? _dispatchSettings;
 
-    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null)
+    public TaskMutationService(TaskScannerService scanner, ClientIdentityStore clients, ProjectRegistry projectRegistry, TaskChangeNotifier notifier, ILogger<TaskMutationService> logger, TimelineLog? timeline = null, LaneMutexRegistry? laneMutex = null, GitService? git = null, IAtomicJsonFileWriter? fileWriter = null, OrchestratorLog? activityFeed = null, IConfiguration? configuration = null, AgentStudio.Projects.ProjectSettingsService? dispatchSettings = null, AttemptAuthorityService? routingAuthority = null, PickupLockFile? pickupLocks = null)
     {
         _dispatchSettings = dispatchSettings;
+        _routingAuthority = routingAuthority;
+        _pickupLocks = pickupLocks;
         _scanner = scanner;
         _clients = clients;
         _projectRegistry = projectRegistry;
@@ -129,10 +131,9 @@ public class TaskMutationService
         TaskInfo? info;
         using (TaskSwitchTrace.Span("mutation.lookup")) info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
-        using (AcquireRoutingLock(info.FolderPath))
+        return WithUnclaimedRoutingCard(info, current =>
         {
-            info = ReadCurrentRoutingCard(info);
-            if (info is null) return false;
+            info = current;
             if (migration is not null)
             {
                 if (!ModelMigrationPolicy.AppliesToCardOnProjectAcceptance(
@@ -152,10 +153,10 @@ public class TaskMutationService
             };
             if (explicitEffort) fields["thinkingLevelExplicit"] = true;
             using (TaskSwitchTrace.Span("mutation.write"))
-                if (!TaskJsonFile.UpdateFields(info.FolderPath, fields, _logger, _keyFileWriter)) return false;
+                if (!WriteRoutingFields(info, fields)) return false;
             AppendModelChangeMarker(info, previousModel, normalizedModel);
             return RoutingUpdated(info);
-        }
+        });
     }
 
     /// <summary>
@@ -202,20 +203,19 @@ public class TaskMutationService
         TaskInfo? info;
         using (TaskSwitchTrace.Span("mutation.lookup")) info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
-        using (AcquireRoutingLock(info.FolderPath))
+        return WithUnclaimedRoutingCard(info, current =>
         {
-            info = ReadCurrentRoutingCard(info);
-            if (info is null) return false;
+            info = current;
             var normalized = ModelMetadataRegistry.ResolveThinkingLevel(info.CliType, info.Model, thinkingLevel);
             using (TaskSwitchTrace.Span("mutation.write"))
-                if (!TaskJsonFile.UpdateFields(info.FolderPath, new Dictionary<string, object>
+                if (!WriteRoutingFields(info, new Dictionary<string, object>
                     {
                         ["thinkingLevel"] = normalized ?? "",
                         ["thinkingLevelExplicit"] = !string.IsNullOrWhiteSpace(thinkingLevel),
                         ["pinMode"] = pinMode,
-                    }, _logger, _keyFileWriter)) return false;
+                    })) return false;
             return RoutingUpdated(info);
-        }
+        });
     }
 
     public bool SetJobCliType(string jobId, string cliType, string? watchPath = null, string pinMode = "preference", bool? useOwnSession = null)
@@ -223,10 +223,9 @@ public class TaskMutationService
         TaskInfo? info;
         using (TaskSwitchTrace.Span("mutation.lookup")) info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return false;
-        using (AcquireRoutingLock(info.FolderPath))
+        return WithUnclaimedRoutingCard(info, current =>
         {
-            info = ReadCurrentRoutingCard(info);
-            if (info is null) return false;
+            info = current;
             var normalized = CliTypes.Normalize(cliType);
             var normalizedModel = ModelMetadataRegistry.NormalizeForCli(normalized, info.Model);
             var fields = new Dictionary<string, object>
@@ -249,9 +248,9 @@ public class TaskMutationService
                 fields["sessionName"] = "";
             if (useOwnSession.HasValue) fields["useOwnSession"] = useOwnSession.Value;
             using (TaskSwitchTrace.Span("mutation.write"))
-                if (!TaskJsonFile.UpdateFields(info.FolderPath, fields, _logger, _keyFileWriter)) return false;
+                if (!WriteRoutingFields(info, fields)) return false;
             return RoutingUpdated(info);
-        }
+        });
     }
 
     private TaskInfo? ReadCurrentRoutingCard(TaskInfo known)
@@ -292,9 +291,8 @@ public class TaskMutationService
     public bool SetJobUseOwnSession(string jobId, bool useOwn, string? watchPath = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return false;
-        return TaskJsonFile.UpdateField(info.FolderPath, "useOwnSession", useOwn, _logger, _keyFileWriter)
-            && Updated(info);
+        return info is not null && WithUnclaimedRoutingCard(info, current =>
+            WriteRoutingFields(current, new() { ["useOwnSession"] = useOwn }) && Updated(current));
     }
 
     public bool SetJobCommit(string jobId, TaskCommitInfo commit, string? watchPath = null)
@@ -3321,9 +3319,10 @@ public class TaskMutationService
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info is null) return false;
-        using (AcquireRoutingLock(info.FolderPath))
+        return WithUnclaimedRoutingCard(info, current =>
         {
-            if (!TaskJsonFile.UpdateFields(info.FolderPath, new Dictionary<string, object>
+            info = current;
+            if (!WriteRoutingFields(info, new Dictionary<string, object>
                 {
                     ["cliType"] = cli,
                     ["agent"] = cli,
@@ -3332,22 +3331,18 @@ public class TaskMutationService
                     ["modelExplicit"] = true,
                     ["thinkingLevelExplicit"] = true,
                     ["pinMode"] = "strict",
-                }, _logger, _keyFileWriter)) return false;
+                })) return false;
             return RoutingUpdated(info);
-        }
+        });
     }
 
     public bool SetRecoveryThinkingLevel(string jobId, string level, string? watchPath = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info is null || info.ModelExplicit || info.ThinkingLevelExplicit) return false;
-        var written = TaskJsonFile.UpdateField(info.FolderPath, "thinkingLevel", level, _logger);
-        if (written)
-        {
-            _scanner.InvalidateCache();
-            _scanner.PublishCoreFromKnownFolder(info.FolderPath);
-        }
-        return written;
+        return info is not null && WithUnclaimedRoutingCard(info, current =>
+            !current.ModelExplicit && !current.ThinkingLevelExplicit
+            && WriteRoutingFields(current, new() { ["thinkingLevel"] = level })
+            && RoutingUpdated(current));
     }
 
     public bool AppendContinuationNote(string jobId, string followupPrompt, string? watchPath = null)
@@ -3454,10 +3449,11 @@ public class TaskMutationService
             }
             if (model != null) fields["model"] = model;
             if (thinkingLevel != null) fields["thinkingLevel"] = thinkingLevel;
-            if (!TaskJsonFile.UpdateFields(job.FolderPath, fields, _logger, _keyFileWriter)) continue;
+            if (!WithUnclaimedRoutingCard(job, current =>
+                string.IsNullOrWhiteSpace(current.CliType) && string.IsNullOrWhiteSpace(current.Model)
+                && WriteRoutingFields(current, fields) && RoutingUpdated(current))) continue;
 
             count++;
-            _scanner.PublishCoreFromKnownFolder(job.FolderPath);
             _logger.LogInformation(
                 "backfill-agent-defaults jobId={JobId} owner={Owner} agent={Agent} cliType={CliType} model={Model} thinkingLevel={ThinkingLevel}",
                 job.Id, ownerId, cliType ?? job.Agent, cliType, model, thinkingLevel);
@@ -3488,14 +3484,15 @@ public class TaskMutationService
 
             if (apply)
             {
-                if (!TaskJsonFile.UpdateFields(job.FolderPath, new Dictionary<string, object>
+                if (!WithUnclaimedRoutingCard(job, current => current.Model == job.Model
+                    && string.IsNullOrWhiteSpace(current.ThinkingLevel)
+                    && WriteRoutingFields(current, new()
                     {
                         ["thinkingLevel"] = resolved,
                         ["thinkingLevelExplicit"] = false,
-                    }, _logger, _keyFileWriter))
+                    }) && RoutingUpdated(current)))
                     continue;
                 touched++;
-                _scanner.PublishCoreFromKnownFolder(job.FolderPath);
             }
 
             results.Add(new BackfillThinkingLevelEntry

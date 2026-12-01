@@ -14,6 +14,7 @@ internal static class OperatorAdmissionEndpoints
         services.AddSingleton<OperatorFamilyEffects>();
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
+        services.AddSingleton<ConfirmedRouteRequests>();
         return services;
     }
 
@@ -58,6 +59,43 @@ internal static class OperatorAdmissionEndpoints
             OperatorFamilyReviewService service) => Owner(ctx, project, IamPermissions.ProjectSettingsWrite,
             (scope, owner) => Task.FromResult(Results.Ok(service.Disable(scope, Family(family), request, owner)))))
             .RequirePermission(IamPermissions.ProjectSettingsWrite);
+
+        var routeChanges = app.MapGroup("/api/projects/{project}/operator-admission/route-change/requests")
+            .WithMetadata(new OperatorAdmissionRoute());
+        routeChanges.MapPost("/", (HttpContext ctx, string project, ScopedRoutePreview request, ConfirmedRouteRequests service) =>
+            Scoped(ctx, project, IamPermissions.ProjectRunsOperate, scope =>
+            {
+                if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal
+                    && ctx.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not
+                        (ServiceAccountPrincipal { Operator: not null } or ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken }))
+                    return Task.FromResult(Results.StatusCode(403));
+                return Task.FromResult(Results.Ok(service.Describe(service.Preview(scope, request,
+                    OperatorEndpoints.Actor(ctx), ctx.RequestAborted))));
+            })).RequirePermission(IamPermissions.ProjectRunsOperate);
+        routeChanges.MapGet("/{id:guid}", (HttpContext ctx, string project, Guid id, string? reviewAttemptId,
+            ConfirmedRouteRequests service) => Scoped(ctx, project, IamPermissions.ProjectRunsOperate,
+                scope => Task.FromResult(Results.Ok(service.Get(scope, id, reviewAttemptId)))))
+            .RequirePermission(IamPermissions.ProjectRunsOperate);
+        routeChanges.MapPost("/{id:guid}/{operation}", (HttpContext ctx, string project, Guid id, string operation,
+            RouteConfirmation confirmation, ConfirmedRouteRequests service) =>
+            Scoped(ctx, project, IamPermissions.ProjectRunsOperate, scope =>
+            {
+                var policy = ctx.Items[AccessSecurityMiddleware.OperatorPolicyItem] as OperatorPolicyDecision;
+                var owner = ctx.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is null
+                    ? ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal : null;
+                string? approval = null;
+                string? approver = owner?.User.Id;
+                if (owner is null && policy is { Admitted: true, ApprovedBy: { } by, ApprovalId: { } redeemed,
+                    Operation.Id: OperatorOperationIds.RouteRequestApply }
+                    && ctx.Items[AccessSecurityMiddleware.OperatorApprovalItem] as string == redeemed)
+                {
+                    approval = redeemed;
+                    approver = by;
+                }
+                if (approver is null) return Task.FromResult(Results.StatusCode(403));
+                var result = service.Apply(scope, id, operation, confirmation, approver, approval, owner, ctx.RequestAborted);
+                return Task.FromResult(Results.Json(result, statusCode: result.Status == "applied" ? 200 : 409));
+            })).RequirePermission(IamPermissions.ProjectRunsOperate);
 
         MapEffect(routes, "apply", undo: false);
         MapEffect(routes, "undo", undo: true);

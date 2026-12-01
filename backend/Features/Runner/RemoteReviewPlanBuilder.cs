@@ -226,6 +226,9 @@ public sealed partial class RemoteReviewPlanBuilder
             }, repositoryPath, projectSettings?.BuildProfile, integrationRef,
             changedFiles, immutableResultRef ?? (task is null ? null : ReviewSubjectStore.Read(task.FolderPath)?.ImmutableResultRef));
 
+        if (task is not null && projectSettings?.ReviewRouteCanaries is not null)
+            plan = ProjectSettingsService.StampReviewRouteRequests(projectSettings, PipelineTypes.Resolve(task), plan);
+
         var warnings = fixedCheckWarnings.Select(warning => warning.Message).ToList();
         if (!string.IsNullOrEmpty(repositoryPath))
         {

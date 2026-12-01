@@ -1514,6 +1514,14 @@ public static class LeaseEndpoints
                 if (cardAdmission is null || !Directory.Exists(candidate.FolderPath))
                     return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                         Message: "The selected card is being deleted; retry the claim.")));
+                var currentRoute = FindTask(scanner, taskKey);
+                if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
+                    currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                    currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
+                    currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
+                    currentRoute.UseOwnSession != candidate.UseOwnSession)
+                    return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                        Message: "Card routing changed during admission. Retry the claim.")));
                 var runSpec = BuildRunSpec(candidate, settings, prompts, dossierMaintenance,
                     candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
                 runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(

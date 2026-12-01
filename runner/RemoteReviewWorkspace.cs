@@ -2332,6 +2332,7 @@ public sealed class RemoteReviewWorkspace
             plannedCommand?.ModelSelection)
         {
             PinnedModel = plannedCommand?.Model,
+            ObservedCliType = plannedCommand?.RouteCanaryOccurrence is null ? null : agentUsage?.ObservedCliType,
             ModelMismatch = agentUsage?.ModelMismatch ?? false,
             ModelSource = agentUsage?.ModelSource,
             ModelUsage = agentUsage?.ModelUsage,
@@ -5153,6 +5154,7 @@ internal sealed record RemoteAgentUsage(
     long CacheCreationTokens,
     bool? InputIncludesCached)
 {
+    public string? ObservedCliType { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }

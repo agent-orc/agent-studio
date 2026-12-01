@@ -1426,31 +1426,35 @@ public static class TaskCrudEndpoints
             return success ? Results.Ok() : Results.BadRequest("Failed to change project");
         });
 
-        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
+            => applied ? Results.Ok()
+                : scanner.FindJob(jobId, watchPath) is null ? Results.NotFound()
+                : Results.Conflict(new { error = "Card routing could not be changed in its current state." });
+
+        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode, req.ThinkingLevel);
-            return success ? Results.Ok() : Results.NotFound();
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var success = mutations.SetJobThinkingLevel(jobId, req.ThinkingLevel, watchPath, req.PinMode);
-            return success ? Results.Ok() : Results.NotFound();
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"cliType must be one of {string.Join(", ", CliTypes.All)}" });
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var ok = mutations.SetJobCliType(jobId, req.CliType, watchPath, req.PinMode, req.UseOwnSession);
-            if (!ok) return Results.NotFound();
-            return Results.Ok();
+            return RoutingWriteResult(ok, jobId, watchPath, scanner);
         });
 
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
