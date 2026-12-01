@@ -16,6 +16,10 @@ public static class MonolithTransitionAdapter
     internal static bool AssignmentAllowsLane(string creationSource, string targetState)
         => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
 
+    internal static int AssignmentOutputLimit(long tokens, decimal usd, long inputTokens,
+        decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
+        => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 

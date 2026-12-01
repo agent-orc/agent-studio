@@ -14,7 +14,7 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
     TaskScannerService scanner, TaskMutationService tasks, ITokenPricing prices, PersonaSchedulingService scheduling)
 {
     private const long MaximumInput = 10_000;
-    private const long MaximumOutput = 15_000;
+    internal const int MaximumAssignmentOutput = 15_000;
     private const long MinimumOutput = 2_000;
 
     internal void RecoverStoppedReservations(int? costRevision, int? qualityRevision)
@@ -72,7 +72,7 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
             var balances = Balances(receipt.RoleId, activation, now, duty.Duty, receipt.Key);
             var available = balances.Select(row => row.Tokens).DefaultIfEmpty().Min();
             var dollars = balances.Select(row => row.Usd).DefaultIfEmpty().Min();
-            var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumOutput, 0, 0, now);
+            var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumAssignmentOutput, 0, 0, now);
             var output = OutputAllowance(available, dollars, (decimal)rate.InputUsd, (decimal)rate.OutputUsd);
 
             var reason = target is not { Archived: false } ? "maintenance-project-unavailable"
@@ -82,7 +82,7 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
 
             var action = new InstallationResearch(id, finding.Condition, reason is null ? "reserved" : "waiting", reason,
                 target?.Id, null, reason is null ? MaximumInput + output!.Value : 0,
-                reason is null ? (decimal)rate.InputUsd + output!.Value * (decimal)rate.OutputUsd / MaximumOutput : 0, now);
+                reason is null ? (decimal)rate.InputUsd + output!.Value * (decimal)rate.OutputUsd / MaximumAssignmentOutput : 0, now);
             scheduling.RecordInstallationResearch(receipt.Key, action);
             if (reason is null) Publish(receipt, action, activation);
         }
@@ -102,9 +102,10 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
 
         var assignments = scheduling.AssignmentLedger(state => (state, state.Assignments
             .SelectMany(row => row.Occurrences
-                .Where(item => item.Reservation?.Status is "reserved" or "drafted")
+                .Where(item => item.Reservation is not null &&
+                    (item.Reservation.Status is "reserved" or "drafted" || item.Execution is not null))
                 .Select(item => (RoleId: row.Revisions[item.Revision - 1].Preview.Draft.Persona,
-                    Duty: "assignment", Key: item.Key, Action: item.Reservation!))).ToArray()));
+                    Duty: "assignment", Key: item.Key, Action: BudgetedAssignment(item)))).ToArray()));
         var week = duties.Concat(assignments).Where(row => row.Action.AtUtc >= now.AddDays(-7)
             || row.Action.Status == "reserved").ToArray();
         var persona = week.Where(row => row.RoleId == role).ToArray();
@@ -128,26 +129,38 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
         ];
     }
 
+    private static InstallationResearch BudgetedAssignment(AssignmentOccurrence item)
+    {
+        var reservation = item.Reservation!;
+        if (item.Execution?.LastChargeAtUtc is { } chargedAt)
+            reservation = reservation with { AtUtc = chargedAt };
+        if (item.Execution is not { State: "published" or "cancelled" or "budget-exhausted" } &&
+            reservation.Status != "released")
+            return reservation;
+        var charge = item.Execution?.Spent.Add(item.Execution.Unreconciled) ?? new();
+        return reservation with { ReservedTokens = charge.Tokens, ReservedUsd = charge.Usd };
+    }
+
     internal (long Tokens, decimal Usd, string? Hold) AssignmentEnvelope(string role,
         PersonaActivationV1 activation, string occurrence, decimal cap, DateTime now)
     {
         var balances = Balances(role, activation, now, "assignment", occurrence);
         if (balances.Length == 0) return (0, 0, "usage-unreconciled");
-        var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumOutput, 0, 0, now);
+        var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumAssignmentOutput, 0, 0, now);
         if (!rate.ModelKnown) return (0, 0, "unpriced-route");
         var output = OutputAllowance(balances.Min(row => row.Tokens), Math.Min(cap, balances.Min(row => row.Usd)),
             (decimal)rate.InputUsd, (decimal)rate.OutputUsd);
         return output is { } allowed
-            ? (MaximumInput + allowed, (decimal)rate.InputUsd + allowed * (decimal)rate.OutputUsd / MaximumOutput, null)
+            ? (MaximumInput + allowed, (decimal)rate.InputUsd + allowed * (decimal)rate.OutputUsd / MaximumAssignmentOutput, null)
             : (0, 0, "budget-exhausted");
     }
 
     internal static long? OutputAllowance(long tokens, decimal usd, decimal inputUsd, decimal fullOutputUsd)
     {
         if (usd < inputUsd || tokens < MaximumInput + MinimumOutput) return null;
-        var output = Math.Min(MaximumOutput, tokens - MaximumInput);
+        var output = Math.Min(MaximumAssignmentOutput, tokens - MaximumInput);
         if (fullOutputUsd > 0)
-            output = (long)Math.Min(output, decimal.Floor((usd - inputUsd) * MaximumOutput / fullOutputUsd));
+            output = (long)Math.Min(output, decimal.Floor((usd - inputUsd) * MaximumAssignmentOutput / fullOutputUsd));
         return output >= MinimumOutput ? output : null;
     }
 
