@@ -10,6 +10,12 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool IsInstallationAssignment(string creationSource)
+        => AssignmentCardPolicy.IsAssignment(creationSource);
+
+    internal static bool AssignmentAllowsLane(string creationSource, string targetState)
+        => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
