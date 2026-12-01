@@ -68,8 +68,8 @@ public sealed class RemoteReviewDaemon
             shutdown,
             idleWatchdog.AbortToken);
         shutdown = daemonStop.Token;
-        var codexReviewSandbox = await CodexReviewSandboxProbe.RunAsync(_options, shutdown, log: _log);
-        _log($"review Codex checkout read ready={codexReviewSandbox.Ready}: {codexReviewSandbox.Detail}");
+        CodexReviewSandboxProbe? codexReviewSandbox = null;
+        string? probedCheckoutReadToken = null;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         Task oneShotPoll = Task.CompletedTask;
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log)
@@ -337,6 +337,15 @@ public sealed class RemoteReviewDaemon
                 "review capability advertisement",
                 async operationToken =>
                 {
+                    // A renewed registration challenge requires a new read.
+                    // Ordinary advertisements reuse the existing probe result.
+                    var probeToken = _client.CheckoutReadProbeToken;
+                    if (codexReviewSandbox is null || probeToken != probedCheckoutReadToken)
+                    {
+                        codexReviewSandbox = await CodexReviewSandboxProbe.RunAsync(_options, operation.Token, log: _log);
+                        probedCheckoutReadToken = probeToken;
+                        _log($"review Codex checkout read ready={codexReviewSandbox.Ready}: {codexReviewSandbox.Detail}");
+                    }
                     var planeBudget = planeBudgetProbe.Sample(
                         _options,
                         _client.RoleMaxParallelism);
@@ -352,7 +361,8 @@ public sealed class RemoteReviewDaemon
                             planeBudget,
                             oneShotClaimRoute: _oneShotClaimRoute.Current),
                         generation,
-                        operationToken);
+                        operationToken,
+                        checkoutReadProbeToken: codexReviewSandbox.Ready ? probedCheckoutReadToken : null);
                 },
                 async operationToken =>
                 {

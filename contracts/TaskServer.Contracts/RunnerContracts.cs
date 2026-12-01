@@ -131,7 +131,11 @@ public sealed record RunnerDto(
     DateTime RegisteredAt,
     DateTime LastSeenAt,
     RuntimeCapacitySettingsDto? RuntimeCapacity = null,
-    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null);
+    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null)
+{
+    // Review executors echo this token only after a successful sandbox probe.
+    public string? CheckoutReadProbeToken { get; init; }
+}
 
 public sealed record ClaimRequest(
     string RunnerId,

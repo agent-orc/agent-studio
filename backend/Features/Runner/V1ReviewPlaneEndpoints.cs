@@ -589,19 +589,19 @@ public static class V1ReviewPlaneEndpoints
                         < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1))
                 .Select(snapshot => (snapshot.HostId,
                     Capabilities: registry.AdmittedReviewCapabilities(snapshot.RunnerId, snapshot.InstanceId),
-                    CheckoutReadProvenSince: registry.ReviewCheckoutReadProvenSince(snapshot.RunnerId, snapshot.InstanceId)))
+                    CheckoutReadProbeIssuedAt: registry.CheckoutReadProbeIssuedAt(snapshot.RunnerId, snapshot.InstanceId)))
                 .Where(item => item.Capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor))
                 .ToArray();
             string? hostWaitReason = null;
-            var checkoutReadProvenSince = registry.ReviewCheckoutReadProvenSince(runnerId, request.InstanceId);
+            var checkoutReadProbeIssuedAt = registry.CheckoutReadProbeIssuedAt(runnerId, request.InstanceId);
             // AGT-4652: a host that failed this chain's checkout read stays
             // excluded only until it proves a working sandbox after the failure.
-            bool CheckoutRetryExcludes(ReviewAttemptDto candidate, string hostId, DateTime? provenSince)
+            bool CheckoutRetryExcludes(ReviewAttemptDto candidate, string hostId, DateTime? probeIssuedAt)
                 => MonolithTransitionAdapter.ReviewCheckoutRetryExcludesHost(
-                    authority.LastReviewCheckoutFailureOnHost(candidate.AttemptId, hostId), provenSince);
+                    authority.LastReviewCheckoutFailureOnHost(candidate.AttemptId, hostId), probeIssuedAt);
             bool AdmitHost(ReviewAttemptDto candidate)
             {
-                if (CheckoutRetryExcludes(candidate, executor.HostId, checkoutReadProvenSince))
+                if (CheckoutRetryExcludes(candidate, executor.HostId, checkoutReadProbeIssuedAt))
                 {
                     hostWaitReason = Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired;
                     return false;
@@ -614,7 +614,7 @@ public static class V1ReviewPlaneEndpoints
                 var required = task is not null && settings.Get(task.ProjectName).RequireDifferentReviewHost;
                 var otherIdle = alternativeHosts.Any(other =>
                     !string.Equals(other.HostId, codingHost, StringComparison.Ordinal)
-                    && !CheckoutRetryExcludes(candidate, other.HostId, other.CheckoutReadProvenSince)
+                    && !CheckoutRetryExcludes(candidate, other.HostId, other.CheckoutReadProbeIssuedAt)
                     && CanServeReviewPlanOnHost(candidate.Subject.Plan, other.Capabilities)
                     // AGT-3077: a host without this repository's read key
                     // skips a private review, so yielding to it strands it.
@@ -4342,12 +4342,12 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             throw new ArgumentException("Active attempt ids must be unique within a registration.");
         }
 
-        var now = _time.GetUtcNow().UtcDateTime;
         Registration registration;
         DateTime? reviewRestartedAt = null;
         string? previousInstanceId = null;
         lock (_gate)
         {
+            var now = _time.GetUtcNow().UtcDateTime;
             registration = _registrations.AddOrUpdate(
                 runnerId,
                 _ => new Registration(
@@ -4362,7 +4362,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     now,
                     request.Release,
                     codingExecutor && request.RunTimeoutSeconds > 0 ? request.RunTimeoutSeconds : null,
-                    now),
+                    now,
+                    reviewExecutor ? new CheckoutReadProbeChallenge(Guid.NewGuid().ToString("N"), now) : null),
                 (_, existing) =>
                 {
                     var existingReview =
@@ -4398,6 +4399,10 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                         LastSeenAt = now,
                         InstanceStartedAt = string.Equals(existing.InstanceId, request.InstanceId, StringComparison.Ordinal)
                             ? existing.InstanceStartedAt : now,
+                        CheckoutReadProbe = reviewExecutor
+                            && (previousInstanceId is not null || existing.HostId != request.HostId)
+                            ? new CheckoutReadProbeChallenge(Guid.NewGuid().ToString("N"), now)
+                            : existing.CheckoutReadProbe,
                         RunTimeoutSeconds = codingExecutor && request.RunTimeoutSeconds > 0
                             ? request.RunTimeoutSeconds : null,
                         // A heartbeat-style re-registration from the same daemon
@@ -4448,7 +4453,10 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 registration.ProtocolVersion,
                 "active",
                 registration.RegisteredAt,
-                registration.LastSeenAt),
+                registration.LastSeenAt)
+            {
+                CheckoutReadProbeToken = registration.CheckoutReadProbe?.Token,
+            },
             reviewRestartedAt,
             previousInstanceId);
     }
@@ -4572,6 +4580,9 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             if (!string.Equals(registration.InstanceId, request.InstanceId, StringComparison.Ordinal))
                 throw new InvalidOperationException(
                     "Capability advertisement instance does not match the registered runner.");
+            if (request.CheckoutReadProbeToken is { } probeToken
+                && probeToken != registration.CheckoutReadProbe?.Token)
+                throw new InvalidOperationException("The checkout-read probe token does not match the current registration.");
             if (_capabilityStates.TryGetValue(runnerId, out var existing)
                 && request.Generation < existing.Generation)
             {
@@ -4661,7 +4672,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 request.Telemetry,
                 (existing is not null && existing.InstanceId == request.InstanceId
                     && existing.ModelAcceptanceAdvertised)
-                || capabilities.Any(item => item.Key.StartsWith("model-acceptance:", StringComparison.Ordinal)));
+                || capabilities.Any(item => item.Key.StartsWith("model-acceptance:", StringComparison.Ordinal)),
+                request.CheckoutReadProbeToken);
             // A generic advertisement is not a recovery verdict. Provider auth
             // is the deliberate exception: an explicit successful status probe
             // is stronger evidence than the earlier run failure and clears only
@@ -4764,7 +4776,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     TaskServerConnectionStatus: "connected",
                     TaskServerConnectionObservedAt: now,
                     OneShotClaimRoute: existing?.Telemetry?.OneShotClaimRoute),
-                existing?.ModelAcceptanceAdvertised ?? false);
+                existing?.ModelAcceptanceAdvertised ?? false,
+                existing?.CheckoutReadProbeToken);
         }
     }
 
@@ -5192,23 +5205,20 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     }
 
     /// <summary>
-    /// When the executor's current Codex checkout-read proof was established,
-    /// or null while it has no admitted proof. The review daemon stamps the
-    /// time its startup sandbox probe read the file in the capability's
-    /// <c>Since</c>; a proof from an older runner has unknown age and counts
-    /// as older than any failure (AGT-4652).
+    /// Authority time at which the executor received its current probe challenge.
+    /// A legacy ready advertisement admits ordinary claims but cannot order a
+    /// probe relative to an earlier failure.
     /// </summary>
-    public DateTime? ReviewCheckoutReadProvenSince(string runnerId, string instanceId)
+    public DateTime? CheckoutReadProbeIssuedAt(string runnerId, string instanceId)
     {
         lock (_gate)
         {
             if (!AdmittedReviewCapabilities(runnerId, instanceId).Contains(Contract.ReviewCapabilities.CodexCheckoutRead))
                 return null;
-            return _capabilityStates.TryGetValue(runnerId, out var state) && state.InstanceId == instanceId
-                && state.Capabilities.FirstOrDefault(item => item.Key == Contract.ReviewCapabilities.CodexCheckoutRead)
-                    ?.Since is { } since
-                ? since.ToUniversalTime()
-                : DateTime.MinValue;
+            return _registrations.GetValueOrDefault(runnerId)?.CheckoutReadProbe is { } challenge
+                && _capabilityStates.GetValueOrDefault(runnerId)?.CheckoutReadProbeToken == challenge.Token
+                ? challenge.IssuedAt
+                : null;
         }
     }
 
@@ -5837,14 +5847,18 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         DateTime LastSeenAt,
         Contract.RunnerReleaseIdentityDto? Release = null,
         int? RunTimeoutSeconds = null,
-        DateTime? InstanceStartedAt = null);
+        DateTime? InstanceStartedAt = null,
+        CheckoutReadProbeChallenge? CheckoutReadProbe = null);
+
+    private sealed record CheckoutReadProbeChallenge(string Token, DateTime IssuedAt);
 
     private sealed record CapabilityState(
         string InstanceId,
         long Generation,
         IReadOnlyList<Contract.CapabilityHealthDto> Capabilities,
         Contract.HostTelemetrySnapshotDto? Telemetry,
-        bool ModelAcceptanceAdvertised);
+        bool ModelAcceptanceAdvertised,
+        string? CheckoutReadProbeToken);
 
     private sealed record ReviewRestartStatus(
         DateTime RestartedAt,

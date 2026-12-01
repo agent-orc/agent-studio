@@ -1962,8 +1962,7 @@ public sealed partial class AttemptAuthorityService
     /// <summary>
     /// When an earlier attempt in this retry chain last failed a checkout read
     /// on <paramref name="hostId"/>, or null when none did. A failed attempt
-    /// without a terminal time counts as failing indefinitely late, so only a
-    /// missing sandbox route can lift its exclusion.
+    /// without a terminal time cannot establish an ordering with a probe.
     /// </summary>
     internal DateTime? LastReviewCheckoutFailureOnHost(string attemptId, string hostId)
     {

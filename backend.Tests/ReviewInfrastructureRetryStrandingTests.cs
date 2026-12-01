@@ -136,62 +136,106 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     [Fact]
     public async Task Checkout_retry_returns_to_the_failed_host_after_its_sandbox_probe_turns_green_and_not_before()
     {
-        // AGT-4652: the three KORI review containers share the host ID
-        // kori-docker. After one checkout-read failure every one of them was
-        // excluded from the retry for good, and the successor waited 19 h.
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         const string sibling = "review-sibling";
-        await RegisterReviewerAsync(http, sibling, sibling, "review-host",
-            checkoutProvenAt: _time.GetUtcNow().UtcDateTime);
-        _time.Advance(TimeSpan.FromSeconds(30));
+        const string host = "review-host";
+        var fallbackCapabilities = ReviewExecutorCapabilities.Concat(
+            [Contract.CapabilityProtocol.CliExecution(CliTypes.Claude),
+             Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude)]).ToArray();
 
-        var failed = await ReportExecutorRestartedAsync(factory, Contract.ReviewCheckoutReadPolicy.FailureClassification);
+        async Task<string> Register(string instance)
+        {
+            using var response = await http.PutAsJsonAsync($"/api/v1/runners/{sibling}",
+                new Contract.RegisterRunnerRequest(sibling, host, instance, "1.0.0",
+                    Contract.TaskServerProtocol.Current, fallbackCapabilities));
+            response.EnsureSuccessStatusCode();
+            var registered = (await response.Content.ReadFromJsonAsync<Contract.RunnerDto>())!;
+            return Assert.IsType<string>(registered.CheckoutReadProbeToken);
+        }
+
+        Task<HttpResponseMessage> Advertise(string instance, string? probeToken, bool ready, int clockSkewSeconds = 0)
+            => http.PutAsJsonAsync($"/api/v1/runners/{sibling}/capabilities",
+                new Contract.CapabilityAdvertisementRequest(sibling, instance,
+                    Contract.CapabilityProtocol.CurrentSchemaVersion,
+                    _time.GetUtcNow().UtcDateTime.AddSeconds(clockSkewSeconds), 300, ++_advertisementGeneration,
+                    [
+                        new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", ready ? "ready" : "unavailable",
+                            Since: _time.GetUtcNow().UtcDateTime.AddSeconds(clockSkewSeconds)),
+                        new(Contract.CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", "ready"),
+                        new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
+                        new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
+                        new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol),
+                            "model-acceptance", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol),
+                            "model-acceptance", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5),
+                            "model-acceptance", "ready"),
+                    ])
+                {
+                    CheckoutReadProbeToken = probeToken,
+                });
+
+        async Task<Contract.ReviewClaimResponse> Claim(string instance)
+        {
+            using var response = await http.PostAsJsonAsync($"/api/v1/runners/{sibling}/review-claims",
+                new Contract.ReviewClaimRequest(sibling, instance));
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
+        }
+
+        var oldToken = await Register(sibling);
+        using (var response = await Advertise(sibling, oldToken, ready: true))
+            response.EnsureSuccessStatusCode();
+        _time.Advance(TimeSpan.FromSeconds(30));
+        var failed = await ReportExecutorRestartedAsync(factory, Contract.ReviewCheckoutReadPolicy.FailureClassification,
+            Plan(CliTypes.Codex, requiresCheckoutReads: true));
         _time.Advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().RunOnce());
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var successor = authority.GetTaskProjection(TaskKey).CurrentReviewAttempt!;
         Assert.Equal(failed, successor.SourceReviewAttemptId);
 
-        async Task<Contract.ReviewClaimResponse> Claim(string instance)
-        {
-            var response = await http.PostAsJsonAsync($"/api/v1/runners/{sibling}/review-claims",
-                new Contract.ReviewClaimRequest(sibling, instance));
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
+        Assert.Equal(oldToken, await Register(sibling));
+        using (var response = await Advertise(sibling, oldToken, ready: true))
             response.EnsureSuccessStatusCode();
-            return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
-        }
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
 
-        // Not before: the sibling's proof predates the failure, so the failed
-        // sandbox is not shown to work. Re-advertising the same proof changes nothing.
-        var before = await Claim(sibling);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, before.Reason);
-        await RegisterReviewerAsync(http, sibling, sibling, "review-host",
-            checkoutProvenAt: _time.GetUtcNow().UtcDateTime.AddMinutes(-2));
+        // A ready fallback and a legacy ready advertisement both lack ordered proof.
+        using (var response = await Advertise(sibling, null, ready: false))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
+        using (var response = await Advertise(sibling, null, ready: true))
+            response.EnsureSuccessStatusCode();
         Assert.Equal(Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired, (await Claim(sibling)).Reason);
         Assert.Equal(AttemptLifecycleState.Pending, authority.GetReview(successor.AttemptId)!.State);
 
-        // The fix is deployed: the daemon restarts and its startup probe reads
-        // the file. The next claim on the same host takes the waiting retry.
-        _time.Advance(TimeSpan.FromMinutes(1));
         const string restarted = sibling + ":fixed";
-        await RegisterReviewerAsync(http, sibling, restarted, "review-host",
-            checkoutProvenAt: _time.GetUtcNow().UtcDateTime);
+        var newToken = await Register(restarted);
+        Assert.NotEqual(oldToken, newToken);
+        using (var response = await Advertise(restarted, oldToken, ready: true))
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+        // The new probe's runner clock is still behind the failed settlement.
+        using (var response = await Advertise(restarted, newToken, ready: true, clockSkewSeconds: -90))
+            response.EnsureSuccessStatusCode();
         var after = await Claim(restarted);
         Assert.True(after.Status == "claimed", after.Message ?? after.Reason);
         Assert.Equal(successor.AttemptId, after.Attempt!.AttemptId);
-        Assert.Equal("review-host", after.Lease!.HostId);
+        Assert.Equal(host, after.Lease!.HostId);
     }
 
     [Theory]
     [InlineData(null, null, false)]
     [InlineData(null, 5, false)]
-    [InlineData(10, null, false)]
+    [InlineData(10, null, true)]
     [InlineData(10, 5, true)]
     [InlineData(10, 10, true)]
     [InlineData(10, 11, false)]
-    public void Checkout_retry_host_exclusion_lifts_without_a_Codex_route_or_after_a_newer_proof(
+    public void Checkout_retry_host_exclusion_requires_a_newer_proof(
         int? failedMinute, int? provenMinute, bool excluded)
     {
         var origin = new DateTime(2026, 11, 30, 15, 0, 0, DateTimeKind.Utc);
@@ -748,20 +792,23 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var request = ExecutorRestartedReport(claim) with { FailureClassification = classification };
         if (classification == Contract.ReviewCheckoutReadPolicy.FailureClassification)
         {
+            var command = claim.Subject!.Plan.Commands
+                .FirstOrDefault(item => item.Aspect == "code-quality");
             request = request with
             {
                 Summary = "The reviewer could not read the checkout on host 'review-host': bwrap: Operation not permitted",
                 Commands = [new Contract.ReviewCommandEvidenceDto(
-                    "code-quality", "code-quality", "codex", [],
-                    claim.Subject!.ExpectedResultSha, request.Workspace.ActualHead, request.Workspace.TreeHash,
+                    command?.StepId ?? "code-quality", "code-quality", command?.FileName ?? "codex",
+                    command?.Arguments ?? [],
+                    claim.Subject.ExpectedResultSha, request.Workspace.ActualHead, request.Workspace.TreeHash,
                     _time.GetUtcNow().UtcDateTime, _time.GetUtcNow().UtcDateTime, 127, null,
                     new string('a', 64), new string('b', 64),
-                    ExecutionKind: Contract.ReviewCommandKinds.AgentAspect)],
+                    ExecutionKind: Contract.ReviewCommandKinds.AgentAspect, LibraryStep: command?.LibraryStep)],
             };
         }
-        var reported = await http.PostAsJsonAsync(
+        using var reported = await http.PostAsJsonAsync(
             $"/api/v1/reviews/attempts/{claim.Attempt!.AttemptId}/report", request);
-        reported.EnsureSuccessStatusCode();
+        Assert.True(reported.IsSuccessStatusCode, await reported.Content.ReadAsStringAsync());
         var report = (await reported.Content.ReadFromJsonAsync<Contract.ReviewReportDto>())!;
         Assert.Equal(classification, report.FailureClassification);
         Assert.True(report.RetryScheduled);
@@ -769,8 +816,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         return claim.Attempt.AttemptId;
     }
 
-    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host,
-        DateTime? checkoutProvenAt = null)
+    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host)
     {
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
             new Contract.RegisterRunnerRequest(runner, host, instance, "1.0.0",
@@ -778,8 +824,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion,
             _time.GetUtcNow().UtcDateTime, 300, ++_advertisementGeneration,
-            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready",
-                Since: checkoutProvenAt)])))
+            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")])))
             .EnsureSuccessStatusCode();
     }
 

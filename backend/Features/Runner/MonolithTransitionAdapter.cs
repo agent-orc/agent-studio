@@ -666,8 +666,8 @@ public static class MonolithTransitionAdapter
     public static bool ReviewCheckoutFailedOnHost(string? classification, string? failedHost, string claimingHost)
         => ReviewCheckoutRetryPolicy.FailedOnHost(classification, failedHost, claimingHost);
 
-    public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProvenSince)
-        => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProvenSince);
+    public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
+        => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
 
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);

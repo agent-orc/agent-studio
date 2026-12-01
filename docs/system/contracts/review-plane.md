@@ -379,13 +379,16 @@ or a failed CLI's stderr triggers a repeat of the read-only startup probe
 against a runner-owned temporary file. Only a namespace denial from that
 probe establishes `ReviewInfra / ReviewerCheckoutReadUnavailable`. The report
 carries the lease's host and the confirmed diagnostic. The retry excludes
-the hosts that failed this way earlier in the same chain while the claiming
-executor would run Codex checkout reads on a proof that is not newer than the
-host's last failure. The review daemon stamps the time its startup probe read
-the file in the capability's `since`. A proof without that stamp, from an
-older runner, counts as older than any failure. A restarted daemon whose probe
-passes after the failure takes the pending retry at its next claim, as does an
-executor without the proof, which routes those steps to another provider.
+the hosts that failed this way earlier in the same chain until the claiming
+executor has a fresh, admitted checkout-read proof. The monolith issues a
+probe token when a review daemon instance registers. The daemon runs the
+sandbox probe after registration and echoes the token in its capability
+advertisement only on success. To admit a retry on the failed host, the
+monolith compares the token's issuance time with the last failure using its
+own clock. Re-advertising the same token preserves its issuance time.
+A legacy ready advertisement can serve ordinary claims. A retry on a host
+that already failed requires the ordered proof, even if a fallback provider
+is available.
 Several review containers can share one host ID, so a permanent exclusion
 left such retries with no eligible executor (AGT-4652). Lease, subject and
 library-step checks still apply. Once the failure is attributed, partial review evidence and

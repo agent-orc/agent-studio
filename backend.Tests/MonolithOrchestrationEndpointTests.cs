@@ -284,9 +284,15 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             CapabilityProtocol.CliExecution(CliTypes.Codex),
             CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
         };
-        (await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}",
+        using var registration = await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}",
             new RegisterRunnerRequest(reviewRunnerId, "review-host", reviewInstance,
-                "1.0.0", TaskServerProtocol.Current, reviewCapabilities))).EnsureSuccessStatusCode();
+                "1.0.0", TaskServerProtocol.Current, reviewCapabilities));
+        registration.EnsureSuccessStatusCode();
+        var reviewer = (await registration.Content.ReadFromJsonAsync<RunnerDto>())!;
+        using var advertisement = await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}/capabilities",
+            new CapabilityAdvertisementRequest(reviewRunnerId, reviewInstance, CapabilityProtocol.CurrentSchemaVersion,
+                reviewer.LastSeenAt, 180, 1, [new(ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
+        advertisement.EnsureSuccessStatusCode();
         using var review = new RClient(http, reviewRunnerId, usesDurableTaskServer: true);
         var reviewClaim = await review.ClaimReviewAsync(
             new ReviewClaimRequest(reviewRunnerId, reviewInstance, 120), CancellationToken.None);
