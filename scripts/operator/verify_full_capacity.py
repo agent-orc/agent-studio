@@ -16,6 +16,36 @@ def counters(path):
     return {key: int(value) for key, value in (line.split() for line in path.read_text().splitlines())}
 
 
+def check_effective_cpus(root):
+    parents = [parent for parent in root.parents if parent.is_relative_to(CGROUP_ROOT)]
+    for parent in parents:
+        try:
+            quota, period = (parent / "cpu.max").read_text().split()
+        except FileNotFoundError:
+            # The cgroup v2 hierarchy root has no CPU quota file.
+            if parent == CGROUP_ROOT:
+                continue
+            raise
+        if quota != "max" and int(quota) < 2 * int(period):
+            raise ValueError(f"Ancestor {parent} has a CPU quota below two CPUs.")
+
+    for group in (root, *parents):
+        try:
+            cpus = (group / "cpuset.cpus.effective").read_text().strip()
+        except FileNotFoundError:
+            # A subtree without the cpuset controller inherits the nearest effective set.
+            continue
+        count = 0
+        if cpus:
+            for entry in cpus.split(","):
+                first, _, last = entry.partition("-")
+                count += int(last or first) - int(first) + 1
+        if count < 2:
+            raise ValueError(f"Cgroup {group} has fewer than two CPUs in its effective CPU set.")
+        return
+    raise ValueError("The effective CPU set could not be determined.")
+
+
 class Capacity:
     def __init__(self, root):
         self.cleanup = ExitStack()
@@ -27,6 +57,7 @@ class Capacity:
         memory = (root / "memory.max").read_text().strip()
         if quota == "max" or int(quota) < 2 * int(period) or memory == "max":
             raise ValueError("Capacity root must reserve at least two CPUs and have a finite memory limit.")
+        check_effective_cpus(root)
         if counters(root / "cgroup.events").get("populated", 1):
             raise ValueError("Capacity root already contains running processes.")
         workers = int(quota) // (2 * int(period))

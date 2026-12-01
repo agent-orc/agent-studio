@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import verify_full
+import verify_full_capacity
 from verify_full_capacity import Capacity
 
 
@@ -258,6 +259,32 @@ class VerifyFullTests(unittest.TestCase):
         self.assertIn("capacity unavailable", receipt["schedule"]["fallbackReason"])
         self.assertEqual(receipt["plannedSteps"], [step["name"] for step in receipt["steps"]])
 
+    def test_inherited_cpu_limits_fall_back_before_reserving_capacity(self):
+        mount = self.root / "cgroup"
+        ancestor = mount / "outer"
+        parent = ancestor / "inner"
+        root = parent / "reserved"
+        root.mkdir(parents=True)
+        (root / "cpu.max").write_text("400000 100000\n")
+        (root / "memory.max").write_text("8589934592\n")
+        (root / "cgroup.events").write_text("populated 0\n")
+        (parent / "cpu.max").write_text("max 100000\n")
+
+        with patch.object(verify_full_capacity, "CGROUP_ROOT", mount):
+            for quota, cpus, reason in (("99999 50000", "0-3", "CPU quota"),
+                                        ("100000 50000", "3", "effective CPU set")):
+                with self.subTest(quota=quota, cpus=cpus):
+                    (ancestor / "cpu.max").write_text(quota + "\n")
+                    (parent / "cpuset.cpus.effective").write_text(cpus + "\n")
+                    attempt = self.make_attempt(schedule="overlap", capacity_root=root)
+                    with patch.object(verify_full_capacity.tempfile, "mkdtemp",
+                                      side_effect=AssertionError("Insufficient CPU capacity reached allocation.")):
+                        attempt.reserve_capacity()
+                    self.assertIsNone(attempt.capacity)
+                    schedule = attempt.receipt["schedule"]
+                    self.assertEqual(schedule["used"], "serial")
+                    self.assertIn(reason, schedule["fallbackReason"])
+
     def test_capacity_loss_after_admission_blocks_green_without_replaying(self):
         receipt, evidence = self.run_gate("capacity-lost", 2, "incomplete", "--schedule", "overlap",
                                           fixture_capacity=True)
@@ -317,12 +344,13 @@ class VerifyFullTests(unittest.TestCase):
         self.assertEqual(receipt["steps"][-1]["name"], "test-backend")
         self.assertEqual(receipt["steps"][-1]["status"], "incomplete")
 
-    def make_attempt(self):
+    def make_attempt(self, **options):
         directory = Path(tempfile.mkdtemp(dir=self.root))
         log = self.enterContext((directory / "attempt.log").open("w+", buffering=1))
         step = verify_full.Step("fixture", (sys.executable, "-c", "pass"))
         self.enterContext(patch.object(verify_full, "plan", return_value=[step]))
-        return verify_full.Attempt(self.repo, directory, self.commit, self.git("rev-parse", "HEAD^{tree}"), log)
+        return verify_full.Attempt(self.repo, directory, self.commit, self.git("rev-parse", "HEAD^{tree}"), log,
+                                   **options)
 
     def test_terminal_log_write_failure_preserves_incomplete_checkpoint(self):
         attempt = self.make_attempt()
