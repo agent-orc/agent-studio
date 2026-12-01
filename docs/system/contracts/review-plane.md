@@ -27,6 +27,7 @@ and the Task Server validates and records the resulting intent and receipt.
 
 | Endpoint | Purpose |
 |---|---|
+| `PUT /api/v1/runners/{runnerId}/checkout-read-probe` | Issue a fresh checkout-read probe challenge for the current review executor instance on the monolith compatibility mount. |
 | `POST /api/v1/runners/{runnerId}/review-claims` | Claim the next claimable `ReviewAttempt` for this executor identity, or requeue a stale leased one. |
 | `POST /api/v1/reviews/attempts/{attemptId}/lease/renew` | Extend the lease on an in-progress attempt. |
 | `POST /api/v1/reviews/attempts/{attemptId}/report` | Settle the attempt with a terminal outcome. Two-phase (below). |
@@ -36,7 +37,7 @@ and the Task Server validates and records the resulting intent and receipt.
 | `POST /api/v1/review-packages/attempts/{attemptId}/lease/renew` | Extend a package attempt lease. |
 | `POST /api/v1/review-packages/attempts/{attemptId}/report` | Report per-member verdicts and attributed findings of a package attempt. |
 
-Every write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
+Every attempt write carries `AttemptId`, `Fence`, `AuthorityEpoch`, and `IdempotencyKey`
 (`AttemptWriteReference`). The attempt authority (`AttemptAuthorityService` in
 the monolith; `review_attempts` in the standalone store) is the single writer;
 a request whose fence or epoch does not match the current record fails closed
@@ -387,9 +388,22 @@ advertisement only on success. To admit a retry on the failed host, the
 monolith compares the token's issuance time with the last failure using its
 own clock. Re-advertising the same token preserves its issuance time. The
 daemon requests a new challenge before its periodic sandbox probe, at most
-once per minute during normal operation. A ready advertisement with a
-challenge issued after the authority received the checkout-read capability
-failure clears that capability's hold, including for the same daemon instance.
+once per minute during normal operation.
+
+`PUT /api/v1/runners/{runnerId}/checkout-read-probe` uses the `runner.events`
+scope for runner credentials and takes a JSON body with `instanceId`. The
+instance must be the current registered review executor for that runner ID.
+HTTP 200 returns a JSON object with `token`. Each successful request replaces
+the previous challenge. HTTP 409 with `review-executor-not-registered` means
+the supplied instance is unknown, stale, or registered for a different role.
+If the renewal route returns HTTP 404, the daemon keeps its current challenge
+for compatibility with older authorities. After a successful sandbox read,
+the daemon sends the token as `checkoutReadProbeToken` in its ready capability
+advertisement to `PUT /api/v1/runners/{runnerId}/capabilities`.
+
+A ready advertisement with a challenge issued after the authority received
+the checkout-read capability failure clears that capability's hold, including
+for the same daemon instance.
 A legacy ready advertisement can serve ordinary claims. A retry on a host
 that already failed requires the ordered proof, even if a fallback provider
 is available.
