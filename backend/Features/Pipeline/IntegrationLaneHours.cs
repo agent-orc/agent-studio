@@ -142,10 +142,8 @@ public static class IntegrationLaneHours
             stages[Merge] = SumOrUnknown(merges, row => Stage(row, Merge) ?? row.DurationMs);
 
         // A reused verdict (per-task verdict, train compile) records zero
-        // attempts: no gate ran, so it adds no token wait or gate run. Every
-        // gate request must be closed by a finish row; a request left open
-        // (finish row missing or predating the lane fields) makes the gate
-        // stages unknown even when another attempt finished.
+        // attempts and leaves any outstanding request open. An unfinished
+        // request makes both gate stages unknown even when another attempt finished.
         var gates = new List<IntegrationLaneEvent>();
         var gateRequested = false;
         var gateOpen = false;
@@ -157,10 +155,10 @@ public static class IntegrationLaneHours
                 if (gateOpen) gateIncomplete = true;
                 gateRequested = gateOpen = true;
             }
-            else if (row.Kind == "gate-finished")
+            else if (row.Kind == "gate-finished" && row.GateAttempts != 0)
             {
                 gateOpen = false;
-                if (row.GateAttempts != 0) gates.Add(row);
+                gates.Add(row);
             }
         }
         if (gateOpen) gateIncomplete = true;

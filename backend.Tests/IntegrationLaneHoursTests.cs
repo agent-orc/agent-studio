@@ -100,8 +100,10 @@ public sealed class IntegrationLaneHoursTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Gate_request_without_a_finish_row_makes_gate_timings_unknown_even_after_a_finished_attempt()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Unfinished_gate_request_makes_gate_timings_unknown_even_after_a_finished_attempt(bool verdictReused)
     {
         var folder = Folder("open-gate");
         void Add(string kind, DateTimeOffset at, long? queueWaitMs = null, long? durationMs = null, int? gateAttempts = null)
@@ -112,8 +114,10 @@ public sealed class IntegrationLaneHoursTests : IDisposable
         Add("dequeued", At(9, 1));
         Add("gate-requested", At(9, 2));
         Add("gate-finished", At(9, 10), queueWaitMs: 30_000, durationMs: 400_000, gateAttempts: 1);
-        // A second gate request whose finish row is missing (crash or legacy writer).
+        // The second request has no timed finish, even if a later verdict is reused.
         Add("gate-requested", At(9, 11));
+        if (verdictReused)
+            Add("gate-finished", At(9, 30), durationMs: 0, gateAttempts: 0);
         Add("published", At(9, 40));
 
         var row = Assert.Single(GateEconomicsProjection.LaneHours(
@@ -124,6 +128,7 @@ public sealed class IntegrationLaneHoursTests : IDisposable
             Assert.Equal([Ref("G-1", 3)], Stage(row, stage).Unknown);
             Assert.Empty(Stage(row, stage).Samples);
             Assert.Null(Stage(row, stage).MedianMs);
+            Assert.Null(Stage(row, stage).P90Ms);
         }
     }
 
