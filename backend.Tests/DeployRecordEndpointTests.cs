@@ -143,6 +143,8 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var closed = open with
         {
             EndedAtUtc = _clock.GetUtcNow(), Outcome = "rolled-back", OutageSeconds = 480, Steps = [step],
+            ExternalAvailability = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120, 0, 0)],
+            HostConvergence = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120)],
             Machines = ["host-a"], Components = ["api"], Version = "1.2", Note = "Previous API restored.",
         };
         using var finish = await resumed.PostAsJsonAsync(Route, closed);
@@ -152,6 +154,9 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var row = Assert.Single((await Page(resumed)).Items);
         Assert.Equal("rolled-back", row.Outcome);
         Assert.Equal(480, row.OutageSeconds);
+        // AGT-4548: client availability and host convergence are reported separately.
+        Assert.Equal(closed.ExternalAvailability[0], Assert.Single(row.ExternalAvailability!));
+        Assert.Equal(closed.HostConvergence[0], Assert.Single(row.HostConvergence!));
         Assert.Equal(closed.Note, row.Note);
         Assert.Equal(closed.Machines, row.Machines);
         Assert.Equal(closed.Components, row.Components);
@@ -303,6 +308,9 @@ public sealed class DeployRecordEndpointTests : IDisposable
             row with { EndedAtUtc = row.StartedAtUtc.AddSeconds(-1), Outcome = "rolled-back" },
             row with { Steps = [null!] }, row with { Steps = [new("check", row.StartedAtUtc.AddSeconds(-1))] },
             row with { Machines = [" "] },
+            row with { ExternalAvailability = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, 1, 2, 0)] },
+            row with { ExternalAvailability = [new("", row.StartedAtUtc, row.StartedAtUtc, 1, 0, 0)] },
+            row with { HostConvergence = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, -1)] },
         })
         {
             using var response = await client.PostAsJsonAsync(Route, invalid);
