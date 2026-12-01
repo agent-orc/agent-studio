@@ -30,9 +30,10 @@ public sealed class TaskServerCpuMonitor
     private readonly IAtomicJsonFileWriter _writer;
     private readonly string _incidentPath;
     private readonly long _started;
-    private bool _restored;
+    private IncidentState? _storedState;
     private bool _commitUncertain;
-    private IncidentTransition? _pending;
+    private bool _publicationSent;
+    private IncidentTransition? _pendingCommit;
     private CounterSample? _previous;
     private TimeSpan? _lastObservation;
     private TimeSpan? _lastDelta;
@@ -43,6 +44,7 @@ public sealed class TaskServerCpuMonitor
     private sealed record CounterSample(string Scope, long UsageMicroseconds, TimeSpan At);
     private sealed record CpuInterval(TimeSpan Start, TimeSpan End, double Cores);
     private sealed record IncidentTransition(TaskServerCpuStatus Status, DateTimeOffset At, bool Recovered);
+    private sealed record IncidentState(TaskServerCpuIncident? Incident, IncidentTransition? PendingPublication);
 
     public TaskServerCpuMonitor(TimeProvider clock, StudioSelfObserver host, ILogger<PipelineHealthService> publisher,
         IAtomicJsonFileWriter writer)
@@ -74,7 +76,7 @@ public sealed class TaskServerCpuMonitor
             var at = _clock.GetElapsedTime(_started);
             if (at <= _lastObservation) return;
             _lastObservation = at;
-            if (!TryRestore() || !TryCommitTransition()) return;
+            if (!TryRestore() || !TryCommitTransition() || !TryPublishTransition()) return;
             _staleAfter = cadence * 2;
             _status = _status with { HostCores = hostCores, HostCpuPercent = hostCpuPercent, Git = git };
 
@@ -102,42 +104,62 @@ public sealed class TaskServerCpuMonitor
 
             if (_status.Incident is null && mean is >= WarningCores)
             {
-                _pending = new(_status with { Incident = new(_status.HostId, Service, now) }, now, Recovered: false);
+                _pendingCommit = new(_status with { Incident = new(_status.HostId, Service, now) }, now, Recovered: false);
             }
             else if (_status.Incident is not null)
             {
                 _belowThreshold = cores < RecoveryCores ? _belowThreshold + duration : TimeSpan.Zero;
                 if (_belowThreshold >= RecoveryWindow)
-                    _pending = new(_status, now, Recovered: true);
+                    _pendingCommit = new(_status, now, Recovered: true);
             }
-            TryCommitTransition();
+            if (TryCommitTransition()) TryPublishTransition();
         }
     }
 
     private bool TryRestore()
     {
-        if (_restored) return true;
+        if (_storedState is not null) return true;
         try
         {
-            _status = _status with { Incident = ReadIncident() };
+            var state = ReadState();
+            if (state is not null)
+            {
+                // A restart can see a rename whose directory sync failed.
+                FlushStateDirectoryParents();
+                AtomicJsonFileWriter.FlushDirectory(_incidentPath);
+            }
+            _storedState = state ?? new(null, null);
+            _status = _status with { Incident = _storedState.Incident };
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             _publisher.LogWarning(ex, "Could not read Task Server CPU incident state for host {Host}", _status.HostId);
             return false;
         }
-        return _restored = true;
     }
 
-    private TaskServerCpuIncident? ReadIncident()
+    private IncidentState? ReadState()
     {
         try
         {
-            var incident = JsonSerializer.Deserialize<TaskServerCpuIncident>(File.ReadAllText(_incidentPath));
-            if (incident is not null && (incident.HostId != _status.HostId || incident.Service != Service
-                || incident.OpenedAt == default))
+            using var document = JsonDocument.Parse(File.ReadAllText(_incidentPath));
+            var root = document.RootElement;
+            // Earlier versions stored a bare incident or JSON null.
+            if (root.ValueKind == JsonValueKind.Null) return new(null, null);
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new JsonException("Invalid Task Server CPU incident state.");
+            var state = root.TryGetProperty(nameof(IncidentState.Incident), out _)
+                ? root.Deserialize<IncidentState>()!
+                : new(root.Deserialize<TaskServerCpuIncident>(), null);
+            if (state.Incident is { } incident && !IsLocalIncident(incident))
                 throw new JsonException("Invalid Task Server CPU incident identity.");
-            return incident;
+            if (state.PendingPublication is { } transition
+                && (transition.Status?.Incident is not { } opened || !IsLocalIncident(opened)
+                    || transition.Status.HostId != opened.HostId || transition.Status.Service != opened.Service
+                    || transition.At == default || state.Incident != (transition.Recovered ? null : opened)))
+                throw new JsonException("Invalid Task Server CPU incident transition.");
+            return state;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -145,16 +167,32 @@ public sealed class TaskServerCpuMonitor
         }
     }
 
+    private bool IsLocalIncident(TaskServerCpuIncident incident)
+        => incident.HostId == _status.HostId && incident.Service == Service && incident.OpenedAt != default;
+
+    private void FlushStateDirectoryParents()
+    {
+        var directory = Path.GetDirectoryName(_incidentPath)!;
+        AtomicJsonFileWriter.FlushDirectory(Path.GetDirectoryName(directory)!);
+        AtomicJsonFileWriter.FlushDirectory(directory);
+    }
+
     private bool TryCommitTransition()
     {
-        if (_pending is not { } transition) return true;
+        if (_pendingCommit is not { } transition) return true;
         var incident = transition.Recovered ? null : transition.Status.Incident;
+        var state = new IncidentState(incident, transition);
         try
         {
-            // Re-read after an uncertain rename before retrying the durable write.
-            if (_commitUncertain && ReadIncident() is var stored && stored != incident && stored != _status.Incident)
-                throw new IOException("Task Server CPU incident state changed during an interrupted write.");
-            _writer.WriteJson(_incidentPath, incident);
+            if (_commitUncertain)
+            {
+                var stored = ReadState() ?? new(null, null);
+                if (stored != state && stored != _storedState)
+                    throw new IOException("Task Server CPU incident state changed during an interrupted write.");
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(_incidentPath)!);
+            FlushStateDirectoryParents();
+            _writer.WriteJson(_incidentPath, state);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -164,7 +202,8 @@ public sealed class TaskServerCpuMonitor
         }
 
         _commitUncertain = false;
-        _pending = null;
+        _pendingCommit = null;
+        _storedState = state;
         _status = _status with { Incident = incident };
         if (transition.Recovered)
         {
@@ -173,7 +212,32 @@ public sealed class TaskServerCpuMonitor
             _window.Clear();
             _belowThreshold = TimeSpan.Zero;
         }
-        PipelineHealthService.PublishServiceCpuIncident(_publisher, transition.Status, transition.At, transition.Recovered);
+        return true;
+    }
+
+    private bool TryPublishTransition()
+    {
+        if (_storedState?.PendingPublication is not { } transition) return true;
+        if (!_publicationSent)
+        {
+            PipelineHealthService.PublishServiceCpuIncident(_publisher, transition.Status, transition.At, transition.Recovered);
+            _publicationSent = true;
+        }
+
+        // A restart between publication and acknowledgement can replay the
+        // same event, with the original host, service, opening time and phase.
+        var acknowledged = _storedState with { PendingPublication = null };
+        try
+        {
+            _writer.WriteJson(_incidentPath, acknowledged);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _publisher.LogWarning(ex, "Could not acknowledge Task Server CPU incident publication for host {Host}", _status.HostId);
+            return false;
+        }
+        _storedState = acknowledged;
+        _publicationSent = false;
         return true;
     }
 

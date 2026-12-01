@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.Management;
 using AgentStudio.Pipeline;
@@ -208,6 +209,96 @@ public sealed class TaskServerCpuMonitorTests : IDisposable
     }
 
     [Fact]
+    public void Restart_confirms_the_visible_recovery_rename_before_exposing_or_publishing_it()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        Repeat(8, 3);
+        var opened = Assert.IsType<TaskServerCpuIncident>(Snapshot().Incident);
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(
+            directory => Path.GetFileName(directory) == "task-server-cpu" ? 1 : 0,
+            descriptor => descriptor == 1 ? -1 : 0,
+            _ => { }))
+        {
+            Repeat(4, 1);
+            Assert.Equal(opened, Snapshot().Incident);
+
+            _monitor = CreateMonitor();
+            Assert.Null(_monitor.Snapshot());
+            Observe();
+            Assert.DoesNotContain(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm_cleared"));
+        }
+
+        Next(1);
+        Assert.Null(Snapshot().Incident);
+        Assert.Single(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm_cleared"));
+    }
+
+    [Theory]
+    [InlineData(false, "pipeline_health_alarm kind=task-server-cpu")]
+    [InlineData(true, "pipeline_health_alarm_cleared kind=task-server-cpu")]
+    public void Restart_publishes_a_durable_transition_interrupted_before_publication(bool recovery, string message)
+    {
+        var writer = new ExitAfterWrite();
+        _monitor = CreateMonitor(writer);
+        Observe();
+        Repeat(recovery ? 8 : 7, 3);
+        if (recovery) Repeat(3, 1);
+
+        writer.ExitOnNextWrite = true;
+        Assert.Throws<SimulatedExit>(() => Next(recovery ? 1 : 3));
+        Assert.DoesNotContain(_log.Entries, entry => entry.StartsWith(message));
+
+        _monitor = CreateMonitor();
+        Observe();
+        var incident = Snapshot().Incident;
+        if (recovery) Assert.Null(incident);
+        else Assert.Equal(_clock.GetUtcNow(), Assert.IsType<TaskServerCpuIncident>(incident).OpenedAt);
+        Assert.Single(_log.Entries, entry => entry.StartsWith(message));
+
+        _monitor = CreateMonitor();
+        Observe();
+        Assert.Single(_log.Entries, entry => entry.StartsWith(message));
+    }
+
+    [Fact]
+    public void Restart_loads_a_legacy_incident_without_republishing_its_opening()
+    {
+        Repeat(8, 3);
+        var opened = Assert.IsType<TaskServerCpuIncident>(Snapshot().Incident);
+        var statePath = Assert.Single(Directory.GetFiles(_stateRoot, "*.json", SearchOption.AllDirectories));
+        new AtomicJsonFileWriter().Write(statePath, JsonSerializer.Serialize(opened));
+
+        _monitor = CreateMonitor();
+        Observe();
+        Assert.Equal(opened, Snapshot().Incident);
+        Assert.Single(_log.Entries);
+    }
+
+    [Fact]
+    public void Failed_publication_acknowledgement_retries_without_republishing_in_the_same_process()
+    {
+        var writer = new InterruptibleWriter();
+        _monitor = CreateMonitor(writer);
+        Observe();
+        _log.OnEntry = entry =>
+        {
+            if (entry.StartsWith("pipeline_health_alarm kind=task-server-cpu")) writer.FailNextWrite = true;
+        };
+
+        Repeat(8, 3);
+        var incident = Assert.IsType<TaskServerCpuIncident>(Snapshot().Incident);
+        Assert.Contains(_log.Entries, entry => entry.StartsWith("Could not acknowledge"));
+        Next(3);
+        Assert.Equal(incident, Snapshot().Incident);
+
+        _monitor = CreateMonitor();
+        Observe();
+        Assert.Equal(incident, Snapshot().Incident);
+        Assert.Single(_log.Entries, entry => entry.StartsWith("pipeline_health_alarm kind=task-server-cpu"));
+    }
+
+    [Fact]
     public void Unreadable_state_cannot_report_recovery_or_be_overwritten_by_new_observations()
     {
         Repeat(8, 3);
@@ -268,6 +359,20 @@ public sealed class TaskServerCpuMonitorTests : IDisposable
     private void Observe(string scope = "/service")
         => _monitor.Observe((scope, new(_usage, null)), Cadence, 12, 99, new(30, 2));
 
+    private sealed class SimulatedExit : Exception;
+
+    private sealed class ExitAfterWrite : IAtomicJsonFileWriter
+    {
+        private readonly AtomicJsonFileWriter _writer = new();
+        public bool ExitOnNextWrite { get; set; }
+
+        public void Write(string path, string content)
+        {
+            _writer.Write(path, content);
+            if (ExitOnNextWrite) throw new SimulatedExit();
+        }
+    }
+
     private sealed class InterruptibleWriter : IAtomicJsonFileWriter
     {
         private readonly AtomicJsonFileWriter _writer = new();
@@ -291,9 +396,15 @@ public sealed class TaskServerCpuMonitorTests : IDisposable
     private sealed class IncidentLog : ILogger<PipelineHealthService>
     {
         public List<string> Entries { get; } = [];
+        public Action<string>? OnEntry { get; set; }
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Entries.Add(formatter(state, exception));
+            Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            Entries.Add(message);
+            OnEntry?.Invoke(message);
+        }
     }
 }
