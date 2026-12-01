@@ -26,7 +26,7 @@ public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry
             $"{OperatorDecisionTypes.HostDiskPressure}|{id}", null, null,
             $"Host {id}: {pressure.Reason} "
                 + (pressure.Level == HostDiskPressureLevel.Critical ? "New work is paused. " : "")
-                + "Remove unused review images and inspect review workspace retention.",
+                + "Review the host retention plan; quarantine and permanent deletion each need your confirmation.",
             latest.Timestamp, [new("Host", "/workspace/settings/environment")],
             Title: $"Host {id} disk space low")];
     }
