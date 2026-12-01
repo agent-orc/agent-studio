@@ -130,11 +130,11 @@ public static class PersonaEndpoints
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         app.MapPost("/api/runner/personas/claim", async (HttpContext context,
-            PersonaLeaseClaimRequest request, PersonaOccurrenceService occurrences, CancellationToken ct) =>
+            PersonaLeaseClaimRequest request, PersonaOccurrenceService occurrences, TimeProvider time, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != request.RunnerId) return Results.Unauthorized();
-            var lease = await occurrences.ClaimAsync(request.RunnerId, DateTime.UtcNow, ct, request.FleetDiagnosisSupported);
+            var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct);
             return lease is null ? Results.NoContent() : Results.Ok(lease);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
         app.MapPost("/api/runner/personas/complete", async (HttpContext context,

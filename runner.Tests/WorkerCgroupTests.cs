@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -16,7 +17,8 @@ internal static class RunnerOptionsFixture
         int codingSlots,
         int reviewSlots,
         double burst = WorkerResourceEnvelope.DefaultCpuBurst,
-        bool envelopeEnabled = true)
+        bool envelopeEnabled = true,
+        string? workDir = null)
         => new()
         {
             ServerUrl = "http://127.0.0.1:5030",
@@ -24,7 +26,7 @@ internal static class RunnerOptionsFixture
             RunnerName = "agent-runner-envelope-test",
             Hostname = "envelope-test-host",
             BackendName = "envelope-test",
-            WorkDir = Path.Combine(Path.GetTempPath(), "agent-runner-envelope-test"),
+            WorkDir = workDir ?? Path.Combine(Path.GetTempPath(), "agent-runner-envelope-test"),
             BaseBranch = "main",
             ClaudeCliBin = "claude",
             HostMaxParallelism = Math.Max(1, codingSlots),
@@ -70,6 +72,177 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Equal(
             directory,
             File.ReadAllText(Path.Combine(workerDirectory, WorkerCgroup.MarkerFileName)));
+    }
+
+    [Fact]
+    public async Task Physical_worker_applies_all_limits_and_refuses_an_unattached_launch()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var delegated = Path.Combine(_root, "service");
+        Directory.CreateDirectory(delegated);
+        var directory = Path.Combine(_root, "attempt");
+        var budget = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var grant = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+
+        var group = WorkerCgroup.TryCreate(delegated, directory, "physical", budget, Ignore, grant, required: true,
+            createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var knob in new[] { "cpu.max", "memory.max", "memory.swap.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, knob), "max");
+                File.WriteAllText(Path.Combine(path, "cpu.stat"), "nr_throttled 8\nthrottled_usec 950\n");
+            });
+        Assert.NotNull(group);
+        File.WriteAllText(Path.Combine(delegated, "cpu.max"), "100000 100000");
+        var observed = WorkerCgroup.ObservePhysicalFor(directory);
+        Assert.Equal(new PhysicalCgroupObservation("100000 100000", 128L << 20, 360, 8, 950), observed);
+        Assert.Equal("0", File.ReadAllText(Path.Combine(group.CgroupDirectory, "memory.swap.max")));
+        Assert.Null(WorkerCgroup.TryCreate(delegated, directory, "physical", budget, Ignore, grant, required: true));
+
+        var marker = Path.Combine(_root, "executed");
+        var attachment = Path.Combine(_root, "attached");
+        var launch = WorkerCgroup.LaunchDetached("/usr/bin/touch", [marker], group, attachment);
+        var applied = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments);
+        Assert.True(applied.Success);
+        Assert.True(File.Exists(attachment));
+        Assert.True(File.Exists(marker));
+
+        var physical = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 1, 3, grant);
+        var belowGrant = Path.Combine(_root, "below-grant");
+        var lowered = await Assert.ThrowsAsync<PhysicalLaunchException>(() => group.RunPhysicalAsync(
+            physical, "/usr/bin/touch", [belowGrant], _root, new Dictionary<string, string?>(), CancellationToken.None));
+        Assert.Equal(physical, lowered.Grant);
+        Assert.False(File.Exists(belowGrant));
+        File.Delete(Path.Combine(delegated, "cpu.max"));
+        foreach (var exitCode in new[] { 0, 125 })
+        {
+            var result = await group.RunPhysicalAsync(physical, "/bin/sh",
+                ["-c", $"echo 'worker cgroup attach failed'; echo 'test envelope attach failed' >&2; exit {exitCode}"],
+                _root, new Dictionary<string, string?>(), CancellationToken.None);
+            Assert.Equal(exitCode, result.ExitCode);
+            Assert.Contains("worker cgroup attach failed", result.StdOut);
+            Assert.Contains("test envelope attach failed", result.StdErr);
+        }
+
+        File.Delete(group.ProcsPath);
+        File.Delete(attachment);
+        File.Delete(marker);
+        Directory.CreateDirectory(group.ProcsPath);
+        var refused = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments);
+        Assert.Equal(125, refused.ExitCode);
+        Assert.False(File.Exists(attachment));
+        Assert.False(File.Exists(marker));
+        var failure = await Assert.ThrowsAsync<PhysicalLaunchException>(() => group.RunPhysicalAsync(
+            physical, "/usr/bin/touch", [marker], _root, new Dictionary<string, string?>(), CancellationToken.None));
+        Assert.Equal(physical, failure.Grant);
+        Assert.False(File.Exists(marker));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Coding_preparation_distinguishes_launcher_refusal_from_repository_output(bool attachmentWritable)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        var workspace = new GitWorkspace(options, "preparation", Ignore);
+        var config = Path.Combine(workspace.RepoPath, ".agent-studio");
+        Directory.CreateDirectory(config);
+        File.WriteAllText(Path.Combine(config, "project.yml"), """
+            schemaVersion: 1
+            stack: [shell]
+            commands:
+              prepare: .agent-studio/prepare
+            """);
+        File.WriteAllText(Path.Combine(config, "prepare"), """
+            #!/bin/sh
+            touch prepare-started
+            echo 'worker cgroup attach failed'
+            echo 'test envelope attach failed' >&2
+            exit 125
+            """);
+        var groupRoot = FakeDelegatedRoot();
+        var limits = new PhysicalLaunchLimits(128L << 20, 360);
+        var grant = new PhysicalHostGrant("host", 7, 3, limits);
+        var group = WorkerCgroup.TryCreate(groupRoot, Path.Combine(_root, "attempt"), "preparation",
+            WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 },
+            Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var knob in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, knob), "max");
+            });
+        Assert.NotNull(group);
+        if (!attachmentWritable) Directory.CreateDirectory(group.ProcsPath);
+
+        Task<ProjectPreparationResult?> PrepareAsync() => RemoteTaskRunner.RunProjectPreparationAsync(
+            workspace, null, false, _root, null, Ignore, CancellationToken.None, (group, grant));
+
+        if (attachmentWritable)
+        {
+            var result = Assert.IsType<ProjectPreparationResult>(await PrepareAsync());
+            Assert.False(result.Succeeded);
+            Assert.True(result.ExitCode == 125, result.FailureReason);
+            Assert.Contains("worker cgroup attach failed", result.Output);
+            Assert.Contains("test envelope attach failed", result.Output);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<PhysicalLaunchException>(PrepareAsync);
+            Assert.Equal(grant, failure.Grant);
+        }
+        Assert.Equal(attachmentWritable, File.Exists(Path.Combine(workspace.RepoPath, "prepare-started")));
+    }
+
+    [Theory]
+    [InlineData("cpu.max", "210000 150000")]
+    [InlineData("memory.max", "67108864")]
+    [InlineData("pids.max", "359")]
+    public void Physical_worker_rechecks_ancestor_ceilings_before_publishing_each_launch(string knob, string value)
+    {
+        var role = Path.Combine(_root, "slice", "service");
+        Directory.CreateDirectory(role);
+        var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+
+        WorkerCgroup? Prepare(string name) => WorkerCgroup.TryCreate(role, Path.Combine(_root, name), name,
+            envelope, Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var file in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, file), "max");
+            });
+
+        Assert.NotNull(Prepare("probe"));
+        File.WriteAllText(Path.Combine(_root, "slice", knob), value);
+        Assert.Null(Prepare("attempt"));
+        Assert.False(File.Exists(Path.Combine(_root, "attempt", WorkerCgroup.MarkerFileName)));
+    }
+
+    [Theory]
+    [InlineData("cpu.max", "210000 150000")]
+    [InlineData("memory.max", "67108864")]
+    [InlineData("pids.max", "359")]
+    public void Prepared_physical_worker_rechecks_ancestor_ceilings_at_launch(string knob, string value)
+    {
+        var role = Path.Combine(_root, "slice", "service");
+        Directory.CreateDirectory(role);
+        var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
+        var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
+        var grant = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 4, 3, limits);
+        var prepared = WorkerCgroup.TryCreate(role, Path.Combine(_root, "attempt"), "attempt",
+            envelope, Ignore, limits, required: true, createDirectory: path =>
+            {
+                Directory.CreateDirectory(path);
+                foreach (var file in new[] { "cpu.max", "memory.max", "pids.max" })
+                    File.WriteAllText(Path.Combine(path, file), "max");
+            });
+        Assert.NotNull(prepared);
+        prepared.VerifyEffective(grant);
+
+        File.WriteAllText(Path.Combine(_root, "slice", knob), value);
+
+        Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(() => prepared.VerifyEffective(grant)).Grant);
     }
 
     [Fact]

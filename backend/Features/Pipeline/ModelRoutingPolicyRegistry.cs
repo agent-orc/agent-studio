@@ -13,6 +13,8 @@ public sealed record ModelRoutingTaskTypeDefault
     public string Tier { get; init; } = "";
     public string? HardFloorTier { get; init; }
     public string? EconomyFloorTier { get; init; }
+    /// <summary>Tier for a card the intake marked as large (AGT-4659).</summary>
+    public string? LargeCardTier { get; init; }
     public int Score { get; init; }
 }
 
@@ -29,6 +31,14 @@ public sealed record ModelRoutingPolicyDocument
     public string Version { get; init; } = "";
     public string WikiPath { get; init; } = "";
     public List<ModelRoutingTier> Tiers { get; init; } = [];
+    /// <summary>
+    /// Tiers that only an explicit owner pin reaches. They stay in the ladder so
+    /// a pinned route still clears floors, but no default, floor, large-card
+    /// route or economy step may select them (AGT-4659: gpt-6.2-astra).
+    /// </summary>
+    public List<string> PinOnlyTiers { get; init; } = [];
+    /// <summary>Card tag the intake sets on a card it estimates as large.</summary>
+    public string? LargeCardTag { get; init; }
     public Dictionary<string, ModelRoutingTaskTypeDefault> TaskTypeDefaults { get; init; } =
         new(StringComparer.OrdinalIgnoreCase);
     public List<ProviderRejectionModelFallback> ProviderRejectionFallbacks { get; init; } = [];
@@ -92,11 +102,15 @@ public sealed class ModelRoutingPolicyRegistry
         CliModelCatalog catalogue,
         bool economyMode,
         string? title = null,
-        string? prompt = null)
+        string? prompt = null,
+        TaskComplexity estimatedSize = TaskComplexity.Small)
     {
         var normalizedType = TaskTypes.Normalize(taskType);
         var typeDefault = Policy.TaskTypeDefaults[normalizedType];
         var requested = Tier(typeDefault.Tier);
+        var largeCard = estimatedSize == TaskComplexity.Large
+            && !string.IsNullOrWhiteSpace(typeDefault.LargeCardTier);
+        if (largeCard) requested = Stronger(requested, Tier(typeDefault.LargeCardTier!));
         var score = typeDefault.Score;
         var correctnessFloor = string.IsNullOrWhiteSpace(typeDefault.HardFloorTier)
             ? null
@@ -132,7 +146,7 @@ public sealed class ModelRoutingPolicyRegistry
         {
             var candidateRank = Math.Max(0, requested.Rank - Policy.EconomyMode.DowngradeSteps);
             var candidate = Policy.Tiers
-                .Where(tier => tier.Rank <= candidateRank)
+                .Where(tier => tier.Rank <= candidateRank && !IsPinOnly(tier.Id))
                 .OrderByDescending(tier => tier.Rank)
                 .First();
             var floorRank = Math.Max(correctnessFloor?.Rank ?? 0, economyFloor?.Rank ?? 0);
@@ -144,6 +158,8 @@ public sealed class ModelRoutingPolicyRegistry
         }
 
         var (model, thinkingLevel) = ResolveCatalogueRoute(selectedTier, catalogue);
+        if (IsPinOnly(selectedTier.Id))
+            throw new InvalidOperationException($"Routing policy selected pin-only tier '{selectedTier.Id}' automatically.");
         var floorReason = correctnessFloor == null
             ? ""
             : $"; correctness floor {correctnessFloor.Id}";
@@ -165,9 +181,38 @@ public sealed class ModelRoutingPolicyRegistry
             EconomyDowngraded = downgraded,
             CorrectnessFloorTier = correctnessFloor?.Id,
             EstimatedSavingsPercent = selectedTier.EstimatedSavingsPercent,
-            Reason = $"Policy {Policy.Version}: {normalizedType} defaults to {requested.Id}{floorReason}{economyReason}; selected {model} at {thinkingLevel ?? "model default"}",
+            Reason = $"Policy {Policy.Version}: {normalizedType}{(largeCard ? " (large card)" : "")} defaults to {requested.Id}{floorReason}{economyReason}; selected {model} at {thinkingLevel ?? "model default"}",
         };
     }
+
+    /// <summary>Value of the card field <c>estimatedSize</c> the intake writes for a large card.</summary>
+    public const string LargeEstimate = "large";
+    /// <summary>Value of the card field <c>estimatedSize</c> the intake writes for any other card.</summary>
+    public const string SmallEstimate = "small";
+
+    /// <summary>
+    /// The intake's size estimate as persisted on the saved card
+    /// (<see cref="TaskInfo.EstimatedSize"/>). Creation and run qualification
+    /// both read this one field, so they cannot disagree (AGT-4659).
+    /// </summary>
+    public static TaskComplexity EstimatedSize(TaskInfo task)
+        => string.Equals(task.EstimatedSize?.Trim(), LargeEstimate, StringComparison.OrdinalIgnoreCase)
+            ? TaskComplexity.Large
+            : TaskComplexity.Small;
+
+    /// <summary>
+    /// The intake's estimate from the card's accepted (saved) tags: a card
+    /// carrying the policy's large-card tag is estimated large.
+    /// </summary>
+    public string EstimateSizeFromSavedTags(IEnumerable<string>? savedTags)
+        => !string.IsNullOrWhiteSpace(Policy.LargeCardTag)
+            && savedTags?.Any(tag => string.Equals(tag?.Trim(), Policy.LargeCardTag, StringComparison.OrdinalIgnoreCase)) == true
+            ? LargeEstimate
+            : SmallEstimate;
+
+    /// <summary>Whether a tier is reachable only through an explicit owner pin.</summary>
+    public bool IsPinOnly(string? tierId)
+        => Policy.PinOnlyTiers.Any(id => string.Equals(id, tierId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The explicitly declared same-provider sibling for a request refusal.</summary>
     public ProviderRejectionModelFallback? ProviderRejectionFallback(
@@ -314,6 +359,19 @@ public sealed class ModelRoutingPolicyRegistry
             throw new InvalidOperationException("Routing policy wikiPath is required.");
         if (policy.Tiers.Count == 0 || policy.Tiers.Select(tier => tier.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != policy.Tiers.Count)
             throw new InvalidOperationException("Routing policy tiers must be non-empty and uniquely named.");
+        foreach (var pinOnly in policy.PinOnlyTiers)
+        {
+            if (!policy.Tiers.Any(tier => string.Equals(tier.Id, pinOnly, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"Routing policy pin-only tier '{pinOnly}' is unknown.");
+        }
+        bool PinOnly(string? id) => !string.IsNullOrWhiteSpace(id)
+            && policy.PinOnlyTiers.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+        // Automatic routes ("sol-high" for critical cards, "sol-medium" for cross-subsystem ones) must stay automatic.
+        foreach (var automatic in new[] { "sol-high", "sol-medium" })
+        {
+            if (PinOnly(automatic))
+                throw new InvalidOperationException($"Routing policy tier '{automatic}' is an automatic route and cannot be pin-only.");
+        }
         foreach (var taskType in TaskTypes.All)
         {
             if (!policy.TaskTypeDefaults.TryGetValue(taskType, out var route))
@@ -326,6 +384,14 @@ public sealed class ModelRoutingPolicyRegistry
             if (!string.IsNullOrWhiteSpace(route.EconomyFloorTier)
                 && !policy.Tiers.Any(tier => string.Equals(tier.Id, route.EconomyFloorTier, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException($"Routing policy task type '{taskType}' references unknown economy floor '{route.EconomyFloorTier}'.");
+            if (!string.IsNullOrWhiteSpace(route.LargeCardTier)
+                && !policy.Tiers.Any(tier => string.Equals(tier.Id, route.LargeCardTier, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"Routing policy task type '{taskType}' references unknown large-card tier '{route.LargeCardTier}'.");
+            foreach (var automatic in new[] { route.Tier, route.HardFloorTier, route.EconomyFloorTier, route.LargeCardTier })
+            {
+                if (PinOnly(automatic))
+                    throw new InvalidOperationException($"Routing policy task type '{taskType}' selects pin-only tier '{automatic}' automatically.");
+            }
         }
         foreach (var tier in policy.Tiers)
         {
