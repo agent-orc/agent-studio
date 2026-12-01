@@ -152,6 +152,7 @@
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
 /api/orchestration/decision-receipts/spend	free	-	-	-

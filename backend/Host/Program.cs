@@ -1125,6 +1125,8 @@ builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telem
 // the task's .metadata/prompts.jsonl when the call site sets JobFolderPath +
 // StepId. ICliOneShot resolves to the decorator; the registry enumerates it.
 builder.Services.AddSingleton<AgentStudio.Cli.StepPromptLog>();
+if (!TaskServerPlaneProxy.IsConfigured(builder.Configuration))
+    builder.Services.AddSingleton<AgentStudio.Runner.TaskServerCpuMonitor>();
 builder.Services.AddSingleton<AgentStudio.Runner.SystemLoadThrottle>();
 builder.Services.AddSingleton<AgentStudio.Runner.ILoadThrottleGate>(sp =>
     sp.GetRequiredService<AgentStudio.Runner.SystemLoadThrottle>());
