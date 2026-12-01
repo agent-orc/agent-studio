@@ -2067,8 +2067,9 @@ public static class ProjectSettingsEndpoints
             task.IntegrationBranch,
             taskSettings.IntegrationBranch,
             RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project)).IntegrationRef;
-        var changedFiles = ReplanChangedFiles(git, repositoryPath, integrationRef, resultSha, resultRef);
-        return remoteReviewPlans.Build(task, repositoryPath, taskSettings, integrationRef, resultSha, changedFiles, resultRef);
+        return remoteReviewPlans.Build(task, repositoryPath, taskSettings, integrationRef, resultSha,
+            immutableResultRef: resultRef, changedFilesAtTarget: target =>
+                ReplanChangedFiles(git, repositoryPath, target, resultSha, resultRef));
     }
 
     /// <summary>

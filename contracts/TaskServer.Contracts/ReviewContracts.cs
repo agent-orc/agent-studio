@@ -156,6 +156,8 @@ public sealed record ReviewPlanDto(
     ReviewSuiteSelectionDto? SuiteSelection = null)
 {
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublishedPlanWaitReason { get; init; }
 }
 
 public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuites,
@@ -315,6 +317,7 @@ public static class ReviewClaimEmptyReasons
     public const string CheckoutRetryDifferentHostRequired = "checkout-retry-different-host-required";
     public const string DifferentHostRequired = "different-review-host-required";
     public const string DifferentHostPreferred = "different-review-host-preferred";
+    public const string PublishedPlanUnavailable = "review-published-plan-unavailable";
     /// <summary>SM-11: every queued subject was coded by the claiming principal.</summary>
     public const string CodingPrincipalExcluded = "coding-principal-excluded";
     /// <summary>AGT-3647: the executor is drained for a deploy and admits no new review.</summary>

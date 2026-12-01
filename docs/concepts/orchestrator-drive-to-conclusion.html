@@ -3836,6 +3836,13 @@
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
+        <tr id="case-stale-sentinel-unpublished-review-plan">
+          <td>2026-12-01</td>
+          <td><code>AGT-4690</code><br><span class="small">stale-sentinel-unpublished-review-plan</span></td>
+          <td>In Deploy 69, stale DONE recovery moved AGT-4511 to Auto Review and recorded a developer checkout commit containing an operator edit. The commit was never pushed.</td>
+          <td>Six subsequent reviews used the local commit as their plan target and reached <code>ReviewInfra / PlanCommitUnavailable</code>. The operator reset the checkout at about 16:50Z.</td>
+          <td>Remote delivery bypasses developer checkout auto-commit. Local auto-commit requires the first run's dirty-path snapshot for that checkout. New plans use the published target, and unavailable plans stay queued with <code>review-published-plan-unavailable</code>.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

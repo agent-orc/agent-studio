@@ -302,22 +302,20 @@ public sealed class TaskTransitionService
         var isReadOnly = TaskModes.IsReadOnly(info.Mode);
         var integrationRequired = IsCompletionIntegrationRequired(info, targetState);
 
-        // Auto-commit is a per-project operator setting. Read it from the live
-        // ProjectSettingsService cache for every transition so a UI toggle
-        // affects the next move without a backend restart. TryAutoCommitAsync
-        // still self-gates on a clean tree and scopes dirty paths to this task.
+        var deliveringFromProgress = info.State == TaskStates.Progress && targetState == TaskStates.AutoReview;
+        var hasRemoteDelivery = deliveringFromProgress && !isReadOnly && IsRemoteDelivery(info);
         var shouldAutoCommit =
             !suppressProductExecution &&
             settledRunRecovery.Run is null &&
             !isReadOnly &&
-            info.State == TaskStates.Progress &&
-            targetState == TaskStates.AutoReview &&
+            deliveringFromProgress &&
+            !hasRemoteDelivery &&
             settings.AutoCommit;
 
         TaskCommitInfo? commitToStamp = null;
         if (shouldAutoCommit)
         {
-            commitToStamp = await TryAutoCommitAsync(jobId, watchPath, ct);
+            commitToStamp = await TryAutoCommitAsync(info, ct);
             if (commitToStamp != null
                 && autoPushStrategy == AutoPushStrategies.AlwaysImmediate
                 && _pushQueue == null)
@@ -692,7 +690,7 @@ public sealed class TaskTransitionService
         }
 
         // Deterministic commit-attribution post-step (ADR "Commit-Attribution-Regel").
-        // Runs on every 3-progress -> 4-auto-review transition, after the
+        // Runs on local 3-progress -> 4-auto-review transitions, after the
         // auto-commit stamp, so the task's commit set is pinned to its own
         // work and noise that landed in its run windows (crash-recovery for
         // another task, update-stable bumps, merges) is excluded before the
@@ -708,7 +706,7 @@ public sealed class TaskTransitionService
             // Commit-attribution is a git step; skip it for read-only runs (they
             // produce no commits to attribute). Drift below is not a git step and
             // self-gates, so it still runs.
-            if (attributed != null && !isReadOnly && info.State == TaskStates.Progress)
+            if (attributed != null && !isReadOnly && !hasRemoteDelivery && info.State == TaskStates.Progress)
                 RunCommitAttribution(attributed, watchPath);
 
             // DRIFT Nachtrag: fire the enabled drift dimensions as automatic
@@ -3060,33 +3058,25 @@ public sealed class TaskTransitionService
         return accepted;
     }
 
-    private async Task<TaskCommitInfo?> TryAutoCommitAsync(string jobId, string? watchPath, CancellationToken ct)
+    private bool IsRemoteDelivery(TaskInfo task)
     {
+        var subject = ReviewSubjectStore.Read(task.FolderPath);
+        if (!string.IsNullOrWhiteSpace(subject?.ImmutableResultRef ?? subject?.ResultRef)) return true;
+
+        var key = !string.IsNullOrWhiteSpace(task.Key) ? task.Key
+            : !string.IsNullOrWhiteSpace(task.TaskKey) ? task.TaskKey : task.Id;
+        var run = _attemptAuthority?.GetTaskProjection(key).CurrentRunAttempt;
+        return !string.IsNullOrWhiteSpace(run?.ResultEnvelope?.ImmutableRemoteRef);
+    }
+
+    private async Task<TaskCommitInfo?> TryAutoCommitAsync(TaskInfo task, CancellationToken ct)
+    {
+        var jobId = task.Id;
+        var watchPath = task.WatchPath;
         try
         {
-            // Pre-flight attribution scoping. In a sequential run (maxParallelism
-            // ==1) the agent works in the SHARED main checkout, so the dirty tree
-            // can mix this task's edits with leftover changes from an operator or
-            // an earlier task that never committed. A blanket `git add -A` would
-            // sweep all of them into this task's commit (the mega-blob / mis-
-            // attribution bug). We classify each dirty path by mtime against the
-            // task's first CLI run and commit only the ones authored during it.
-            // Gated on TaskSessionLog so unit-test fixtures without it keep the
-            // legacy whole-tree behavior.
-            var plan = PlanAutoCommitScope(jobId, watchPath);
-            if (plan.Scope == AutoCommitScope.None)
-            {
-                _logger.LogInformation(
-                    "Auto-commit skipped for {JobId}: working-tree dirty paths predate the task's first run",
-                    jobId);
-                return null;
-            }
-
-            var pathspecs = plan.Scope == AutoCommitScope.Scoped ? plan.Paths : null;
-            if (pathspecs != null)
-                _logger.LogInformation(
-                    "Auto-commit for {JobId}: scoping commit to {Count} task-attributable path(s); foreign dirty changes left untouched",
-                    jobId, pathspecs.Count);
+            var pathspecs = AttributableAutoCommitPaths(task);
+            if (pathspecs.Count == 0) return null;
 
             var (result, message) = await _git.AutoCommitAsync(jobId, watchPath, ct, pathspecs);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Sha))
@@ -3313,89 +3303,45 @@ public sealed class TaskTransitionService
             : null;
     }
 
-    private enum AutoCommitScope
+    private IReadOnlyList<string> AttributableAutoCommitPaths(TaskInfo task)
     {
-        /// <summary>Commit the whole tree (legacy / unknown - no session window to scope against).</summary>
-        All,
-        /// <summary>Nothing is attributable to this task; skip the commit entirely.</summary>
-        None,
-        /// <summary>Commit only <see cref="AutoCommitPlan.Paths"/>.</summary>
-        Scoped,
-    }
+        var root = _git.ResolveRepoRootForWatchPath(task.WatchPath);
+        if (root is null) return [];
 
-    private sealed record AutoCommitPlan(AutoCommitScope Scope, IReadOnlyList<string> Paths);
-
-    /// <summary>
-    /// Classifies the project's dirty working tree against this task's first
-    /// recorded CLI run so the auto-commit can stage only the task's own work.
-    /// A dirty path is attributable when its last-write time is at or after the
-    /// task's first session event (the agent touched it during the run) or when
-    /// its timestamp cannot be read (deletion / rename / permission error - we
-    /// defer to commit so a real agent-driven change is never lost). Paths whose
-    /// mtime predates the run are leftover from another context (operator edit,
-    /// an earlier task that never committed) and are excluded.
-    ///
-    /// <para>
-    /// Returns <see cref="AutoCommitScope.All"/> (commit the whole tree, legacy
-    /// <c>git add -A</c> path) when there is no window to scope against:
-    /// <list type="bullet">
-    /// <item>No <see cref="TaskSessionLog"/> is wired (legacy fixtures).</item>
-    /// <item>The task has no recorded session events (first-ever pickup).</item>
-    /// <item>The working tree is clean or the repo root can't be resolved -
-    ///   <see cref="GitService.AutoCommitAsync"/> short-circuits on its own.</item>
-    /// </list>
-    /// Returns <see cref="AutoCommitScope.None"/> when every dirty path predates
-    /// the run, and <see cref="AutoCommitScope.Scoped"/> with the attributable
-    /// subset otherwise.
-    /// </para>
-    /// </summary>
-    private AutoCommitPlan PlanAutoCommitScope(string jobId, string? watchPath)
-    {
-        var all = new AutoCommitPlan(AutoCommitScope.All, []);
-        if (_sessions == null) return all;
-
-        List<SessionEvent> events;
-        try { events = _sessions.ReadSessionEvents(jobId, watchPath); }
-        catch { return all; }
-        if (events.Count == 0) return all;
-
-        var firstActivityUtc = events.Min(e => e.Ts);
-        if (firstActivityUtc == default) return all;
-
-        var status = _git.GetStatus(jobId, watchPath);
-        if (!status.IsRepo || status.Files.Count == 0) return all;
-
-        var repoRoot = _git.ResolveRepoRootForWatchPath(watchPath);
-        if (string.IsNullOrWhiteSpace(repoRoot)) return all;
-
-        var scoped = new List<string>();
-        foreach (var file in status.Files)
+        var events = TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath, requireComplete: true);
+        if (events.LastOrDefault() is not { RunAttemptId: null, AutoCommitBaseline: { } latest }
+            || !WatchPathComparison.PathsEqual(latest.RepositoryRoot, root))
         {
-            if (string.IsNullOrWhiteSpace(file.Path)) continue;
-            var fullPath = Path.Combine(repoRoot, file.Path.Replace('/', Path.DirectorySeparatorChar));
-            try
-            {
-                if (!File.Exists(fullPath))
-                {
-                    // Deletion or rename - we cannot timestamp it. Treat as
-                    // attributable so a real agent-driven delete is still
-                    // committed, but keep it scoped to this path; never widen
-                    // back to a whole-tree `git add -A`.
-                    scoped.Add(file.Path);
-                    continue;
-                }
-                if (File.GetLastWriteTimeUtc(fullPath) >= firstActivityUtc)
-                    scoped.Add(file.Path);
-            }
-            catch
-            {
-                // Unreadable mtime: defer to commit, but still scoped to the path.
-                scoped.Add(file.Path);
-            }
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: the last run has no baseline for this checkout", task.Id);
+            return [];
         }
 
-        if (scoped.Count == 0) return new AutoCommitPlan(AutoCommitScope.None, []);
-        return new AutoCommitPlan(AutoCommitScope.Scoped, scoped);
+        // A legacy local session with an unknown checkout could have run here.
+        // Its missing baseline cannot establish which paths were clean.
+        var first = events.First(e => e.RunAttemptId is null &&
+            (e.AutoCommitBaseline is { } baseline
+                ? WatchPathComparison.PathsEqual(baseline.RepositoryRoot, root)
+                : string.IsNullOrWhiteSpace(e.Cwd) || WatchPathComparison.PathsEqual(GitService.ResolveToplevelOrNull(e.Cwd), root)));
+        if (first.AutoCommitBaseline is not { DirtyPaths: { } preExisting })
+        {
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: the first run on this checkout has no dirty-path baseline", task.Id);
+            return [];
+        }
+
+        if (CommitCandidateGate.ReadDirtyPaths(root) is not { Count: > 0 } dirty) return [];
+        var foreign = preExisting.ToHashSet(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var scoped = dirty.Select(entry => entry.Path).Where(path => !foreign.Contains(path)).ToArray();
+        if (scoped.Length == 0)
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: working-tree dirty paths predate the task's first run", task.Id);
+        else if (scoped.Length < dirty.Count)
+            _logger.LogInformation(
+                "Auto-commit for {JobId}: scoping commit to {Count} task-attributable path(s); foreign dirty changes left untouched",
+                task.Id, scoped.Length);
+        return scoped;
     }
 
     private async Task<bool> TryPushCommitAsync(string sha, string watchPath, string project, string jobId, string reason, CancellationToken ct)

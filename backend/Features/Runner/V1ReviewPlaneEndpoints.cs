@@ -443,6 +443,7 @@ public static class V1ReviewPlaneEndpoints
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Projects.ProjectSettingsService settings,
             RemoteReviewPlanBuilder remoteReviewPlans,
+            GitService git,
             HumanReviewEscalation escalation,
             TaskMutationService mutations,
             TimelineLog timeline,
@@ -534,6 +535,7 @@ public static class V1ReviewPlaneEndpoints
                 || RunnerProjectBinding.Allows(reviewer, ReviewAttemptProject(taskKey, projects, scanner), projects);
 
             var deferredAttempts = new HashSet<string>(StringComparer.Ordinal);
+            var verifiedPlanCommits = new Dictionary<string, string>(StringComparer.Ordinal);
             IResult? deferredResponse = null;
             foreach (var pending in authority.ListPendingReviewAttempts())
             {
@@ -548,12 +550,57 @@ public static class V1ReviewPlaneEndpoints
                 }
                 try
                 {
-                    if (PreparePlanSkewReview(recoveryTask, pending, authority, projects, settings,
-                        remoteReviewPlans, timeline)) continue;
+                    if (pending.Subject.Plan is not ({ PlanCommitSha: not null } or { PublishedPlanWaitReason: not null })
+                        && ReviewPlanSkewAllowance.ReadPlan(recoveryTask.FolderPath) is null)
+                        continue;
+
+                    var project = projects.FindByStorageLocation(recoveryTask.WatchPath)
+                        ?? projects.FindByIdOrDisplayName(recoveryTask.ProjectName);
+                    var repository = git.ResolveRepoRoot(recoveryTask) ?? project?.RepositoryPath;
+                    var integrationRef = pending.Subject.Plan?.IntegrationRef
+                        ?? ResolveBaselineBranch(recoveryTask, project, settings).IntegrationRef;
+                    var taskSettings = settings.Get(recoveryTask.ProjectName);
+                    var wait = PreparePublishedPlan(recoveryTask, pending, repository, integrationRef,
+                        taskSettings, git, remoteReviewPlans, authority, ct, out var prepared, out var published);
+                    if (wait is not null)
+                    {
+                        deferredAttempts.Add(pending.AttemptId);
+                        deferredResponse ??= PublishedPlanUnavailable(pending, wait);
+                        continue;
+                    }
+                    var verifiedCommit = prepared.Subject.Plan?.PlanCommitSha;
+                    if (PreparePlanSkewReview(recoveryTask, prepared, authority, timeline, commit =>
+                    {
+                        if (!git.IsObservedDeliveryPublished(repository!, commit, published!, exactCommit: true))
+                        {
+                            wait = $"Pinned review plan commit {commit} is unavailable on {integrationRef}.";
+                            return prepared.Subject.Plan! with { PlanCommitSha = null };
+                        }
+                        var pinned = remoteReviewPlans.BuildAtPublishedCommit(recoveryTask, repository!, taskSettings,
+                            integrationRef, commit, prepared.Subject.ExpectedResultSha,
+                            resultRef: prepared.Subject.ResultRef);
+                        wait = pinned.PublishedPlanWaitReason;
+                        verifiedCommit = pinned.PlanCommitSha;
+                        return pinned;
+                    }))
+                    {
+                        if (verifiedCommit is not null) verifiedPlanCommits[pending.AttemptId] = verifiedCommit;
+                        continue;
+                    }
+                    if (wait is not null)
+                    {
+                        deferredAttempts.Add(pending.AttemptId);
+                        deferredResponse ??= PublishedPlanUnavailable(pending, wait);
+                        continue;
+                    }
                     const string reason = "The pinned recovery plan could not be prepared before claiming review.";
                     authority.RecordPlanFailure(pending.AttemptId, reason);
                     deferredResponse ??= Results.Json(new Contract.ApiError("review-plan-skew-replan-pending", reason),
                         statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -634,6 +681,11 @@ public static class V1ReviewPlaneEndpoints
             bool Admit(ReviewAttemptDto candidate)
             {
                 if (deferredAttempts.Contains(candidate.AttemptId))
+                    return false;
+                if (candidate.Subject.Plan?.PublishedPlanWaitReason is not null
+                    || candidate.Lease is null && candidate.Subject.Plan?.PlanCommitSha is { } commit
+                        && !string.Equals(verifiedPlanCommits.GetValueOrDefault(candidate.AttemptId), commit,
+                            StringComparison.OrdinalIgnoreCase))
                     return false;
                 // SM-9: a review credential claims only reviews of its bound projects.
                 if (!AllowsProject(candidate.TaskKey))
@@ -752,6 +804,15 @@ public static class V1ReviewPlaneEndpoints
                             review.AttemptId, runnerId, reason);
                     }
                     return true;
+                }
+
+                if (subject.Plan.PublishedPlanWaitReason is { } wait)
+                {
+                    if (!Defer(wait))
+                        return Results.Conflict(new Contract.ApiError("review-plan-lease-changed",
+                            "Review plan became unavailable after lease ownership changed."));
+                    deferredAttempts.Add(review.AttemptId);
+                    return PublishedPlanUnavailable(review, wait);
                 }
 
                 // AGT-3077: the queue filter judged this attempt from the same
@@ -2920,19 +2981,38 @@ public static class V1ReviewPlaneEndpoints
                 command, command.CliType ?? command.FileName, capabilities));
     }
 
-    internal static bool PreparePlanSkewReview(
-        TaskInfo task, ReviewAttemptDto pending, AttemptAuthorityService authority,
-        ProjectRegistry projects, AgentStudio.Projects.ProjectSettingsService settings,
-        RemoteReviewPlanBuilder plans, TimelineLog timeline)
+    private static IResult PublishedPlanUnavailable(ReviewAttemptDto review, string reason)
+        => Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(Contract.ReviewClaimEmptyReasons.PublishedPlanUnavailable,
+            $"Review {review.AttemptId} waits for a published plan. {reason}"));
+
+    internal static string? PreparePublishedPlan(
+        TaskInfo task, ReviewAttemptDto pending, string? repository, string integrationRef, ProjectSettings settings,
+        GitService git, RemoteReviewPlanBuilder plans, AttemptAuthorityService authority, CancellationToken ct,
+        out ReviewAttemptDto prepared, out string? published)
     {
-        if (ReviewPlanSkewAllowance.ReadPlan(task.FolderPath) is null) return true;
-        var project = projects.FindByStorageLocation(task.WatchPath)
-            ?? projects.FindByIdOrDisplayName(task.ProjectName);
-        if (project?.RepositoryPath is not { } repository) return false;
-        return PreparePlanSkewReview(task, pending, authority, timeline, commit =>
-            plans.Build(task, repository, settings.Get(task.ProjectName), commit,
-                pending.Subject.ExpectedResultSha, immutableResultRef: pending.Subject.ResultRef)
-                with { IntegrationRef = pending.Subject.Plan?.IntegrationRef });
+        prepared = pending;
+        var branch = TaskIntegrationBranch.Name(integrationRef);
+        published = repository is null ? null : git.ObservePublishedIntegrationTip(repository, branch, ct).Tip;
+        if (published is null || repository is null) return $"Could not fetch origin/{branch} for the review plan.";
+
+        var previous = pending.Subject.Plan;
+        if (previous?.PlanCommitSha is { } commit)
+            return git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true)
+                ? null : $"Review plan commit {commit} is unavailable on origin/{branch}.";
+
+        var plan = plans.BuildAtPublishedCommit(task, repository, settings, integrationRef, published,
+            pending.Subject.ExpectedResultSha,
+            RemoteReviewPlanBuilder.DeliveryChangedFiles(git, repository, published, pending.Subject.ExpectedResultSha),
+            pending.Subject.ResultRef);
+        if (plan.PublishedPlanWaitReason is { } wait) return wait;
+        var replanned = authority.ReplanPendingReview(pending, plan with
+        {
+            VerifyReuseFromAttemptIds = previous?.VerifyReuseFromAttemptIds,
+        });
+        if (!replanned.Accepted || replanned.ReviewAttempt is null)
+            return replanned.Message ?? "Could not save the published review plan.";
+        prepared = replanned.ReviewAttempt;
+        return null;
     }
 
     internal static bool PreparePlanSkewReview(
@@ -2953,7 +3033,7 @@ public static class V1ReviewPlaneEndpoints
         }
         var plan = buildPlan(pin.CommitSha);
         if (!string.Equals(plan.PlanCommitSha, pin.CommitSha, StringComparison.OrdinalIgnoreCase)) return false;
-        return authority.ReplanPendingReview(pending.AttemptId, plan).Accepted;
+        return authority.ReplanPendingReview(pending, plan).Accepted;
     }
 
     private static Contract.ReviewReportRequest RecordFindingRound(

@@ -1852,6 +1852,7 @@ public static class LeaseEndpoints
             TimelineLog timeline,
             AccessSecurityStore accessSecurity,
             WorkspaceArtifactCommitService artifactCommits,
+            AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Projects.ProjectSettingsService projectSettings,
             RemoteReviewPlanBuilder remoteReviewPlans,
             TaskMutationService mutations,
@@ -2416,7 +2417,8 @@ public static class LeaseEndpoints
                 var integrationRef = ReviewBaselineBranchPolicy.Decide(
                     task.IntegrationBranch ?? req.IntegrationBranch,
                     taskProjectSettings.IntegrationBranch,
-                    repositoryDefaultBranch: null).IntegrationRef;
+                    RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(projects.FindByStorageLocation(task.WatchPath)
+                        ?? projects.FindByIdOrDisplayName(task.ProjectName))).IntegrationRef;
                 reviewAttemptRequest = new CreateReviewAttemptRequest(
                     req.TaskKey,
                     run.RepositoryId,
@@ -2436,13 +2438,10 @@ public static class LeaseEndpoints
                         taskProjectSettings,
                         integrationRef,
                         run.ResultSha,
-                        RemoteReviewPlanBuilder.CompletionChangedFiles(
-                            git,
-                            repositoryPath,
-                            deliveryRange?.MergeBaseSha,
-                            integrationRef,
-                            run.ResultSha),
-                        deliveryBranch));
+                        immutableResultRef: deliveryBranch,
+                        changedFilesAtTarget: target => RemoteReviewPlanBuilder.CompletionChangedFiles(
+                            git, repositoryPath, deliveryRange?.MergeBaseSha, target, run.ResultSha),
+                        ct: ct));
             }
 
             if (settled.Status == AttemptWriteStatus.Duplicate

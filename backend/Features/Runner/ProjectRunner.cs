@@ -3567,12 +3567,21 @@ public class ProjectRunner
                 ? null : _localRunClaims?.StopGate(localAuthorityTaskKey);
             if (startStopGate is not null) await startStopGate.WaitAsync(ct);
             var stoppedBeforeStart = false;
+            AutoCommitBaseline? autoCommitBaseline = null;
             (CliExecution? execution, string? cliError) startResult = default;
             try
             {
                 stoppedBeforeStart = localAuthorityTaskKey is not null
                     && _localRunClaims?.StopRequested(localAuthorityTaskKey) == true;
                 if (!stoppedBeforeStart)
+                {
+                    if (!isWorktreeRun && !TaskModes.IsReadOnly(info.Mode)
+                        && _git.ResolveRepositoryRoot(Entry) is { } checkout
+                        && WatchPathComparison.PathsEqual(checkout, GitService.ResolveToplevelOrNull(runWorkingDir))
+                        && CommitCandidateGate.ReadDirtyPaths(checkout) is { } dirty)
+                    {
+                        autoCommitBaseline = new(checkout, dirty.Select(entry => entry.Path).ToArray());
+                    }
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3581,6 +3590,7 @@ public class ProjectRunner
                         contextMode: contextMode,
                         environment: activeRunForSpawn?.Preparation?.Environment,
                         ct: ct);
+                }
             }
             finally { startStopGate?.Release(); }
             if (stoppedBeforeStart)
@@ -3706,6 +3716,7 @@ public class ProjectRunner
                 InputSessionId = effSessionToResume,
                 CapturedSessionId = null,
                 Cwd = runWorkingDir,
+                AutoCommitBaseline = autoCommitBaseline,
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,

@@ -174,8 +174,16 @@ review identity checks.
 ## Target-branch plan and older deliveries (AGT-3743)
 
 The target branch remains the only source of the frozen review command plan.
-New plans record the target commit SHA. Legacy plans without it use the fetched
-target ref tip. Before preparation or verification, the
+For a checkout with an origin remote, the Task Server fetches the published
+target branch and uses its tip as the plan commit. If the developer checkout
+has local edits or a different HEAD, the planner reads the inventory in a
+temporary detached worktree at the published commit. The developer branch and
+working tree stay intact. If the published plan cannot be prepared, claims
+report `review-published-plan-unavailable`. The attempt stays queued and
+can resume under the same identity when the target is available. Claim admission
+also checks that a stored plan commit is reachable from the published target.
+Plans without a recorded commit from projects without a server-side origin use
+the target ref fetched by the executor. Before preparation or verification, the
 review host checks relative file references in declared tool and preparation
 commands against that commit and the delivery's Git tree. If the plan commit
 contains a file that the delivery tree lacks, the attempt ends as

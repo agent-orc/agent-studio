@@ -52,6 +52,35 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
+    [Fact]
+    public void Build_WithDeveloperCheckoutAhead_FreezesPublishedCommitAndCommandInventory()
+    {
+        var result = Commit("backend/FooService.cs");
+        var published = Git("rev-parse", "develop").Trim();
+        var origin = Path.Combine(_root, "origin.git");
+        Git("clone", "--bare", ".", origin);
+        Git("remote", "add", "origin", origin);
+
+        var definition = Path.Combine(_repo, ".agent-studio", "project.yml");
+        File.WriteAllText(definition, File.ReadAllText(definition).Replace("echo build", "echo unpublished-build"));
+        Git("add", ".agent-studio/project.yml");
+        Git("commit", "-qm", "unpublished developer edit");
+        var local = Git("rev-parse", "HEAD").Trim();
+        File.WriteAllText(definition, File.ReadAllText(definition).Replace("unpublished-build", "dirty-build"));
+
+        var plan = Build(Settings(TestingStrategies.Strict), result, "backend/FooService.cs");
+
+        Assert.Null(plan.PublishedPlanWaitReason);
+        Assert.Equal(published, plan.PlanCommitSha);
+        Assert.Equal("develop", plan.IntegrationRef);
+        Assert.Contains("echo build", plan.Commands.SelectMany(command => command.Arguments));
+        Assert.DoesNotContain(plan.Commands, command => command.Arguments.Any(arg => arg.Contains("dirty-build")));
+        Assert.Equal(local, Git("rev-parse", "HEAD").Trim());
+        Assert.Equal(published, Git("rev-parse", "refs/remotes/origin/develop").Trim());
+        Assert.Contains("dirty-build", File.ReadAllText(definition));
+        Assert.Single(Git("worktree", "list", "--porcelain").Split('\n').Where(line => line.StartsWith("worktree ")));
+    }
+
     [Theory]
     [InlineData("backend/FooService.cs")]
     [InlineData("global.json")]

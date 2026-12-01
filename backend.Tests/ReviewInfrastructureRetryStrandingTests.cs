@@ -475,8 +475,8 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         if (settingsWrite)
         {
             var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
-                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = "codex", Model = ModelIds.Gpt6Sol });
-            saved.EnsureSuccessStatusCode();
+                new SetPipelineStepRequest { StepId = "aspect-code-quality", Mode = "warn" });
+            Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
             var plan = factory.Services.GetRequiredService<AttemptAuthorityService>().GetReview(attempt)!.Subject.Plan;
             ReviewRepositoryCompatibilityFixture.AssertRead(plan!, "nextField");
         }

@@ -6272,6 +6272,49 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         return new LocalGitResult(process.ExitCode, stdout, stderr);
     }
 
+    [Fact]
+    public async Task Review_claim_waits_for_publication_and_replans_the_same_pending_attempt()
+    {
+        const string reviewer = "published-plan-reviewer";
+        const string instance = "published-plan-reviewer:4243";
+        var origin = await SeedOriginAsync();
+        var checkout = Path.Combine(_workspace, "developer-checkout");
+        await GitAsync(_workspace, "clone", origin, checkout);
+        await GitAsync(checkout, "switch", "-c", "develop");
+        var published = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        SeedTask(TaskStates.AutoReview, TaskKey, "Review waits for its plan", "Build and verify.");
+
+        var clock = new FakeTimeProvider();
+        using var factory = BuildFactory(repositoryPath: checkout, authorityNow: () => clock.GetUtcNow().UtcDateTime);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        var task = services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var plan = services.GetRequiredService<RemoteReviewPlanBuilder>()
+            .Build(task, checkout, null, "refs/heads/develop");
+        Assert.Null(plan.PlanCommitSha);
+        Assert.Contains("origin/develop", plan.PublishedPlanWaitReason);
+        var pending = SeedReviewAttempt(services, includeResultEnvelope: true, plan: plan);
+        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+        var request = new Contract.ReviewClaimRequest(reviewer, instance, 120);
+
+        var empty = await client.ClaimReviewAsync(request, CancellationToken.None);
+        Assert.Equal("empty", empty.Status);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.PublishedPlanUnavailable, empty.Reason);
+        var waiting = authority.GetReview(pending.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Pending, waiting.State);
+        Assert.Equal(pending.LastFence, waiting.LastFence);
+        Assert.Null(waiting.Outcome);
+
+        await GitAsync(checkout, "push", "origin", "develop");
+        var claimed = await client.ClaimReviewAsync(request, CancellationToken.None);
+        Assert.Equal("claimed", claimed.Status);
+        Assert.Equal(pending.AttemptId, claimed.Attempt!.AttemptId);
+        Assert.Equal(published, claimed.Subject!.Plan.PlanCommitSha);
+        Assert.Null(claimed.Subject.Plan.PublishedPlanWaitReason);
+    }
+
     [Theory]
     [InlineData("RemoteAspectVerdict", "Infra crash recovery loses pending state", false)]
     [InlineData("RemoteAspectVerdict", "The product returns no parseable verdict when input is valid", false)]
