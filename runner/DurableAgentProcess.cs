@@ -164,7 +164,6 @@ internal sealed class DurableAgentProcess
         var attachmentReceipt = physicalGrant is null ? null
             : Path.Combine(workerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
         var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
-        if (physicalGrant is not null) cgroup?.VerifyEffective(physicalGrant);
         var launch = WorkerCgroup.LaunchDetached(
             managedHost ? "dotnet" : executable,
             managedHost
@@ -183,6 +182,7 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType);
+        if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
         WorkerCgroup.ConfirmDetachedAttachment(process, physicalGrant, attachmentReceipt);

@@ -433,12 +433,12 @@ internal sealed class WorkerCgroup
         string fileName, IReadOnlyList<string> arguments, string workingDirectory,
         IReadOnlyDictionary<string, string?> environment, CancellationToken ct, Action<string>? onOutput = null)
     {
-        VerifyEffective(grant);
         var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
         try
         {
             var receipt = Path.Combine(receiptDirectory.FullName, "attached");
             var launch = LaunchDetached(fileName, arguments, this, receipt);
+            VerifyEffective(grant);
             var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, workingDirectory,
                 onStdOut: onOutput, onStdErr: onOutput, environment: environment, clearEnvironment: true,
                 isolateProcessGroup: true, ct: ct);
