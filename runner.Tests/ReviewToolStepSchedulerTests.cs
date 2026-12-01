@@ -203,27 +203,28 @@ public sealed class ReviewToolStepSchedulerTests
     }
 
     [Fact]
-    public void Combined_pass_is_attributed_only_to_steps_whose_own_name_conditions_ran()
+    public void Combined_pass_requires_evidence_for_the_full_original_filter()
     {
-        var guard = ReviewToolStepDependenciesTests.Shell("verify-5", "build-tests", ReviewToolStepDependenciesTests.Test(
-            "Api.Tests.csproj", "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"));
-        var focused = ReviewToolStepDependenciesTests.Shell("verify-7", "build-tests", ReviewToolStepDependenciesTests.Test(
-            "Api.Tests.csproj", "(Category!=MachineBound)&(FullyQualifiedName~PersonaEndpointsTests)&(FullyQualifiedName!~.Architecture.)"));
-        var categoryOnly = ReviewToolStepDependenciesTests.Shell("verify-9", "build-tests", ReviewToolStepDependenciesTests.Test(
-            "Api.Tests.csproj", "Category=ReviewBase"));
         var run = new ReviewTestRunEvidenceDto("x", "h", "t", new string('a', 64),
         [
-            new("Api.Tests.Architecture.LayerTests", "Api.Tests.Architecture.LayerTests.Holds", "Passed"),
-            new("Api.Tests.OtherTests", "Api.Tests.OtherTests.Works", "Passed"),
+            new("Api.Tests.Architecture.LayerTests", "Api.Tests.Architecture.LayerTests.DisplayName (count: 2)", "Passed")
+            {
+                FilterFullyQualifiedName = "Api.Tests.Architecture.LayerTests.Holds",
+            },
+            new("Api.Tests.OtherTests", "Api.Tests.OtherTests.DisplayLabel", "Passed"),
         ], null);
 
-        Assert.True(ReviewTestRunMerge.Evidenced(guard, run));
-        Assert.False(ReviewTestRunMerge.Evidenced(focused, run));
-        Assert.False(ReviewTestRunMerge.Evidenced(categoryOnly, run));
-        Assert.True(ReviewTestRunMerge.Evidenced(focused, run with
-        {
-            Cases = [new("Api.Tests.PersonaEndpointsTests", "Api.Tests.PersonaEndpointsTests.Lists(count: 2)", "Passed")],
-        }));
+        bool Evidenced(string filter) => ReviewTestRunMerge.Evidenced(
+            ReviewToolStepDependenciesTests.Shell("step", "build-tests",
+                ReviewToolStepDependenciesTests.Test("Api.Tests.csproj", filter)), run);
+
+        Assert.True(Evidenced("FullyQualifiedName~.architecture."));
+        Assert.True(Evidenced("FullyQualifiedName=Api.Tests.Architecture.LayerTests.Holds"));
+        Assert.False(Evidenced("FullyQualifiedName~.Architecture.&FullyQualifiedName~Missing"));
+        Assert.False(Evidenced("FullyQualifiedName~.Architecture.&FullyQualifiedName!~LayerTests"));
+        Assert.False(Evidenced("(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)"));
+        Assert.False(Evidenced("Category=Guard"));
+        Assert.False(Evidenced("FullyQualifiedName~label"));
 
         var completed = new ProcessResult(0, "", "") { ReviewTestRun = run };
         Assert.True(ReviewTestRunMerge.CleanPass(completed, signal: null));

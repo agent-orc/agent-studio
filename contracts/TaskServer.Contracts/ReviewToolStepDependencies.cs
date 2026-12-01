@@ -113,29 +113,32 @@ public static partial class ReviewToolStepDependencies
 
     public static StepClass Classify(ReviewCommandDto command, Func<string, string?>? readScript = null)
     {
-        var invocation = Invocation(command);
-        if (invocation is null) return new(StepArea.Opaque);
-        var text = invocation;
-        foreach (Match script in ScriptCall().Matches(invocation))
-        {
-            var path = ScriptPath(command.WorkingSubdir, script.Groups["path"].Value);
-            var content = path is null ? null : readScript?.Invoke(path);
-            if (content is null) return new(StepArea.Opaque);
-            text += "\n" + content;
-        }
-        if (OpaqueMarker().IsMatch(text)) return new(StepArea.Opaque);
+        var (executable, arguments) = Invocation(command);
+        if (executable is null || arguments.Any(OpaqueMarker().IsMatch)) return new(StepArea.Opaque);
 
-        var dotnet = DotNetVerb().Matches(text).Select(match => match.Groups["verb"].Value.ToLowerInvariant()).ToArray();
-        var node = NodeTool().IsMatch(text);
-        if (dotnet.Length > 0 && node) return new(StepArea.Opaque);
-        if (node) return new(StepArea.Node);
-        if (dotnet.Length == 0) return new(StepArea.Opaque);
-        if (dotnet.Any(verb => verb is not ("build" or "test" or "restore"))) return new(StepArea.Opaque);
-        if (dotnet is ["test"] && NoBuild().IsMatch(text))
+        var script = executable is "sh" or "bash" or "dash" ? arguments.FirstOrDefault() : executable;
+        if (script is not null && ScriptName().IsMatch(script))
         {
-            var project = TestProject().Match(text);
+            var path = ScriptPath(command.WorkingSubdir, script);
+            var content = path is null ? null : readScript?.Invoke(path);
+            if (content is not null)
+            {
+                if (ReleaseBuildScript().IsMatch(content)) return new(StepArea.DotNetBuild);
+                if (FrontendScript().IsMatch(content)) return new(StepArea.Node);
+            }
+            return new(StepArea.Opaque);
+        }
+
+        if (executable is "npm" or "npx" or "pnpm" or "yarn" or "node" or "ng" or "corepack")
+            return new(StepArea.Node);
+        if (executable != "dotnet" || arguments.FirstOrDefault() is not ("build" or "test" or "restore"))
+            return new(StepArea.Opaque);
+        if (arguments[0] == "test" && arguments.Contains("--no-build", StringComparer.Ordinal))
+        {
+            var project = arguments.Skip(1).FirstOrDefault(TestProject().IsMatch);
+            if (project is null) return new(StepArea.Opaque);
             var key = (command.WorkingSubdir ?? "").Replace('\\', '/').Trim('/') + "|"
-                + (project.Success ? project.Groups["project"].Value.Replace('\\', '/').TrimStart('.', '/') : "");
+                + project.Replace('\\', '/').TrimStart('.', '/');
             return new(StepArea.DotNetTest, key);
         }
         return new(StepArea.DotNetBuild);
@@ -155,18 +158,21 @@ public static partial class ReviewToolStepDependencies
 
     private static bool IsTool(ReviewCommandDto command) => !ReviewCommandKinds.IsAgent(command.ExecutionKind);
 
-    /// <summary>The command text a person would type: the shell script of <c>sh -c</c>, else the argv.</summary>
-    private static string? Invocation(ReviewCommandDto command)
+    // Classify only a whole, literal invocation. Operators or expansions
+    // outside that grammar may read or write another toolchain's outputs.
+    private static (string? Executable, IReadOnlyList<string> Arguments) Invocation(ReviewCommandDto command)
     {
         var name = Path.GetFileName(command.FileName);
-        if (name is "sh" or "bash" or "dash")
-        {
-            for (var index = 0; index + 1 < command.Arguments.Count; index++)
-                if (command.Arguments[index] is "-c" or "-lc") return command.Arguments[index + 1];
-            // `bash script.sh args`: the script is the first argument.
-            return command.Arguments.Count > 0 ? name + " " + string.Join(' ', command.Arguments) : null;
-        }
-        return Path.GetFileNameWithoutExtension(command.FileName) + " " + string.Join(' ', command.Arguments);
+        if (name is not ("sh" or "bash" or "dash"))
+            return (Path.GetFileNameWithoutExtension(command.FileName), command.Arguments);
+        if (command.Arguments is not ["-c" or "-lc", var shell])
+            return (name, command.Arguments);
+
+        var match = SimpleCommand().Match(shell);
+        if (!match.Success) return (null, []);
+        return (match.Groups["executable"].Value, match.Groups["argument"].Captures
+            .Select(capture => capture.Value[0] is '\'' or '"' ? capture.Value[1..^1] : capture.Value)
+            .ToArray());
     }
 
     private static string? ScriptPath(string? workingSubdir, string path)
@@ -177,23 +183,38 @@ public static partial class ReviewToolStepDependencies
         return root.Length == 0 ? relative : root + "/" + relative;
     }
 
-    // `bash scripts/x.sh`, `sh ./x.sh`, `./scripts/x.sh`, `scripts/x.sh`.
-    [GeneratedRegex(@"(?:(?<![\w./-])(?:bash|sh|dash)\s+|(?<![\w./-]))(?<path>(?:\./)?[\w./-]*\.sh)(?![\w.-])")]
-    private static partial Regex ScriptCall();
+    [GeneratedRegex("""\A[ \t]*(?<executable>[\w./-]+)(?:[ \t]+(?<argument>[\w./:=+,-]+|'[^'\r\n]*'|"[^"$`\\\r\n]*"))*[ \t]*\z""")]
+    private static partial Regex SimpleCommand();
 
-    [GeneratedRegex(@"(?<![\w./-])dotnet\s+(?<verb>[a-z][\w-]*)", RegexOptions.IgnoreCase)]
-    private static partial Regex DotNetVerb();
+    [GeneratedRegex(@"\A[\w./-]+\.sh\z")]
+    private static partial Regex ScriptName();
 
-    [GeneratedRegex(@"(?<![\w-])(?:npm|npx|pnpm|yarn|node|ng|corepack)(?![\w])", RegexOptions.IgnoreCase)]
-    private static partial Regex NodeTool();
+    // The full wrapper body must match. Allow comments, layout, and project
+    // list changes without inferring the behavior of arbitrary shell scripts.
+    [GeneratedRegex("""
+        \A (?: [ \t]* (?: \# [^\r\n]* )? \r?\n )*
+        set[ ]-euo[ ]pipefail\r?\n
+        (?: [ \t]* (?: \# [^\r\n]* )? \r?\n )*
+        for[ ]project[ ]in (?: [ \t]+ | [ \t]* \\ \r?\n [ \t]* )+
+        [\w./-]+\.csproj (?: (?: [ \t]+ | [ \t]* \\ \r?\n [ \t]* )+ [\w./-]+\.csproj )*
+        ;[ ]do\r?\n
+        [ \t]* dotnet[ ]build[ ]"\$project"[ ]--configuration[ ]Release[ ]--no-restore[ ]-p:UseSharedCompilation=false\r?\n
+        done\s*\z
+        """, RegexOptions.IgnorePatternWhitespace | RegexOptions.NonBacktracking)]
+    private static partial Regex ReleaseBuildScript();
+
+    [GeneratedRegex("""
+        \A (?: [ \t]* (?: \# [^\r\n]* )? \r?\n )*
+        set[ ]-eu\r?\n[ \t\r\n]*
+        repo_root=\$\(CDPATH=[ ]cd[ ]--[ ]"\$\(dirname[ ]--[ ]"\$0"\)/\.\."[ ]&&[ ]pwd\)\r?\n
+        cd[ ]"\$repo_root/frontend"\r?\n
+        exec[ ]corepack[ ]npm[ ]"\$@"\s*\z
+        """, RegexOptions.IgnorePatternWhitespace | RegexOptions.NonBacktracking)]
+    private static partial Regex FrontendScript();
 
     [GeneratedRegex(@"(?<![\w-])(?:playwright|e2e|docker|podman|compose|publish)(?![\w])", RegexOptions.IgnoreCase)]
     private static partial Regex OpaqueMarker();
 
-    [GeneratedRegex(@"(?<![\w-])--no-build(?![\w-])")]
-    private static partial Regex NoBuild();
-
-    [GeneratedRegex(@"(?<![\w./-])dotnet\s+test\b.*?(?<project>[^\s""']+\.(?:csproj|fsproj|vbproj|slnx?|dll))(?![\w])",
-        RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\A[\w./\\-]+\.(?:csproj|fsproj|vbproj|slnx?|dll)\z", RegexOptions.IgnoreCase)]
     private static partial Regex TestProject();
 }

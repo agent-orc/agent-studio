@@ -2526,39 +2526,47 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
               <ResultSummary outcome="Completed"><Counters total="2" passed="2" failed="0" /></ResultSummary>
             </TestRun>
             """);
-        var fake = Path.Combine(_root, "fake-dotnet.inc");
-        await File.WriteAllTextAsync(fake, $$"""
+        const string alpha = "FullyQualifiedName~AlphaTests";
+        const string beta = "FullyQualifiedName~BetaTests";
+        const string empty = "FullyQualifiedName~AlphaTests&Category=Missing";
+        ReviewCommandDto Focused(string step, string filter) => new(step, "build-tests", "sh",
+            ["-lc", $"dotnet test App.Tests.csproj --no-build --filter \"{filter}\""], DependsOn: []);
+        var (workspace, _) = Workspace("attempt-merged", sha,
+            [Focused("alpha", alpha), Focused("beta", beta), Focused("empty", empty)], 25216);
+        await workspace.PrepareAsync(null!, default);
+        await File.WriteAllTextAsync(Path.Combine(workspace.HomePath, ".profile"), $$"""
             dotnet() {
               echo "$*" >> '{{log}}'
               results=''
+              filter=''
               while [ $# -gt 0 ]; do
                 if [ "$1" = "--results-directory" ]; then results="$2"; fi
+                if [ "$1" = "--filter" ]; then filter="$2"; fi
                 shift
               done
-              if [ -n "$results" ]; then mkdir -p "$results"; cp '{{trx}}' "$results/review.trx"; fi
+              if [ -n "$results" ]; then
+                mkdir -p "$results"
+                cp '{{trx}}' "$results/review.trx"
+              elif [ "$filter" = '{{empty}}' ]; then
+                printf 'No test matches the given testcase filter `%s`\n' "$filter"
+                return 0
+              fi
               echo 'Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2'
             }
             """);
-        ReviewCommandDto Focused(string step, string filter) => new(step, "build-tests", "sh",
-            ["-lc", $". '{fake}'; dotnet test App.Tests.csproj --no-build --filter \"FullyQualifiedName~{filter}\""],
-            DependsOn: []);
-        var (workspace, _) = Workspace("attempt-merged", sha,
-            [Focused("alpha", "AlphaTests"), Focused("beta", "BetaTests"), Focused("gamma", "GammaTests")], 25216);
-        await workspace.PrepareAsync(null!, default);
 
         var evidence = await workspace.ExecutePlanAsync(default);
 
         Assert.Equal("Pass", evidence.Outcome);
         var runs = await File.ReadAllLinesAsync(log);
         Assert.Equal(2, runs.Length);
-        Assert.Contains("(FullyQualifiedName~AlphaTests)|(FullyQualifiedName~BetaTests)|(FullyQualifiedName~GammaTests)",
-            runs[0], StringComparison.Ordinal);
-        Assert.Contains("--filter FullyQualifiedName~GammaTests", runs[1], StringComparison.Ordinal);
+        Assert.Contains($"({alpha})|({beta})|({empty})", runs[0], StringComparison.Ordinal);
+        Assert.Contains($"--filter {empty}", runs[1], StringComparison.Ordinal);
         Assert.Equal(["alpha", "beta"], evidence.Commands.Single(item => item.StepId == "alpha").MergedTestRun!.StepIds);
         Assert.NotNull(evidence.Commands.Single(item => item.StepId == "beta").MergedTestRun);
-        Assert.Null(evidence.Commands.Single(item => item.StepId == "gamma").MergedTestRun);
-        Assert.Equal(["alpha", "beta", "gamma"], evidence.Verdicts.Select(item => item.EvidenceChecked[("command:".Length)..]));
-        Assert.All(evidence.Verdicts, verdict => Assert.Equal("pass", verdict.Status));
+        Assert.Null(evidence.Commands.Single(item => item.StepId == "empty").MergedTestRun);
+        Assert.Equal(["alpha", "beta", "empty"], evidence.Verdicts.Select(item => item.EvidenceChecked!["command:".Length..]));
+        Assert.Equal(["pass", "pass", "not-applicable"], evidence.Verdicts.Select(item => item.Status));
     }
 
     [Fact]

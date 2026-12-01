@@ -11,11 +11,9 @@ namespace AgentRunner;
 /// Attribution stays per step. The combined run executes
 /// <c>(filter A)|(filter B)</c> once with a VSTest report. A step takes that
 /// result only when the run passed cleanly and the report holds a passed case
-/// that matches one of the step's own name conditions; anything else, and
-/// every failure, runs the step on its own through the ordinary path, so a
-/// failure is always measured, compared and judged by the step's own run.
-/// The name-condition check keeps a step whose filter selects nothing on its
-/// own run, where VSTest reports the empty selection the review judges.
+/// that can be shown to satisfy the step's full filter. Every unproven step
+/// and every failure runs on its own through the ordinary path, where VSTest
+/// reports the empty selection or failure the review judges.
 /// </para>
 /// </summary>
 internal static partial class ReviewTestRunMerge
@@ -97,36 +95,23 @@ internal static partial class ReviewTestRunMerge
            && run.Cases.All(test => test.Outcome != "Failed");
 
     /// <summary>
-    /// True when the report holds a passed case that matches a positive
-    /// <c>FullyQualifiedName</c>, <c>Name</c> or <c>ClassName</c> condition of
-    /// the step's own filter. A filter without such a condition is never
-    /// evidenced by a combined run.
+    /// A passed result can prove a single fully qualified name predicate.
+    /// Other filters run on their own because the report does not supply
+    /// reliable values for every VSTest property or adapter.
     /// </summary>
     public static bool Evidenced(ReviewCommandDto step, ReviewTestRunEvidenceDto run)
     {
-        var filter = ReviewRequiredTestPolicy.Filter(step.Arguments);
-        if (filter is null) return false;
-        var conditions = NameCondition().Matches(filter)
-            .Select(match => (Property: match.Groups["property"].Value, Operator: match.Groups["operator"].Value,
-                Value: match.Groups["value"].Value.Trim()))
-            .Where(condition => condition.Value.Length > 0)
-            .ToArray();
-        return conditions.Length > 0 && run.Cases.Any(test => test.Outcome == "Passed"
-            && conditions.Any(condition => Matches(condition.Property, condition.Operator, condition.Value, test)));
-    }
+        if (ReviewRequiredTestPolicy.Filter(step.Arguments) is not { } filter) return false;
+        var match = FullNameFilter().Match(filter);
+        if (!match.Success) return false;
 
-    private static bool Matches(string property, string op, string value, ReviewTestCaseEvidenceDto test)
-        => (property, op) switch
-        {
-            ("FullyQualifiedName", "~") => test.Name.Contains(value, StringComparison.Ordinal),
-            ("FullyQualifiedName", "=") => test.Name == value || test.Name.StartsWith(value + "(", StringComparison.Ordinal),
-            ("ClassName", "~") => test.Class.Contains(value, StringComparison.Ordinal),
-            ("ClassName", "=") => test.Class == value,
-            ("Name", "~") => test.Name.Contains(value, StringComparison.Ordinal),
-            ("Name", "=") => test.Name.EndsWith("." + value, StringComparison.Ordinal)
-                             || test.Name.Contains("." + value + "(", StringComparison.Ordinal),
-            _ => false,
-        };
+        var value = match.Groups["value"].Value;
+        var contains = match.Groups["operator"].Value == "~";
+        return run.Cases.Any(test => test.Outcome == "Passed"
+            && test.FilterFullyQualifiedName is { } name
+            && (contains ? name.Contains(value, StringComparison.OrdinalIgnoreCase)
+                : name.Equals(value, StringComparison.OrdinalIgnoreCase)));
+    }
 
     private static string? Project(ReviewCommandDto command, Func<ReviewCommandDto, bool> reused)
         => command.DependsOn is not null && command.RequiredTests is null && !reused(command)
@@ -145,7 +130,6 @@ internal static partial class ReviewTestRunMerge
             .Where(id => !members.Contains(id)).ToHashSet(StringComparer.Ordinal).SetEquals(expected));
     }
 
-    [GeneratedRegex(@"(?<![\w!])(?<property>FullyQualifiedName|ClassName|Name)(?<operator>~|=)(?<value>[^|&()]+)",
-        RegexOptions.CultureInvariant)]
-    private static partial Regex NameCondition();
+    [GeneratedRegex(@"\AFullyQualifiedName(?<operator>~|=)(?<value>[\w.]+)\z", RegexOptions.CultureInvariant)]
+    private static partial Regex FullNameFilter();
 }

@@ -1502,8 +1502,9 @@ time inside the attempt's slot.
   npx, ng, also behind a wrapper script) keep their order among themselves;
   any other step, a step that mixes toolchains, and anything that publishes,
   starts containers or runs end-to-end tests is opaque and keeps the serial
-  order around it. Wrapper scripts are classified by their text at the plan
-  commit; an unreadable script is opaque. A plan without marks (older plans,
+  order around it. Shell classification checks the whole invocation. Compound
+  commands and unrecognized wrappers keep that serial order. Recognized wrapper
+  bodies are checked at the plan commit. A plan without marks (older plans,
   other plan sources) runs serially. `RemoteReview:ParallelToolSteps=false`
   turns marking off.
 - **Capability.** A sealed step with a mark requires
@@ -1526,11 +1527,11 @@ time inside the attempt's slot.
 - **Combined test runs.** Marked focused runs of one test project that differ
   only in `--filter "..."` and wait for the same other steps run once with
   `(filter A)|(filter B)` and a VSTest report. A step takes that result only
-  when the run passed cleanly and the report holds a passed case matching one
-  of its own `FullyQualifiedName`, `Name` or `ClassName` conditions; its
-  evidence then carries `mergedTestRun`. Every other step, and every step of a
-  combined run that failed, runs on its own, so failures keep their own run,
-  baseline comparison and verdict.
+  when the run passed cleanly and a passing case in the report proves the
+  step's full filter. A simple `FullyQualifiedName` predicate can be verified
+  from the TRX test definition and receives `mergedTestRun` evidence. Steps
+  with other filters or without a proven match run on their own, as do all
+  steps in a failed combined run.
 - **Failure.** The first exception stops the phase like the serial loop: no
   further step starts, running steps are cancelled, and that exception is the
   one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial

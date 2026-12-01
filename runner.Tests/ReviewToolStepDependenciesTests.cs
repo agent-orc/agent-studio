@@ -11,7 +11,10 @@ public sealed class ReviewToolStepDependenciesTests
         #!/usr/bin/env bash
         set -euo pipefail
         # Match the configuration of the published server and worker projects.
-        for project in backend/OrchestratorApi.csproj runner/AgentRunner.csproj; do
+        for project in \
+          backend/OrchestratorApi.csproj \
+          runner/AgentRunner.csproj \
+          task-server/TaskServer.csproj; do
           dotnet build "$project" --configuration Release --no-restore -p:UseSharedCompilation=false
         done
         """;
@@ -103,6 +106,30 @@ public sealed class ReviewToolStepDependenciesTests
     [InlineData("git status --short", ReviewToolStepDependencies.StepArea.Opaque)]
     public void Steps_are_classified_conservatively(string script, ReviewToolStepDependencies.StepArea area)
         => Assert.Equal(area, ReviewToolStepDependencies.Classify(Shell("x", "build-tests", script)).Area);
+
+    [Theory]
+    [InlineData("dotnet build app.sln && test -f frontend/dist/index.html")]
+    [InlineData("dotnet build app.sln; test -f frontend/dist/index.html")]
+    [InlineData("dotnet build app.sln | tee frontend/dist/check.log")]
+    [InlineData("dotnet build app.sln > frontend/dist/check.log")]
+    [InlineData("dotnet build app.sln\ntest -f frontend/dist/index.html")]
+    [InlineData("dotnet build \"$(cat frontend/dist/project.txt)\"")]
+    [InlineData("printf 'dotnet build app.sln'")]
+    [InlineData("bash scripts/check-release-build.sh")]
+    public void A_command_that_may_read_frontend_output_waits_for_the_frontend_build(string check)
+    {
+        var plan = new[]
+        {
+            Shell("frontend", "build-tests", "npm run build"),
+            Shell("check", "build-tests", check),
+            Shell("build", "build-tests", "dotnet build app.sln"),
+        };
+
+        var marked = ReviewToolStepDependencies.Mark(plan, _ => ReleaseScript + "\ntest -f frontend/dist/index.html");
+
+        Assert.Equal(["frontend"], marked[1].DependsOn);
+        Assert.Equal(["check"], marked[2].DependsOn);
+    }
 
     [Fact]
     public void Unmarked_and_invalid_marks_resolve_to_the_serial_order()

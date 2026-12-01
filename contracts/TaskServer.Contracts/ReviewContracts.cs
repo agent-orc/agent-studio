@@ -560,7 +560,12 @@ public sealed record ReviewMergedTestRunDto(IReadOnlyList<string> StepIds, strin
 
 public sealed record ReviewTestSelectionDto(string Filter, IReadOnlyList<string> Classes);
 
-public sealed record ReviewTestCaseEvidenceDto(string Class, string Name, string Outcome);
+public sealed record ReviewTestCaseEvidenceDto(string Class, string Name, string Outcome)
+{
+    // Runner-local evidence from the TRX test definition, independent of the display name.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FilterFullyQualifiedName { get; init; }
+}
 
 public sealed record ReviewTestRunEvidenceDto(
     string Filter, string Head, string Tree, string? TrxSha256,
