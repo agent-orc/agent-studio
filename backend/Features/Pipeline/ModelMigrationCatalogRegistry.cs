@@ -11,6 +11,7 @@ public sealed record ModelMigrationEntry
     /// <summary>Whether the orchestrator may apply this migration automatically
     /// for a non-explicit model without operator confirmation.</summary>
     public bool SafeAuto { get; init; }
+    public string? ThinkingLevel { get; init; }
     public string Reason { get; init; } = "";
 }
 
@@ -61,11 +62,8 @@ public sealed class EmbeddedModelMigrationCatalogSource : IModelMigrationCatalog
 /// Repository-versioned catalog of known-safe model migrations: which
 /// superseded model ids have a newer, same-family replacement, and whether the
 /// orchestrator may apply that replacement automatically for a non-explicit
-/// model (<see cref="ModelMigrationEntry.SafeAuto"/>). Deliberately does not
-/// carry a haiku or gpt-mini entry today: the 2026-09-06 fact check against the
-/// installed Claude CLI found no newer haiku generation, and leaving the
-/// cheap-tier family on gpt-mini vs. promoting it to Sonnet is a Token Economy
-/// decision, not a family-generation rule (see model-routing-policy.md).
+/// model (<see cref="ModelMigrationEntry.SafeAuto"/>). Manual offers can
+/// specify the target effort for an explicit model and effort change.
 /// </summary>
 public sealed class ModelMigrationCatalogRegistry
 {
@@ -90,7 +88,7 @@ public sealed class ModelMigrationCatalogRegistry
     public ModelMigrationEntry? FindMigration(string? modelId)
         => string.IsNullOrWhiteSpace(modelId)
             ? null
-            : _byFromId.TryGetValue(modelId.Trim(), out var entry) ? entry : null;
+            : _byFromId.GetValueOrDefault(ModelMetadataRegistry.NormalizeId(modelId));
 
     private static void Validate(ModelMigrationCatalogDocument catalog)
     {
