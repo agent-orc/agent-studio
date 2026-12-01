@@ -20,6 +20,12 @@ namespace AgentStudio.Tests;
 /// day. Opt-in: set AGENT_STUDIO_SOAK_ROUNDS (rounds of one simulated hour
 /// each). Set AGENT_STUDIO_SOAK_CHECKPOINT_DIR to pause at each checkpoint
 /// until an external heap census writes <c>checkpoint-N.done</c>.
+/// Set AGENT_STUDIO_SOAK_HOSTED=1 to start every production hosted service
+/// (review planning and claims, integration queue and lane, retry scheduler,
+/// watchdogs, git state index, summary assessment, auto-tagging) and
+/// AGENT_STUDIO_SOAK_ROUND_SECONDS to stretch each round to that many wall
+/// seconds so their timers fire. Each checkpoint logs the in-process memory
+/// footprint census, and the end logs which owners grew.
 /// </summary>
 public sealed class BoardPollingSoakTests : IDisposable
 {
@@ -67,11 +73,17 @@ public sealed class BoardPollingSoakTests : IDisposable
         // One simulated hour: the board polls every few seconds from a handful
         // of clients and the card set keeps changing between polls.
         const int pollsPerRound = 60;
+        var roundSeconds = int.TryParse(
+            Environment.GetEnvironmentVariable("AGENT_STUDIO_SOAK_ROUND_SECONDS"), out var seconds) ? seconds : 0;
+        var census = new AgentStudio.Diagnostics.MemoryFootprintCensus(factory.Services);
+        Dictionary<string, AgentStudio.Diagnostics.MemoryFootprintEntry>? firstCensus = null;
+        Dictionary<string, AgentStudio.Diagnostics.MemoryFootprintEntry> lastCensus = new();
         var samples = new List<long>();
         var random = new Random(4651);
         var timer = Stopwatch.StartNew();
         for (var round = 0; round <= rounds; round++)
         {
+            var roundTimer = Stopwatch.StartNew();
             if (round > 0)
             {
                 for (var poll = 0; poll < pollsPerRound; poll++)
@@ -87,11 +99,19 @@ public sealed class BoardPollingSoakTests : IDisposable
                     using var detail = await client.GetAsync(
                         $"/api/tasks/soak-{card:D4}/details/overview?project={scope}");
                     await detail.Content.CopyToAsync(Stream.Null);
+                    var pace = TimeSpan.FromSeconds(roundSeconds * (poll + 1.0) / pollsPerRound) - roundTimer.Elapsed;
+                    if (pace > TimeSpan.Zero) await Task.Delay(pace);
                 }
             }
             var gen2 = Gen2AfterFullCollection();
             samples.Add(gen2);
             _output.WriteLine($"round {round,3}: gen2 {gen2 / 1024.0 / 1024.0:F1} MiB; elapsed {timer.Elapsed.TotalSeconds:F0} s");
+            var report = census.Take(200);
+            lastCensus = report.Largest.GroupBy(e => $"{e.Owner}.{e.Field}")
+                .ToDictionary(g => g.Key, g => g.First());
+            firstCensus ??= lastCensus;
+            _output.WriteLine($"  census: allocated {report.TotalAllocatedBytes / 1048576.0:F0} MiB; singletons {report.SingletonsAvailable}; "
+                + string.Join("; ", report.Largest.Take(5).Select(e => $"{e.Owner}.{e.Field}={e.Items}")));
             if (checkpoints is not null) await AwaitCensus(checkpoints, round);
         }
         // Warm-up is the first quarter; the rest of the day may not keep
@@ -99,6 +119,13 @@ public sealed class BoardPollingSoakTests : IDisposable
         var warm = samples[Math.Max(1, samples.Count / 4)];
         var end = samples[^1];
         _output.WriteLine($"warm {warm} bytes; end {end} bytes");
+        foreach (var (key, last) in lastCensus
+                     .OrderByDescending(p => p.Value.Items - (firstCensus!.TryGetValue(p.Key, out var f) ? f.Items : 0))
+                     .Take(15))
+        {
+            var before = firstCensus!.TryGetValue(key, out var first) ? first.Items : 0;
+            _output.WriteLine($"grew: {key} items {before} -> {last.Items}; est {last.EstimatedBytes / 1048576.0:F1} MiB");
+        }
         Assert.True(end < warm * 1.25 + 16 * 1024 * 1024,
             $"gen2 grew from {warm} to {end} bytes over {rounds} rounds");
     }
@@ -128,6 +155,9 @@ public sealed class BoardPollingSoakTests : IDisposable
         new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
+            // Read by Program before Build(), so it must be a host setting.
+            if (Environment.GetEnvironmentVariable("AGENT_STUDIO_SOAK_HOSTED") == "1")
+                builder.UseSetting("Startup:HostedServices", "true");
             builder.ConfigureAppConfiguration((_, config) =>
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {

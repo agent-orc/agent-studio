@@ -904,6 +904,11 @@ builder.Services.AddSingleton<TaskWatcherService>();
 // SetIndexCache so existing ScanAllJobs callers transparently benefit.
 builder.Services.AddSingleton<TaskIndexCache>();
 builder.Services.AddHostedService<TaskIndexCacheDiagnosticsService>();
+// AGT-4651: periodic census of the largest long-lived collections per owner,
+// so slow heap growth names its owner in the backend log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensus>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
 // generation to board-summaries.db, and a cold board read answers from them

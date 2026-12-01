@@ -92,6 +92,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
+| MemoryFootprintCensusService | always | infra | Authority host |
 | LastSeenPersistenceService | always | infra | Authority host. Flushes coalesced client and runner last-seen updates outside request paths. |
 | AgentMessageBusSeedHostedService | always | infra | Authority host. Seeds built-in bus participants and awaits the active JSON write on shutdown. |
 | BoardSummaryPersister | always | infra | Authority host. Single writer of the persisted slim board (`board-summaries.db`, Git facts S5): after each task index publication it writes the changed projects' board cards, which a cold board read serves as `restored`. Makes no transition decision. |
