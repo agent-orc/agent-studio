@@ -1227,6 +1227,29 @@ The JSON body contains `authority` (`executorId`, `instanceId`, `leaseId`,
 host). A successful confirmation or replay returns HTTP 200 with JSON `true`.
 Containment has no outcome or publication authority.
 
+## Bounded coding placement (AGT-4406)
+
+`HostPlacementPolicy` owns the H10 D6 A eligibility and preference rules.
+The Task Server supplies the current advertisement, Ready entry, and the
+warm peer's eligibility through the existing capability, reservation, project
+and account-admission paths. Both coding claim transports make the decision
+inside the write transaction before minting the lease and fence. An
+unavailable peer or an expired Ready window yields no locality hold. The
+existing shadow journal records the comparison.
+
+A runner host in the cohort sends `codingPlacement` (`requiredCapabilities`,
+`allocationVersion`, `physicalLaunchReady`) with each `POST` host report. The
+Task Server stores the poll with its own receive time; a report counts as
+fresh when the server receive time is less than `CodingPollLifetime` after
+`observedAt`, so a runner clock that leads the server is accepted. A report
+without `codingPlacement`, or an old snapshot, is stored with zero free slots.
+Permit acceptance must quote the `reportSequence` of the latest accepted
+report, and that poll must still be within `CodingPollLifetime` on the server
+clock. Otherwise, or when the canary prefers a warm peer, acceptance returns
+HTTP 409 with code `coding-poll-stale`, `host-slots-unavailable`,
+`host-advertisement-stale`, `warm-repository-preference` or another
+eligibility reason recorded in the shadow receipt.
+
 ## Author-check admission and lifecycle (AGT-4458)
 
 `AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
