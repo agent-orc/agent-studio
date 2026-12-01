@@ -92,6 +92,7 @@ public static class TaskCrudEndpoints
 
         group.MapGet("/", async (string? project, bool? includeFixtures, HttpContext ctx, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            using var work = scanner.BeginIndexWork("board-list");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/list",
                 loggerFactory.CreateLogger("TaskListProjection"),
@@ -130,7 +131,11 @@ public static class TaskCrudEndpoints
                 raw = ProjectAccessAuthorization.FilterTasks(ctx, scanner.ScanAllJobs(), projects).ToList();
                 if (projectRequested)
                     raw = raw.Where(job => WatchPathComparison.PathsEqual(job.WatchPath, projectWatchPath)).ToList();
-                if (includeFixtures != true) raw = raw.Where(j => !j.Fixture).ToList();
+                if (includeFixtures != true)
+                {
+                    TaskIndexWork.FilterRows(raw.Count);
+                    raw = raw.Where(j => !j.Fixture).ToList();
+                }
             }
             GitProjectionFreshness freshness;
             using (TaskSwitchTrace.Span("git-freshness"))
@@ -189,6 +194,7 @@ public static class TaskCrudEndpoints
 
         group.MapGet("/grouped", async (bool? includeFixtures, bool? includeLegacyReviewLane, bool? completedSummary, HttpContext context, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, BoardSourceSettings boardSource, BoardShadowWorker boardShadow, TaskServerBoardSource taskServerBoard, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            using var work = scanner.BeginIndexWork("board-grouped");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/grouped",
                 loggerFactory.CreateLogger("TaskListProjection"),
@@ -1424,7 +1430,7 @@ public static class TaskCrudEndpoints
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode);
+            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode, req.ThinkingLevel);
             return success ? Results.Ok() : Results.NotFound();
         });
 

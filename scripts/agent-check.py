@@ -3,6 +3,7 @@
 import argparse
 from collections import deque
 from contextlib import contextmanager, ExitStack
+import errno
 import fcntl
 import hashlib
 import json
@@ -11,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import shlex
 import signal
 import subprocess
@@ -158,11 +160,103 @@ def join_flight(active):
         fcntl.flock(flight, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return flight
+    with command_process(flight.fileno()) as (wait_for_exit, _):
+        if wait_for_exit is not None and not wait_for_exit(0):
+            return flight
     # No process is still running this flight. Followers that already opened
     # the file can still read its result after unlink.
     flight.close()
     active.unlink()
     return None
+
+
+def flight_record(fd):
+    contents = os.pread(fd, os.fstat(fd).st_size, 0)
+    try:
+        return json.loads(contents.splitlines()[-1])
+    except (IndexError, ValueError):
+        return None
+
+
+def write_flight_record(fd, record, *, kind="result"):
+    encoded = json.dumps(record).encode() + b"\n"
+    size = os.fstat(fd).st_size
+    # A launcher may have died or received a short write before the newline.
+    # Keep the next record on its own line so the reader can recover it.
+    if size and os.pread(fd, 1, size - 1) != b"\n":
+        encoded = b"\n" + encoded
+    if os.write(fd, encoded) != len(encoded):
+        raise OSError(f"Incomplete check {kind}")
+
+
+def process_identity(pid):
+    # The comm field may contain spaces and parentheses. Field 22 is the
+    # process start time in clock ticks. Field 3 is the process state.
+    stat = Path(f"/proc/{pid}/stat").read_bytes()
+    fields = stat.rsplit(b")", 1)[1].split()
+    return int(fields[19]), fields[0]
+
+
+def command_is_running(record):
+    try:
+        start, state = process_identity(record["pid"])
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return start == record["start"] and state not in (b"Z", b"X")
+
+
+def wait_for_proc_exit(record, timeout):
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while command_is_running(record):
+        delay = 0.1 if deadline is None else min(0.1, deadline - time.monotonic())
+        if delay <= 0:
+            return False
+        time.sleep(delay)
+    return True
+
+
+@contextmanager
+def command_process(fd):
+    record = flight_record(fd)
+    if not isinstance(record, dict) or "pid" not in record:
+        yield None, None
+        return
+    with ExitStack() as stack:
+        process = None
+        if hasattr(os, "pidfd_open"):
+            try:
+                process = os.pidfd_open(record["pid"])
+            except ProcessLookupError:
+                yield None, None
+                return
+            except OSError as error:
+                if error.errno != errno.ENOSYS:
+                    raise
+            else:
+                stack.callback(os.close, process)
+        if not command_is_running(record):
+            yield None, None
+        elif process is None:
+            yield lambda timeout: wait_for_proc_exit(record, timeout), record
+        else:
+            poll = select.poll()
+            poll.register(process, select.POLLIN)
+            yield lambda timeout: bool(poll.poll(None if timeout is None else math.ceil(timeout * 1000))), record
+
+
+def wait_for_interrupted_command(fd):
+    with command_process(fd) as (wait_for_exit, record):
+        if wait_for_exit is None:
+            return False
+        remaining = max(0, record["deadline"] - time.monotonic())
+        if wait_for_exit(remaining) or not command_is_running(record):
+            return False
+        try:
+            os.killpg(record["pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        wait_for_exit(None)
+        return True
 
 
 def stop_if_running(process):
@@ -173,10 +267,12 @@ def stop_if_running(process):
 
 def run_command(command, log, deadline, flight, output_lock=None):
     # The supervisor keeps the flight locked and enforces the timeout if the
-    # worker is killed. Build servers and other descendants never inherit it.
+    # worker is killed. The command records its identity before exec so a
+    # surviving caller can wait for it if the supervisor is killed.
     log_fd = log.fileno()
-    request = json.dumps([command, log_fd, deadline])
-    descriptors = (flight.fileno(), log_fd)
+    flight_fd = flight.fileno()
+    request = json.dumps([command, log_fd, deadline, flight_fd])
+    descriptors = (flight_fd, log_fd)
     if output_lock is not None:
         descriptors += (output_lock.fileno(),)
     supervisor = subprocess.Popen(
@@ -188,12 +284,13 @@ def run_command(command, log, deadline, flight, output_lock=None):
     finally:
         stop_if_running(supervisor)
     if supervisor.returncode:
+        timed_out = wait_for_interrupted_command(flight_fd)
         log.write(b"Error: check command supervisor was interrupted\n")
-        return 1, False, 0.0
+        return (124, True, 0.0) if timed_out else (1, False, 0.0)
     return json.loads(output)
 
 
-def wait_for_command(command, log, deadline):
+def wait_for_command(command, log, deadline, flight_fd):
     child = None
     shutdown_signal = None
 
@@ -209,20 +306,21 @@ def wait_for_command(command, log, deadline):
         return 124, True
     log.write(f"$ {shlex.join(command)}\n".encode())
     try:
-        try:
-            child = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True, env={**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"},
-            )
-        except OSError as error:
-            log.write(f"Error: {error}\n".encode())
-            return 1, False
+        request = json.dumps([command, log.fileno(), deadline, flight_fd])
+        child = subprocess.Popen(
+            [sys.executable, "-B", __file__, "--exec-command", request],
+            stdin=subprocess.DEVNULL, stderr=log,
+            start_new_session=True, pass_fds=(flight_fd, log.fileno()),
+        )
         if shutdown_signal is not None:
             interrupted(shutdown_signal, None)
         code = child.wait(timeout=max(0, deadline - time.monotonic()))
         return code if code >= 0 else 128 - code, False
     except subprocess.TimeoutExpired:
         return 124, True
+    except OSError as error:
+        log.write(f"Error: {error}\n".encode())
+        return 1, False
     finally:
         if child is not None and child.returncode is None:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -549,18 +647,18 @@ def run_worker(flight, commands, seconds, results, label, check, author=None):
 def worker_main(fd, request):
     commands, seconds, results, label, check, author = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
-    with os.fdopen(int(fd), "wb") as flight, lock_outputs(check) as output_lock:
+    with os.fdopen(int(fd), "wb", buffering=0) as flight, lock_outputs(check) as output_lock:
         if author is None:
             result = run_check(commands, seconds, Path(results), label, check, flight, output_lock)
         else:
             result = run_author(author, Path(results), flight, output_lock)
-        flight.write(json.dumps(result).encode())
+        write_flight_record(flight.fileno(), result)
 
 
 def command_main(request):
-    command, log_fd, deadline = json.loads(request)
+    command, log_fd, deadline, flight_fd = json.loads(request)
     with os.fdopen(log_fd, "wb", buffering=0) as log:
-        result = wait_for_command(command, log, deadline)
+        result = wait_for_command(command, log, deadline, flight_fd)
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         result = (*result, usage.ru_utime + usage.ru_stime)
     try:
@@ -570,15 +668,34 @@ def command_main(request):
         pass
 
 
+def exec_command(request):
+    command, log_fd, deadline, flight_fd = json.loads(request)
+    try:
+        # Keep the flight lock and the supervisor's status pipe until the
+        # record is visible. The check and its descendants get only the log.
+        pid = os.getpid()
+        start, _ = process_identity(pid)
+        write_flight_record(flight_fd, {"pid": pid, "start": start, "deadline": deadline},
+                            kind="command registration")
+        os.close(flight_fd)
+        os.dup2(log_fd, sys.stdout.fileno())
+        os.close(log_fd)
+        os.execvpe(command[0], command, {**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US", "NO_COLOR": "1"})
+    except OSError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
 def shared_result(key, commands, seconds, results, label, check, author=None):
     with check_flight(key, VERIFY_TEMP_ROOT if author is not None else None) as (writer, flight):
         if writer is not None:
             run_worker(writer, commands, seconds, results, label, check, author)
         fcntl.flock(flight, fcntl.LOCK_SH)
-        try:
-            return json.load(flight)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return 1, f"{label} | FAIL | interrupted"
+        record = flight_record(flight.fileno())
+        if isinstance(record, list) or (author is not None and isinstance(record, dict) and "receipt" in record):
+            return record
+        wait_for_interrupted_command(flight.fileno())
+        return 1, f"{label} | FAIL | interrupted"
 
 
 def main():
@@ -621,5 +738,7 @@ if __name__ == "__main__":
         worker_main(*sys.argv[2:])
     elif sys.argv[1:2] == ["--command"]:
         command_main(*sys.argv[2:])
+    elif sys.argv[1:2] == ["--exec-command"]:
+        raise SystemExit(exec_command(*sys.argv[2:]))
     else:
         raise SystemExit(main())

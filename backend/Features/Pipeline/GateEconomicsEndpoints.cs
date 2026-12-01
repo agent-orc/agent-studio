@@ -58,6 +58,19 @@ public static class GateEconomicsEndpoints
                 ? Results.StatusCode(StatusCodes.Status403Forbidden)
                 : Results.Ok(response);
         });
+        // Hourly integration-lane stages (AGT-4658): same permission and the
+        // same per-project filter as the gate economics collection above.
+        app.MapGet("/api/gate-economics/lane-hours", (HttpContext context, int? hours, string? project,
+            GateEconomicsProjection projection, ProjectRegistry registry) =>
+        {
+            if (hours is < 1 or > IntegrationLaneHours.MaxHours)
+                return Results.BadRequest(new { error = $"hours must be between 1 and {IntegrationLaneHours.MaxHours}" });
+            var response = projection.ReadLaneHours(hours ?? IntegrationLaneHours.DefaultHours, project,
+                AccessFilter(context, registry));
+            return response is null
+                ? Results.StatusCode(StatusCodes.Status403Forbidden)
+                : Results.Ok(response);
+        });
     }
 
     /// <summary>Null for an unrestricted caller; otherwise the project-membership test.</summary>
