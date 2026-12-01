@@ -16,6 +16,8 @@ internal sealed record DecisionDeskEffect(string Lane, string? FollowUp = null, 
 internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent, string Actor, DateTimeOffset RecordedAtUtc)
 {
     public string Status { get; init; } = "recorded";
+    public string? Subject { get; init; }
+    public bool JournalProjected { get; init; }
     public string? TargetLane { get; init; }
     public string? SourceLane { get; init; }
     public string? ApprovalId { get; init; }
@@ -61,6 +63,15 @@ internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAt
     }
 
     internal void Save(DecisionDeskReceipt receipt) => writer.WriteJson(PathFor(receipt.Id), receipt);
+
+    internal IEnumerable<string> ReceiptIds()
+    {
+        if (string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return [];
+        var folder = Path.GetDirectoryName(PathFor(""))!;
+        return Directory.Exists(folder)
+            ? Directory.GetFiles(folder, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>()
+            : [];
+    }
 
     private string PathFor(string id) => Path.Combine(configuration["TaskRepository"]
         ?? throw new InvalidOperationException("TaskRepository is required."), ".operator", "decision-desk", id + ".json");

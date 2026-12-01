@@ -311,6 +311,29 @@ and print styles for browser PDF output. Sending is disabled; the summary
 renderer contains only the masthead, coverage, front-page titles, importance
 numbers and an HTTPS sign-in link.
 
+## Decision Desk citations
+
+The Answered view reads `GET /api/operator/log?kind=decided`. Confirmed
+card commands enter the scoped journal once per receipt. Their journal rows
+show the applied effect and the authenticated actor. Delegated rows carry the
+delegating owner and the grant or approval recorded by the decision receipt.
+Legacy journal prose remains available with unknown attribution.
+
+After publishing an account, send the returned `scope`, `slug` and
+`revision` to `POST /api/operator/log/article` with the journal `project`
+and a `receiptIds` array. To attach legacy entries, pass their `cursor`
+values in the request's `cursors` array. A request can attach one revision
+to up to 50 entries in that project. Repeat the request to retry the same attachment. It returns a
+conflict if an entry already cites a different revision. The caller needs
+journal write access and Magazine read access. An account can cite the same
+project, its workspace, or the installation Magazine.
+
+A confirmed receipt can appear while its publication is pending. A legacy
+row without a citation shows publication as unknown. Readers need Magazine
+access to see and open a citation, and later edits preserve the cited revision.
+When Studio uses a standalone Task Server, journal entries and citations go to
+that authority. The article reader stays on Studio's Magazine store.
+
 ## Presenter decks (PT-9)
 
 After a weekly issue is published, the Watcher sweep writes an immutable

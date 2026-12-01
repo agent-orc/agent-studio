@@ -14,6 +14,7 @@ import { OperatorAttentionService, attentionReadDenied } from '../services/opera
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
 import { DecisionActionService, decisionError } from './decision-action.service';
+import { DecisionHistory, DecisionHistoryComponent, type DecisionJournalEntry } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
 import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
@@ -78,7 +79,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionHistoryComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -92,6 +93,15 @@ export class DecisionDeskComponent {
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
   readonly actions = inject(DecisionActionService);
+  private readonly journal = inject(DecisionHistory);
+  readonly journalEntries = signal<readonly DecisionJournalEntry[] | null>(null);
+  readonly journalError = signal(false);
+  readonly recentAnswers = computed(() => {
+    const projected = new Set(this.journalEntries()?.map(row => row.decision?.receiptId));
+    return this.actions.receipts().filter(({ receipt }) =>
+      receipt.status === 'applied' && receipt.effect && (receipt.id === this.openedReceipt() || !projected.has(receipt.id)));
+  });
+  private readonly openedReceipt = signal<string | null>(null);
   readonly receiptError = signal<string | null>(null);
   readonly receiptLoading = signal(false);
   private readonly injector = inject(Injector);
@@ -178,10 +188,17 @@ export class DecisionDeskComponent {
       const id = params.get('decisionReceipt');
       const project = params.get('decisionProject');
       if (!id || !project) return;
+      this.openedReceipt.set(id);
       this.view.set('answered');
+      this.receiptError.set(null);
       this.receiptLoading.set(true);
       const subscription = untracked(() => this.actions.read(project, id).subscribe({
-        next: () => this.receiptLoading.set(false),
+        next: receipt => {
+          this.receiptLoading.set(false);
+          if (receipt.status !== 'applied' || !receipt.effect) {
+            this.receiptError.set('This receipt has no confirmed outcome.');
+          }
+        },
         error: error => {
           this.receiptLoading.set(false);
           this.receiptError.set(decisionError(error, 'The receipt is unavailable or you do not have access.'));
@@ -243,6 +260,19 @@ export class DecisionDeskComponent {
       this.retry();
       this.history.set(null);
       const subscription = this.reads.history().subscribe(history => this.history.set(history));
+      onCleanup(() => subscription.unsubscribe());
+    });
+
+    effect(onCleanup => {
+      if (this.view() !== 'answered' || !this.allowed()) return;
+      this.retry();
+      this.journalEntries.set(null);
+      this.journalError.set(false);
+      const subscription = this.journal.read().subscribe({
+        next: entries => this.journalEntries.set(entries.sort((a, b) =>
+          Date.parse(b.timeUtc) - Date.parse(a.timeUtc) || b.cursor - a.cursor)),
+        error: () => this.journalError.set(true),
+      });
       onCleanup(() => subscription.unsubscribe());
     });
 

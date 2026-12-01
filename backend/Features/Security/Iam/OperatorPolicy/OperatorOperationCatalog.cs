@@ -230,6 +230,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/operator/attention/{}/cards/{}/send-back", OperatorOperationIds.CardSteer),
         new("POST", "/api/projects/{}/operator-admission/{}/preview", OperatorOperationIds.PersonaReportPublish),
         new("POST", "/api/operator/log", OperatorOperationIds.OperatorLogAppend),
+        new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
         new("POST", "/api/hosts/{}/inspect", OperatorOperationIds.HostInspect),

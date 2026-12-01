@@ -36,7 +36,7 @@ internal static class DecisionDeskActionEndpoints
         }
         group.MapGet("/attention/{project}/receipts/{receiptId}", (string project, string receiptId, HttpContext context,
             DecisionDeskActions desk, CancellationToken ct) => desk.Read(context, project, receiptId, ct))
-            .RequirePermission(IamPermissions.ProjectRead);
+            .WithMetadata(new OperatorJournalRoute()).RequirePermission(IamPermissions.ProjectRead);
     }
 }
 
@@ -44,7 +44,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
     ProjectRegistry projects, TaskScannerService scanner, OperatorCoordinationStore attention, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
     AgentStudio.Pipeline.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
-    AccessSecurityStore security, TimeProvider clock, ILogger<DecisionDeskActions> logger)
+    AccessSecurityStore security, TimeProvider clock, DecisionDeskJournal journal, ILogger<DecisionDeskActions> logger)
 {
     private static readonly object PreparedItem = new();
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
@@ -145,14 +145,15 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
 
         if (scanner.FindJob(intent.SubjectKey, project.StorageLocation) is not { } card)
             return Finish(receipt, StaleEvidence());
-        IReadOnlyList<OperatorEvidenceLink> evidence = [];
-        if (await CheckEvidence(context, receipt, card, ct, detail => evidence = detail.Evidence.Take(12).ToArray())
+        DecisionDeskDetail? verified = null;
+        if (await CheckEvidence(context, receipt, card, ct, detail => verified = detail)
             is { } refusal)
             return Finish(receipt, refusal);
         submission.Receipt = receipt with
         {
             SourceLane = card.State,
-            Evidence = evidence,
+            Subject = verified!.Title,
+            Evidence = verified.Evidence.Take(12).ToArray(),
             Timeline = "/api/tasks/" + Uri.EscapeDataString(card.Id) + "/timeline?project=" + Uri.EscapeDataString(project.Id),
         };
         return null;
@@ -223,15 +224,15 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
 
         if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
         {
-            return Persist(Applied(accepted, accepted.Effect ?? new DecisionDeskEffect(TaskStates.Completed)));
+            return await PersistApplied(Applied(accepted, accepted.Effect ?? new DecisionDeskEffect(TaskStates.Completed)), applying);
         }
         if (command.Action == DecisionDeskActionEndpoints.SendBack)
         {
             var recovered = await RecoverSendBack(project, accepted, applying);
-            return recovered is null ? Finish(accepted, result) : Persist(recovered);
+            return recovered is null ? Finish(accepted, result) : await PersistApplied(recovered, applying);
         }
         var effect = RecoverAcceptanceEffect(project, accepted);
-        return effect is null ? Finish(accepted, result) : Persist(Applied(accepted, effect));
+        return effect is null ? Finish(accepted, result) : await PersistApplied(Applied(accepted, effect), applying);
     }
 
     private async Task<IResult?> BeginApply(HttpContext context, DecisionDeskReceipt receipt, TaskInfo card,
@@ -277,7 +278,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         if (Project(project) is not { } registered || !CanRead(context, registered)) return Results.NotFound();
         // Receipts are atomically replaced. Readers can see the recorded
         // command while the owner is still applying it.
-        var acquired = await store.Gate.WaitAsync(0, ct);
+        var acquired = !attention.UsesTaskServer && await store.Gate.WaitAsync(0, ct);
         try
         {
             var receipt = store.Read(receiptId);
@@ -292,7 +293,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
     {
         var reconciled = await ReconcileCore(project, receipt, ct);
         if (reconciled != receipt) store.Save(reconciled);
-        return reconciled;
+        return await journal.ProjectAsync(reconciled, ct);
     }
 
     private async Task<DecisionDeskReceipt> ReconcileCore(ProjectRecord project, DecisionDeskReceipt receipt, CancellationToken ct)
@@ -415,6 +416,12 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
             ProofRoute = uncovered is null ? null
                 : "/api/projects/" + Uri.EscapeDataString(receipt.Intent.Project) + "/external-verifications",
         });
+    }
+
+    private async Task<IResult> PersistApplied(DecisionDeskReceipt receipt, CancellationToken ct)
+    {
+        store.Save(receipt);
+        return Reply(await journal.ProjectAsync(receipt, ct));
     }
 
     private IResult Persist(DecisionDeskReceipt receipt)

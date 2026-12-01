@@ -15,15 +15,15 @@
   <div class="desk-views">
     <sui-segmented-control ariaLabel="Decision Desk views" [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
   </div>
-
   @if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> }
       @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @for (entry of actions.receipts(); track entry.receipt.id) {
+      @for (entry of recentAnswers(); track entry.receipt.id) {
         <div class="desk-answer"><app-decision-receipt [entry]="entry" [linkTemplate]="evidenceLink" /></div>
       }
+      <app-decision-history [entries]="journalEntries()" [error]="journalError()" />
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {
@@ -53,7 +53,7 @@
             </article>
           }
         } @empty {
-          @if (!actions.receipts().length && !receiptLoading() && !receiptError()) {
+          @if (journalEntries()?.length === 0 && !journalError() && !recentAnswers().length && !receiptLoading() && !receiptError()) {
             <p role="status">No recorded answers available.</p>
           }
         }
