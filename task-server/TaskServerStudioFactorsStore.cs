@@ -256,10 +256,9 @@ public sealed partial class TaskServerStore
                 ct, transaction, ("$step", acceptedStep), ("$user", userId));
             return;
         }
-        if (stepUp && matchedStep is not null)
+        var matched = code is null ? null : hashes.FirstOrDefault(hash => SecondFactorCodes.VerifyRecoveryCode(code, hash));
+        if (matched is null && stepUp && matchedStep is not null)
             throw new StudioAuthenticationException("totp-already-used", "This authenticator code has already been used. Wait for the next code.");
-        var matched = stepUp || code is null
-            ? null : hashes.FirstOrDefault(hash => SecondFactorCodes.VerifyRecoveryCode(code, hash));
         if (matched is null)
             throw new StudioAuthenticationException(string.IsNullOrWhiteSpace(code) ? "second-factor-required" : "invalid-second-factor",
                 "A valid second factor is required.");
