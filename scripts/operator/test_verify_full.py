@@ -230,12 +230,13 @@ class VerifyFullTests(unittest.TestCase):
         self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
 
     def test_signal_during_terminal_publication_controls_receipt_log_and_exit(self):
-        for surface in ("log", "receipt", "receipt-with-failed-retry"):
+        for surface in ("log", "staging", "staging-with-failed-retry"):
             with self.subTest(surface=surface):
                 attempt = self.make_attempt()
                 previous = signal.signal(signal.SIGTERM, attempt.interrupt)
                 self.addCleanup(signal.signal, signal.SIGTERM, previous)
                 write = attempt.log.write
+                stage = verify_full.stage_json
                 replace = Path.replace
 
                 def interrupt_during_log(line):
@@ -243,26 +244,27 @@ class VerifyFullTests(unittest.TestCase):
                         signal.raise_signal(signal.SIGTERM)
                     return write(line)
 
-                def interrupt_during_replace(source, target):
-                    if target.name == "receipt.json" and surface == "receipt-with-failed-retry":
-                        if json.loads(source.read_text())["exitCode"] == 143:
-                            raise OSError(errno.ENOSPC, "Fixture interrupted receipt replace failed")
-                    result = replace(source, target)
-                    if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
+                def interrupt_during_stage(path, receipt):
+                    stage(path, receipt)
+                    if receipt["status"] == "green":
                         signal.raise_signal(signal.SIGTERM)
-                    return result
+
+                def fail_interrupted_replace(source, target):
+                    if surface == "staging-with-failed-retry" and json.loads(source.read_text())["exitCode"] == 143:
+                        raise OSError(errno.ENOSPC, "Fixture interrupted receipt replace failed")
+                    return replace(source, target)
 
                 if surface == "log":
                     mock = patch.object(attempt.log, "write", side_effect=interrupt_during_log)
                 else:
-                    mock = patch.object(Path, "replace", autospec=True, side_effect=interrupt_during_replace)
-                with mock:
+                    mock = patch.object(verify_full, "stage_json", side_effect=interrupt_during_stage)
+                with mock, patch.object(Path, "replace", autospec=True, side_effect=fail_interrupted_replace):
                     self.assertEqual(attempt.run(self.commit), 143)
 
                 receipt = json.loads((attempt.directory / "receipt.json").read_text())
                 self.assertEqual(receipt["status"], "incomplete")
                 log = Path(attempt.log.name).read_text()
-                if surface == "receipt-with-failed-retry":
+                if surface == "staging-with-failed-retry":
                     self.assertIsNone(receipt["exitCode"])
                     self.assertIsNone(receipt["finishedAtUtc"])
                     self.assertNotIn("=== DONE ", log)
@@ -272,76 +274,43 @@ class VerifyFullTests(unittest.TestCase):
                 self.assertIn(f"=== DONE {receipt['finishedAtUtc']} status=incomplete rc=143", log)
                 self.assertEqual(log.count("=== DONE "), 1)
 
-    def test_signal_with_failed_checkpoint_link_exits_with_signal_code(self):
-        attempt = self.make_attempt()
-        previous = signal.signal(signal.SIGTERM, attempt.interrupt)
-        self.addCleanup(signal.signal, signal.SIGTERM, previous)
-
-        def fail_link(path, target):
-            signal.raise_signal(signal.SIGTERM)
-            raise OSError(errno.EPERM, "Fixture link failed")
-
-        with patch.object(Path, "hardlink_to", autospec=True, side_effect=fail_link):
-            self.assertEqual(attempt.run(self.commit), 143)
-
-        receipt = json.loads((attempt.directory / "receipt.json").read_text())
-        self.assertEqual(receipt["status"], "incomplete")
-        self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
-
-    def test_late_signal_with_failed_restore_preserves_incomplete_checkpoint(self):
-        for rollback in ("republish", "withdraw", "overwrite", "retain-checkpoint"):
-            with self.subTest(rollback=rollback):
+    def test_signal_at_receipt_commit_keeps_receipt_log_and_exit_consistent(self):
+        for rename_fails in (False, True):
+            with self.subTest(rename_fails=rename_fails):
                 attempt = self.make_attempt()
                 previous = signal.signal(signal.SIGTERM, attempt.interrupt)
                 self.addCleanup(signal.signal, signal.SIGTERM, previous)
                 replace = Path.replace
-                unlink = Path.unlink
-                copyfile = shutil.copyfile
 
-                def interrupt_then_fail_restore(source, target):
-                    if source.name == "receipt.checkpoint":
-                        raise OSError(errno.EIO, "Fixture restore failed")
-                    if rollback != "republish" and attempt.interruption and source.name == "receipt.tmp":
-                        raise OSError(errno.EIO, "Fixture checkpoint copy publication failed")
-                    result = replace(source, target)
-                    if target.name == "receipt.json" and json.loads(target.read_text())["status"] == "green":
+                def interrupt_at_commit(source, target):
+                    if target.name == "receipt.json" and json.loads(source.read_text())["status"] == "green":
+                        if rename_fails:
+                            signal.raise_signal(signal.SIGTERM)
+                            raise OSError(errno.EIO, "Fixture terminal rename failed")
+                        replace(source, target)
                         signal.raise_signal(signal.SIGTERM)
-                    return result
+                        return target
+                    return replace(source, target)
 
-                def withdraw_receipt(path, *args, **kwargs):
-                    if rollback in ("overwrite", "retain-checkpoint") and path.name == "receipt.json":
-                        raise OSError(errno.EIO, "Fixture receipt withdrawal failed")
-                    return unlink(path, *args, **kwargs)
-
-                def copy_checkpoint(source, target):
-                    if rollback == "retain-checkpoint" and target.name == "receipt.json":
-                        raise OSError(errno.EIO, "Fixture in-place restore failed")
-                    return copyfile(source, target)
-
-                with (
-                    patch.object(Path, "replace", autospec=True, side_effect=interrupt_then_fail_restore),
-                    patch.object(Path, "unlink", autospec=True, side_effect=withdraw_receipt),
-                    patch.object(shutil, "copyfile", side_effect=copy_checkpoint) as copy,
-                ):
-                    self.assertEqual(attempt.run(self.commit), 143)
+                with patch.object(Path, "replace", autospec=True, side_effect=interrupt_at_commit) as rename:
+                    self.assertEqual(attempt.run(self.commit), 143 if rename_fails else 0)
 
                 receipt_path = attempt.directory / "receipt.json"
-                backup = attempt.directory / "receipt.checkpoint"
-                if rollback in ("overwrite", "retain-checkpoint"):
-                    copy.assert_called_with(backup, receipt_path)
-                self.assertEqual(receipt_path.exists(), rollback != "withdraw")
-                self.assertEqual(backup.exists(), rollback != "republish")
-                checkpoints = [receipt_path] if rollback in ("republish", "overwrite") else []
-                if backup.exists():
-                    checkpoints.append(backup)
-                for checkpoint in checkpoints:
-                    receipt = json.loads(checkpoint.read_text())
+                terminal_source = receipt_path.with_suffix(".tmp")
+                self.assertEqual(rename.call_args.args, (terminal_source, receipt_path))
+                self.assertFalse(terminal_source.exists())
+                receipt = json.loads(receipt_path.read_text())
+                log = Path(attempt.log.name).read_text()
+                if rename_fails:
                     self.assertEqual(receipt["status"], "incomplete")
                     self.assertIsNone(receipt["exitCode"])
                     self.assertIsNone(receipt["finishedAtUtc"])
-                    self.assertEqual(receipt["steps"][0]["status"], "green")
-                self.assertFalse((attempt.directory / "receipt.tmp").exists())
-                self.assertNotIn("=== DONE ", Path(attempt.log.name).read_text())
+                    self.assertNotIn("=== DONE ", log)
+                else:
+                    self.assertEqual(receipt["status"], "green")
+                    self.assertEqual(receipt["exitCode"], 0)
+                    self.assertIn(f"=== DONE {receipt['finishedAtUtc']} status=green rc=0", log)
+                    self.assertEqual(log.count("=== DONE "), 1)
 
     def test_signal_during_final_host_sample_controls_receipt_log_and_exit(self):
         attempt = self.make_attempt()
