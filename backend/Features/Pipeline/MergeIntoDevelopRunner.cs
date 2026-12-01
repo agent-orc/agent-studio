@@ -717,7 +717,8 @@ public sealed partial class MergeIntoDevelopRunner
                 && _taskMutations is not null
                 && !_taskMutations.RecordMechanicalRebaseOnFolder(
                     jobFolderPath,
-                    result.RebasedCommits))
+                    result.RebasedCommits,
+                    seedEmptyChainFor: reviewSubject))
             {
                 var rollback = string.IsNullOrWhiteSpace(result.PreviousIntegrationSha)
                     ? null
@@ -1292,7 +1293,8 @@ public sealed partial class MergeIntoDevelopRunner
             attributionHandled = true;
             if (!_taskMutations.RecordMechanicalRebaseOnFolder(
                     jobFolderPath,
-                    developMerge.RebasedCommits))
+                    developMerge.RebasedCommits,
+                    seedEmptyChainFor: ReviewSubjectStore.Read(jobFolderPath)))
             {
                 var rollback = string.IsNullOrWhiteSpace(developMerge.PreviousIntegrationSha)
                     ? null
