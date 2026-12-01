@@ -97,6 +97,10 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
                     item.Key == occurrence && item.State == "held") is { } held
                     => row.Update(held with { State = "pending", Reason = null }),
+                // A cancelled assignment only rechecks a card already written for its reservation; it admits nothing new.
+                "retry" when row.State == "cancelled" && row.Occurrences.FirstOrDefault(item =>
+                    item.Key == occurrence && NeedsCardReconciliation(item)) is { } unlinked
+                    => row.Update(Cancel(row, unlinked)),
                 _ => throw Conflict("That action is unavailable in the current assignment state."),
             };
             return (state.Put(next), next);
@@ -283,11 +287,11 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
     private InstallationAssignment ReconcileCancelled(InstallationAssignment row)
     {
         var updated = row;
+        // The cancel validation links a matching card, keeps a mismatched card held and releases a missing card's reservation.
         foreach (var item in row.Occurrences.Where(NeedsCardReconciliation))
         {
-            if (item.Reservation is { } action && FindUnlinkedCard(action) is { } card
-                && Matches(card, item.Key, row.Revisions[item.Revision - 1]))
-                updated = updated.Update(Drafted(item, action, card.Id));
+            var next = Cancel(row, item);
+            if (next != item) updated = updated.Update(next);
         }
         return updated;
     }
