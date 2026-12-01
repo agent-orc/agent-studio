@@ -91,12 +91,14 @@ public sealed partial class TaskServerStore
                 if (IsCodingPlacementHost(request.HostId))
                 {
                     var coding = request.CodingPlacement;
-                    var fresh = coding is not null && HostPlacementPolicy.IsFresh(
-                        request.ObservedAt, receivedAt, HostPlacementPolicy.CodingPollLifetime);
+                    // Age is judged on the Task Server clock: a runner clock that leads the
+                    // server must not zero the slots, and the stored poll ages from receipt.
+                    var fresh = coding is not null
+                        && receivedAt - request.ObservedAt < HostPlacementPolicy.CodingPollLifetime;
                     var free = fresh ? Math.Max(0, request.Capacity.Free - request.Capacity.Queued) : 0;
                     await SaveCodingPollAsync(connection, transaction, runnerId, request.InstanceId, free,
                         coding?.RequiredCapabilities, coding?.AllocationVersion, coding?.PhysicalLaunchReady ?? false,
-                        fresh ? request.ObservedAt : receivedAt, ct, request.Sequence);
+                        receivedAt, ct, request.Sequence);
                 }
                 acceptedSequence = request.Sequence;
                 await AuditAsync(connection, transaction, actorId, "host.report.accepted", "runner", runnerId,

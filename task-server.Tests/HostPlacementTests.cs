@@ -292,10 +292,24 @@ public sealed class HostPlacementTests
     private static ClaimRequest Claim(string host)
         => new(host + "-runner", "instance", EffectiveMaxParallelism: 2, RuntimeCapacityAppliedVersion: 1);
 
+    [Fact]
+    public async Task Runner_clock_ahead_of_server_keeps_fresh_cohort_capacity_admissible()
+    {
+        using var temp = new TempDirectory();
+        var (store, clock, project, _) = await CohortAsync(temp.Path);
+        await store.CreateTaskAsync(project.ProjectId, new("Card", "Work", "2-ready"), "test", default);
+        var report = await ReportAsync(store, clock, "warm", 1, skew: TimeSpan.FromMinutes(2));
+        var permit = Assert.Single(report.AvailableWork);
+        var request = new WorkPermitAcceptRequest(HostOrchestratorContract.Current, "warm", "instance", "warm-runner",
+            1, report.PolicyVersion, "warm-skew", RuntimeCapacityAppliedVersion: 1);
+        var accepted = await store.AcceptWorkPermitAsync(permit.PermitId, request, "warm-runner", default);
+        Assert.Equal("accepted", accepted.Status);
+    }
+
     private static Task<HostReportResponse> ReportAsync(TaskServerStore store, ManualTimeProvider clock,
-        string host, long sequence, int slots = 1)
+        string host, long sequence, int slots = 1, TimeSpan skew = default)
         => store.AcceptHostReportAsync(host + "-runner",
-            new(HostOrchestratorContract.Current, host, "instance", sequence, clock.GetUtcNow().UtcDateTime,
+            new(HostOrchestratorContract.Current, host, "instance", sequence, clock.GetUtcNow().UtcDateTime + skew,
                 new(2, slots, 0, 0, slots), [], [], [], [], CodingPlacement: new([], 1, false)), host + "-runner", default);
 
     [Fact]
