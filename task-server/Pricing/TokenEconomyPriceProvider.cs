@@ -10,13 +10,28 @@ namespace AgentStudio.Tokens;
 public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPricing
 {
     // Declared before Source: static initializers run in textual order and
-    // CreateCatalog reads this date.
+    // CreateCatalog reads these fields.
     private static readonly DateTime Gpt62Release = new(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
+
+    // Ids whose listing comes from a local seed with only the short-context
+    // tariff; CreateCatalog fills it. Empty once the pinned package publishes
+    // them (TE-82), whose prompt-size tiers then price long context.
+    private static readonly HashSet<string> ShortContextOnlySeeds = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
 
     /// <summary>Codex credits per MTok are the list price times this rate.</summary>
     public const decimal CodexCreditsPerUsd = 25m;
+
+    /// <summary>
+    /// Largest request prompt the local GPT-6.2 seeds price. Above it the
+    /// provider bills the whole request at the long-context tariff, which the
+    /// seeds record only in their note.
+    /// </summary>
+    public const long Gpt62ShortContextMaxPromptTokens = 272_000;
+
+    /// <summary>Incomplete reason for a seeded GPT-6.2 request above the short-context limit.</summary>
+    public const string UnsupportedLongContext = "unsupported-long-context";
 
     private static EconomyPricing.ModelPriceCatalog CreateCatalog()
     {
@@ -52,6 +67,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             }
             .Where(seed => published.Find(seed.ModelId) is null)
             .ToArray();
+        foreach (var seed in seeds.Where(seed => seed.Vendor == "openai"))
+            ShortContextOnlySeeds.Add(seed.ModelId);
         return seeds.Length == 0
             ? published
             : new EconomyPricing.ModelPriceCatalog(published.Listings.Concat(seeds));
@@ -76,6 +93,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                 VerifiedOn = new DateOnly(2026, 11, 18),
                 Note = "Standard short-context API tariff (<=272K input), 30-minute cache writes. "
                        + longContext
+                       + " Long-context requests and Fast or Ultrafast service tiers (Ultrafast 3x through 2027-02-28)"
+                       + " are not priced by this entry."
                        + $" Codex credits: {input * CodexCreditsPerUsd:0.##} input, {cacheRead * CodexCreditsPerUsd:0.##} cached input,"
                        + $" {output * CodexCreditsPerUsd:0.##} output per MTok (list price x {CodexCreditsPerUsd:0}).",
             }],
@@ -124,6 +143,15 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             && datedPrice.PromptSizeTiers.All(tier => promptUpperBound < tier.MinPromptTokens))
             cost = Source.ComputeCost(key, new EconomyPricing.TokenUsage(inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, PromptTokens: promptUpperBound), atUtc);
+
+        // A seeded GPT-6.2 request with known prompt size above the limit
+        // belongs to the long-context tariff: never report the short-context
+        // amount for it. Aggregates without request-size evidence keep the
+        // standard short-context estimate that the price note describes.
+        if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice
+            && cost.ModelId is { } seededId && ShortContextOnlySeeds.Contains(seededId))
+            return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, seededId, ModelKnown: false, cost.Status,
+                PriceBasis: null, IncompleteReason: UnsupportedLongContext);
 
         if (!cost.HasPrice || cost.Total is null || cost.Price is null)
         {

@@ -144,39 +144,3 @@ public sealed record RuntimeEventListResponse(
     string ProjectId,
     IReadOnlyList<RuntimeEventDto> Events,
     DateTime GeneratedAt);
-
-// ---- Token pricing ---------------------------------------------------------
-
-/// <summary>
-/// <c>task-server</c> cannot reference <c>backend</c> or the pinned
-/// <c>TokenEconomy</c> package (an architecture test enforces the
-/// boundary), so this calculator is a small, clearly-labeled placeholder
-/// rate table rather than the real historical catalog documented in
-/// <c>docs/system/domains/token-pricing.md</c>. It covers only the current
-/// tiers named in <c>docs/system/domains/model-routing-policy.md</c>
-/// (Sonnet 5, Opus 4.8, Haiku 4.5).
-/// </summary>
-public sealed record CalculateTokenPricingRequest(
-    string Model,
-    long InputTokens,
-    long OutputTokens,
-    long CacheReadTokens = 0,
-    long CacheCreationTokens = 0);
-
-public sealed record TokenPricingBreakdownDto(
-    string Model,
-    long InputTokens,
-    long OutputTokens,
-    long CacheReadTokens,
-    long CacheCreationTokens,
-    decimal InputCost,
-    decimal OutputCost,
-    decimal CacheReadCost,
-    decimal CacheCreationCost,
-    decimal TotalCost,
-    string Currency,
-    decimal InputRatePerMillionTokens,
-    decimal OutputRatePerMillionTokens,
-    decimal CacheReadRatePerMillionTokens,
-    decimal CacheCreationRatePerMillionTokens,
-    string PriceSource);

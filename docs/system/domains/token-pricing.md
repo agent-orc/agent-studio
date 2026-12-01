@@ -1,10 +1,12 @@
 # Token pricing
 
-> **Status (2026-11-18):** Live on exactly pinned `TokenEconomy` 0.3.9,
+> **Status (2026-12-01):** Live on exactly pinned `TokenEconomy` 0.3.9,
 > including historical prices for the GPT-5.6 family, the GPT-5.5 family
 > (GPT-5.5, GPT-5.5 Pro, the GPT-5.5 Cyber preview), and the Claude 5 /
-> Sonnet 4.6 family. Dated Fable 5.2 and GPT-6.2 seeds supplement this
-> version until Token Economy TE-82 is available in the pinned package.
+> Sonnet 4.6 family. 0.3.9 is the latest public NuGet release (checked
+> 2026-12-01); Token Economy TE-82 (Fable 5.2, GPT-6.2 Sol and Astra) is merged
+> in source but not released. Dated Fable 5.2 and GPT-6.2 seeds supplement the
+> pin until a published release carries those entries.
 > Haiku 5.5 aliases resolve through the
 > shared model registry; the catalog owns its historical prices and
 > prompt-size tiers.
@@ -47,12 +49,44 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note and not priced, as for
-GPT-6.1 Sol. Ultrafast service tiers (3x the standard rate until 2027-02-28)
+16 / 0.80 / 20 / 60) is recorded in the price note only. Unlike GPT-6.1 Sol,
+whose published 0.3.9 entry carries it as a prompt-size tier, the seeds cannot
+compute it. Ultrafast service tiers (3x the standard rate until 2027-02-28)
 are not inferred from a model id. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
 before 2026-11-17 stay `NoPriceForDate`.
+
+### GPT-6.2 reporting coverage (AGT-4388)
+
+While the GPT-6.2 seeds are in force, every reported GPT-6.2 amount is a
+standard-tier, short-context list-price estimate. It is never a verified
+long-context or service-tier amount:
+
+- Each price basis carries the 17 November `validFrom`, the provider source
+  URL, and a note that starts `Standard short-context API tariff (<=272K
+  input)` and states that long-context requests and Fast or Ultrafast service
+  tiers are not priced by the entry. The calculation dialog renders that note
+  beside the source and effective date.
+- A request with known prompt size above
+  `TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens` (272,000) is
+  unpriced: `modelKnown` is false, the amount is null or zero with no price
+  basis, and `incompleteReason` is `unsupported-long-context`. This applies to
+  `POST /api/token-pricing/calculate` items with `promptTokens` and to the
+  Task Server model-call ledger, which stores the same reason as its price
+  status.
+- Aggregates without request-size evidence (run ledgers, summaries) keep the
+  short-context estimate described by the note. They do not claim that no
+  request crossed 272K.
+- The model-call ledger prices only calls with a recorded `standard` service
+  tier. Historical import rejects any other tier, and live capture records no
+  tier, so those calls stay `unknown-service-tier`. No Fast or Ultrafast
+  multiplier is applied anywhere.
+
+When a published TokenEconomy release carries GPT-6.2 with prompt-size tiers,
+that entry replaces the seed. Long-context requests are then priced at the
+published tier, and aggregates above the first tier without request-size
+evidence become `AmbiguousPromptSize`, as for GPT-6.1 Sol today.
 
 The adapter is exposed through `ITokenPriceProvider` and the scalar `ITokenPricing` contract. `AddTokenUsage` registers
 one singleton provider and one singleton `ITokenPricing` service. There is no
@@ -64,6 +98,13 @@ package directly.
 `ModelIdentity.Resolve` owns the model id, display label, and CLI projection for
 catalog ids, aliases, display labels, and bare `sonnet` / `opus` aliases.
 `ITokenPricing.Estimate` resolves through it before calling TokenEconomy.
+Bare aliases keep their dated identity: historical `sonnet` and `opus`
+receipts resolve to `claude-sonnet-5` and `claude-opus-5` and are priced at
+their recorded timestamp, so a receipt before that model's first price stays
+`NoPriceForDate`. They never move to a newer family that the CLI alias may name
+today, such as `claude-sonnet-5-5`. New runs record the exact model id; the
+seeded identities are `claude-fable-5-2` (alias `claude-fable-5.2`),
+`gpt-6.2-sol`, and `gpt-6.2-astra`.
 Per-project, workspace, and ad-hoc `byModel` rows carry `modelId` and `cli`;
 `model` is a display label. Historical receipts that stored labels resolve on
 read, without changing `task.json`. `GET /api/token-pricing/unpriced-models`
@@ -156,7 +197,12 @@ unpriced calls instead of treating them as zero-cost calls.
 items and returns the exact historical catalog entry used for each item:
 input, output, cache-read, and cache-write rates per million tokens, component
 costs, currency, price source, and effective date. The shared frontend cost
-breakdown dialog is the only renderer for this contract. Cost launchers pass
+breakdown dialog is the only renderer for this contract. The Task Server
+has no pricing calculator: its placeholder
+`POST /api/v1/studio/token-pricing/calculate` carried three hard-coded Claude
+rates and no GPT-6.2 entry, had no caller, and was retired in AGT-4388. The
+route-ownership inventory lists that operation as a future Task Server
+route, which must use this provider when it is added. Cost launchers pass
 the recorded run timestamp where one exists so the dialog and aggregate use
 the same historical period.
 
@@ -183,11 +229,12 @@ the shared consumers.
 
 ## Updating the exact package pin
 
-1. Verify that the intended published TokenEconomy release contains prices and `ValidFrom` history for every newly active model family.
-2. Update the exact `TokenEconomy` `PackageReference` and the public-package check in `scripts/check-public-docs.mjs` to the same version.
-3. Restore and build the backend so any `ITokenPriceProvider` or `TokenEconomyPriceProvider` API change fails at the adapter boundary.
-4. Run `TokenPricingTests` plus the token-summary and pipeline-cost regressions, including a historical timestamp for each newly priced family.
-5. Run the focused task-detail Playwright proof and preserve light- and dark-theme screenshots when aggregate rendering changes.
+1. Verify that the intended published TokenEconomy release contains prices and `ValidFrom` history for every newly active model family, including the aliases and historical effective dates of every local seed it replaces (Fable 5.2 from 2026-11-09, GPT-6.2 Sol and Astra from 2026-11-17). Until then the dated seeds stay.
+2. Update the exact `TokenEconomy` `PackageReference` in both `backend/OrchestratorApi.csproj` and `task-server/TaskServer.csproj`. `scripts/check-public-docs.mjs --verify-registry` reads the pin from those projects and confirms it is published on NuGet.
+3. Remove only the seeds whose published entry now exists. A published entry already wins at runtime, so a redundant seed is dead code, not a behavior switch.
+4. Restore and build the backend so any `ITokenPriceProvider` or `TokenEconomyPriceProvider` API change fails at the adapter boundary.
+5. Run `TokenPricingTests` plus the token-summary and pipeline-cost regressions, including a historical timestamp for each newly priced family.
+6. Run the focused task-detail Playwright proof and preserve light- and dark-theme screenshots when aggregate rendering changes.
 
 ## Diagnostic HTTP reads (AGT-3952)
 

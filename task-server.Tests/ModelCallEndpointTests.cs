@@ -78,6 +78,45 @@ public sealed partial class ModelCallEndpointTests
     }
 
     [Fact]
+    public async Task Seeded_gpt62_request_above_short_context_is_never_priced_at_the_short_tariff()
+    {
+        using var directory = new TempDirectory();
+        var credential = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var after = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
+        var clock = new ManualTimeProvider(after.AddDays(1));
+        var at = after.ToUnixTimeMilliseconds();
+        var beforeRelease = new DateTimeOffset(2026, 11, 16, 23, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var batch = new HistoricalModelCallBatch(new string('c', 64), [
+            new("AGT-1", 1, 1, at, 1, "work", "gpt-6.2-sol", "medium", 272_000, 200_000, 1_000, null, ServiceTier: "standard"),
+            new("AGT-1", 1, 2, at, 1, "work", "gpt-6.2-sol", "medium", 272_001, 200_000, 1_000, null, ServiceTier: "standard"),
+            new("AGT-1", 1, 3, at, 1, "work", "gpt-6.2-astra", "high", 300_000, 0, 1_000, null),
+            new("AGT-1", 1, 4, beforeRelease, 1, "work", "gpt-6.2-sol", "medium", 1_000, 0, 100, null, ServiceTier: "standard"),
+        ]);
+        const string project = "long-context-project";
+        await using var factory = new Factory(directory.Path, credential, Guid.NewGuid().ToString("N"), clock);
+        using var owner = Client(factory, credential);
+        await PostAsync(owner, "/api/v1/workspaces", new CreateWorkspaceRequest("Ledger", "ledger-workspace"));
+        await PostAsync(owner, "/api/v1/projects", new CreateProjectRequest("ledger-workspace", "Ledger", "AGT", project));
+        await PostAsync(owner, $"/api/v1/projects/{project}/tasks", new CreateTaskRequest("Coding card", TaskKey: "AGT-1"));
+        using var importer = Client(factory, await ProvisionImporterAsync(owner));
+        await ImportAsync(importer, $"/api/v1/management/model-calls/{project}/historical-import", batch);
+
+        var window = (await owner.GetFromJsonAsync<ModelCallWindow>(
+            $"/api/v1/projects/{project}/model-calls/query?fromMs={beforeRelease}&untilMs={at + 1}&card=AGT-1&run=1"))!;
+        var rows = window.Responses.OrderBy(row => row.Ordinal).ToArray();
+        Assert.Equal(new[] { "priced", "unsupported-long-context", "unknown-service-tier", "NoPriceForDate" },
+            rows.Select(row => row.PriceStatus));
+        Assert.Equal(1, window.Totals.PricedCalls);
+        var shortContext = (await owner.GetFromJsonAsync<ModelCallDetail>(
+            $"/api/v1/projects/{project}/model-calls/{rows[0].Id}"))!;
+        // 72,000 fresh x $2 + 200,000 cached x $0.10 + 1,000 output x $10 per MTok.
+        Assert.Equal(0.144m + 0.02m + 0.01m, shortContext.ListUsd);
+        var longContext = (await owner.GetFromJsonAsync<ModelCallDetail>(
+            $"/api/v1/projects/{project}/model-calls/{rows[1].Id}"))!;
+        Assert.Null(longContext.ListUsd);
+    }
+
+    [Fact]
     public async Task Historical_import_is_scoped_replayable_revisable_and_durable()
     {
         using var directory = new TempDirectory();

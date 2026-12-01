@@ -308,6 +308,92 @@ public class TokenPricingTests
         Assert.Equal(cli, identity.Cli);
     }
 
+    // Dated local seeds stand in for TokenEconomy TE-82 until a published
+    // release carries these listings; a published entry replaces the seed.
+    [Theory]
+    [InlineData(ModelIds.Gpt62Sol, 2.00, 0.10, 10.00, 2.50)]
+    [InlineData(ModelIds.Gpt62Astra, 8.00, 0.40, 40.00, 10.00)]
+    public void Gpt62_prices_the_standard_short_context_tariff_from_17_November(
+        string model, double input, double cachedInput, double output, double cacheWrite)
+    {
+        var release = new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
+
+        var before = TokenTestServices.Pricing().Estimate(model, 1_000_000, 0, 0, 0, release.AddTicks(-1));
+        Assert.False(before.ModelKnown);
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, before.Status);
+        Assert.Null(before.PriceBasis);
+
+        var cost = TokenTestServices.Pricing().Estimate(model, 1_000_000, 1_000_000, 1_000_000, 1_000_000, release);
+        Assert.True(cost.ModelKnown);
+        Assert.Equal(model, cost.ModelId);
+        var basis = cost.PriceBasis!;
+        Assert.Equal(release, basis.ValidFrom);
+        Assert.Equal((decimal)input, basis.InputPerMillion);
+        Assert.Equal((decimal)cachedInput, basis.CacheReadPerMillion);
+        Assert.Equal((decimal)output, basis.OutputPerMillion);
+        Assert.Equal((decimal)cacheWrite, basis.CacheWritePerMillion);
+        Assert.Equal("https://developers.openai.com/api/docs/pricing", basis.Source);
+        Assert.StartsWith("Standard short-context API tariff (<=272K input)", basis.Note);
+        Assert.Contains("Long-context requests and Fast or Ultrafast service tiers", basis.Note);
+        Assert.Contains("are not priced by this entry", basis.Note);
+    }
+
+    [Theory]
+    [InlineData(ModelIds.Gpt62Sol)]
+    [InlineData(ModelIds.Gpt62Astra)]
+    public void Gpt62_request_above_272K_prompt_is_unpriced_instead_of_short_context(string model)
+    {
+        var at = new DateTime(2026, 11, 20, 0, 0, 0, DateTimeKind.Utc);
+        var pricing = TokenTestServices.Pricing();
+
+        var limit = pricing.EstimateRequest(model, 72_000, 1_000, 200_000, 0,
+            TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens, at);
+        Assert.True(limit.ModelKnown);
+        Assert.Null(limit.IncompleteReason);
+
+        var longContext = pricing.EstimateRequest(model, 72_001, 1_000, 200_000, 0,
+            TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens + 1, at);
+        Assert.False(longContext.ModelKnown);
+        Assert.Equal(TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
+        Assert.Equal(0m, longContext.Total);
+        Assert.Null(longContext.PriceBasis);
+    }
+
+    [Fact]
+    public void Fable52_seed_is_dated_from_9_November_with_provenance()
+    {
+        var release = new DateTime(2026, 11, 9, 0, 0, 0, DateTimeKind.Utc);
+        var before = TokenTestServices.Pricing().Estimate(ModelIds.ClaudeFable52, 1_000_000, 0, 0, 0, release.AddTicks(-1));
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, before.Status);
+        Assert.False(before.ModelKnown);
+
+        var cost = TokenTestServices.Pricing().Estimate("claude-fable-5.2", 1_000_000, 1_000_000, 1_000_000, 1_000_000, release);
+        Assert.True(cost.ModelKnown);
+        Assert.Equal(ModelIds.ClaudeFable52, cost.ModelId);
+        Assert.Equal(new[] { 8m, 40m, 0.20m, 10m }, new[] { cost.PriceBasis!.InputPerMillion,
+            cost.PriceBasis.OutputPerMillion, cost.PriceBasis.CacheReadPerMillion, cost.PriceBasis.CacheWritePerMillion });
+        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", cost.PriceBasis.Source);
+    }
+
+    // Historical receipts that stored a bare CLI alias keep their dated
+    // identity: they never move to a newer family that shares the alias.
+    [Theory]
+    [InlineData("sonnet", ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet55)]
+    [InlineData("opus", ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus55)]
+    public void Bare_alias_history_stays_on_its_dated_model(string alias, string historical, string newer)
+    {
+        var firstPrice = TokenEconomyPriceProvider.Catalog[historical].History.Min(price => price.ValidFrom);
+        var beforeRelease = TokenTestServices.Pricing().Estimate(alias, 1_000_000, 0, 0, 0, firstPrice.AddTicks(-1));
+        Assert.Equal(historical, beforeRelease.ModelId);
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, beforeRelease.Status);
+
+        var today = new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc);
+        var bare = TokenTestServices.Pricing().Estimate(alias, 1_000_000, 0, 0, 0, today);
+        Assert.Equal(historical, bare.ModelId);
+        Assert.NotEqual(newer, bare.ModelId);
+        Assert.Equal(TokenTestServices.Pricing().Estimate(historical, 1_000_000, 0, 0, 0, today).Total, bare.Total);
+    }
+
     [Fact]
     public void EveryStudioCliModel_HasCatalogListing()
     {

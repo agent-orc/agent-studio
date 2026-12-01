@@ -6,7 +6,7 @@ namespace AgentStudio.TaskServer;
 
 /// <summary>
 /// Backing store for the Studio P2 "operations and insight" bus, token
-/// usage, runtime event, and token pricing bundle.
+/// usage, and runtime event bundle.
 ///
 /// Bus messages, token usage, and runtime events are durable, append-only
 /// projections: a fenced Runner/engine principal reports them through the
@@ -16,9 +16,6 @@ namespace AgentStudio.TaskServer;
 /// fresh system with nothing ingested yet, the GET routes return the
 /// correctly-shaped empty/zero response rather than throwing or inventing
 /// data.
-///
-/// Token pricing is pure in-process computation against a small static rate
-/// table and has no backing table.
 /// </summary>
 public sealed partial class TaskServerStore
 {
@@ -508,67 +505,5 @@ public sealed partial class TaskServerStore
                 reader.GetString(3), reader.GetString(4)));
         }
         return new RuntimeEventListResponse(project.ProjectId, events, UtcNow);
-    }
-
-    // ---- Token pricing ------------------------------------------------------
-
-    /// <summary>
-    /// PLACEHOLDER rates. The real Studio pricing surface goes through the
-    /// exactly-pinned <c>TokenEconomy</c> package behind
-    /// <c>backend/Features/Runner/TokenPricing.cs</c>
-    /// (see <c>docs/system/domains/token-pricing.md</c>), which
-    /// <c>task-server</c> cannot reference. Rates are per one million
-    /// tokens, in USD, and are not sourced from any live catalog: they exist
-    /// only so this calculator has something deterministic to compute
-    /// against for the current model-routing tiers named in
-    /// <c>docs/system/domains/model-routing-policy.md</c>.
-    /// </summary>
-    private static readonly IReadOnlyDictionary<string, TokenPricingRate> PlaceholderPricing =
-        new Dictionary<string, TokenPricingRate>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["claude-sonnet-5"] = new TokenPricingRate(3.00m, 15.00m, 0.30m, 3.75m),
-            ["claude-opus-4-8"] = new TokenPricingRate(15.00m, 75.00m, 1.50m, 18.75m),
-            ["claude-haiku-4-5"] = new TokenPricingRate(0.80m, 4.00m, 0.08m, 1.00m),
-        };
-
-    private sealed record TokenPricingRate(
-        decimal InputPerMillion,
-        decimal OutputPerMillion,
-        decimal CacheReadPerMillion,
-        decimal CacheCreationPerMillion);
-
-    public TokenPricingBreakdownDto CalculateTokenPricing(CalculateTokenPricingRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.Model))
-            throw new ArgumentException("A model id is required.");
-        if (request.InputTokens < 0 || request.OutputTokens < 0
-            || request.CacheReadTokens < 0 || request.CacheCreationTokens < 0)
-            throw new ArgumentException("Token counts cannot be negative.");
-        if (!PlaceholderPricing.TryGetValue(request.Model.Trim(), out var rate))
-            throw new ArgumentException(
-                $"Model '{request.Model}' has no placeholder price entry. Known models: " +
-                string.Join(", ", PlaceholderPricing.Keys));
-
-        var inputCost = request.InputTokens / 1_000_000m * rate.InputPerMillion;
-        var outputCost = request.OutputTokens / 1_000_000m * rate.OutputPerMillion;
-        var cacheReadCost = request.CacheReadTokens / 1_000_000m * rate.CacheReadPerMillion;
-        var cacheCreationCost = request.CacheCreationTokens / 1_000_000m * rate.CacheCreationPerMillion;
-        return new TokenPricingBreakdownDto(
-            request.Model.Trim(),
-            request.InputTokens,
-            request.OutputTokens,
-            request.CacheReadTokens,
-            request.CacheCreationTokens,
-            Math.Round(inputCost, 6),
-            Math.Round(outputCost, 6),
-            Math.Round(cacheReadCost, 6),
-            Math.Round(cacheCreationCost, 6),
-            Math.Round(inputCost + outputCost + cacheReadCost + cacheCreationCost, 6),
-            "USD",
-            rate.InputPerMillion,
-            rate.OutputPerMillion,
-            rate.CacheReadPerMillion,
-            rate.CacheCreationPerMillion,
-            "task-server-placeholder");
     }
 }

@@ -326,7 +326,10 @@ the mapping.
 Superseded generations stay visible under "Older models" when a newer
 generation is advertised. Each row shows the
 current input/output list price from the TokenEconomy cost API
-(`POST /api/token-pricing/calculate`). Studio holds no rates. Token cost for
+(`POST /api/token-pricing/calculate`). Rates come from the pinned TokenEconomy
+catalog. Studio holds only the dated Fable 5.2 and GPT-6.2 seeds in
+`TokenEconomyPriceProvider` until a published release carries them; see
+[token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388). Token cost for
 GPT-6 runs comes from the same dated TokenEconomy price snapshots. Cached
 input is priced once at the cache-read rate (AGT-2882).
 

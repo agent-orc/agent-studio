@@ -12,6 +12,23 @@ namespace AgentStudio.Tests;
 public class TokenPricingEndpointsTests
 {
     [Fact]
+    public void Calculation_with_long_context_prompt_size_does_not_return_the_short_context_amount()
+    {
+        var at = new DateTime(2026, 11, 20, 0, 0, 0, DateTimeKind.Utc);
+        var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new TokenPriceCalculationRequest([
+            new TokenPriceCalculationItem("GPT-6.2 Sol", 100_000, 1_000, 200_000, 0, at, PromptTokens: 300_000),
+            new TokenPriceCalculationItem("GPT-6.2 Sol", 100_000, 1_000, 200_000, 0, at),
+        ]));
+
+        Assert.False(rows[0].Estimate.ModelKnown);
+        Assert.Equal("unsupported-long-context", rows[0].Estimate.IncompleteReason);
+        Assert.Null(rows[0].Estimate.PriceBasis);
+        // Without request-size evidence the row is the documented short-context estimate.
+        Assert.True(rows[1].Estimate.ModelKnown);
+        Assert.StartsWith("Standard short-context API tariff", rows[1].Estimate.PriceBasis!.Note);
+    }
+
+    [Fact]
     public void Workspace_one_shot_without_price_appears_in_footer_and_week_list()
     {
         var now = new DateTime(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
