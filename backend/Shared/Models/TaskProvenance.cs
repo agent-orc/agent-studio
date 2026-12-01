@@ -371,6 +371,9 @@ public sealed record TaskIntegrationVerification
     /// </summary>
     public string? UncoveredPublication { get; init; }
 
+    /// <summary>A running post-merge check on a published tree that covers this delivery.</summary>
+    internal TaskServer.Contracts.PostMergeRunSummary? CoveringPostMergeRun { get; init; }
+
     /// <summary>Managed commits between this delivery and the receipt it inherits, newest first.</summary>
     public IReadOnlyList<string> GateNeutralCommits { get; init; } = [];
 }
