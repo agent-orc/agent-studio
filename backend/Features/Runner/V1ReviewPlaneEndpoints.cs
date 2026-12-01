@@ -2996,9 +2996,12 @@ public static class V1ReviewPlaneEndpoints
         if (published is null || repository is null) return $"Could not fetch origin/{branch} for the review plan.";
 
         var previous = pending.Subject.Plan;
-        if (previous?.PlanCommitSha is { } commit)
-            return git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true)
-                ? null : $"Review plan commit {commit} is unavailable on origin/{branch}.";
+        // A stored plan commit that origin cannot reach (for example a local
+        // developer-checkout commit that was never pushed) would never become
+        // claimable; replan at the newest published commit instead of waiting.
+        if (previous?.PlanCommitSha is { } commit
+            && git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true))
+            return null;
 
         var plan = plans.BuildAtPublishedCommit(task, repository, settings, integrationRef, published,
             pending.Subject.ExpectedResultSha,

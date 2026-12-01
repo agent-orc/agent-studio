@@ -6315,6 +6315,44 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Null(claimed.Subject.Plan.PublishedPlanWaitReason);
     }
 
+    [Fact]
+    public async Task Review_claim_replans_a_stored_plan_commit_that_origin_cannot_reach()
+    {
+        const string reviewer = "unpublished-plan-reviewer";
+        const string instance = "unpublished-plan-reviewer:4243";
+        var origin = await SeedOriginAsync();
+        var checkout = Path.Combine(_workspace, "developer-checkout");
+        await GitAsync(_workspace, "clone", origin, checkout);
+        await GitAsync(checkout, "switch", "-c", "develop");
+        await GitAsync(checkout, "push", "origin", "develop");
+        var published = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        File.WriteAllText(Path.Combine(checkout, "local-only.txt"), "operator change");
+        await GitAsync(checkout, "add", "local-only.txt");
+        await GitAsync(checkout, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-m", "local only");
+        var unpublished = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        SeedTask(TaskStates.AutoReview, TaskKey, "Review replans an unpublished plan", "Build and verify.");
+
+        var clock = new FakeTimeProvider();
+        using var factory = BuildFactory(repositoryPath: checkout, authorityNow: () => clock.GetUtcNow().UtcDateTime);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        var task = services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var plan = services.GetRequiredService<RemoteReviewPlanBuilder>()
+            .Build(task, checkout, null, "refs/heads/develop")
+            with { PlanCommitSha = unpublished, PublishedPlanWaitReason = null };
+        var pending = SeedReviewAttempt(services, includeResultEnvelope: true, plan: plan);
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+
+        var claimed = await client.ClaimReviewAsync(
+            new Contract.ReviewClaimRequest(reviewer, instance, 120), CancellationToken.None);
+
+        Assert.Equal("claimed", claimed.Status);
+        Assert.Equal(pending.AttemptId, claimed.Attempt!.AttemptId);
+        Assert.Equal(published, claimed.Subject!.Plan.PlanCommitSha);
+    }
+
     [Theory]
     [InlineData("RemoteAspectVerdict", "Infra crash recovery loses pending state", false)]
     [InlineData("RemoteAspectVerdict", "The product returns no parseable verdict when input is valid", false)]
