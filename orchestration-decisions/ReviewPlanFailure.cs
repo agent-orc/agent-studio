@@ -17,7 +17,7 @@ public sealed record ReviewPlanFailure(int Count, string Reason, DateTime? Retry
     public static ReviewPlanFailure Next(ReviewPlanFailure? prior, string reason, DateTime now,
         int retryBudget, IReadOnlyList<TimeSpan> backoff, string? stage = null)
     {
-        var count = (prior?.Count ?? 0) + 1;
+        var count = prior is not null && prior.Stage == stage ? prior.Count + 1 : 1;
         return new(count, reason, count > retryBudget ? null : now.Add(backoff[Math.Min(count, backoff.Count) - 1]),
             stage);
     }
