@@ -5,6 +5,8 @@ using AgentStudio.Runner;
 using System.Text;
 using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
+using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
+using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
 
 namespace AgentStudio.Tasks;
 
@@ -544,6 +546,7 @@ public static class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             CancellationToken ct) =>
         {
+            using var work = scanner.BeginIndexWork("coding-claim");
             var logger = loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerClaim");
             var remoteClaimFailures = new RemoteClaimFailureBudget(
                 loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
@@ -951,6 +954,7 @@ public static class LeaseEndpoints
                 // Server-owned occupancy: leases this host currently holds. The
                 // daemon's own count is only a floor, so a second daemon process
                 // on the same host cannot spend the ceiling twice.
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var hostActiveRuns = Math.Max(
                     CountHostLeases(liveSnapshot, leases, clientId, req.RunnerId),
                     activeSlots ?? 0);
@@ -993,8 +997,10 @@ public static class LeaseEndpoints
                         admission.ReasonCode));
                 }
 
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
@@ -1180,6 +1186,18 @@ public static class LeaseEndpoints
                     {
                         if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                         {
+                            QuotaWaitMarker.Clear(task.FolderPath);
+                            var installed = capabilityRegistry.CliModelCapabilityFor(
+                                req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
+                            if (quotaPlan.CliType == CliTypes.Claude
+                                && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
+                                && InstalledCliVersionPolicy.IsBelow(installed, minimum))
+                            {
+                                var versionRefusal = ModelPinAdmissionPolicy.Evaluate(quotaPlan.CliType, quotaPlan.Model,
+                                    task.ModelExplicit, installed);
+                                RecordRejection(task, ModelPinAdmissionPolicy.RejectionCode, versionRefusal.Reason);
+                                continue;
+                            }
                             var modelDecision = capabilityRegistry.ModelAdmission(
                                 req.RunnerId.Trim(), req.CapabilityInstanceId,
                                 quotaPlan.CliType, quotaPlan.Model);
@@ -1187,7 +1205,6 @@ public static class LeaseEndpoints
                                 quotaPlan.CliType, quotaPlan.Model!);
                             var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                 req.RunnerName, key, modelDecision);
-                            QuotaWaitMarker.Clear(task.FolderPath);
                             RecordRejection(task,
                                 modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
                                     ? "host-model-unavailable" : "host-capability-missing", reason, key);
@@ -1218,12 +1235,18 @@ public static class LeaseEndpoints
                         req.RunnerId.Trim(),
                         req.CapabilityInstanceId,
                         cliType);
+                    // For version-gated Claude routes the claiming host's live acceptance
+                    // is authoritative. Claude runners do not advertise a picker model list.
+                    var supportedModels = modelCapability?.SupportedModels;
+                    if (cliType == CliTypes.Claude && quotaPlan.Model is { } claudeModel
+                        && ClaudeCliRelease.MinimumVersionForModel(claudeModel) is not null)
+                        supportedModels = capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                            cliType, claudeModel) == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                            ? [claudeModel] : [];
                     var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
-                        cliType,
-                        quotaPlan.Model,
+                        cliType, quotaPlan.Model,
                         explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
-                        modelCapability?.InstalledVersion,
-                        modelCapability?.SupportedModels);
+                        modelCapability?.InstalledVersion, supportedModels);
                     if (!modelAdmission.IsAllowed)
                     {
                         RecordRejection(

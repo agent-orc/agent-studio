@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Persistence;
 using AgentStudio.Pipeline;
+using AgentStudio.Security;
 using Microsoft.Extensions.Configuration;
 
 namespace AgentStudio.Tasks;
@@ -89,6 +91,16 @@ public sealed class ExternalCompletionService
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null)
             return new ExternalCompletionOutcome(ExternalCompletionStatus.NotFound);
+        var assignment = AgentStudio.Runner.MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource);
+        if (assignment
+            && (targetState != TaskStates.HumanReview || info.State is not (TaskStates.Backlog or TaskStates.HumanReview)))
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                "Submit external evidence while the assignment card is in Backlog or Human Review. Review the evidence before accepting the card.");
+        if (assignment && (request.AssignmentReportHtml is not { } report
+            || Encoding.UTF8.GetByteCount(report) > BoundedFileRead.EvidenceTextBytes
+            || !ReportDeliverable.IsResearchReportHtml(report)))
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                "Provide the assignment's complete HTML report (up to 4 MiB) in assignmentReportHtml.");
 
         var attemptBaseSha = string.IsNullOrWhiteSpace(request.BaseSha)
             ? info.Provenance?.Base
@@ -129,6 +141,24 @@ public sealed class ExternalCompletionService
         {
             return await RefuseUnverifiedAsync(
                 jobId, watchPath, info, request, source, summary, decisionReason, verification, now, ct);
+        }
+
+        if (assignment)
+        {
+            try
+            {
+                var reportPath = ReportDeliverable.ResearchReportFile(beforeFolder);
+                if (!FilesystemPathBoundary.IsPathUnderWithoutLinks(info.WatchPath, reportPath))
+                    return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                        "The assignment report path is unavailable.");
+                new AtomicJsonFileWriter().Write(reportPath, CredentialRedactor.Redact(request.AssignmentReportHtml!));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not store external assignment report for {JobId}", jobId);
+                return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveFailed,
+                    "The assignment report could not be stored.", jobId);
+            }
         }
 
         // §3 order: write the reconciled evidence into the current folder, then

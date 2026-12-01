@@ -46,6 +46,10 @@
       "runnerReleaseRoot": "SET_CODING_RELEASE_DIRECTORY",
       "runnerCurrent": "SET_CODING_CURRENT_LINK",
       "runnerIncoming": "SET_CODING_INCOMING_DIRECTORY",
+      "services": [
+        "agent-runner.service",
+        "agent-runner-review.service"
+      ],
       "modelProbes": [
         {
           "argv": [

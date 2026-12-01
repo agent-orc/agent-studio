@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Host;
 using AgentStudio.Management;
+using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -131,6 +134,97 @@ public sealed class StructureLiveEndpointTests : IDisposable
         _time.Advance(TimeSpan.FromMinutes(1));
         Assert.Null(await HostNode());
         Assert.Equal(3, upstream.HostReads);
+    }
+
+    [Fact]
+    public async Task Execution_refreshes_read_the_published_cache_and_narrow_work_to_the_selected_project()
+    {
+        const string origin = "http://task-server.test";
+        var upstream = new ExecutionTaskServer(_time);
+        var access = new ExecutionProjectAccess();
+        using var factory = Factory(new() { ["TaskServer:BaseUrl"] = origin })
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddSingleton<IStartupFilter>(access);
+                services.AddHttpClient(TaskServerPlaneProxy.ClientName, client => client.BaseAddress = new Uri(origin))
+                    .ConfigurePrimaryHttpMessageHandler(() => upstream);
+            }));
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var selected = registry.EnsureProjectForStorage(Path.Combine(_workspace, "first"), "First", "ws-1");
+        var other = registry.EnsureProjectForStorage(Path.Combine(_workspace, "second"), "Second", "ws-1");
+        upstream.Projects = [selected.Id, other.Id];
+        using var client = Client(factory);
+
+        const string endpoint = "/api/v1/operations/structure/execution";
+        var cold = (await client.GetFromJsonAsync<StructureExecutionSnapshot>(endpoint))!;
+        Assert.Null(cold.SampledAt);
+        Assert.Equal(0, upstream.Reads);
+
+        await factory.Services.GetRequiredService<StructureSnapshotService>().RefreshExecutionAsync(CancellationToken.None);
+        var reads = upstream.Reads;
+        var all = (await client.GetFromJsonAsync<StructureExecutionSnapshot>(endpoint))!;
+        Assert.Equal(2, all.CurrentWorkloads!.Bindings!.Count);
+        var filtered = (await client.GetFromJsonAsync<StructureExecutionSnapshot>(endpoint + "?project=" + selected.Id))!;
+        Assert.Equal(selected.Id, Assert.Single(filtered.CurrentWorkloads!.Bindings!).Lease.ProjectId);
+        Assert.Equal(selected.Id, Assert.Single(Assert.Single(filtered.Frames).Workloads.Bindings!).Lease.ProjectId);
+        Assert.Single(Assert.Single(filtered.Frames).HostCpu);
+        access.Project = selected.Id;
+        var scoped = (await client.GetFromJsonAsync<StructureExecutionSnapshot>(endpoint))!;
+        Assert.Equal(selected.Id, Assert.Single(scoped.CurrentWorkloads!.Bindings!).Lease.ProjectId);
+        Assert.Equal(selected.Id, Assert.Single(Assert.Single(scoped.Frames).Workloads.Bindings!).Lease.ProjectId);
+        using var unavailable = await client.GetAsync(endpoint + "?project=" + other.Id);
+        Assert.Equal(HttpStatusCode.NotFound, unavailable.StatusCode);
+        using var denied = await client.GetAsync(ExecutionLeaseObservation.TaskServerPath);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(reads, upstream.Reads);
+    }
+
+    private sealed class ExecutionProjectAccess : IStartupFilter
+    {
+        public string? Project { get; set; }
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((context, proceed) =>
+            {
+                if (Project is { } id)
+                    context.Items[AccessSecurityMiddleware.RequestAccessItem] = new RequestAccess(
+                        new(IamPrincipalKind.User, "reader", new HashSet<string>()),
+                        [new RoleBinding
+                        {
+                            Id = "scope", PrincipalKind = IamPrincipalKind.User, PrincipalId = "reader",
+                            Role = IamRoles.Viewer, Scope = IamScope.ForProject(id), Source = IamBindingSources.Manual,
+                        }],
+                        IamPermissions.WorkspaceOperate, StringComparer.OrdinalIgnoreCase.Equals);
+                return proceed();
+            });
+            next(app);
+        };
+    }
+
+    private sealed class ExecutionTaskServer(FakeTimeProvider clock) : HttpMessageHandler
+    {
+        public string[] Projects { get; set; } = [];
+        public int Reads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Reads++;
+            var now = clock.GetUtcNow().UtcDateTime;
+            var host = StructureExecutionHistoryTests.Report("review", "instance", now, now, 4, 2, 2.5);
+            var path = request.RequestUri!.AbsolutePath;
+            HttpContent? content = path switch
+            {
+                "/api/v1/management/remote-hosts" => JsonContent.Create(new[] { host }),
+                ExecutionLeaseObservation.TaskServerPath => JsonContent.Create(new ExecutionLeaseObservation(
+                    now, Projects.Select(id => StructureExecutionHistoryTests.Lease(host, id, id)
+                        with { ExpiresAt = now.AddSeconds(60) }).ToArray(), false)),
+                _ => null
+            };
+            return Task.FromResult(content is null ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
     }
 
     private sealed class DisconnectingTaskServer(RunnerCapabilitySnapshotDto host) : HttpMessageHandler

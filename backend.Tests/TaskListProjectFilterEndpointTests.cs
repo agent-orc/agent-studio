@@ -73,6 +73,28 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task List_AttributesFixtureFilterRowsToItsReader()
+    {
+        await using var factory = BuildFactory(readerDiagnostics: true);
+        using var client = CreateClient(factory);
+        var cache = factory.Services.GetRequiredService<TaskIndexCache>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await cache.WaitForFirstPublicationAsync(timeout.Token);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>()
+            .FindByStorageLocation(_alphaPath)!;
+        var path = $"/api/tasks?project={Uri.EscapeDataString(project.Id)}";
+
+        using var filtered = await client.GetAsync(path);
+        filtered.EnsureSuccessStatusCode();
+        using var unfiltered = await client.GetAsync(path + "&includeFixtures=true");
+        unfiltered.EnsureSuccessStatusCode();
+
+        var totals = cache.Work!.Snapshot()["board-list"];
+        Assert.Equal(2, totals.Calls);
+        Assert.Equal(1, totals.FilterRows);
+    }
+
+    [Fact]
     public async Task List_UnknownProject_ReturnsNotFoundInsteadOfWorkspaceTasks()
     {
         await using var factory = BuildFactory();
@@ -155,7 +177,7 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
         }
     }
 
-    private WebApplicationFactory<Program> BuildFactory() =>
+    private WebApplicationFactory<Program> BuildFactory(bool readerDiagnostics = false) =>
         new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -163,6 +185,7 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["TaskRepository"] = _workspace,
+                    ["TaskIndexCache:ReaderDiagnostics"] = readerDiagnostics.ToString(),
                     ["WatchPaths:0:Name"] = "Alpha Project",
                     ["WatchPaths:0:Path"] = _alphaPath,
                     ["WatchPaths:0:RootPath"] = _alphaPath,

@@ -498,6 +498,7 @@ public static class V1ReviewPlaneEndpoints
                     + $"{pause.Classification} failure of {pause.CapabilityKey}: {pause.Reason}")
                     with { AdmissionReason = pause.CapabilityKey });
 
+            using var work = scanner.BeginIndexWork("review-claim");
             // Card state owns admission. Revoke stale terminal-card attempts
             // before the legacy-envelope sweep can classify them as an
             // infrastructure failure instead of Superseded authority.
@@ -4035,10 +4036,22 @@ public static class V1ReviewPlaneEndpoints
     }
 
     internal static TaskInfo? FindTask(TaskScannerService scanner, string taskKey)
-        => scanner.ScanAllJobsWithArchive().FirstOrDefault(task =>
-            string.Equals(task.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(task.Key, taskKey, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(task.Id, taskKey, StringComparison.OrdinalIgnoreCase));
+    {
+        var inspected = 0;
+        foreach (var task in scanner.ScanAllJobsWithArchive())
+        {
+            inspected++;
+            if (string.Equals(task.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(task.Key, taskKey, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(task.Id, taskKey, StringComparison.OrdinalIgnoreCase))
+            {
+                TaskIndexWork.IdentityRows(inspected);
+                return task;
+            }
+        }
+        TaskIndexWork.IdentityRows(inspected);
+        return null;
+    }
 
     private static void AppendReviewRestartAdvisories(
         string runnerId,
@@ -5544,13 +5557,23 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 return Contract.ModelAcceptanceAdmission.Unavailable;
             _capabilityStates.TryGetValue(runnerId, out var state);
             var capabilities = state?.InstanceId == instanceId ? state.Capabilities : [];
+            var now = _time.GetUtcNow().UtcDateTime;
+            var gatedClaude = cliType == CliTypes.Claude
+                && Contract.ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+            if (gatedClaude)
+            {
+                var cli = capabilities.FirstOrDefault(item => item.Key == Contract.CapabilityProtocol.CliExecution(cliType));
+                if (cli is null || cli.FreshUntil <= now || !Claimable(cli.AdvertisedStatus)
+                    || !Contract.ClaudeCliRelease.Offers(model, cli.Version))
+                    return Contract.ModelAcceptanceAdmission.Unavailable;
+            }
             var entry = capabilities.FirstOrDefault(item => item.Key == key);
             return Contract.ModelAcceptanceAdmissionPolicy.Evaluate(model,
-                state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,
+                gatedClaude || state is not null && state.InstanceId == instanceId && state.ModelAcceptanceAdvertised,
                 entry?.AdvertisedStatus, entry?.FreshUntil,
                 _rejectedModels.ContainsKey($"{registration.HostId}|{key}"),
                 registration.InstanceStartedAt ?? registration.RegisteredAt,
-                _time.GetUtcNow().UtcDateTime);
+                now);
         }
     }
 
