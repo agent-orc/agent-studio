@@ -448,7 +448,8 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<ConfiguredModelRouteDto>? ConfiguredModelRoutes = null,
     IReadOnlyList<HostContainerSummaryDto>? Containers = null,
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
-    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null);
+    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
+    IReadOnlyList<string>? ProviderAuthorizationVetoes = null);
 
 /// <summary>
 /// AGT-3840: a capability key this role cannot claim with right now, and why.

@@ -614,6 +614,17 @@ public sealed partial class TaskServerStore
                     ReadReleaseIdentity(reader, 13)));
         }
 
+        var vetoes = new List<(string HostId, string Provider)>();
+        await using (var command = Command(connection, $"""
+            SELECT DISTINCT failed.host_id, capability.capability_key
+            {ActiveProviderAuthorizationVetoSql}
+            ORDER BY failed.host_id, capability.capability_key;
+            """, ("$now", Iso(UtcNow))))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                vetoes.Add((reader.GetString(0), reader.GetString(1)["provider-auth:".Length..]));
+        var vetoesByHost = vetoes.ToLookup(veto => veto.HostId, veto => veto.Provider, StringComparer.Ordinal);
+
         var result = new List<RunnerCapabilitySnapshotDto>();
         foreach (var runner in runners)
         {
@@ -809,7 +820,8 @@ public sealed partial class TaskServerStore
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
-                Containers: telemetry?.Containers));
+                Containers: telemetry?.Containers,
+                ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray()));
         }
         return result;
     }

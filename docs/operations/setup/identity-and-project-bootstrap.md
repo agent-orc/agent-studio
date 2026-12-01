@@ -298,6 +298,14 @@ fields for evaluating first-run readiness.
 | `requireDifferentHostFailureDomain` | When `true`, the review runner must be in a different host failure domain from the coding runner. Defaults to `false` when there is no review plan or the plan omits the setting. |
 | `requireHostProjectPolicy` | When `true`, each candidate host needs a project policy that allows this project. When `false`, a host may lack a policy, and any configured policy still applies. |
 
+The checklist requires fresh, ready CLI execution and provider authentication
+capabilities for its selected coding provider. It reevaluates required
+capabilities when their advertised freshness windows expire. Task Server
+includes active host-wide provider blocks as provider keys in
+`providerAuthorizationVetoes` on each runner snapshot from
+`GET /api/v1/management/remote-hosts`. A rejection on a sibling runner can block
+the provider even when the selected runner reports ready.
+
 ## Upstream failure
 
 The Studio BFF holds no task store. If the Task Server is unreachable it

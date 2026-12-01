@@ -93,6 +93,47 @@ public sealed class ProjectPlacementTests
     }
 
     [Fact]
+    public async Task Pinned_sample_and_runner_snapshot_share_the_host_provider_veto()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, 0);
+        await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Sample", State: "2-ready")
+            { CliType = "codex" }, "owner", default);
+        await HostAsync(store, clock, "sibling", "box", "platform:linux", provider: "codex");
+        var key = CapabilityProtocol.ProviderAuthentication("codex");
+        await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
+            "sibling", "sibling:1", key, "ProviderUnauthorized", "Codex returned 401",
+            clock.GetUtcNow().UtcDateTime, "unauthorized"), "sibling", default);
+
+        // The reporting runner's advertisement expires before the selected runner joins.
+        clock.Advance(TimeSpan.FromMinutes(6));
+        await HostAsync(store, clock, "coder", "box", "platform:linux", provider: "codex");
+        await HostAsync(store, clock, "other", "other-box", "platform:linux", provider: "codex");
+        await store.UpdateProjectPlacementAsync(project.ProjectId,
+            new UpdateProjectPlacementRequest(["platform:linux"], "coder", 1, 0), "owner", default);
+        var snapshots = await store.ListRunnerCapabilitySnapshotsAsync(default);
+        var coder = Assert.Single(snapshots, snapshot => snapshot.RunnerId == "coder");
+        Assert.Contains(coder.Capabilities, capability => capability.Key == key && capability.IsFresh
+            && capability.AdvertisedStatus == "ready" && capability.HealthState == "healthy");
+        Assert.Equal(["codex"], coder.ProviderAuthorizationVetoes);
+        Assert.Empty(Assert.Single(snapshots, snapshot => snapshot.RunnerId == "other").ProviderAuthorizationVetoes!);
+        var refused = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("empty", refused.Status);
+        Assert.Null(refused.Lease);
+        Assert.Contains(key, refused.Message);
+
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "sibling", "sibling:1", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 2,
+            [new(key, "provider-auth", "ready", Signal: "ok")]), "sibling", default);
+        Assert.All(await store.ListRunnerCapabilitySnapshotsAsync(default),
+            snapshot => Assert.Empty(snapshot.ProviderAuthorizationVetoes!));
+        Assert.Equal("claimed", (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).Status);
+    }
+
+    [Fact]
     public async Task Matching_peer_claims_after_drain_without_task_rewrite()
     {
         using var temp = new TempDirectory();
