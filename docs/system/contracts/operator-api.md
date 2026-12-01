@@ -102,6 +102,35 @@ attempt mismatch returns `409` with `offeredAttemptId`, `offeredAttemptState`,
 `currentAttemptId`, and `currentAttemptState`. Missing authority values are
 `null`.
 
+### Preview and accept a Decision Desk group
+
+Send `POST /api/operator/attention/batches/preview` with `occurrenceIds`,
+an array of up to 500 open Human Review occurrence IDs from
+`GET /api/operator/attention`. The response groups cards by project, decision
+kind, action, refusal subtype, and authority path. Each member contains its
+card key, evidence revision, card revision, reservation, and proposed reason.
+Groups that require individual review have a null `id`.
+
+Submit one group with `POST /api/operator/attention/batches/{id}`. Send
+`members` with each selected member's `occurrenceId`, `key`, `revision`,
+`cardRevision`, and edited `reason`. Omitting a member deselects it. The
+server verifies the frozen keys and revisions before recording the selection.
+A repeat of the same selection returns the saved batch. A changed selection
+for an already submitted preview returns `409`.
+
+Routine acceptance queues the existing batch move. API tokens need a current
+attention lease per selected card. A qualifying operator session can request
+Owner confirmation for up to 25 exceptions with the same written reason. The
+existing approval sheet sets the validity window and rechecks the selected
+members before execution. Callers can supply `instructionSource` on that
+request for the approval sheet.
+
+`GET /api/operator/attention/batches/{id}` reopens the frozen preview and
+recorded results under project read access. After submission, it includes an
+outcome for every preview member and a job ID or approval link where applicable.
+An interrupted per-card run can be resumed with a POST containing `{}` from the
+same caller. The server continues from the saved receipts and correlated moves.
+
 ### Requeue
 
 `POST /api/tasks/{id}/move` (and `PUT /api/tasks/{id}/state`) with

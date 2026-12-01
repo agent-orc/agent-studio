@@ -21,6 +21,8 @@ public sealed record BatchMoveJobItemResult
     public string JobId { get; init; } = "";
     public string Status { get; init; } = "";
     public string? Message { get; init; }
+    public string? OperationId { get; init; }
+    public string? Reason { get; init; }
     public double DurationMs { get; init; }
 }
 
@@ -70,12 +72,13 @@ internal sealed class BatchMoveJob
         string id,
         IReadOnlyList<BatchMoveItem> items,
         IReadOnlyList<string?> projectNames,
-        string cause)
+        string cause, Action<BatchMoveJobItemResult>? checkpoint = null)
     {
         Id = id;
         Items = items;
         ProjectNames = projectNames;
         Cause = cause;
+        Checkpoint = checkpoint;
         CreatedAt = DateTimeOffset.UtcNow;
         Operator = OperatorActorScope.Current;
     }
@@ -87,6 +90,7 @@ internal sealed class BatchMoveJob
     public IReadOnlyList<BatchMoveItem> Items { get; }
     public IReadOnlyList<string?> ProjectNames { get; }
     public string Cause { get; }
+    private Action<BatchMoveJobItemResult>? Checkpoint { get; }
     public DateTimeOffset CreatedAt { get; }
 
     public void Start()
@@ -102,6 +106,7 @@ internal sealed class BatchMoveJob
     {
         lock (_gate)
         {
+            Checkpoint?.Invoke(result);
             _results.Add(result);
             if (string.Equals(result.Status, "moved", StringComparison.Ordinal)) _succeeded++;
             else _failed++;
@@ -166,7 +171,9 @@ public sealed class BatchMoveItemExecutor(
     RunLeaseService leases,
     AttemptAuthorityService authority,
     TimelineLog timeline,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation) : IBatchMoveItemExecutor
+    AgentStudio.Pipeline.BatchIsolationGuard isolation,
+    AgentStudio.Operator.OperatorCoordinationStore? attention = null,
+    ILogger<BatchMoveItemExecutor>? logger = null) : IBatchMoveItemExecutor
 {
     public async Task<BatchMoveItemResult> ExecuteAsync(
         BatchMoveItem item,
@@ -195,7 +202,19 @@ public sealed class BatchMoveItemExecutor(
                 && card!.PendingIntent?.RunIntent != "steer")
                 return new BatchMoveItemResult { JobId = item.JobId, Status = "rejected", Message = "steer-follow-up-required" };
 
-            var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause);
+            var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause,
+                item.CompareCompletion, item.OperationId);
+            if (item.OperationId is { } operationId && result.Status != "moved"
+                && AgentStudio.Operator.DecisionBatchEligibility.Applied(scanner.FindJob(item.JobId, item.WatchPath), timeline, operationId))
+                result = new BatchMoveItemResult { JobId = item.JobId, Status = "moved" };
+            if (result.Status == "moved" && card is not null && item.OwnerActor is { } owner && attention is not null)
+            {
+                try { await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, owner, cancellationToken); }
+                catch (Exception exception)
+                {
+                    logger?.LogWarning(exception, "Attention handoff failed after batch move {OperationId}", item.OperationId);
+                }
+            }
             if (result.Status == "moved" && live?.AttemptId is { } attemptId
                 && intent == RunMoveIntent.Revoke
                 && authority.RevokeRunForOperatorMove(card!.TaskKey, attemptId,
@@ -250,11 +269,16 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
         IReadOnlyList<BatchMoveItem> items,
         IReadOnlyList<string?> projectNames,
         string cause)
+        => Enqueue($"batch-{Guid.NewGuid():N}", items, projectNames, cause, null);
+
+    internal BatchMoveJobResponse Enqueue(string id, IReadOnlyList<BatchMoveItem> items,
+        IReadOnlyList<string?> projectNames, string cause, Action<BatchMoveJobItemResult>? checkpoint)
     {
         PruneCompletedJobs();
-        var id = $"batch-{Guid.NewGuid():N}";
-        var job = new BatchMoveJob(id, items.ToArray(), projectNames.ToArray(), cause);
-        if (!_jobs.TryAdd(id, job) || !_queue.Writer.TryWrite(job))
+        var job = new BatchMoveJob(id, items.ToArray(), projectNames.ToArray(), cause, checkpoint);
+        if (!_jobs.TryAdd(id, job))
+            throw new InvalidOperationException("The batch move job already exists.");
+        if (!_queue.Writer.TryWrite(job))
         {
             _jobs.TryRemove(id, out _);
             throw new InvalidOperationException("The batch move queue is unavailable.");
@@ -343,6 +367,8 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
                     JobId = result.JobId,
                     Status = result.Status,
                     Message = result.Message,
+                    OperationId = item.OperationId,
+                    Reason = item.OperationId is null ? null : item.Reason,
                     DurationMs = itemTimer.Elapsed.TotalMilliseconds,
                 });
 

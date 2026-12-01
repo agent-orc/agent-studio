@@ -20,6 +20,11 @@ export function decisionQueue(items: readonly OperatorAttentionItem[]): Decision
     || a.item.id.localeCompare(b.item.id));
 }
 
+export function batchDecisionOccurrences(queue: readonly DecisionQueueRow[]): string[] {
+  return queue.filter(({ item }) => item.type === 'human-review.ready' && item.project && item.cardKey)
+    .map(({ item }) => item.id);
+}
+
 function blockedCards(item: OperatorAttentionItem): number | null {
   // Other sources can attach cards as context, such as a repair card for a host
   // or a receipt for a branch. Those links do not enumerate work on hold.

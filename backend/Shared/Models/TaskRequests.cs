@@ -273,6 +273,10 @@ public record BatchMoveItem
     public string? Reason { get; init; }
     /// <summary>Explicit disposition of a live remote attempt for this item.</summary>
     public string? RunIntent { get; init; }
+
+    internal Func<TaskInfo, string?>? CompareCompletion { get; init; }
+    internal string? OperationId { get; init; }
+    internal string? OwnerActor { get; init; }
 }
 
 public record BatchMoveRequest

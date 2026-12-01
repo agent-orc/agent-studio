@@ -1,0 +1,102 @@
+<div class="batch-actions">
+  @if (showPreview() && occurrences().length) {
+    <button class="btn btn--secondary" type="button" (click)="preview()">Preview acceptance groups</button>
+  }
+  @if (lastBatch(); as id) {
+    <button class="btn btn--ghost" type="button" (click)="reopen(id)">Reopen batch</button>
+  }
+</div>
+
+@if (open()) {
+  <app-dialog [title]="settled() ? 'Batch result' : 'Acceptance groups'" [subtitle]="summary()" widthTier="lg" testid="decision-batch" (closeRequest)="close()">
+    <div class="batch-content">
+      @if (error(); as message) { <p role="alert">{{ message }}</p> }
+      @if (busy() && !active()) { <p role="status">Loading acceptance groups…</p> }
+      @if (previews().length && !settled()) {
+        <div class="batch-groups" role="radiogroup" aria-label="Acceptance groups">
+          @for (group of previews(); track group.group.project + group.group.kind + group.group.action + group.group.authorityPath + group.group.refusalSubtype) {
+            <label class="batch-group">
+              <input type="radio" name="acceptance-group" [checked]="active() === group" [disabled]="busy()" (change)="choose(group)" />
+              <span><strong>{{ label(group) }}</strong><small>{{ group.group.project }} · {{ authority(group) }}</small></span>
+              <span class="batch-count">{{ group.members.length }}</span>
+            </label>
+          }
+        </div>
+      }
+      @if (active(); as group) {
+        <div class="batch-heading">
+          <h3>{{ label(group) }} <small>{{ group.group.project }}</small></h3>
+          @if (settled()) {
+            @if (result()?.approvedBy; as approver) { <p>Decided by {{ approver }}</p> }
+            @if (result()?.approvalLink; as approval) { <a [href]="approval">Open approval sheet</a> }
+          } @else if (group.group.authorityPath === 'owner-approval') {
+            <p>Select up to 25 cards with the same reason. The owner confirms them in the approval sheet.</p>
+          } @else if (group.group.authorityPath === 'card-lease') {
+            <p>Each selected card needs a current attention lease and its own revision.</p>
+          }
+        </div>
+        <ol class="batch-members" aria-label="Cards in this group">
+          @for (member of group.members; track member.occurrenceId) {
+            @let outcome = outcomes().get(member.occurrenceId);
+            <li class="batch-member" [attr.data-card]="member.key">
+              @if (group.id && !settled()) {
+                <label class="batch-select">
+                  <input type="checkbox" [checked]="selected().has(member.occurrenceId)" [disabled]="busy()"
+                         (change)="select(member.occurrenceId, $any($event.target).checked)" />
+                  <span><strong>{{ member.key }}</strong> · {{ member.title }}</span>
+                </label>
+              } @else {
+                <p><strong>{{ member.key }}</strong> · {{ member.title }}</p>
+              }
+              @if (member.reservation) { <p class="batch-reservation">{{ member.reservation }}</p> }
+              @if (outcome) {
+                <sui-status-indicator [tone]="states[outcome.state].tone" [label]="states[outcome.state].label" [compact]="true" />
+                @if (outcome.reason) { <p>{{ outcome.reason }}</p> }
+                @if (outcome.cause) { <p class="batch-reservation">{{ outcome.cause }}</p> }
+              } @else if (group.id) {
+                <label class="batch-reason">
+                  <span>Reason for {{ member.key }}</span>
+                  <textarea rows="2" [attr.maxlength]="group.group.authorityPath === 'owner-approval' ? 2000 : 4000"
+                            [value]="reasons().get(member.occurrenceId) ?? ''" [disabled]="busy() || !selected().has(member.occurrenceId)"
+                            (input)="edit(member.occurrenceId, $any($event.target).value)"></textarea>
+                </label>
+              }
+              <details>
+                <summary>Evidence and revision</summary>
+                <p class="batch-reservation"><code>{{ member.cardRevision }}</code></p>
+                <ul class="batch-evidence">
+                  @for (link of member.evidence; track $index) {
+                    @if (href(link); as url) { <li><a [href]="url" target="_blank" rel="noopener">{{ link.label }}</a></li> }
+                  }
+                </ul>
+              </details>
+            </li>
+          }
+        </ol>
+      } @else if (!busy() && !error()) {
+        <p role="status">No cards are available for this preview.</p>
+      }
+    </div>
+
+    <div footer class="batch-actions">
+      <span class="batch-announcement" aria-live="polite">{{ summary() }}</span>
+      @if (active()?.id; as id) {
+        @if (settled()) {
+          <a class="btn btn--secondary" [href]="url(id)">Link to batch result</a>
+          <button type="button" class="btn btn--ghost" (click)="refresh()" [disabled]="busy()">Refresh result</button>
+          @if (result()?.state === 'resumable' || result()?.state === 'submitting') {
+            <button type="button" class="btn btn--primary" [disabled]="busy()" (click)="submit(true)">
+              {{ result()?.state === 'resumable' ? 'Resume remaining cards' : 'Retry approval request' }}
+            </button>
+          }
+        } @else {
+          <button type="button" class="btn btn--primary" (click)="submit()" [disabled]="busy() || !canSubmit()">
+            @if (active()?.group?.authorityPath === 'owner-approval') { Request approval for {{ selected().size }} }
+            @else { Accept {{ selected().size }} selected }
+          </button>
+        }
+      }
+      <button type="button" class="btn btn--ghost" (click)="close()" [disabled]="busy()">Close</button>
+    </div>
+  </app-dialog>
+}

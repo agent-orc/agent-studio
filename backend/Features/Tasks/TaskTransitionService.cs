@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Magazine;
+using AgentStudio.Shared;
 using MagazinePublication = AgentStudio.TaskServer.Contracts.MagazinePublication;
 using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
 
@@ -211,7 +212,8 @@ public sealed class TaskTransitionService
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         bool requireCoveringPublicationProof = false,
-        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
+        Func<TaskInfo, string?>? compareCompletion = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
@@ -334,8 +336,11 @@ public sealed class TaskTransitionService
             && integrationRequired
             && fromState == TaskStates.HumanReview
             && targetState == TaskStates.Completed;
+        // Conditional acceptance checks the same read-only evidence as the
+        // preview. A stale selection must not repair or record evidence on
+        // its way to the compare-and-apply check.
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
-            acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
+            acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: compareCompletion is not null, ct,
             requireCoveringPublicationProof: requireCoveringPublicationProof);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
@@ -367,17 +372,6 @@ public sealed class TaskTransitionService
         var enteringTerminalState = targetState is TaskStates.Completed or TaskStates.Archive;
         var hasPendingIntent = info.PendingIntent is not null
             || _mutations.ReadStashedPendingIntent(info.FolderPath) is not null;
-        var stagedPendingIntent = false;
-        if (enteringTerminalState && info.PendingIntent is not null)
-        {
-            if (_mutations.ReadAndStashPendingIntent(info.FolderPath) is null)
-                return new MoveJobOutcome(
-                    MoveJobStatus.PendingIntentSupersedeFailed,
-                    "The queued follow-up could not be staged, so the terminal transition was not applied.",
-                    info.FolderPath);
-            stagedPendingIntent = true;
-        }
-
         ReleaseCliOutputResourcesBeforeMove(info);
         var laneReason = fromState == TaskStates.Progress
             && targetState is TaskStates.AutoReview or TaskStates.HumanReview
@@ -497,57 +491,115 @@ public sealed class TaskTransitionService
                     restored.NewFolderPath ?? archived.FolderPath);
             }
         }
-        // AGT-3098: the claim lands before the lane. The delivery-chain
-        // reconciler reads Completed cards on its own schedule; a card it read
-        // between the lane write and a later claim write had no ground, so it
-        // counted as stale and a fresh acceptance was reopened seconds after
-        // it landed. A refused move restores the claim the card had before.
-        var stampedCompletionClaim = boundCompletionClaim is null
-            ? null
-            : boundCompletionClaim with
+        TaskCompletionClaim? stampedCompletionClaim = null;
+        MoveJobOutcome Apply()
+        {
+            if (compareCompletion is null) return StageAndMove();
+
+            // The occurrence and review lifecycle locks are already held. Use
+            // the same lane and metadata locks as the owning card writers
+            // through comparison, claim staging and the folder move.
+            using var lane = (_services?.GetService<LaneMutexRegistry>() ?? LaneMutexRegistry.NullSingleton)
+                .TryAcquireStrict(info.WatchPath);
+            if (lane is null)
+                return new(MoveJobStatus.DirectoryLocked, "The card lane is busy.");
+            var current = _scanner.FindJob(info.Id, info.WatchPath);
+            if (current is null || current.State != TaskStates.HumanReview
+                || !WatchPathComparison.PathsEqual(current.FolderPath, info.FolderPath))
+                return new(MoveJobStatus.SourceStateMismatch, "The card left Human Review.");
+            lock (TaskJsonFile.SyncRoot(current.FolderPath))
             {
-                RecordedAtUtc = _time.GetUtcNow().UtcDateTime,
-                OperationId = operationId,
-                // AGT-3621: only a system actor accepts automatically.
-                AcceptedAutomaticallyBy = TimelineActors.IsHuman(cause) || string.IsNullOrWhiteSpace(automaticAcceptanceBy)
-                    ? null
-                    : automaticAcceptanceBy.Trim(),
-            };
-        var completionClaimStaged = stampedCompletionClaim is not null
-            && _mutations.SetCompletionClaimOnFolder(info.FolderPath, stampedCompletionClaim);
-        if (operationId is not null && stampedCompletionClaim is not null && !completionClaimStaged)
-        {
-            if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
-            return new MoveJobOutcome(MoveJobStatus.Failure, "The correlated completion claim could not be staged.");
+                var refreshed = _scanner.ScanJobFolder(current.FolderPath,
+                    new WatchPathEntry { Path = current.WatchPath, Name = current.ProjectName }, current.State, bypassMemo: true);
+                if (refreshed is null)
+                    return new(MoveJobStatus.SourceStateMismatch, "The card is unavailable.");
+                if (compareCompletion(refreshed) is { } refusal)
+                    return new(MoveJobStatus.SourceStateMismatch, refusal);
+                return StageAndMove();
+            }
         }
-        var acceptanceWrite = operatorAcceptance is null
-            ? new IntegrationRecordWriteResult(true, false)
-            : _mutations.AppendIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance);
-        if (!acceptanceWrite.Succeeded)
+
+        MoveJobOutcome StageAndMove()
         {
-            if (completionClaimStaged) RestoreCompletionClaim(info);
-            if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
-            return new MoveJobOutcome(MoveJobStatus.Failure,
-                "Operator acceptance evidence could not be persisted; the card remains in Human Review.",
-                info.FolderPath);
+            var stagedPendingIntent = false;
+            if (enteringTerminalState && info.PendingIntent is not null)
+            {
+                if (_mutations.ReadAndStashPendingIntent(info.FolderPath) is null)
+                    return new MoveJobOutcome(
+                        MoveJobStatus.PendingIntentSupersedeFailed,
+                        "The queued follow-up could not be staged, so the terminal transition was not applied.",
+                        info.FolderPath);
+                stagedPendingIntent = true;
+            }
+
+            // AGT-3098: the claim lands before the lane. The delivery-chain
+            // reconciler reads Completed cards on its own schedule; a card it read
+            // between the lane write and a later claim write had no ground, so it
+            // counted as stale and a fresh acceptance was reopened seconds after
+            // it landed. A refused move restores the claim the card had before.
+            stampedCompletionClaim = boundCompletionClaim is null
+                ? null
+                : boundCompletionClaim with
+                {
+                    RecordedAtUtc = _time.GetUtcNow().UtcDateTime,
+                    OperationId = operationId,
+                    // AGT-3621: only a system actor accepts automatically.
+                    AcceptedAutomaticallyBy = TimelineActors.IsHuman(cause) || string.IsNullOrWhiteSpace(automaticAcceptanceBy)
+                        ? null
+                        : automaticAcceptanceBy.Trim(),
+                };
+            var completionClaimStaged = stampedCompletionClaim is not null
+                && _mutations.SetCompletionClaimOnFolder(info.FolderPath, stampedCompletionClaim);
+            if (operationId is not null && stampedCompletionClaim is not null && !completionClaimStaged)
+            {
+                if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
+                return new MoveJobOutcome(MoveJobStatus.Failure, "The correlated completion claim could not be staged.");
+            }
+            var acceptanceWrite = operatorAcceptance is null
+                ? new IntegrationRecordWriteResult(true, false)
+                : _mutations.AppendIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance);
+            if (!acceptanceWrite.Succeeded)
+            {
+                if (completionClaimStaged) RestoreCompletionClaim(info);
+                if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
+                return new MoveJobOutcome(MoveJobStatus.Failure,
+                    "Operator acceptance evidence could not be persisted; the card remains in Human Review.",
+                    info.FolderPath);
+            }
+            // The base is present before Ready becomes claimable. On a refused move,
+            // restore the prior base so another claim cannot consume this decision.
+            var priorContinuationBase = engineContinuationBase is null
+                ? null : AgentStudio.Runner.ContinuationBaseStore.Read(info.FolderPath);
+            if (engineContinuationBase is not null
+                && !AgentStudio.Runner.ContinuationBaseStore.Save(info.FolderPath, engineContinuationBase))
+            {
+                if (completionClaimStaged) RestoreCompletionClaim(info);
+                if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
+                if (acceptanceWrite.Appended) _mutations.RemoveIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance!.Id);
+                return new MoveJobOutcome(MoveJobStatus.Failure, "The engine continuation base could not be staged.");
+            }
+            var outcome = MoveCore();
+            if (engineContinuationBase is not null && outcome.Status != MoveJobStatus.Success)
+            {
+                if (priorContinuationBase is null)
+                    AgentStudio.Runner.ContinuationBaseStore.Clear(info.FolderPath);
+                else
+                    AgentStudio.Runner.ContinuationBaseStore.Save(info.FolderPath, priorContinuationBase);
+            }
+            if (completionClaimStaged && outcome.Status != MoveJobStatus.Success)
+                RestoreCompletionClaim(info);
+            if (acceptanceWrite.Appended && outcome.Status != MoveJobStatus.Success)
+                _mutations.RemoveIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance!.Id);
+            if (stagedPendingIntent && outcome.Status != MoveJobStatus.Success)
+                _mutations.RollbackStashedPendingIntent(info.FolderPath);
+            return outcome;
         }
-        // The base is present before Ready becomes claimable. On a refused move,
-        // restore the prior base so another claim cannot consume this decision.
-        var priorContinuationBase = engineContinuationBase is null
-            ? null : AgentStudio.Runner.ContinuationBaseStore.Read(info.FolderPath);
-        if (engineContinuationBase is not null
-            && !AgentStudio.Runner.ContinuationBaseStore.Save(info.FolderPath, engineContinuationBase))
-        {
-            if (completionClaimStaged) RestoreCompletionClaim(info);
-            if (stagedPendingIntent) _mutations.RollbackStashedPendingIntent(info.FolderPath);
-            if (acceptanceWrite.Appended) _mutations.RemoveIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance!.Id);
-            return new MoveJobOutcome(MoveJobStatus.Failure, "The engine continuation base could not be staged.");
-        }
+
         MoveJobOutcome MoveWithTerminalLifecycle()
             => _reviewAttemptLifecycle is not null
                 && targetState is TaskStates.Completed or TaskStates.Archive
-                ? _reviewAttemptLifecycle.ExecuteTerminalTransition(info, targetState, MoveCore)
-                : MoveCore();
+                ? _reviewAttemptLifecycle.ExecuteTerminalTransition(info, targetState, Apply)
+                : Apply();
         var occurrenceStore = cause is "engine-decision" or "engine-review-decision"
             ? null : _services?.GetService<AgentStudio.Runner.MonolithOrchestrationStore>();
         if (occurrenceStore?.IsApplyingCard(projectName, info.Id) == true)
@@ -559,19 +611,6 @@ public sealed class TaskTransitionService
         if (outcome.Status == MoveJobStatus.Success && magazinePublication is not null)
             magazinePublisher!.Complete(magazinePublication);
 
-        if (engineContinuationBase is not null && outcome.Status != MoveJobStatus.Success)
-        {
-            if (priorContinuationBase is null)
-                AgentStudio.Runner.ContinuationBaseStore.Clear(info.FolderPath);
-            else
-                AgentStudio.Runner.ContinuationBaseStore.Save(info.FolderPath, priorContinuationBase);
-        }
-        if (completionClaimStaged && outcome.Status != MoveJobStatus.Success)
-            RestoreCompletionClaim(info);
-        if (acceptanceWrite.Appended && outcome.Status != MoveJobStatus.Success)
-            _mutations.RemoveIntegrationRecordOnFolder(info.FolderPath, operatorAcceptance!.Id);
-        if (enteringTerminalState && stagedPendingIntent && outcome.Status != MoveJobStatus.Success)
-            _mutations.RollbackStashedPendingIntent(info.FolderPath);
         var pendingIntentSupersedeFailed = enteringTerminalState
             && hasPendingIntent
             && outcome.Status == MoveJobStatus.Success
@@ -2787,7 +2826,8 @@ public sealed class TaskTransitionService
     public async Task<BatchMoveItemResult> MoveBatchItemAsync(
         BatchMoveItem item,
         CancellationToken ct = default,
-        string? cause = null)
+        string? cause = null,
+        Func<TaskInfo, string?>? compareCompletion = null, string? operationId = null)
     {
         if (string.IsNullOrWhiteSpace(item.JobId))
         {
@@ -2822,7 +2862,9 @@ public sealed class TaskTransitionService
                 ct,
                 item.TargetIndex,
                 cause: string.IsNullOrWhiteSpace(cause) ? TimelineActors.Human("") : cause,
-                reason: item.Reason).ConfigureAwait(false);
+                reason: item.Reason,
+                expectedSourceState: compareCompletion is null ? null : TaskStates.HumanReview,
+                operationId: operationId, compareCompletion: compareCompletion).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -2843,6 +2885,8 @@ public sealed class TaskTransitionService
                 new BatchMoveItemResult { JobId = item.JobId, Status = "not-found" },
             MoveJobStatus.TargetFolderExists =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "conflict", Message = outcome.Message },
+            MoveJobStatus.SourceStateMismatch when compareCompletion is not null =>
+                new BatchMoveItemResult { JobId = item.JobId, Status = "skipped", Message = outcome.Message },
             MoveJobStatus.DirectoryLocked =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "locked", Message = outcome.Message },
             MoveJobStatus.IntegrationFailed =>

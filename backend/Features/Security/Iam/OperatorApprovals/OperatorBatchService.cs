@@ -13,10 +13,21 @@ namespace AgentStudio.Security;
 public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerService scanner,
     TaskIntegrationStatusService integration, ProjectRegistry projects, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation, ILogger<OperatorBatchService> logger)
+    AgentStudio.Pipeline.BatchIsolationGuard isolation, ILogger<OperatorBatchService> logger, DecisionBatchEligibility deskEligibility)
 {
     public OperatorBatch Submit(ServiceAccountPrincipal principal, SubmitOperatorBatchRequest request)
+        => Submit(principal, request, null, null);
+
+    internal OperatorBatch SubmitDesk(ServiceAccountPrincipal principal, SubmitOperatorBatchRequest request,
+        string deskBatchId, IReadOnlyList<DecisionBatchBinding> bindings)
+        => Submit(principal, request, deskBatchId, bindings);
+
+    private OperatorBatch Submit(ServiceAccountPrincipal principal, SubmitOperatorBatchRequest request,
+        string? deskBatchId, IReadOnlyList<DecisionBatchBinding>? bindings)
     {
+        if (deskBatchId is not null && store.ListOperatorBatches().FirstOrDefault(batch =>
+            batch.Id == "opb_" + deskBatchId && batch.SessionId == principal.TokenId && batch.PrincipalId == principal.AccountId) is { } known)
+            return known;
         store.RequireBatchSession(principal.AccountId, principal.TokenId, request.Class);
         if (request.Items is null || request.Items.Count is < 1 or > 25)
             throw new SecurityOperationException(400, "batch-size-invalid", "A batch contains 1 to 25 items.");
@@ -31,9 +42,17 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
             if (card is null || !CanWrite(principal.AccountId, card.ProjectName))
                 return new OperatorBatchItem(index, item, item.Card, null, null, "Card not found or outside this session's projects.");
             var qualified = Inspect(request.Class, item, card);
-            return qualified with { Index = index, Refusal = !seen.Add(card.TaskKey) ? "Duplicate card in batch." : qualified.Refusal };
+            var binding = bindings?[index];
+            var refusal = binding is null ? null
+                : deskEligibility.Compare(card, binding, DecisionDeskActionEndpoints.Override, CancellationToken.None);
+            return qualified with
+            {
+                Index = index,
+                DeskBinding = binding,
+                Refusal = !seen.Add(card.TaskKey) ? "Duplicate card in batch." : refusal ?? qualified.Refusal,
+            };
         }).ToList();
-        return store.SubmitOperatorBatch(principal, request, items);
+        return store.SubmitOperatorBatch(principal, request, items, deskBatchId);
     }
 
     private string? WatchPath(string? project) => project is null ? null
@@ -78,7 +97,7 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot))), reservation, refusal);
     }
 
-    private static string MoveRefusal(IResult result, int status)
+    internal static string MoveRefusal(IResult result, int status)
     {
         if ((result as Microsoft.AspNetCore.Http.IValueHttpResult)?.Value is { } value)
         {
@@ -115,18 +134,27 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
                 string reason;
                 try
                 {
+                    string? Recheck(TaskInfo card)
+                    {
+                        if (item.DeskBinding is { } binding
+                            && deskEligibility.Compare(card, binding, DecisionDeskActionEndpoints.Override, CancellationToken.None) is { } stale)
+                            return stale;
+                        var current = Inspect(batch.Class, item.Request, card);
+                        return current.Revision != item.Revision ? "Card changed since submission."
+                            : current.Refusal ?? (!CanWrite(batch.PrincipalId, card.ProjectName) ? "The session no longer holds this project." : null)
+                            ?? store.ConsumeBatchItem(batch, card.ProjectName);
+                    }
+
                     var result = await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(item.Request.Card, WatchPath(item.Request.Project),
                         new MoveJobRequest { TargetState = item.Request.TargetLane, Reason = item.Request.Reason,
                             OperatorOverride = batch.Class == "cards.accept-override", ArchiveOverride = batch.Class == "cards.archive-override" },
                         execution, transitions, scanner, leases, authority, timeline, isolation, CancellationToken.None,
-                        approvalItemGuard: card =>
-                        {
-                            var current = Inspect(batch.Class, item.Request, card);
-                            var refusal = current.Revision != item.Revision ? "Card changed since submission."
-                                : current.Refusal ?? (!CanWrite(batch.PrincipalId, card.ProjectName) ? "The session no longer holds this project." : null)
-                                ?? store.ConsumeBatchItem(batch, card.ProjectName);
-                            return refusal is null ? null : Results.Conflict(new { error = "batch-item-skipped", message = refusal });
-                        });
+                        approvalItemGuard: item.DeskBinding is null ? card => Recheck(card) is { } refusal
+                            ? Results.Conflict(new { error = "batch-item-skipped", message = refusal }) : null : null,
+                        expectedState: item.DeskBinding is null ? null : TaskStates.HumanReview,
+                        operationId: item.DeskBinding?.OperationId,
+                        requireCoveringPublicationProof: item.DeskBinding is not null,
+                        compareCompletion: item.DeskBinding is null ? null : Recheck);
                     var status = (result as Microsoft.AspNetCore.Http.IStatusCodeHttpResult)?.StatusCode ?? 200;
                     executed = status is >= 200 and < 300;
                     reason = executed ? item.Request.Reason : MoveRefusal(result, status);
@@ -136,6 +164,12 @@ public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerS
                     logger.LogError(exception, "Operator batch {BatchId} item {Index} failed", id, item.Index);
                     executed = false;
                     reason = "Execution failed; inspect the card timeline before submitting again.";
+                }
+                if (!executed && item.DeskBinding is { } binding && DecisionBatchEligibility.Applied(
+                    scanner.FindJob(item.Request.Card, WatchPath(item.Request.Project)), timeline, binding.OperationId))
+                {
+                    executed = true;
+                    reason = item.Request.Reason;
                 }
                 // Result persistence is outside the move catch: recording failures cannot undo a move.
                 batch = store.RecordBatchItem(id, item.Index, executed, reason);

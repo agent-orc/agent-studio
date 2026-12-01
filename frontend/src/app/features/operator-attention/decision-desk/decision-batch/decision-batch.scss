@@ -1,0 +1,97 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+}
+
+.batch-content, .batch-groups, .batch-members, .batch-member, .batch-reason {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-inline-size: 0;
+}
+
+.batch-groups, .batch-members, .batch-evidence {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batch-groups {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+.batch-group {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  cursor: pointer;
+}
+
+.batch-group:has(input:checked), .batch-member {
+  background: var(--studio-bg-hover);
+}
+
+.batch-member {
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.batch-content {
+  gap: var(--studio-spacing-3);
+  overflow-wrap: anywhere;
+}
+
+.batch-actions, .batch-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.batch-count { font-variant-numeric: tabular-nums; }
+
+.batch-announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+h3, p { margin: 0; }
+
+small, .batch-reservation, summary, .batch-reason > span {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.batch-group small { display: block; }
+
+.batch-select {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+}
+
+.batch-select input, .batch-group input { accent-color: var(--studio-accent); }
+
+textarea {
+  @include m.form-control;
+
+  min-inline-size: 0;
+  block-size: auto;
+  min-block-size: var(--studio-row-min-h-interactive);
+  padding-block: var(--studio-spacing-1);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+@media (max-width: 760px) {
+  .batch-actions .btn, .batch-group { min-block-size: 44px; }
+}

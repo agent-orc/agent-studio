@@ -1856,7 +1856,7 @@ public static class TaskCrudEndpoints
         AttemptAuthorityService authority, TimelineLog timeline,
         AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
         Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false, Func<TaskInfo, string?>? compareCompletion = null)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1944,7 +1944,8 @@ public static class TaskCrudEndpoints
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
                 batchWithdrawalId: activeBatch?.BatchId,
-                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
+                compareCompletion: compareCompletion);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success
@@ -1993,7 +1994,9 @@ public static class TaskCrudEndpoints
                         });
                 }
             }
-            return MoveResult(moved);
+            return compareCompletion is not null && moved.Status == MoveJobStatus.SourceStateMismatch
+                ? Results.Conflict(new { error = "batch-item-skipped", message = moved.Message })
+                : MoveResult(moved);
         }
         finally
         {

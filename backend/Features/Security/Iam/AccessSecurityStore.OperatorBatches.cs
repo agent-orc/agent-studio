@@ -37,18 +37,31 @@ public sealed partial class AccessSecurityStore
     }
 
     public OperatorBatch SubmitOperatorBatch(ServiceAccountPrincipal principal, SubmitOperatorBatchRequest request,
-        IReadOnlyList<OperatorBatchItem> items)
+        IReadOnlyList<OperatorBatchItem> items, string? deskBatchId = null)
     {
         lock (_gate)
         {
+            var id = deskBatchId is null ? "opb_" + Guid.NewGuid().ToString("N") : "opb_" + deskBatchId;
+            if (deskBatchId is not null && ListOperatorBatches().FirstOrDefault(candidate => candidate.Id == id) is { } known)
+            {
+                if (known.SessionId != principal.TokenId || known.PrincipalId != principal.AccountId)
+                    throw new SecurityOperationException(404, "batch-not-found", "Batch not found.");
+                return known;
+            }
             RequireBatchSession(principal.AccountId, principal.TokenId, request.Class);
             var next = Copy(StateLocked());
             if (ListOperatorBatches().Count(pendingBatch => pendingBatch.SessionId == principal.TokenId && pendingBatch.State == "pending") >= MaxOpenApprovalsPerSession)
                 throw new SecurityOperationException(429, "approval-queue-full", "Decide the open batches first.");
-            next.OperatorBatches.RemoveAll(batch => batch.SubmittedAt < Now.AddDays(-30));
-            var batch = new OperatorBatch("opb_" + Guid.NewGuid().ToString("N"), principal.AccountId, principal.TokenId,
+            // The desk's permanent result link uses this approval as its
+            // outcome authority, including for rejected and expired items.
+            next.OperatorBatches.RemoveAll(batch => batch.DecisionDeskPreviewId is null && batch.SubmittedAt < Now.AddDays(-30));
+            var batch = new OperatorBatch(id, principal.AccountId, principal.TokenId,
                 principal.Operator!.OwnerId, principal.ActorId, request.Class, OperatorInstructionSources.Normalize(request.InstructionSource),
-                Now, Now.AddMinutes(30), items) { PrincipalName = principal.AccountName };
+                Now, Now.AddMinutes(30), items)
+            {
+                PrincipalName = principal.AccountName,
+                DecisionDeskPreviewId = deskBatchId,
+            };
             next.OperatorBatches.Add(batch);
             SaveLocked(next);
             using var scope = OperatorActorScope.Enter(principal.Operator!);
@@ -164,7 +177,8 @@ public sealed partial class AccessSecurityStore
                     Target: $"card:{recordedItem.Request.Card}", Session: batch.SessionId,
                     Details: new { elevationClass = batch.Class, batchId = id, approvedBy = batch.ApprovedBy,
                         deviceThumbprint = device?.DeviceKeyThumbprint ?? device?.KeyThumbprint,
-                        reason = recordedItem.Request.Reason, instructionSource = batch.InstructionSource, result = reason, index }, At: Now));
+                        reason = recordedItem.Request.Reason, instructionSource = batch.InstructionSource, result = reason, index,
+                        operationId = recordedItem.DeskBinding?.OperationId }, At: Now));
             }
             catch (Exception exception)
             {

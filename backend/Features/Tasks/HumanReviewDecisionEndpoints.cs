@@ -40,7 +40,7 @@ public static class HumanReviewDecisionEndpoints
 
     internal static async Task<IResult> AcceptAsync(string jobId, string? watchPath, string? note,
         HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeMove = null,
-        string? operationId = null)
+        string? operationId = null, Func<TaskInfo, string?>? compareCompletion = null)
     {
         note = note?.Trim();
         if (note?.Length > MaxNoteLength) return NoteTooLong();
@@ -56,7 +56,8 @@ public static class HumanReviewDecisionEndpoints
             context, services.GetRequiredService<TaskTransitionService>(), scanner,
             services.GetRequiredService<RunLeaseService>(), services.GetRequiredService<AttemptAuthorityService>(),
             timeline, services.GetRequiredService<AgentStudio.Pipeline.BatchIsolationGuard>(), ct,
-            expectedState: TaskStates.HumanReview, beforeMove: beforeMove, operationId: operationId);
+            expectedState: TaskStates.HumanReview, beforeMove: beforeMove, operationId: operationId,
+            compareCompletion: compareCompletion);
         if (moved is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }) return moved;
 
         var folder = scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;

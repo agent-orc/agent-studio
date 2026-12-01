@@ -15,7 +15,8 @@ import { DecisionActionComponent } from './decision-action/decision-action';
 import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
 import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
-import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
+import { DecisionBatchComponent } from './decision-batch/decision-batch';
+import { batchDecisionOccurrences, decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
   type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
@@ -78,7 +79,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionBatchComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -111,7 +112,18 @@ export class DecisionDeskComponent {
     { value: 'open', label: `Open ${this.queue().length}`, testid: 'decision-open-count' },
     { value: 'answered', label: 'Answered' },
   ]);
-  readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
+  private readonly appliedBatchOccurrences = signal<ReadonlySet<string>>(new Set());
+  readonly queue = computed(() => decisionQueue(this.allowed()
+    ? this.attention.decisions().filter(item => !this.appliedBatchOccurrences().has(item.id)) : []));
+  readonly batchOccurrences = computed(() => batchDecisionOccurrences(this.queue()));
+
+  reconcileBatch(occurrences: readonly string[]): void {
+    const previous = this.appliedBatchOccurrences();
+    if (occurrences.every(id => previous.has(id))) return;
+    this.appliedBatchOccurrences.set(new Set([...previous, ...occurrences]));
+    this.refresh();
+  }
+
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));
   readonly selectedId = linkedSignal({
     source: this.queue,

@@ -8,14 +8,13 @@
     </div>
   }
 </header>
-
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
   <div class="desk-views">
     <sui-segmented-control ariaLabel="Decision Desk views" [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
   </div>
-
+  @defer (on immediate) { <app-decision-batch [occurrences]="batchOccurrences()" [showPreview]="view() === 'open'" (applied)="reconcileBatch($event)" /> }
   @if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>

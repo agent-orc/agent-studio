@@ -52,14 +52,7 @@ public static class BatchMoveEndpoints
                             OperatorEndpoints.Actor(context), ct);
             }
 
-            var clientId = context.Items["ClientId"] as string
-                ?? context.Request.Headers["X-Client-Id"].FirstOrDefault();
-            var job = jobs.Enqueue(
-                req.Items,
-                projectNames,
-                context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account
-                    ? account.ActorId
-                    : TimelineActors.Human(clientId ?? string.Empty));
+            var job = jobs.Enqueue(req.Items, projectNames, Actor(context));
             return Results.Accepted($"/api/tasks/batch-move/{job.Id}", job);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
@@ -84,5 +77,12 @@ public static class BatchMoveEndpoints
 
             return Results.Ok(job);
         });
+    }
+    internal static string Actor(HttpContext context)
+    {
+        var clientId = context.Items["ClientId"] as string
+            ?? context.Request.Headers["X-Client-Id"].FirstOrDefault();
+        return context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account
+            ? account.ActorId : TimelineActors.Human(clientId ?? string.Empty);
     }
 }

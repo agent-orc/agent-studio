@@ -31,6 +31,7 @@ public static class OperatorScopeKinds
 public static class OperatorOperationIds
 {
     public const string Observe = "observe";
+    public const string OperatorBatchRequest = "operator-batch.request";
     public const string HostInspect = "host.inspect";
     public const string CardRequeue = "card.requeue";
     public const string CardSteer = "card.steer";
@@ -147,6 +148,8 @@ public static class OperatorOperationCatalog
     [
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
+        new(OperatorOperationIds.OperatorBatchRequest, OperatorTier.T0, OperatorScopeKinds.Project,
+            "Request Owner confirmation of a frozen batch"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
         new(OperatorOperationIds.CardRequeue, OperatorTier.T1, OperatorScopeKinds.Project, "Requeue a card"),
         new(OperatorOperationIds.CardSteer, OperatorTier.T1, OperatorScopeKinds.Project, "Steer a card's run"),
@@ -219,6 +222,10 @@ public static class OperatorOperationCatalog
     /// <summary>Write rules. Reads (GET, HEAD, OPTIONS and read-only POSTs) are <see cref="OperatorOperationIds.Observe"/>.</summary>
     public static readonly IReadOnlyList<RouteRule> Routes =
     [
+        new("POST", "/api/operator/attention/batches/preview", OperatorOperationIds.Observe),
+        // An operator session can only request a typed approval here. The
+        // live class and Owner confirmation still govern every mutation.
+        new("POST", "/api/operator/attention/batches/{}", OperatorOperationIds.OperatorBatchRequest),
         // --- T1 routine ------------------------------------------------------
         new("POST", "/api/tasks/{}/move", OperatorOperationIds.CardRequeue, OperatorRouteRefinement.CardMove),
         new("POST", "/api/tasks/{}/restore-from-failed-pickup", OperatorOperationIds.CardRequeue),

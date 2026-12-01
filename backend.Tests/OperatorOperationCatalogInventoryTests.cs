@@ -27,6 +27,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     public static TheoryData<string, OperatorTier> Seed => new()
     {
         { OperatorOperationIds.Observe, OperatorTier.T0 },
+        { OperatorOperationIds.OperatorBatchRequest, OperatorTier.T0 },
         { OperatorOperationIds.HostInspect, OperatorTier.T0 },
         { OperatorOperationIds.CardRequeue, OperatorTier.T1 },
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
