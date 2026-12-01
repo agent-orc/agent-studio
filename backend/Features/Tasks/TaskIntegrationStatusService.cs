@@ -1735,7 +1735,12 @@ public sealed class TaskIntegrationStatusService
                     && GateFailureRouter.ReadReceipt(job.FolderPath) is { } receipt
                     && receipt.Route?.Reason == GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview
                     && string.Equals(receipt.DeliverySha, GateFailureRouter.DeliverySha(job),
-                        StringComparison.OrdinalIgnoreCase))
+                        StringComparison.OrdinalIgnoreCase)
+                    // The receipt may record a transient lookup failure. Current
+                    // review authority decides, as the retry endpoint does.
+                    && !(_attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger,
+                            job.Key ?? job.TaskKey, receipt.DeliverySha).Passed))
                     mergeFailure = mergeFailure with { ReplayAvailable = false };
                 return mergeFailure with { ConflictReport = step.ConflictReport };
             }

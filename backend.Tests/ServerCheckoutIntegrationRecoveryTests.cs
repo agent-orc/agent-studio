@@ -295,6 +295,31 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.Equal(1, gate.Calls);
     }
 
+    [Fact]
+    public async Task Inconclusive_gate_park_offers_retry_once_review_authority_confirms_the_passed_review()
+    {
+        var gate = new InconclusiveGate();
+        var stack = Build(withCheckout: true, gate: gate);
+        var delivery = SeedDelivery(stack, TaskStates.AutoReview, seedPassedReview: false);
+        var job = stack.Scanner.FindJob(Id, _watchPath)!;
+        var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
+            "develop", CancellationToken.None, reviewedResultSha: delivery);
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
+
+        // The park's receipt records no passed review, as after a failed lookup.
+        await stack.Reconciler.RunOnceAsync();
+        var parked = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, parked.State);
+        Assert.Equal(GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview,
+            GateFailureRouter.ReadReceipt(parked.FolderPath)?.Route?.Reason);
+        Assert.False(stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure!.ReplayAvailable);
+
+        SeedPassedReview(stack, delivery);
+        Assert.True(stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure!.ReplayAvailable);
+        var retry = await stack.Retries.RetryNowAsync(parked);
+        Assert.Equal(GateEnvironmentRetryStatus.Replayed, retry.Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
