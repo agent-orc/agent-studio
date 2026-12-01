@@ -12,6 +12,10 @@ public interface IQuotaCapTable
     int GetCap(string cliType, string windowLabel);
 
     int GetCap(string cliType, string windowLabel, string? subscriptionKey) => GetCap(cliType, windowLabel);
+
+    /// <summary>The cap for one observed window; a cap approved for another reset of the label does not apply.</summary>
+    int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt) =>
+        GetCap(cliType, windowLabel, subscriptionKey);
 }
 
 /// <summary>Operator pacing for one provider window. UseBy is an absolute instant.</summary>

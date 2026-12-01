@@ -61,11 +61,18 @@ public sealed record WindowPaceSetting(string CliType, string WindowLabel, Quota
         && string.Equals(WindowLabel, window, StringComparison.OrdinalIgnoreCase);
 }
 
-public sealed record SubscriptionWindowCap(string Provider, string SubscriptionKey, string Window, int Percent)
+/// <summary>A subscription cap scoped to one provider window. ResetAt names the approved window; a
+/// later window with the same label does not inherit the cap. Entries without ResetAt keep the
+/// label-wide meaning they were written with.</summary>
+public sealed record SubscriptionWindowCap(string Provider, string SubscriptionKey, string Window, int Percent,
+    DateTimeOffset? ResetAt = null)
 {
     internal bool Matches(string provider, string? subscription, string window) =>
         SubscriptionKey == subscription && string.Equals(Provider, provider, StringComparison.OrdinalIgnoreCase)
         && string.Equals(Window, window, StringComparison.OrdinalIgnoreCase);
+
+    internal bool AppliesTo(string provider, string? subscription, string window, DateTimeOffset? resetAt) =>
+        Matches(provider, subscription, window) && (ResetAt is null || ResetAt == resetAt);
 }
 
 public sealed record ModelSelectionPolicy
@@ -75,14 +82,14 @@ public sealed record ModelSelectionPolicy
     internal IReadOnlyList<QuotaChangeRecord> QuotaChanges { get; set; } = [];
     public IReadOnlyList<SubscriptionWindowCap> SubscriptionCaps { get; init; } = [];
 
-    public int CapFor(string provider, string window, string? subscription = null) =>
-        ConfiguredCap(provider, window, subscription)
+    public int CapFor(string provider, string window, string? subscription = null, DateTimeOffset? resetAt = null) =>
+        ConfiguredCap(provider, window, subscription, resetAt)
         ?? (subscription is null ? null : ConfiguredCap(provider, window, null))
         ?? QuotaCapDefaults.CapPct;
 
-    internal int? ConfiguredCap(string provider, string window, string? subscription) =>
+    internal int? ConfiguredCap(string provider, string window, string? subscription, DateTimeOffset? resetAt = null) =>
         subscription is not null
-            ? SubscriptionCaps.FirstOrDefault(cap => cap.Matches(provider, subscription, window))?.Percent
+            ? SubscriptionCaps.FirstOrDefault(cap => cap.AppliesTo(provider, subscription, window, resetAt))?.Percent
             : Caps.TryGetValue(provider, out var windows) && windows.TryGetValue(window, out var cap) ? cap : null;
 
     public Dictionary<string, ConsumerModelPolicy> Consumers { get; init; } = Defaults();
@@ -252,12 +259,12 @@ public sealed class ModelSelectionPolicyStore(
     }
 
     internal static ModelSelectionPolicy WithCap(ModelSelectionPolicy current,
-        string cli, string window, string? subscription, int? value)
+        string cli, string window, string? subscription, int? value, DateTimeOffset? resetAt = null)
     {
         if (subscription is not null)
         {
             var entries = current.SubscriptionCaps.Where(cap => !cap.Matches(cli, subscription, window)).ToList();
-            if (value is { } percent) entries.Add(new(cli, subscription, window, percent));
+            if (value is { } percent) entries.Add(new(cli, subscription, window, percent, resetAt));
             return current with { SubscriptionCaps = entries };
         }
 

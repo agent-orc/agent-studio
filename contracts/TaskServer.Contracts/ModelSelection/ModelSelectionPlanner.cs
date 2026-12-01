@@ -546,7 +546,7 @@ public static class ModelSelectionPlanner
             var constrainedWindow = primarySnapshot?.Windows
                 .Where(window => window.UsedPct is not null)
                 .OrderByDescending(window => window.UsedPct!.Value
-                    / Math.Max(1, caps.GetCap(cli, window.Label, primarySnapshot?.SubscriptionKey)))
+                    / Math.Max(1, caps.GetCap(cli, window.Label, primarySnapshot?.SubscriptionKey, window.ResetAt)))
                 .FirstOrDefault();
             var usedWindow = route.PrimaryCap.WindowLabel ?? constrainedWindow?.Label;
             var usedPct = route.PrimaryCap.Blocked
@@ -704,7 +704,7 @@ public static class ModelSelectionPlanner
         if (facts.NowUtc - active.At < TimeSpan.FromMinutes(facts.MinDwellMinutes)) return true;
         return !snapshot.Windows.Where(w => w.UsedPct is not null).Any()
             || snapshot.Windows.Where(w => w.UsedPct is not null)
-                .Any(w => w.UsedPct!.Value > facts.Caps.GetCap(cli, w.Label, snapshot.SubscriptionKey) - facts.ReturnBelowCapPoints);
+                .Any(w => w.UsedPct!.Value > facts.Caps.GetCap(cli, w.Label, snapshot.SubscriptionKey, w.ResetAt) - facts.ReturnBelowCapPoints);
     }
 
     /// <summary>A hard pin never switches; it waits.</summary>
@@ -735,6 +735,9 @@ public static class ModelSelectionPlanner
 
         public int GetCap(string cliType, string windowLabel, string? subscriptionKey) =>
             SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey), reserve);
+
+        public int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt) =>
+            SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey, resetAt), reserve);
     }
 
     private static SelectionRoute PrimaryRoute(

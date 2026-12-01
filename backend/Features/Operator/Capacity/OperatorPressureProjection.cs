@@ -114,7 +114,7 @@ internal static class OperatorPressureProjection
 
                 var windowCurrent = state == "fresh" && !(window.ResetAt <= now);
                 var usage = windowCurrent ? Number(window.UsedPct) : null;
-                var cap = caps.GetCap(snapshot.CliType, window.Label, snapshot.SubscriptionKey);
+                var cap = caps.GetCap(snapshot.CliType, window.Label, snapshot.SubscriptionKey, window.ResetAt);
                 var effectiveCap = SelectionQuotaMath.EffectiveCap(cap, reserve);
                 var pace = policy.PaceFor(snapshot.CliType, window.Label);
                 var reset = windowCurrent && string.IsNullOrWhiteSpace(window.ProjectionSuspiciousReason)

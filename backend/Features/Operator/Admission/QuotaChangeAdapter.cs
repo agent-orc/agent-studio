@@ -50,7 +50,8 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
             var before = ReadWindow(report, identity, input.Field, now);
             if (deadline <= now || requested.Pace?.UseBy <= now)
                 throw Error(409, "quota-deadline-passed");
-            if (ActiveOverlap(policy, input.Field, identity, now))
+            RequireReading(before);
+            if (ActiveOverlap(policy, input.Field, identity, now, null))
                 throw Error(409, "overlapping-quota-change-active");
 
             var record = Freeze(policy, input.RequestId, null, input.Field, identity, deadline, reason, actor,
@@ -109,7 +110,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
                 EvidenceCurrent: reading.Evidence is not null,
                 EvidenceMatches: reading.Evidence == plan.Evidence,
                 Expired: now >= plan.ExpiresAt || (plan.Restores is null && plan.Requested.Pace?.UseBy <= now),
-                OverlapsActiveChange: ActiveOverlap(policy, plan.Field, plan.Window, now)));
+                OverlapsActiveChange: ActiveOverlap(policy, plan.Field, plan.Window, now, plan.Restores)));
             if (check is not null)
                 return (Replace(policy, record with { Refusal = new(check, now) }), check);
 
@@ -179,7 +180,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         var baseline = field switch
         {
             Reserve => new QuotaSetting(policy.ShortStepReservePoints),
-            Cap => new QuotaSetting(policy.ConfiguredCap(identity.Provider, identity.Window, identity.SubscriptionKey)),
+            Cap => new QuotaSetting(policy.ConfiguredCap(identity.Provider, identity.Window, identity.SubscriptionKey, identity.ResetAt)),
             _ => new QuotaSetting(null, policy.WindowPaces.FirstOrDefault(entry =>
                 entry.Matches(identity.Provider, identity.Window))?.Pace),
         };
@@ -199,7 +200,8 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         QuotaSetting value) => field switch
     {
         Reserve => policy with { ShortStepReservePoints = value.Points!.Value },
-        Cap => ModelSelectionPolicyStore.WithCap(policy, window.Provider, window.Window, window.SubscriptionKey, value.Points),
+        Cap => ModelSelectionPolicyStore.WithCap(policy, window.Provider, window.Window, window.SubscriptionKey, value.Points,
+            window.SubscriptionKey is null ? null : window.ResetAt),
         PaceTarget => ModelSelectionPolicyStore.WithPace(policy, window.Provider, window.Window, value.Pace),
         _ => throw Error(400, "unsupported-quota-field"),
     };
@@ -207,7 +209,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
     private static QuotaChangeEffect Effect(ModelSelectionPolicy policy, QuotaWindowIdentity identity, QuotaWindow window,
         DateTimeOffset now)
     {
-        var cap = policy.CapFor(identity.Provider, identity.Window, identity.SubscriptionKey);
+        var cap = policy.CapFor(identity.Provider, identity.Window, identity.SubscriptionKey, identity.ResetAt);
         var pace = policy.PaceFor(identity.Provider, identity.Window);
         var regular = SelectionQuotaMath.EffectiveCap(cap, policy.ShortStepReservePoints);
         var projection = SelectionQuotaMath.Project(window, now.UtcDateTime, regular, pace);
@@ -241,9 +243,13 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         ? throw Error(409, reading.WindowChanged ? "quota-window-changed" : "fresh-quota-evidence-required")
         : reading;
 
-    private static bool ActiveOverlap(ModelSelectionPolicy policy, string field, QuotaWindowIdentity identity, DateTimeOffset now) =>
+    // A change stays effective until its restore is applied; its deadline only makes the restore due.
+    // A subscription-window cap stops affecting admission once its approved window has reset.
+    private static bool ActiveOverlap(ModelSelectionPolicy policy, string field, QuotaWindowIdentity identity,
+        DateTimeOffset now, Guid? restoring) =>
         policy.QuotaChanges.Any(record => record.Applied is not null && record.Plan.Restores is null
-            && record.Plan.Deadline > now && RestoredBy(policy, record.Plan.Id) is null
+            && record.Plan.Id != restoring && RestoredBy(policy, record.Plan.Id) is null
+            && !(record.Plan.Field == Cap && record.Plan.Window.SubscriptionKey is not null && now >= record.Plan.Window.ResetAt)
             && (field == Reserve || record.Plan.Field == Reserve
                 || (OperatorPressureProjection.Same(record.Plan.Window.Provider, identity.Provider)
                     && OperatorPressureProjection.Same(record.Plan.Window.Window, identity.Window)

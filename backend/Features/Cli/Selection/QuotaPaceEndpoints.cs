@@ -58,7 +58,7 @@ public static class QuotaPaceEndpoints
             foreach (var label in labels)
             {
                 var (window, suspicious, subscription) = readings[label].FirstOrDefault();
-                var cap = SelectionQuotaMath.EffectiveCap(policy.CapFor(cli, label, subscription), policy.ShortStepReservePoints);
+                var cap = SelectionQuotaMath.EffectiveCap(policy.CapFor(cli, label, subscription, window?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null), policy.ShortStepReservePoints);
                 var pace = policy.PaceFor(cli, label);
                 var allowed = window is null ? null : SelectionQuotaMath.Project(window, report.At, cap, pace)?.AllowedPct;
                 result.Add(new(cli, label, pace, report.At, allowed ?? cap, window?.UsedPct, suspicious));

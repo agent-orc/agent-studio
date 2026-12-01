@@ -404,7 +404,7 @@ public static class CliEndpoints
             var reset = snapshot?.Windows
                 .Where(window => window.ResetAt > now)
                 .OrderByDescending(window => (window.UsedPct ?? 0)
-                    / Math.Max(1, caps.GetCap(req.CliType, window.Label, snapshot?.SubscriptionKey)))
+                    / Math.Max(1, caps.GetCap(req.CliType, window.Label, snapshot?.SubscriptionKey, window.ResetAt)))
                 .ThenBy(window => window.ResetAt)
                 .Select(window => window.ResetAt)
                 .FirstOrDefault();
@@ -652,7 +652,7 @@ public static class CliEndpoints
             {
                 window.Label,
                 window.UsedPct,
-                capPct = caps.GetCap(cliType, window.Label, snapshot.SubscriptionKey),
+                capPct = caps.GetCap(cliType, window.Label, snapshot.SubscriptionKey, window.ResetAt),
                 window.ResetAt,
             }).ToArray() ?? [],
         };

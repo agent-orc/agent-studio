@@ -54,11 +54,16 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
 
     public int GetCap(string cliType, string windowLabel) => GetCap(cliType, windowLabel, null);
 
-    public int GetCap(string cliType, string windowLabel, string? subscriptionKey)
+    public int GetCap(string cliType, string windowLabel, string? subscriptionKey) =>
+        GetCap(cliType, windowLabel, subscriptionKey, null);
+
+    public int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt)
     {
         if (string.IsNullOrWhiteSpace(cliType) || string.IsNullOrWhiteSpace(windowLabel))
             return DefaultCapPct;
-        if (_policy is not null) return _policy.Get().CapFor(cliType, windowLabel, subscriptionKey);
+        if (_policy is not null)
+            return _policy.Get().CapFor(cliType, windowLabel, subscriptionKey,
+                resetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null);
         EnsureLoaded();
         lock (_lock)
         {

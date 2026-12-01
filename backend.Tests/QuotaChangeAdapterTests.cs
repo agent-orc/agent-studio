@@ -120,6 +120,40 @@ public sealed class QuotaChangeAdapterTests : IDisposable
         Assert.Empty(_adapter.RestoreRequests());
     }
 
+    [Fact]
+    public void Reserve_past_its_deadline_still_fences_a_cap_until_restored()
+    {
+        var reserve = _adapter.Preview(Input("reserve", 0), Owner);
+        Acknowledge(reserve);
+        _clock.At = reserve.Plan.Deadline.AddMinutes(1);
+        Observe();
+        var later = Input("cap", 99) with { Deadline = _clock.At.AddMinutes(5) };
+        Refuses("overlapping-quota-change-active", () => _adapter.Preview(later, Owner));
+        Assert.Equal(95, _policy.Get().CapFor("codex", "Weekly", Account, Reset));
+
+        var restoration = _adapter.PreviewRestore(reserve.Plan.Id, Restore(), Owner).Request;
+        Acknowledge(restoration);
+        Assert.Equal(10, _policy.Get().ShortStepReservePoints);
+        var cap = _adapter.Preview(later with { RequestId = Guid.NewGuid() }, Owner);
+        Assert.Equal(3, Acknowledge(cap).Request.Applied!.PolicyRevision);
+    }
+
+    [Fact]
+    public void Subscription_cap_applies_only_to_its_approved_window()
+    {
+        var cap = _adapter.Preview(Input("cap", 99), Owner);
+        Acknowledge(cap);
+        Assert.Equal(99, _policy.Get().CapFor("codex", "Weekly", Account, Reset));
+        Assert.Equal(95, _policy.Get().CapFor("codex", "Weekly", Account, Reset.AddDays(7)));
+        Assert.Equal(95, _policy.Get().CapFor("codex", "Weekly", Account));
+
+        _clock.At = Reset;
+        Observe(Reset.AddDays(7));
+        var reserve = _adapter.Preview(Input("reserve", 0) with { Window = new("codex", Account, "Weekly", Reset.AddDays(7)),
+            Deadline = Reset.AddMinutes(5) }, Owner);
+        Assert.Equal(2, Acknowledge(reserve).Request.Applied!.PolicyRevision);
+    }
+
     [Theory]
     [InlineData("quota-window-changed")]
     [InlineData("policy-revision-changed")]
@@ -205,9 +239,11 @@ public sealed class QuotaChangeAdapterTests : IDisposable
         var reopened = new QuotaChangeAdapter(reloaded, _evidence, _ledger, _clock);
         Assert.Equal(1, reopened.Acknowledge(change.Plan.Id, new(change.ApprovalDigest), Owner).Request.Applied!.PolicyRevision);
         var snapshot = _evidence.Report.Snapshots[0];
-        Assert.Equal(90, caps.GetCap("codex", "Weekly", Account));
+        Assert.Equal(90, caps.GetCap("codex", "Weekly", Account, Reset.UtcDateTime));
         Assert.True(caps.Evaluate(snapshot).Blocked);
         Assert.False(caps.Evaluate(snapshot with { SubscriptionKey = OtherAccount }).Blocked);
+        Assert.False(caps.Evaluate(snapshot with { Windows =
+            [snapshot.Windows[0] with { ResetAt = Reset.AddDays(7).UtcDateTime }] }).Blocked);
         Assert.Equal(10, reloaded.Get().ShortStepReservePoints);
         Assert.DoesNotContain("quotaChanges", JsonSerializer.Serialize(reloaded.Get(), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
