@@ -433,6 +433,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         256);
     internal long? RuntimeCapacityVersion => _centralRuntimeCapacityVersion;
 
+    internal Contract.CodingPlacementReport CodingPlacementReport()
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        var allocation = AppliedAllocationVersion();
+        return new(RunnerCapabilityProbe.CodingRequirements(options), allocation, PhysicalLaunchReady(allocation));
+    }
+
     public async Task<Contract.HostReportResponse> ReportHostAsync(
         Contract.HostReportRequest request,
         CancellationToken ct)

@@ -856,6 +856,28 @@ public sealed record RemoteDispatchRejection
     /// <summary>AGT-3840: the capability key the runner lacked, when the refusal names one.</summary>
     [JsonPropertyName("capability")]
     public string? Capability { get; init; }
+    /// <summary>AGT-4692: the provider a quota-admission wait waits for (for example <c>codex</c>).</summary>
+    [JsonPropertyName("quotaCliType")]
+    public string? QuotaCliType { get; init; }
+    /// <summary>AGT-4692: the quota window that holds the card (for example <c>Weekly</c>), when named.</summary>
+    [JsonPropertyName("quotaWindow")]
+    public string? QuotaWindow { get; init; }
+
+    /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
+    public const string QuotaAdmissionCode = "quota-admission";
+
+    [JsonIgnore]
+    public bool IsQuotaWait => string.Equals(Code, QuotaAdmissionCode, StringComparison.Ordinal);
+
+    /// <summary>
+    /// AGT-4692: the short cause the starvation line and the card name, for
+    /// example <c>quota-wait codex Weekly</c>; other refusals name their code.
+    /// </summary>
+    [JsonIgnore]
+    public string Cause => IsQuotaWait
+        ? string.Join(' ', new[] { "quota-wait", QuotaCliType, QuotaWindow }
+            .Where(part => !string.IsNullOrWhiteSpace(part)))
+        : Code;
 }
 
 /// <summary>
