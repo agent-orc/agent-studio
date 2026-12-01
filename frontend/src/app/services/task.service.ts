@@ -1,4 +1,6 @@
-import { Injectable, signal, inject } from '@angular/core';
+import { AuthSessionState } from './auth.service';
+import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
+import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
@@ -260,6 +262,25 @@ const STATE_TO_LANE: Record<string, LaneKey> = {
   [TaskState.Archive]: 'archive',
 };
 
+/** Select only lanes, including when the Task Server sends a generatedAt timestamp. */
+function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
+  return {
+    backlog: snapshot.backlog ?? [],
+    preparation: snapshot.preparation ?? [],
+    orchestratorPrep: snapshot.orchestratorPrep ?? [],
+    ready: snapshot.ready ?? [],
+    progress: snapshot.progress ?? [],
+    failedPickup: snapshot.failedPickup ?? [],
+    codeNotComplete: snapshot.codeNotComplete ?? [],
+    review: snapshot.review ?? [],
+    autoReview: snapshot.autoReview ?? [],
+    humanReview: snapshot.humanReview ?? [],
+    escalated: snapshot.escalated ?? [],
+    completed: snapshot.completed ?? [],
+    archive: snapshot.archive ?? [],
+  };
+}
+
 /**
  * The grouped response already contains every live board task. Build the flat
  * signal from that same snapshot so one refresh cannot launch two equivalent
@@ -396,6 +417,8 @@ export interface HumanReviewDecisionResponse {
 
 @Injectable({ providedIn: 'root' })
 export class TaskService {
+  private readonly session = inject(AuthSessionState);
+  readonly standaloneRegistry = computed(() => this.session.status()?.standaloneTaskServer === true);
   private readonly shellAccess = inject(ShellAccessService);
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
@@ -505,21 +528,7 @@ export class TaskService {
   }
 
   readonly jobs = signal<TaskInfo[]>([]);
-  readonly grouped = signal<GroupedJobs>({
-    backlog: [],
-    preparation: [],
-    orchestratorPrep: [],
-    ready: [],
-    progress: [],
-    failedPickup: [],
-    codeNotComplete: [],
-    review: [],
-    autoReview: [],
-    humanReview: [],
-    escalated: [],
-    completed: [],
-    archive: [],
-  });
+  readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
@@ -634,13 +643,13 @@ export class TaskService {
         if (rejectRacedSnapshot()) return;
         const body = response.body;
         if (body && acceptOptimisticTarget()) {
-          const { gitStateAt, stale, ...grouped } = body;
+          const grouped = boardLanes(body);
           // Restores each card's taskKey before either signal publishes it.
           const jobs = uniqueJobsFromGrouped(grouped);
           this.grouped.set(grouped);
           this.jobs.set(jobs);
-          this.gitStateAt.set(gitStateAt);
-          this.gitStateStale.set(stale);
+          this.gitStateAt.set(body.gitStateAt ?? null);
+          this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
@@ -1139,6 +1148,15 @@ export class TaskService {
     const params = opts?.includeArchived
       ? new HttpParams().set('includeArchived', 'true')
       : undefined;
+    if (this.standaloneRegistry() && !this.shellAccess.limited()) {
+      return forkJoin({
+        workspaces: this.http.get<{ workspaceId: string; name: string; createdAt: string }[]>('/api/v1/workspaces'),
+        projects: this.getRegistryProjects(),
+      }).pipe(map(({ workspaces, projects }) => workspaces.map((workspace, sortOrder) => ({
+        id: workspace.workspaceId, displayName: workspace.name, sortOrder, createdAt: workspace.createdAt,
+        color: null, isDefault: false, projects: projects.filter(project => project.workspaceId === workspace.workspaceId),
+      }))));
+    }
     // Product sessions read the legacy listing, filtered by their project bindings.
     return this.http.get<RegistryWorkspaceListItem[]>(
       this.shellAccess.limited() ? '/api/workspaces' : '/api/v1/workspaces', { params });
@@ -1153,12 +1171,24 @@ export class TaskService {
     const params = opts?.includeArchived
       ? new HttpParams().set('includeArchived', 'true')
       : undefined;
+    if (this.standaloneRegistry() && !this.shellAccess.limited()) {
+      return this.http.get<(TaskServerProjectRegistryEntry & { createdAt: string })[]>('/api/v1/projects', { params })
+        .pipe(map(rows => rows.map((row, sortOrder): RegistryProjectSummary => ({
+          ...projectRegistryIdentity(row), createdAt: row.createdAt, sortOrder, color: null, sourceType: 'local-folder',
+          storageLocation: '', repositoryPath: null, repositoryUrl: null, rootPath: null, urls: [],
+          cliDefault: null, modelDefault: null,
+        }))));
+    }
     return this.http.get<RegistryProjectSummary[]>(
       this.shellAccess.limited() ? '/api/projects' : '/api/v1/projects', { params });
   }
 
   /** F45b — create a workspace. Returns the new record. */
   createRegistryWorkspace(displayName: string, color?: string | null) {
+    if (this.standaloneRegistry()) {
+      return this.http.post<{ workspaceId: string; name: string }>('/api/v1/workspaces', { name: displayName })
+        .pipe(map(row => ({ id: row.workspaceId, displayName: row.name })));
+    }
     return this.http.post<{ id: string; displayName: string }>(
       '/api/v1/workspaces', { displayName, color: color ?? null });
   }
@@ -1210,7 +1240,14 @@ export class TaskService {
   }
 
   /** Create a registry project. Backend chooses projects/PROJ-NNN/tasks; no storage path is accepted from the UI. */
-  createRegistryProject(body: CreateRegistryProjectRequest) {
+  createRegistryProject(body: CreateRegistryProjectRequest, registration?: { projectId: string; integrationRef: string }):
+    Observable<Pick<RegistryProjectSummary, 'id' | 'displayName' | 'repositoryPath'>> {
+    if (registration) {
+      return this.http.post<{ projectId: string }>('/api/v1/projects/registrations', {
+        ...registration, workspaceId: body.workspaceId, name: body.displayName, taskKeyPrefix: body.shortCode,
+        repositoryUrl: body.repositoryUrl, pinnedRunnerId: body.executionRunner,
+      }).pipe(map(row => ({ id: row.projectId, displayName: body.displayName, repositoryPath: null })));
+    }
     return this.http.post<RegistryProjectSummary>('/api/v1/projects', body);
   }
 
