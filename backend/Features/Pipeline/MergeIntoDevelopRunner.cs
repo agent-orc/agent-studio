@@ -2709,6 +2709,7 @@ public sealed partial class MergeIntoDevelopRunner
                 _logger.LogInformation("merge-into-develop push: {ReleaseWarning}", releaseWarning);
             }
             RecordPublishedGate(project, jobId, jobFolderPath, watchPath, releaseRoot, integrationBranch, result.Sha);
+            NotifyPublished(new IntegrationPublication(project, integrationBranch, result.Sha, watchPath));
         }
         try
         {

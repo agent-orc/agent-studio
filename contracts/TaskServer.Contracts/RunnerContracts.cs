@@ -99,9 +99,22 @@ public sealed record PhysicalReservationProfile(
     int CodingHalfCores = 4,
     int ReviewHalfCores = 4,
     int PostHalfCores = 2,
-    int GateHalfCores = 12);
+    int GateHalfCores = 12,
+    PhysicalResourceProfile? Resources = null);
 
-public sealed record PhysicalHostGrant(string HostId, long AllocationVersion, int HalfCores);
+/// <summary>Aggregate and bridge ceilings, with immutable per-half-core launch limits.</summary>
+public sealed record PhysicalResourceProfile(
+    long MemoryBytes,
+    int TasksMax,
+    long MemoryBytesPerHalfCore,
+    int TasksPerHalfCore,
+    long BridgeGateMemoryBytes = 0,
+    int BridgeGateTasksMax = 0);
+
+public sealed record PhysicalLaunchLimits(long MemoryBytes, int TasksMax);
+
+public sealed record PhysicalHostGrant(string HostId, long AllocationVersion, int HalfCores,
+    PhysicalLaunchLimits? Limits = null);
 
 /// <summary>
 /// Server-owned project admission policy for one execution host. The Task
@@ -141,7 +154,8 @@ public sealed record ClaimRequest(
     RunnerProcessInventory? Inventory = null,
     IReadOnlyList<string>? RequiredCapabilities = null,
     int? EffectiveMaxParallelism = null,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record ClaimResponse(
     string Status,
