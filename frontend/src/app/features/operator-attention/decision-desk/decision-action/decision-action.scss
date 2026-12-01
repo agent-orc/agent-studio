@@ -1,0 +1,83 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.decision-action, .action-receipt {
+  margin-block-end: var(--studio-spacing-3);
+}
+
+form, .decision-action, .action-field, .action-preview, dl {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.action-preview {
+  padding: var(--studio-spacing-3);
+  background: var(--studio-bg-hover);
+}
+
+h3, h4, p, ul, dl, dd, fieldset { margin: 0; }
+h3, h4 {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+dd { white-space: pre-wrap; }
+dt, small {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0;
+  margin-block-end: var(--studio-spacing-1);
+}
+
+.action-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2);
+  cursor: pointer;
+}
+
+.action-choice:hover, .action-choice:has(input:checked) { background: var(--studio-bg-hover); }
+.action-choice input { accent-color: var(--studio-accent); }
+.action-choice span span { display: block; }
+.action-choice small { margin-inline-start: var(--studio-spacing-2); }
+.action-field { font-weight: 600; }
+.action-field small { font-weight: 400; }
+
+textarea {
+  @include m.form-control;
+
+  min-inline-size: 0;
+  resize: vertical;
+}
+
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+@media (max-width: 760px) {
+  .action-choice, .action-buttons .btn { min-height: 44px; }
+}

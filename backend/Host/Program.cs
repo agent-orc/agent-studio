@@ -626,7 +626,14 @@ builder.Services.AddSingleton<AgentStudio.Registry.OrchestratorDefaultsProvider>
 // Project URLs: read-only repo scan for suggestions + minimal dev-server spawn.
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlDetectionService>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlPortInspector, AgentStudio.Registry.ProjectUrlPortInspector>();
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlProcessService>();
+builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
+builder.Services.AddSingleton(services => new AgentStudio.Registry.ProjectUrlProcessService(
+    services.GetRequiredService<ILogger<AgentStudio.Registry.ProjectUrlProcessService>>(),
+    services.GetRequiredService<IHttpClientFactory>(),
+    services.GetRequiredService<ProjectUrlDestinationConnector>(),
+    services.GetRequiredService<ProjectRegistry>().FindById,
+    services.GetRequiredService<AgentStudio.Registry.IProjectUrlPortInspector>(),
+    services.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStarter>(provider =>
     provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(provider =>
@@ -634,7 +641,6 @@ builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(pr
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlReadinessService>();
 // AGT-2180: bounded HTTP client shared by the readiness probe and the URL
 // diagnostics (an unconfigured named client would wait 100 s per probe).
-builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
 builder.Services.AddHttpClient("project-url-readiness", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(3);
