@@ -2292,6 +2292,13 @@ Without a stored override, the configuration values above remain the defaults.
 `RemoteGate:HostCores` and `RemoteGate:AllowOversubscription` supply the
 optional host-core and oversubscription defaults.
 
+On a physical reservation profile, a claimed gate carries the Task Server's
+pinned launch grant through its verification commands and cleanup. For the
+unconverted SSH bridge, size the fixed physical-host exclusion from the
+bridge's verified aggregate ceilings. Existing bridge slots and processor
+controls continue to govern its execution. See the
+[runner launch contract](runner.md#shared-physical-launch-limits-agt-4404).
+
 ### Gate capacity API contract
 
 `GET /api/system/gate-capacity` requires `workspace.operate` and returns the

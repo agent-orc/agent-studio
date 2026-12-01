@@ -1557,10 +1557,12 @@ public sealed partial class TaskServerStore
             var reportedMaxParallelism = request.EffectiveMaxParallelism is >= 1 and <= 256
                 ? request.EffectiveMaxParallelism
                 : null;
+            var physicalLaunchHeld = runtimeCapacity.PhysicalReservation?.Resources is not null && !request.PhysicalLaunchReady;
+            var appliedVersion = physicalLaunchHeld ? null : request.RuntimeCapacityAppliedVersion;
             var adoption = RuntimeCapacityAdoptionPolicy.Decide(
                 runtimeCapacity,
                 reportedMaxParallelism,
-                request.RuntimeCapacityAppliedVersion,
+                appliedVersion,
                 capabilityRunner.RuntimeCapacityAppliedVersion);
             var observedAt = UtcNow;
             await ExecuteAsync(connection, """
@@ -1568,11 +1570,13 @@ public sealed partial class TaskServerStore
                    SET last_seen_at = $now,
                        effective_max_parallelism = COALESCE($effective, effective_max_parallelism),
                        runtime_capacity_applied_at = CASE
+                           WHEN $physicalLaunchHeld THEN NULL
                            WHEN $newConfirmation = 1
                            THEN $now
                            ELSE runtime_capacity_applied_at
                        END,
                        runtime_capacity_applied_version = CASE
+                           WHEN $physicalLaunchHeld THEN NULL
                            WHEN $confirms = 1
                            THEN $appliedVersion
                            ELSE runtime_capacity_applied_version
@@ -1581,6 +1585,7 @@ public sealed partial class TaskServerStore
                 """, ct, transaction,
                 ("$now", Iso(observedAt)),
                 ("$effective", reportedMaxParallelism),
+                ("$physicalLaunchHeld", physicalLaunchHeld),
                 ("$confirms", adoption.ConfirmsDesired ? 1 : 0),
                 ("$newConfirmation", adoption.EmitAudit ? 1 : 0),
                 ("$appliedVersion", runtimeCapacity.AllocationVersion),
@@ -1642,7 +1647,8 @@ public sealed partial class TaskServerStore
             var occupied = await ReadHostReservationsAsync(connection, transaction, runtimeCapacity.HostId, physical, ct);
             var reservation = await EvaluateHostReservationAsync(connection, transaction, capabilityRunner.HostId,
                 request.RunnerId, ReservationRole.Coding,
-                adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null, runtimeCapacity, occupied, ct);
+                adoption.ConfirmsDesired ? request.RuntimeCapacityAppliedVersion : null, runtimeCapacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             if (!reservation.Admission.Admitted)
             {
                 response = new ClaimResponse("empty",
@@ -1881,6 +1887,7 @@ public sealed partial class TaskServerStore
                 ("$canaryCapabilities", JsonSerializer.Serialize(capabilityAdmission.Canaries)),
                 ("$legacyFollowUp", continuationIntent is null ? 1 : 0),
                 ("$briefVersion", briefVersion));
+            await SavePhysicalLaunchGrantAsync(connection, transaction, runId, reservation.Grant, ct);
             if (mechanicalDelta is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, task.TaskId, runId, ct);
             if (continuationIntent is not null)

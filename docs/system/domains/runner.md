@@ -403,6 +403,36 @@ for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
 cgroup executor.
 
+### Shared physical launch limits (AGT-4404)
+
+Set `physicalReservation.resources` on the physical parent's runtime capacity
+profile to enable CPU, memory, and process ceilings. Supply `memoryBytes`,
+`tasksMax`, `memoryBytesPerHalfCore`, and `tasksPerHalfCore`. When an SSH
+bridge gate can run on the machine, keep its full verified CPU, memory and
+task ceilings excluded as `bridgeGateHalfCores`, `bridgeGateMemoryBytes`,
+and `bridgeGateTasksMax`, including while idle. The bridge keeps its existing
+transport and gate controls. Budget operating system and control-plane work
+outside these workload limits.
+
+Coding preparation and detached coding and review workers use the pinned
+grant in a delegated Linux cgroup v2 leaf. Claimed gate commands and the
+post-merge test envelope share the gate attempt's leaf. Post containers use
+the pinned grant at the existing container launch boundary. Configure the
+role unit with `Delegate=cpu pids memory` and `DelegateSubgroup=daemon` where
+it uses delegated process execution. The adapter acknowledges a version only
+after its launch check. A failed probe or apply holds new claims on the role
+and logs `physical-launch-not-applied`; existing attempts retain their grant
+and may renew and settle. An allocation cached before restart is never
+sufficient evidence of application.
+
+The host-agent attempt inventory keeps grants for attempts with unverified
+process identity, groups their totals by physical parent and reports observed
+effective cgroup ceilings where readable. Sample the inventory while work is
+active. The per-process-role journal also records effective ceilings and CPU
+throttle counters before removing the cgroup. The inventory covers the
+configured role roots visible to that host agent, so reconcile inventories
+from separate agents by physical parent and add the fixed bridge reserve.
+
 ### Gate adapter
 
 The optional `gate` block starts the existing `RemoteGateDaemon` in its own
