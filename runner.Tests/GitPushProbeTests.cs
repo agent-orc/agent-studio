@@ -1,4 +1,5 @@
 using AgentRunner;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -31,12 +32,13 @@ public sealed class GitPushProbeTests : IDisposable
         var commands = new List<string>();
         var deadlines = new RunnerGitDeadlines(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var clock = new FakeTimeProvider();
         var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
             (args, _) =>
             {
                 commands.Add(args[0]);
                 return Task.FromResult(new ProcessResult(args[0] == "push" ? 1 : 2, "", ""));
-            });
+            }, clock);
 
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -67,8 +69,8 @@ public sealed class GitPushProbeTests : IDisposable
             await Task.Delay(10, deadline.Token);
         }
         // The stopped publisher was never answered, so absence is not yet proof.
-        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network);
+        Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        clock.Advance(deadlines.Network);
         Assert.Null(await probes.RepairAsync(deadline.Token));
         Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
         Assert.Equal(new[] { "push", "ls-remote", "push", "ls-remote" }, commands);
@@ -107,16 +109,18 @@ public sealed class GitPushProbeTests : IDisposable
         Directory.CreateDirectory(_root);
         var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var clock = new FakeTimeProvider();
         var refExists = false;
         var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
             (args, _) => Task.FromResult(args[0] == "push"
                 ? new ProcessResult(refExists ? 0 : 1, "", "")
-                : new ProcessResult(refExists ? 0 : 2, "", "")));
+                : new ProcessResult(refExists ? 0 : 2, "", "")), clock);
 
         // The publisher was killed after a long push; the record was created before it.
         probes.Track().Dispose();
         var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network - TimeSpan.FromMinutes(1));
+        File.SetLastWriteTimeUtc(marker, clock.GetUtcNow().UtcDateTime);
+        clock.Advance(deadlines.Network + TimeSpan.FromMinutes(1));
 
         // Remote receive-pack is still applying the update: the ref is absent now.
         Assert.Null(await probes.RepairAsync(CancellationToken.None));

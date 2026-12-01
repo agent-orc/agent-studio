@@ -255,8 +255,9 @@ public sealed record GitPushProbeResult(string Status, string Detail)
 /// <summary>Records a probe ref before publication so an interrupted push can be cleaned up later.</summary>
 internal sealed class PendingGitProbeCleanup(
     string directory, string pushRemote, string refPrefix, RunnerGitDeadlines deadlines,
-    Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> git)
+    Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> git, TimeProvider? clock = null)
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
 
@@ -287,7 +288,7 @@ internal sealed class PendingGitProbeCleanup(
             // remote has had a full network deadline since absence was first observed
             // after the publisher stopped. The creation time predates the push itself.
             var settled = file.Length > 0
-                && DateTime.UtcNow - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
+                && _clock.GetUtcNow().UtcDateTime - File.GetLastWriteTimeUtc(marker) >= deadlines.Network;
             using var lease = new ProbeLease(refPrefix + id, marker, file, settled);
             var repair = await DeleteAsync(lease, cleanup.Token, ct);
             if (!repair.Success && settled) return repair;
@@ -319,7 +320,7 @@ internal sealed class PendingGitProbeCleanup(
                 {
                     // A timed-out push may still be applied by the remote. Keep the
                     // record and restart its settle period from this observation.
-                    lease.Touch();
+                    lease.Touch(_clock.GetUtcNow().UtcDateTime);
                     return new(1, result.StdOut, "probe ref absent but its publication was never answered");
                 }
             }
@@ -358,7 +359,7 @@ internal sealed class PendingGitProbeCleanup(
         public bool PublishSettled { get; private set; } = publishSettled;
         public void RecordTermination(Task stopped) => _stopped = stopped;
         public void RecordPublishAnswered() => PublishSettled = true;
-        public void Touch()
+        public void Touch(DateTime utcNow)
         {
             // A nonempty record means absence was observed after the publisher stopped.
             if (file.Length == 0)
@@ -366,7 +367,7 @@ internal sealed class PendingGitProbeCleanup(
                 file.WriteByte(1);
                 file.Flush(flushToDisk: true);
             }
-            File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
+            File.SetLastWriteTimeUtc(file.SafeFileHandle, utcNow);
         }
 
         public void Complete()
