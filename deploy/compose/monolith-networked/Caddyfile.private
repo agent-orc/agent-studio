@@ -13,6 +13,9 @@
         -Server
     }
     reverse_proxy frontend:8080 {
+        # Hold requests while the frontend container is replaced (AGT-4548).
+        lb_try_duration 90s
+        lb_try_interval 250ms
         header_up X-Forwarded-For {client_ip}
     }
 }

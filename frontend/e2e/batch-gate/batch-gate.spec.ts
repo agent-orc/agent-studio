@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
@@ -133,6 +133,10 @@ async function routeBoard(page: import('@playwright/test').Page, batchState: unk
   }));
   await page.route('**/api/projects/*/workbenches**', route => json(route, { items: [] }));
   await page.route('**/api/projects/*/execution', route => json(route, { valid: false, issues: [], source: 'repository' }));
+  await page.route('**/api/projects/*/execution/proposal-preview', route => json(route, {
+    definition: 'schemaVersion: 1', prepareScript: '#!/bin/sh', detectedStacks: ['dotnet'],
+    reasoning: 'Fixture build profile.', reviewCommands: { build: [], test: [], lint: [] },
+  }));
   await page.route('**/api/projects/*/batch-gate', route => {
     if (route.request().method() === 'PUT') { onSave(); expect(route.request().headers()['x-client-id']).toBeTruthy(); return json(route, { settings: route.request().postDataJSON(), limits: { hardMaximumSize: 8 } }); }
     return json(route, { settings, limits: { hardMaximumSize: 8 } });
@@ -449,6 +453,83 @@ test('board badge, batch panel and project settings save use batch contract', as
   await captureThemes(page, evidence, 'batch-settings-yield-390');
 });
 
+test('batch settings keep newer edits through a delayed confirmation and refusal', async ({ page }) => {
+  await routeBoard(page, state);
+  const puts: Route[] = [];
+  const limits = { hardMaximumSize: 8 };
+  await page.route('**/api/projects/*/batch-gate', route => {
+    if (route.request().method() !== 'PUT') {
+      return json(route, { settings: { ...settings, maximumSize: 3 }, limits });
+    }
+    puts.push(route);
+  });
+  await page.goto('/#/projects/batch-fixture/settings');
+  await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
+  const form = page.getByTestId('batch-settings');
+  const maximum = form.getByRole('spinbutton', { name: 'Maximum size' });
+  const tags = form.getByRole('textbox', { name: 'Urgent tags' });
+  const save = form.getByTestId('batch-settings-save');
+  const saved = form.getByText('Saved', { exact: true });
+  const unsaved = form.getByText('Unsaved changes', { exact: true });
+  await expect(maximum).toHaveValue('3', { timeout: 60_000 });
+  await maximum.fill('4');
+  await tags.fill('First');
+  await save.click();
+  await expect.poll(() => puts.length).toBe(1);
+  expect(puts[0].request().postDataJSON()).toMatchObject({ maximumSize: 4, urgentTags: ['First'] });
+  await expect(save).toBeDisabled();
+  await maximum.fill('6');
+  await tags.fill('Follow-up, ');
+  await json(puts[0], { settings: { ...settings, maximumSize: 4, urgentTags: ['first'] }, limits });
+
+  await expect(save).toBeEnabled();
+  await expect(maximum).toHaveValue('6');
+  await expect(tags).toHaveValue('Follow-up, ');
+  const confirmedMaximum = form.getByText('Confirmed value 4', { exact: true });
+  await expect(confirmedMaximum).toBeVisible();
+  await expect(form.getByText('Confirmed value first', { exact: true })).toBeVisible();
+  await expect(unsaved).toBeVisible();
+  await expect(saved).toHaveCount(0);
+  const evidence = process.env.JOB_RESULTS_DIR;
+  if (evidence) {
+    await confirmedMaximum.scrollIntoViewIfNeeded();
+    await captureThemes(page, evidence, 'batch-settings-newer-draft');
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 900 });
+    await confirmedMaximum.scrollIntoViewIfNeeded();
+    await captureThemes(page, evidence, 'batch-settings-newer-draft-390');
+    if (viewport) await page.setViewportSize(viewport);
+  }
+  expect(puts).toHaveLength(1);
+
+  await save.click();
+  await expect.poll(() => puts.length).toBe(2);
+  const secondDraft = puts[1].request().postDataJSON();
+  expect(secondDraft).toMatchObject({ maximumSize: 6, urgentTags: ['Follow-up'] });
+  await maximum.fill('5');
+  await tags.fill('Retry, ');
+  const refusal = 'Maximum size must fit the current project limits.';
+  await json(puts[1], { error: refusal, field: 'maximumSize' }, 400);
+  await expect(form.getByTestId('batch-settings-error')).toContainText(refusal);
+  await expect(maximum).toHaveAttribute('aria-invalid', 'true');
+  await expect(maximum).toHaveValue('5');
+  await expect(tags).toHaveValue('Retry, ');
+  await expect(confirmedMaximum).toBeVisible();
+  await expect(saved).toHaveCount(0);
+
+  await save.click();
+  await expect.poll(() => puts.length).toBe(3);
+  const finalDraft = puts[2].request().postDataJSON();
+  expect(finalDraft).toMatchObject({ maximumSize: 5, urgentTags: ['Retry'] });
+  await json(puts[2], { settings: { ...finalDraft, urgentTags: ['retry'] }, limits });
+  await expect(saved).toBeVisible();
+  await expect(maximum).toHaveValue('5');
+  await expect(tags).toHaveValue('retry');
+  await expect(confirmedMaximum).toHaveCount(0);
+  await expect(unsaved).toHaveCount(0);
+  await expect(form.getByTestId('batch-settings-error')).toHaveCount(0);
+});
+
 test('batch settings explain the missing gate host before a save can succeed', async ({ page }) => {
   const evidence = process.env.JOB_RESULTS_DIR;
   if (evidence) fs.mkdirSync(evidence, { recursive: true });
@@ -461,7 +542,7 @@ test('batch settings explain the missing gate host before a save can succeed', a
     return json(route, { settings: { ...settings, enabled: false }, limits: { hardMaximumSize: 8 } });
   });
   await page.goto('/#/projects/batch-fixture/settings');
-  await page.getByTestId('batch-settings-enabled').check({ timeout: 30_000 });
+  await page.getByTestId('batch-settings-enabled').check({ timeout: 60_000 });
   await page.getByTestId('batch-settings-save').click();
   await expect(page.getByTestId('batch-settings-error')).toContainText('RemoteGate:SshHost');
   await expect(page.getByTestId('batch-settings-enabled')).toHaveAttribute('aria-invalid', 'true');

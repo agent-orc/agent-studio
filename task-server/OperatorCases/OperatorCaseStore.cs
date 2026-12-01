@@ -110,13 +110,38 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
     }
 
     public OperatorCaseExport Export(string projectId, string? family, string? provenance)
+        => WithExport(projectId, family, provenance, static export => export);
+
+    public T WithExport<T>(string projectId, string? family, string? provenance, Func<OperatorCaseExport, T> use)
     {
         lock (_gate)
         {
             var now = clock.GetUtcNow();
-            return new(SchemaVersion, projectId, Filter(projectId, family, provenance).Select(item => View(item, now)).ToArray());
+            return use(new(SchemaVersion, projectId, Filter(projectId, family, provenance).Select(item => View(item, now)).ToArray()));
         }
     }
+
+    internal OperatorCaseFamilyIssuance RecordFamilyIssuance(string projectId, OperatorCaseFamilyIssuance issuance)
+    {
+        if (issuance.AuthorizationId == Guid.Empty || !IsDigest(issuance.CaseStoreRevision) || !IsDigest(issuance.ReviewRevision))
+            throw Invalid("invalid-family-issuance");
+
+        return WithExport(projectId, null, null, current =>
+        {
+            if (OperatorCaseFamilyIssuance.SnapshotRevision(current) != issuance.CaseStoreRevision)
+                throw Conflict("family-review-ineligible-or-changed");
+            var path = Path.Combine(directory, "family-issuances", Digest(projectId), $"{issuance.AuthorizationId:N}.issue");
+            if (File.Exists(path))
+            {
+                if (JsonSerializer.Deserialize<OperatorCaseFamilyIssuance>(File.ReadAllText(path), Json) != issuance)
+                    throw Conflict("family-issuance-id-reused");
+            }
+            else OperatorCaseJournal.WriteAtomically(path, stream => JsonSerializer.Serialize(stream, issuance, Json));
+            return issuance;
+        });
+    }
+
+    private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     public void Sweep(CancellationToken ct)
     {
@@ -124,7 +149,8 @@ public sealed class OperatorCaseStore(string directory, TimeProvider clock, Acti
         lock (_gate)
         {
             // A process exit during an atomic write can leave an unpublished copy.
-            foreach (var temporary in Directory.EnumerateFiles(directory, "*.json.tmp", SearchOption.AllDirectories))
+            foreach (var temporary in Directory.EnumerateFiles(directory, "*.json.tmp", SearchOption.AllDirectories)
+                         .Concat(Directory.EnumerateFiles(directory, "*.issue.tmp", SearchOption.AllDirectories)))
                 File.Delete(temporary);
         }
         var failures = new List<Exception>();

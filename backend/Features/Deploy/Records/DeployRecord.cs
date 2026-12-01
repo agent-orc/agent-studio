@@ -5,6 +5,14 @@ namespace AgentStudio.Deploy;
 public sealed record DeployRecordStep(string Name, DateTimeOffset? StartedAtUtc = null,
     DateTimeOffset? EndedAtUtc = null, string? Outcome = null, string? Note = null);
 
+/// <summary>What the public path answered while the server switched (AGT-4548).</summary>
+public sealed record DeployRecordAvailability(string Window, DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
+    int Samples, int Failures, double LongestFailureSeconds);
+
+/// <summary>How long the hosts took to run and confirm one switch, independent of client impact.</summary>
+public sealed record DeployRecordConvergence(string Window, DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
+    double Seconds);
+
 /// <summary>The cumulative observations supplied by the chain or by one import row.</summary>
 public record DeployRecordReport
 {
@@ -16,6 +24,8 @@ public record DeployRecordReport
     public string? Version { get; init; }
     public string? Outcome { get; init; }
     public int? OutageSeconds { get; init; }
+    public DeployRecordAvailability[]? ExternalAvailability { get; init; }
+    public DeployRecordConvergence[]? HostConvergence { get; init; }
     public DeployRecordStep[]? Steps { get; init; }
     public string[]? Machines { get; init; }
     public string[]? Components { get; init; }
@@ -35,6 +45,19 @@ public record DeployRecordReport
         if (OutageSeconds < 0) return "outageSeconds must be nonnegative.";
         if (Machines?.Any(string.IsNullOrWhiteSpace) == true || Components?.Any(string.IsNullOrWhiteSpace) == true)
             return "Each reported machine and component needs a name.";
+        foreach (var window in ExternalAvailability ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(window?.Window)) return "Each availability window needs a name.";
+            if (window.EndedAtUtc < window.StartedAtUtc || window.Samples < 0 || window.Failures < 0
+                || window.Failures > window.Samples || !(window.LongestFailureSeconds >= 0))
+                return "Availability windows need ordered times, nonnegative counts and failures within samples.";
+        }
+        foreach (var window in HostConvergence ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(window?.Window)) return "Each convergence window needs a name.";
+            if (window.EndedAtUtc < window.StartedAtUtc || !(window.Seconds >= 0))
+                return "Convergence windows need ordered times and nonnegative seconds.";
+        }
         foreach (var step in Steps ?? [])
         {
             if (string.IsNullOrWhiteSpace(step?.Name)) return "Each step needs a name.";
