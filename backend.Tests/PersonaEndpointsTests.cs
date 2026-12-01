@@ -306,6 +306,71 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Installation_assignment_recovery_links_written_cards_and_cancel_keeps_their_finish_receipt()
+    {
+        _clock.Advance(TimeSpan.FromDays(9));
+        WorktreeRepositorySeed.CopySeedTo(_workspace);
+        using var factory = BuildFactory(maintenanceProject: "alpha");
+        using var owner = await OwnerClientAsync(factory);
+        var project = RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/activate", new { }));
+        var assignments = factory.Services.GetRequiredService<InstallationAssignments>();
+        var ledger = factory.Services.GetRequiredService<PersonaSchedulingService>();
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        const string path = "/api/personas/installation/assignments";
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare the retry evidence.",
+            "List matched failures and cite their receipts.", 1m, _clock.GetUtcNow().AddMinutes(1));
+        var preview = await ReadOk(owner.PostAsJsonAsync(path + "/preview", request));
+        var id = (await ReadOk(owner.PostAsJsonAsync(path + "/confirm/" + preview.GetProperty("id").GetString(), new { })))
+            .GetProperty("id").GetString()!;
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var admitted = ledger.AssignmentLedger(state => (state, Assert.Single(state.Find(id).Occurrences)));
+        Assert.True(admitted.State == "awaiting-evidence", $"Occurrence {admitted.State}: {admitted.Reason}");
+        var cardId = admitted.Reservation!.Card!;
+
+        // The card write finished, the ledger link did not, and the persona was reactivated before recovery.
+        ledger.AssignmentLedger(state =>
+        {
+            var row = state.Find(id);
+            return (state.Put(row.Update(admitted with
+            {
+                State = "reserved", Reason = null, ActivationRevision = admitted.ActivationRevision + 1,
+                Reservation = admitted.Reservation with { Status = "reserved", Card = null },
+            })), true);
+        });
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var recovered = ledger.AssignmentLedger(state => (state, Assert.Single(state.Find(id).Occurrences)));
+        Assert.True(recovered.State == "awaiting-evidence", $"Occurrence {recovered.State}: {recovered.Reason}");
+        Assert.Equal(cardId, recovered.Reservation!.Card);
+
+        var cancelled = await ReadOk(owner.PostAsJsonAsync($"{path}/{id}/control", new { action = "cancel", revision = 1 }));
+        Assert.Equal("cancelled", cancelled.GetProperty("state").GetString());
+        Assert.Equal("awaiting-evidence", Assert.Single(cancelled.GetProperty("occurrences").EnumerateArray())
+            .GetProperty("state").GetString());
+
+        const string evidence = "The report lists the matched failures and cites their receipts.";
+        await ReadOk(owner.PostAsJsonAsync($"/api/tasks/{cardId}/external-completion?project={project.Id}", new
+        {
+            summary = evidence, assignmentReportHtml = "<!doctype html><html><body>Matched failures: receipt A.</body></html>",
+        }));
+        await ReadOk(owner.PostAsJsonAsync($"/api/tasks/{cardId}/move?project={project.Id}",
+            new { targetState = TaskStates.Completed, operatorOverride = true, reason = "Reviewed the external research report manually." }));
+        Assert.Equal(TaskStates.Completed, scanner.FindJob(cardId, project.StorageLocation)!.State);
+        var committed = factory.Services.GetRequiredService<WorkspaceArtifactCommitService>()
+            .TryCommitEvidence(_workspace, [project.StorageLocation], [], "test: persist the completed lane");
+        Assert.True(committed.Success, committed.Error);
+        var (acceptedSha, error, code) = WorktreeRepositorySeed.RunGit(_workspace, "rev-parse HEAD");
+        Assert.True(code == 0, error);
+        var recorded = await ReadOk(owner.PostAsJsonAsync(
+            $"{path}/{id}/occurrences/{Uri.EscapeDataString(admitted.Key)}/accept",
+            new { resultVersion = "git-" + acceptedSha.Trim(), evidence }));
+        Assert.Equal("cancelled", recorded.GetProperty("state").GetString());
+        Assert.Equal("accepted", Assert.Single(recorded.GetProperty("occurrences").EnumerateArray()).GetProperty("state").GetString());
+    }
+
+    [Fact]
     public async Task Installation_assignment_drafts_require_authority_and_budget_again_at_admission()
     {
         _clock.Advance(TimeSpan.FromDays(9));

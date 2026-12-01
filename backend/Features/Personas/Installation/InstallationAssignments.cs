@@ -136,7 +136,8 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 Finish = new(requester, clock.GetUtcNow().UtcDateTime, version, evidence),
                 Reservation = action with { Status = "released" },
             });
-            if (updated.NextDueUtc is null && updated.Occurrences.All(candidate => candidate.State == "accepted"))
+            if (updated.State is "active" or "paused" && updated.NextDueUtc is null
+                && updated.Occurrences.All(candidate => candidate.State == "accepted"))
                 updated = updated with { State = "completed" };
             return (state.Put(updated), updated);
         });
@@ -174,6 +175,8 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             var row = state.Find(id);
             return (state, row.Revisions[row.Occurrences.Single(item => item.Key == key).Revision - 1]);
         });
+        // A card already written for a durable reservation is linked without a new admission check.
+        if (ledger.AssignmentLedger(state => Reconcile(state, id, key, revision))) return;
         var role = revision.Preview.Draft.Persona;
         var activation = installation.CurrentActivation(role);
         var principal = security.InstallationPersonaPrincipal(role);
@@ -228,18 +231,14 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             || !security.CanDraftInstallationAssignment(revision.Requester, principal, project))
             return (state, false);
 
-        var source = AssignmentCardPolicy.SourcePrefix + key;
-        var existing = research.FindReservedCard(action, target);
-        if (existing is not null && (existing.CreationSource != source || existing.OwnerClientId != revision.Requester
-            || existing.CreatedBy != TimelineActors.Persona(activation.PersonaId, key)
-            || !File.Exists(Path.Combine(existing.FolderPath, "prompt.md"))))
-            return (Hold(state, id, key, "card-reconciliation-required").Item1, false);
+        if (research.FindReservedCard(action, target) is { } existing)
+            return Link(state, id, key, revision, existing);
 
         var draft = revision.Preview.Draft;
-        var card = existing?.Id ?? tasks.CreateInstallationResearch(new CreateTaskRequest
+        var card = tasks.CreateInstallationResearch(new CreateTaskRequest
         {
             Id = action.Id, Project = project, Title = $"Research assignment for {draft.Persona}",
-            Agent = "codex", CliType = "codex", CreationSource = source,
+            Agent = "codex", CliType = "codex", CreationSource = AssignmentCardPolicy.SourcePrefix + key,
             CreatedBy = TimelineActors.Persona(activation.PersonaId, key), OwnerClientId = revision.Requester,
             Mode = TaskModes.Research, TargetState = TaskStates.Backlog, NoBranchExpected = true,
             RequiresIntegration = false, AllowWebAccess = false, Model = InstallationMeasurements.StandardModel,
@@ -255,12 +254,34 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         });
         if (card is null)
             return (Hold(state, id, key, "card-draft-unavailable").Item1, false);
-        return (state.Put(row.Update(item with
-        {
-            State = "awaiting-evidence", Reason = ExecutionHold,
-            Reservation = action with { Status = "drafted", Card = card },
-        })), true);
+        return (state.Put(row.Update(Drafted(item, action, card))), true);
     }
+
+    private (AssignmentLedgerState, bool) Reconcile(AssignmentLedgerState state, string id, string key,
+        AssignmentRevision revision)
+    {
+        var item = state.Find(id).Occurrences.Single(candidate => candidate.Key == key);
+        if (item.State is not ("pending" or "reserved") || item.Reservation is not { Card: null, Project: { } project } action
+            || projects.FindById(project) is not { } target || research.FindReservedCard(action, target) is not { } card)
+            return (state, false);
+        return Link(state, id, key, revision, card);
+    }
+
+    private static (AssignmentLedgerState, bool) Link(AssignmentLedgerState state, string id, string key,
+        AssignmentRevision revision, TaskInfo card)
+    {
+        var row = state.Find(id);
+        var item = row.Occurrences.Single(candidate => candidate.Key == key);
+        if (item.State is not ("pending" or "reserved") || item.Reservation is not { } action) return (state, false);
+        if (card.CreationSource != AssignmentCardPolicy.SourcePrefix + key || card.OwnerClientId != revision.Requester
+            || card.CreatedBy != TimelineActors.Persona(revision.Preview.Draft.Persona, key)
+            || !File.Exists(Path.Combine(card.FolderPath, "prompt.md")))
+            return (Hold(state, id, key, "card-reconciliation-required").Item1, true);
+        return (state.Put(row.Update(Drafted(item, action, card.Id))), true);
+    }
+
+    private static AssignmentOccurrence Drafted(AssignmentOccurrence item, InstallationResearch action, string card)
+        => item with { State = "awaiting-evidence", Reason = ExecutionHold, Reservation = action with { Status = "drafted", Card = card } };
 
     private static (AssignmentLedgerState, AssignmentOccurrence?) Hold(AssignmentLedgerState state,
         string id, string key, string reason)
@@ -273,12 +294,13 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
 
     private AssignmentOccurrence Cancel(AssignmentOccurrence item)
     {
-        if (item.State == "accepted") return item;
+        // Cancelling stops future admissions; a card already admitted keeps its finish-receipt path.
+        if (item.State is "accepted" or "awaiting-evidence") return item;
         var action = item.Reservation;
         if (action is { Card: null, Project: { } project } && projects.FindById(project) is { } target
             && research.FindReservedCard(action, target) is { } card
             && card.CreationSource == AssignmentCardPolicy.SourcePrefix + item.Key)
-            action = action with { Card = card.Id };
+            return Drafted(item, action, card.Id);
         return item with
         {
             State = "cancelled", Reason = "owner-cancelled",
