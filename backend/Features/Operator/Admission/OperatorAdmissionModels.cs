@@ -61,11 +61,9 @@ internal sealed record OperatorKeyedCommand(string WriteKey, OperatorAdmissionPe
         ? new(attempt, target.AttemptFence, target.AuthorityEpoch, WriteKey) : null;
 }
 
-// The receiver awaits the admit check inside its mutation, after every wait
-// and immediately before it writes. A non-null refusal means the permit
-// expired or the case, family or target changed; the receiver must then not
-// write and returns NotApplied with that refusal.
-internal delegate Task<string?> OperatorEffectAdmit(CancellationToken ct);
+// The receiver submits its synchronous mutation after its waits. Admission
+// checks the case and expiry and runs the mutation under the case-store fence.
+internal delegate OperatorKeyedResult OperatorEffectAdmit(Func<OperatorKeyedResult> mutate, CancellationToken ct);
 
 internal delegate Task<OperatorKeyedResult> OperatorEffectCommit(
     Func<OperatorEffectAdmit, CancellationToken, Task<OperatorKeyedResult>> write, CancellationToken ct);
@@ -86,9 +84,9 @@ internal interface IOperatorFamilyEffect
     // cannot still commit. Unknown keeps the intent and target reserved.
     Task<OperatorKeyedResult> ReconcileAsync(OperatorKeyedCommand command, CancellationToken ct);
     // Invoke commit at the receiving writer after its waits. The write callback
-    // awaits admit with no wait between it and the mutation, verifies the
-    // target fences and owns the entire mutation and receipt write.
-    // The receiver must finish committing before that callback exits, including on failure.
+    // passes the synchronous mutation to admit while holding the target fence.
+    // The mutation verifies the target fences and owns the durable receipt.
+    // Neither mutation nor receipt may continue after the callback exits.
     Task<OperatorKeyedResult> ApplyAsync(OperatorKeyedCommand command, OperatorEffectCommit commit, CancellationToken ct);
 }
 

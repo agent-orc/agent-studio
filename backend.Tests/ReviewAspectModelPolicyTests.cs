@@ -221,20 +221,58 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
             finder.FindingVerifier);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("feature", true)]
+    [InlineData("bug", false)]
+    public void Additional_reviewer_is_frozen_only_for_its_pipeline_and_aspect(string? taskType, bool enabled)
+    {
+        var settings = new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                ["feature"] = new()
+                {
+                    ["aspect-code-quality"] = new()
+                    {
+                        NonBlockingReviewer = new("codex", "gpt-6.2-sol", "high"),
+                    },
+                },
+            },
+        };
+        var plan = BuildPlan(new() { [ReviewAspectModelPolicy.CliSetting] = "claude" },
+            settings, delivery: true, taskType: taskType);
+        var primary = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal("claude", primary.CliType);
+        Assert.Null(plan.Commands.FirstOrDefault(command => command.StepId.EndsWith("-non-blocking", StringComparison.Ordinal)));
+        if (!enabled)
+        {
+            Assert.Null(primary.NonBlockingReviewer);
+            return;
+        }
+
+        Assert.NotNull(primary.NonBlockingReviewer);
+        Assert.Equal(primary.Aspect, primary.NonBlockingReviewer.Aspect);
+        Assert.Equal("gpt-6.2-sol", primary.NonBlockingReviewer.Model);
+        Assert.Equal("high", primary.NonBlockingReviewer.ThinkingLevel);
+        Assert.All(plan.Commands.Where(command => command != primary), command => Assert.Null(command.NonBlockingReviewer));
+    }
+
     private ReviewPlanDto BuildPlan(
         Dictionary<string, string?> configuration,
         ProjectSettings? settings = null,
         CapturingLogger? logger = null,
         string mode = TaskModes.Concept,
-        string? taskType = null)
+        string? taskType = null,
+        bool delivery = false)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
         var task = new TaskInfo
         {
-            Id = "AOW-15", TaskKey = "AOW-15", Title = "Review delivery", Mode = mode,
-            FolderPath = _folder, ProjectName = "Test", TaskType = taskType,
+            Id = "AOW-15", TaskKey = "AOW-15", Title = "Review delivery", Mode = delivery ? TaskModes.Coding : mode,
+            FolderPath = _folder, ProjectName = "Test", TaskType = taskType ?? TaskTypes.Chore,
         };
         return new RemoteReviewPlanBuilder(aspects, config, logger: logger)
             .Build(task, null, settings, "refs/heads/main");
