@@ -18,7 +18,9 @@ internal static class OperatorFamilyCatalog
     internal const string Continuation = "diagnostic-continuation";
     internal const string ArtifactRetry = "artifact-retry";
     internal const string Restart = "service-restart";
+    internal const string Capacity = "capacity-trial";
     internal const string Testing = "testing-strategy";
+    internal const string Acceptance = "acceptance-exception";
 
     internal static readonly IReadOnlyList<OperatorFamilyDefinition> Families =
     [
@@ -30,9 +32,13 @@ internal static class OperatorFamilyCatalog
                 Identity(args.Manifest) && Identity(args.Version))),
         new(Restart, "fleet.gates", OperatorOperationIds.ServiceRestart, false, true,
             Read<RestartArguments>(args => Identity(args.Host) && Identity(args.Service))),
+        new(Capacity, "fleet.pressure", OperatorOperationIds.RunnerCapacityTrial, false, true,
+            Read<CapacityTrialPlan>(args => args.IsValid())),
         new(Testing, "fleet.dispatch", OperatorOperationIds.ProjectTestingSet, false, false,
             Read<TestingArguments>(args => Identity(args.Strategy) &&
                 (args.PerCard is null || Identity(args.PerCard)) && (args.Mode is null || Identity(args.Mode)))),
+        new(Acceptance, "fleet.acceptance", OperatorOperationIds.CardAcceptOverride, false, false,
+            Read<AcceptanceArguments>(args => Identity(args.Card) && Identity(args.OpportunityId))),
     ];
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -57,5 +63,6 @@ internal static class OperatorFamilyCatalog
     internal sealed record ContinuationArguments(string Card, string EvidenceRevision);
     internal sealed record ArtifactRetryArguments(string Host, string Artifact, string Commit, string Manifest, string Version);
     internal sealed record RestartArguments(string Host, string Service);
+    internal sealed record AcceptanceArguments(string Card, string OpportunityId);
     internal sealed record TestingArguments(string Strategy, string? PerCard, string? Mode);
 }

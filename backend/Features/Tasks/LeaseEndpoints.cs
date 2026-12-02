@@ -828,7 +828,9 @@ public static class LeaseEndpoints
                                 claimed: true,
                                 seedMaxParallelism: seedCeiling,
                                 effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                                claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
+                                claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1798,7 +1800,10 @@ public static class LeaseEndpoints
                         claimed: true,
                         seedMaxParallelism: seedCeiling,
                         effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                        claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
+                            ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
+                        claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
                 if (runnerPrincipal is not null)
                 {
                     accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(
@@ -2337,8 +2342,14 @@ public static class LeaseEndpoints
                         // develop merge. A round that adds no commit of its own
                         // (AGT-3905, AGT-3914) has an empty pickup range and its
                         // result SHA would never be recorded for this attempt.
+                        // AGT-4695: the same holds when the persisted chain
+                        // is empty (AGT-4640 lost it before an unchanged
+                        // redelivery) or when the pickup range holds only a
+                        // develop sync merge: the card's earlier commits on
+                        // the delivery are the basis, never the sync merge.
                         var continuationRange = false;
-                        if (deliveryRange.Commits.Count == 0 && task.Commits.Count > 0)
+                        if (RemoteCommitAttributionGuard.NeedsContinuationRange(
+                                deliveryRange.Commits, task.Commits))
                         {
                             var widened = git.InspectRemoteDeliveryCommitRange(
                                 repoRoot, deliveryBranch, resultSha, req.IntegrationBranch,

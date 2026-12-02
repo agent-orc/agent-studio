@@ -270,13 +270,10 @@ The existing advanced operator commands remain available:
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
-For a networked installation, `studio-op deploy plan` supplies the OP-6 plan;
-the [networked deploy runbook](networked-deploy.md) drives the complete host
-release. From the operator checkout, run
-`bash deploy/networked/deploy.sh deploy <commit> --manifest <private-manifest> --journal <private-journal> --dry-run`,
-then repeat without `--dry-run` to deploy. To restore the captured versions,
-run `bash deploy/networked/deploy.sh rollback <commit> --manifest <private-manifest> --journal <private-journal>`.
-Keep the same journal and manifest for rollback.
+For a networked installation, use the
+[networked deploy procedure](networked-deploy.md#prepare-and-approve-one-plan)
+to attach the exact operator request and record the installation operator's
+approval. The same procedure describes the fenced failed-switch rollback.
 
 Card writes (`continue`, `move`, `accept`, `title`) first take or renew the
 card's attention lease and send its revision as `If-Match`, as the

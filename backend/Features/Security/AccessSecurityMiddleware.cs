@@ -1054,7 +1054,7 @@ public sealed class AccessSecurityMiddleware
         }
         if (breakGlass is null && operation is { Tier: OperatorTier.T2 })
         {
-            var elevated = _store.AdmitOperatorElevation(account.AccountId, account.Operator!.SessionId, operation,
+            var elevated = submission?.RequiresExactApproval == true ? null : _store.AdmitOperatorElevation(account.AccountId, account.Operator!.SessionId, operation,
                 target.Projects is [{ Length: > 0 } elevationProject]
                     ? (_projects?.FindByIdOrDisplayName(elevationProject) ?? _projects?.FindByShortCode(elevationProject))?.Id ?? elevationProject : null,
                 StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString()));
@@ -1119,7 +1119,8 @@ public sealed class AccessSecurityMiddleware
             {
                 requested = _store.RequestOperatorApproval(new OperatorApprovalRequestFacts(
                     account.AccountId, op.SessionId, op.Actor, op.DelegatedBy, operation, context.Request.Method.ToUpperInvariant(), path,
-                    context.Request.QueryString.Value ?? "", await OperatorApprovalParameters.DisplayAsync(context.Request), digest.Value,
+                    context.Request.QueryString.Value ?? "", await OperatorApprovalParameters.DisplayAsync(context.Request,
+                        bodyExpected: desk is not null), digest.Value,
                     AuditTarget(context, path),
                     OperatorInstructionSources.Normalize(context.Request.Headers[OperatorApprovalHeaders.InstructionSource].ToString()),
                     StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString())));
@@ -1224,7 +1225,8 @@ public sealed class AccessSecurityMiddleware
             hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"body-length:{request.ContentLength}"));
             complete = false;
         }
-        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0)
+        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0
+            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>() is not null)
         {
             request.EnableBuffering();
             var buffer = new byte[81920];
@@ -1610,6 +1612,7 @@ public sealed class AccessSecurityMiddleware
                // AGT-3753: a dry run of the completion checks; it changes nothing.
                || path.Equals("/api/tasks/acceptance-readiness", StringComparison.OrdinalIgnoreCase)
                || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
+               || path.Equals("/api/operator" + DecisionDeskActionEndpoints.AcceptanceDispositionPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
                || IsProjectionPost(method, path));
 

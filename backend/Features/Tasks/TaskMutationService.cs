@@ -854,18 +854,39 @@ public partial class TaskMutationService
     /// Each historical SHA remains visible and points at its exact replacement;
     /// the replacement inherits producer attribution because no new agent attempt
     /// authored it. Idempotent for a replay of the same replacement mapping.
+    /// <para>AGT-4695: an empty persisted chain is seeded from the replaced
+    /// originals when <paramref name="seedEmptyChainFor"/> is the card's current
+    /// reviewed delivery and the replacement covers its result SHA. A green
+    /// gate is then kept with the rebased commits as the card's chain instead
+    /// of being rolled back for missing attribution (AGT-4640).</para>
     /// </summary>
     public bool RecordMechanicalRebaseOnFolder(
         string folderPath,
-        IReadOnlyList<RebasedCommitReplacement> replacements)
+        IReadOnlyList<RebasedCommitReplacement> replacements,
+        ReviewSubjectRecord? seedEmptyChainFor = null)
     {
         var metadata = PrepareCommitMetadata(folderPath,
-            replacements.Select(item => new TaskCommitInfo { Sha = item.RebasedSha }).ToList());
+            replacements.SelectMany(item => new[]
+            {
+                new TaskCommitInfo { Sha = item.RebasedSha },
+                new TaskCommitInfo { Sha = item.OriginalSha },
+            }).ToList());
         lock (TaskJsonFile.SyncRoot(folderPath))
         {
             if (!Directory.Exists(folderPath) || replacements.Count == 0) return false;
             var persisted = ReadPersistedCommitChain(folderPath);
-            if (persisted is null || persisted.Count == 0) return false;
+            if (persisted is null) return false;
+            if (persisted.Count == 0)
+            {
+                persisted = SeedChainFromReviewedDelivery(folderPath, replacements, seedEmptyChainFor);
+                if (persisted.Count == 0)
+                {
+                    _logger.LogWarning(
+                        "rebase-attribution-empty-chain folder={Folder} subject={Subject}: no reviewed delivery covers the replaced commits.",
+                        folderPath, seedEmptyChainFor?.ResultSha ?? "(none)");
+                    return false;
+                }
+            }
 
             var replacementByOriginal = replacements
                 .Where(item => !string.IsNullOrWhiteSpace(item.OriginalSha)
@@ -909,6 +930,49 @@ public partial class TaskMutationService
             chain.AddRange(derived);
             return WriteCommitState(folderPath, ApplyCommitMetadata(chain, metadata));
         }
+    }
+
+    // The replaced originals of the current reviewed delivery become its
+    // recovered generation. Only a subject that is still current and whose
+    // result SHA is among the replaced commits may seed the chain.
+    private static List<TaskCommitInfo> SeedChainFromReviewedDelivery(
+        string folderPath,
+        IReadOnlyList<RebasedCommitReplacement> replacements,
+        ReviewSubjectRecord? subject)
+    {
+        if (subject is null
+            || string.IsNullOrWhiteSpace(subject.RunAttemptId)
+            || !ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
+            || ReviewSubjectStore.Read(folderPath) != subject
+            || !replacements.Any(item => string.Equals(
+                item.OriginalSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)))
+        {
+            return [];
+        }
+
+        var deliveryRef = TaskIntegrationBranch.Name(
+            subject.ImmutableResultRef ?? subject.ResultRef, fallback: "");
+        return replacements
+            .Select(item => item.OriginalSha)
+            .Where(ReviewSubjectStore.IsValidResultSha)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(sha => new TaskCommitInfo
+            {
+                Sha = sha,
+                ShortSha = sha[..9],
+                Repository = string.IsNullOrWhiteSpace(subject.Repository) ? null : subject.Repository,
+                Branch = deliveryRef.Length == 0 ? null : deliveryRef,
+                RunAttemptId = subject.RunAttemptId,
+                RunnerId = string.IsNullOrWhiteSpace(subject.Executor) ? null : subject.Executor,
+                ResultSha = subject.ResultSha,
+                DeliveryGeneration = 1,
+                DeliveryAttemptId = subject.RunAttemptId,
+                DeliveryRef = deliveryRef.Length == 0 ? null : deliveryRef,
+                RecoveredAttribution = true,
+                Attribution = CommitAttributionKinds.Automatic,
+                Confidence = 1.0,
+            })
+            .ToList();
     }
 
     /// <summary>

@@ -376,6 +376,7 @@ public sealed class RemoteReviewWorkspace
         var candidateDependencyRemovers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? lastCandidateStep = null;
         string? reviewMaterial = null;
+        string? reviewMaterialBaseSha = null;
         var containedDeliveryPaths = resume?.ContainedDeliveryPaths;
         var reviewedTargetPaths = resume?.ReviewedTargetPaths;
         var reviewedTargetMergeBaseSha = resume?.ReviewedTargetMergeBaseSha;
@@ -466,6 +467,7 @@ public sealed class RemoteReviewWorkspace
                             $"The verified delivery range {material.BaseSha}..{material.HeadSha} "
                             + "could not supply the complete changed-file list.");
                     reviewMaterial = RenderReviewMaterial(material);
+                    reviewMaterialBaseSha = material.BaseSha;
                     var contained = string.Equals(_baselineSha, material.HeadSha, StringComparison.OrdinalIgnoreCase);
                     containedDeliveryPaths = contained ? paths : null;
                     reviewedTargetPaths = contained ? null : paths;
@@ -977,6 +979,7 @@ public sealed class RemoteReviewWorkspace
             }
 
             var retryPerformed = false;
+            ReviewCallUsage? initialFinderUsage = null;
             if (ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 && execution.Process.Success
                 && string.Equals(
@@ -985,6 +988,8 @@ public sealed class RemoteReviewWorkspace
                     StringComparison.OrdinalIgnoreCase))
             {
                 _log($"review aspect '{command.StepId}' returned an unparseable verdict; retrying that aspect once");
+                if (command.FindingVerifier is not null)
+                    initialFinderUsage = CodeQualityFindingVerifier.CallUsage(execution);
                 execution = await _agentCommands.RunAsync(command, ct);
                 retryPerformed = true;
                 if (!execution.Process.Success || execution.Signal is not null)
@@ -1463,7 +1468,14 @@ public sealed class RemoteReviewWorkspace
                     VisualReviewScreenshotBundle.HasReadableAfterScreenshot(AttemptRoot));
             }
             var isSemantic = ReviewCommandKinds.IsAgent(command.ExecutionKind);
-            if (isSemantic)
+            if (isSemantic && command.FindingVerifier is not null && execution.Process.Success)
+            {
+                verdict = await CodeQualityFindingVerifier.VerifyAsync(_agentCommands, command, verdict,
+                    _subject.OpenFindings, containedDeliveryPaths ?? reviewedTargetPaths ?? [],
+                    reviewMaterialBaseSha!, _subject.ExpectedResultSha,
+                    initialFinderUsage, ct);
+            }
+            else if (isSemantic)
                 verdict = CodeQualityReviewPolicy.Normalize(verdict, command.Prompt);
             verdicts.Add(ReviewVerdictCitationPolicy.Normalize(verdict, isSemantic));
             if (command.RequiredTests is null && comparison is null

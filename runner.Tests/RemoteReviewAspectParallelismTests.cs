@@ -264,6 +264,82 @@ public sealed class RemoteReviewAspectParallelismTests : IDisposable
         Assert.Equal(["block", "pass", "pass", "pass"], evidence.Verdicts.Select(item => item.Status));
     }
 
+    [Theory]
+    [InlineData("confirmed", "ProductFailure", "block")]
+    [InlineData("unconfirmed", "Pass", "concern")]
+    [InlineData("unavailable", "Pass", "concern")]
+    [InlineData(null, "ProductFailure", "block")]
+    public async Task Code_quality_only_blocks_corroborated_findings_and_checkpoints_the_receipt(
+        string? reply, string outcome, string disposition)
+    {
+        const string finderId = "aspect-code-quality";
+        var verifierId = ReviewFindingVerificationPolicy.StepId;
+        var finder = Aspect(1) with
+        {
+            StepId = finderId,
+            Aspect = "code-quality",
+            FindingVerifier = reply is null ? null : new("claude", "claude-opus-5-5", "medium", true),
+        };
+        var runner = new FakeAspectRunner(_time);
+        runner.Reply = command =>
+        {
+            if (command.StepId == finderId)
+                return new ProcessResult(0, """
+                    REVIEW_FINDING {"subject":"feature.txt","contract":"Every feature has a header","violation":"The reader skips the first feature","evidence":"feature.txt:1"}
+                    [[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=The header is missing; evidence_checked=feature.txt:1; missing=header]]
+                    """, "");
+            Assert.Equal(verifierId, command.StepId);
+            Assert.Equal("claude-opus-5-5", command.Model);
+            Assert.Equal("medium", command.ThinkingLevel);
+            Assert.Contains("feature.txt:1", command.Prompt);
+            Assert.Contains("Every feature has a header", command.Prompt);
+            Assert.Contains("The reader skips the first feature", command.Prompt);
+            return reply == "unavailable"
+                ? new ProcessResult(127, "", "CLI unavailable")
+                : new ProcessResult(0, $$"""
+                    REVIEW_FINDING_VERDICT {"id":1,"verdict":"{{reply}}","evidence":"feature.txt:1","reason":"Checked the reader and the delivered header."}
+                    """, "");
+        };
+        var workspace = await PreparedAsync("attempt-quality-verification", [finder], runner);
+        ReviewExecutionCheckpoint? checkpoint = null;
+        var evidence = await workspace.ExecutePlanAsync(default, resume: null, checkpoint: (progress, _) =>
+        {
+            checkpoint = progress;
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(outcome, evidence.Outcome);
+        var verdict = Assert.Single(evidence.Verdicts);
+        if (reply is null)
+        {
+            Assert.Equal("block", verdict.Status);
+            Assert.Null(verdict.FindingVerification);
+            Assert.Equal([finderId], runner.Started);
+            return;
+        }
+        var verification = Assert.IsType<ReviewFindingVerification>(verdict.FindingVerification);
+        Assert.Equal("block", verification.FinderStatus);
+        var finding = Assert.Single(verification.Findings);
+        Assert.Equal(reply, finding.VerifierVerdict);
+        Assert.Equal(disposition, finding.Disposition);
+        if (disposition == "concern")
+        {
+            Assert.Equal("concerns", verdict.Status);
+            Assert.Equal(CodeQualityReviewPolicy.Uncorroborated, verdict.Classification);
+            Assert.Empty(verdict.FindingClaims!);
+        }
+        else
+            Assert.Single(verdict.FindingClaims!);
+        if (reply == "unavailable")
+            Assert.Contains("verification was unavailable", verdict.Summary);
+
+        Assert.NotNull(checkpoint);
+        var resumed = await workspace.ExecutePlanAsync(default, checkpoint, checkpoint: null);
+        Assert.Equal(outcome, resumed.Outcome);
+        Assert.Equal(finding, Assert.Single(Assert.Single(resumed.Verdicts).FindingVerification!.Findings));
+        Assert.Equal([finderId, verifierId], runner.Started);
+    }
+
     [Fact]
     public async Task Six_aspects_never_run_more_than_four_at_a_time()
     {

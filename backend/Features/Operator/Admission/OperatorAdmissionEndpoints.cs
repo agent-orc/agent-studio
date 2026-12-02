@@ -1,3 +1,4 @@
+using AgentStudio.Cli;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
@@ -15,6 +16,12 @@ internal static class OperatorAdmissionEndpoints
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
         services.AddSingleton<ConfirmedRouteRequests>();
+        services.AddSingleton<IQuotaChangePolicyStore>(sp => sp.GetRequiredService<ModelSelectionPolicyStore>());
+        services.AddSingleton<IQuotaChangeEvidence>(sp => sp.GetRequiredService<QuotaService>());
+        services.AddSingleton<QuotaChangeAdapter>();
+        services.AddSingleton<CapacityTrialAdapter>();
+        services.AddSingleton<CapacityTrialEvidence>();
+        services.AddHostedService<CapacityTrialMonitor>();
         return services;
     }
 
@@ -96,10 +103,38 @@ internal static class OperatorAdmissionEndpoints
                 var result = service.Apply(scope, id, operation, confirmation, approver, approval, owner, ctx.RequestAborted);
                 return Task.FromResult(Results.Json(result, statusCode: result.Status == "applied" ? 200 : 409));
             })).RequirePermission(IamPermissions.ProjectRunsOperate);
+        routes.MapGet("/permits/{permit:guid}/capacity-trial", (HttpContext ctx, string project, string family, Guid permit,
+            CapacityTrialAdapter capacity) => CapacityOwner(ctx, project, family, (_, scope) =>
+            Task.FromResult(Results.Ok(capacity.Receipt(capacity.Find(scope, permit))))))
+            .RequirePermission(IamPermissions.ProjectSettingsWrite);
+        MapCapacityConfirmation(routes, "confirm-capacity-trial", restore: false);
+        MapCapacityConfirmation(routes, "restore-capacity-trial", restore: true);
 
         MapEffect(routes, "apply", undo: false);
         MapEffect(routes, "undo", undo: true);
     }
+
+    private static void MapCapacityConfirmation(RouteGroupBuilder routes, string action, bool restore) =>
+        routes.MapPost("/permits/{permit:guid}/" + action, (HttpContext ctx, string project, string family, Guid permit,
+            CapacityTrialConfirmation confirmation, CapacityTrialAdapter capacity) => CapacityOwner(ctx, project, family,
+            async (owner, scope) =>
+            {
+                var trial = restore
+                    ? await capacity.RestoreAsync(scope, permit, confirmation, owner, ctx.RequestAborted)
+                    : await capacity.ApplyAsync(scope, permit, confirmation, owner, ctx.RequestAborted);
+                return Results.Ok(capacity.Receipt(trial));
+            })).RequirePermission(IamPermissions.ProjectSettingsWrite);
+
+    private static Task<IResult> CapacityOwner(HttpContext ctx, string project, string family,
+        Func<HumanPrincipal, OperatorFamilyScope, Task<IResult>> action) =>
+        Owner(ctx, project, IamPermissions.ProjectSettingsWrite, (scope, owner) =>
+        {
+            if (family != OperatorFamilyCatalog.Capacity) return Task.FromResult(Results.NotFound());
+            if (ctx.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access ||
+                !access.Allows(IamPermissions.WorkspaceSettingsWrite, PermissionTarget.WorkspaceWide))
+                return Task.FromResult(Results.StatusCode(403));
+            return action(owner, scope);
+        });
 
     private static void MapEffect(RouteGroupBuilder routes, string action, bool undo)
         => routes.MapPost("/permits/{permit:guid}/" + action, (HttpContext ctx, string project, string family, Guid permit,

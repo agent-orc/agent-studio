@@ -4,6 +4,7 @@
 import argparse
 import concurrent.futures
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -14,13 +15,16 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
+
+from deploy_proof import DeployError, hex_value, identifier, load_plan, private_json, require
 
 ARTIFACTS = ("api", "web", "engine", "agent_host", "gate_worker")
 ROLES = ("server", "gate", "engine", "coding", "review")
 ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
 STEPS = (
     "build", "snapshot", "preflight", "work_state", "host_drain", "host_status", "host_resume",
-    "plan", "drain", "gate_publish", "gate_verify",
+    "drain", "gate_publish", "gate_verify",
     "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
     "review_build", "review_idle", "review_recreate", "review_verify", "resume",
@@ -35,10 +39,6 @@ QUIET_DEFAULTS = {"deadlineSeconds": 2700, "pollSeconds": 20,
                   "batchFirstMinutes": 5, "batchLastMinutes": 5, "batchExpectedMinutes": None}
 BATCH_STARTING = ("formed", "assembling", "assembled")
 BATCH_FINISHING = ("green", "publishing")
-
-
-class DeployError(Exception):
-    pass
 
 
 def parse_utc(value):
@@ -83,8 +83,14 @@ def quiet_blockers(work, host_statuses, now, policy):
         last = dt.timedelta(minutes=policy["batchLastMinutes"])
         expected = policy["batchExpectedMinutes"]
         for flight in flights:
+            if not isinstance(flight, dict):
+                blockers.append("unverified integration flight")
+                continue
             name = flight.get("id", "batch")
             phase = str(flight.get("phase") or "").lower()
+            if phase not in (*BATCH_STARTING, *BATCH_FINISHING, "running", "red", "paused"):
+                blockers.append(f"unverified integration flight phase {name}")
+                continue
             started = parse_utc(flight.get("startedAtUtc"))
             if phase in BATCH_STARTING or (phase == "running" and (started is None or now - started < first)):
                 blockers.append(f"batch-starting {name}")
@@ -102,11 +108,6 @@ def utc():
 
 def timestamp():
     return utc().isoformat().replace("+00:00", "Z")
-
-
-def read_json(path):
-    with open(path, encoding="utf-8") as file:
-        return json.load(file)
 
 
 def save_json(path, value):
@@ -193,6 +194,11 @@ def validate(manifest):
             if not any(h["role"] == "review" for h in hosts):
                 continue
         command(manifest, name)
+    for name, role in (("server_switch", None), ("server_health", None), ("rollback", "server")):
+        if "{switch_fence}" not in command(manifest, name, role):
+            raise DeployError(f"{name} must pass the server switch fence")
+    if "recovery_observation" in manifest["commands"]:
+        command(manifest, "recovery_observation")
 
 
 def host_of(manifest, role):
@@ -206,9 +212,12 @@ def render(argv, values):
         raise DeployError(f"invalid command placeholder: {error}") from error
 
 
-def invoke(argv, values):
+def invoke(argv, values, timeout=None):
     rendered = render(argv, values)
-    result = subprocess.run(rendered, text=True, capture_output=True, check=False)
+    try:
+        result = subprocess.run(rendered, text=True, capture_output=True, check=False, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise DeployError(f"command exceeded its deadline: {rendered[0]}") from error
     if result.returncode:
         detail = ""
         try:
@@ -227,11 +236,6 @@ def invoke(argv, values):
         return json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise DeployError(f"command did not return JSON: {rendered[0]}") from error
-
-
-def require(result, key, expected):
-    if not isinstance(result, dict) or result.get(key) != expected:
-        raise DeployError(f"expected {key}={expected!r}")
 
 
 def artifact(result, commit, name):
@@ -345,8 +349,9 @@ def record_convergence(state, journal, window, first, last):
 
 
 def check_plan(result, commit):
-    require(result, "ok", True)
     require(result, "targetVersion", commit)
+    if result.get("ok", True) is not True:
+        raise DeployError("operator deploy plan was refused")
     steps = result.get("steps", [])
     if not isinstance(steps, list) or not all(isinstance(item, dict) for item in steps):
         raise DeployError("OP-6 plan has invalid steps")
@@ -405,23 +410,63 @@ def values(state, host=None, **extra):
         data.update(host=host["target"], host_id=host["id"], role=host["role"])
         previous = state["previous"][host["id"]]["value"]
         data["previous"] = json.dumps(previous, separators=(",", ":")) if isinstance(previous, dict) else previous
+    switch = state.get("switch")
+    if switch:
+        data["switch_fence"] = json.dumps(switch, separators=(",", ":"))
     data.update(extra)
     return data
 
 
-def execute(manifest, name, state, host=None, **extra):
-    return invoke(command(manifest, name), values(state, host, **extra))
+def execute(manifest, name, state, host=None, timeout=None, **extra):
+    return invoke(command(manifest, name), values(state, host, **extra), timeout=timeout)
 
 
-def deploy(args, manifest):
-    state = {"schema": 1, "commit": args.commit, "manifest": str(Path(args.manifest).resolve()),
-             "manifestSha256": hashlib.sha256(Path(args.manifest).read_bytes()).hexdigest(),
-             "status": "running", "startedAtUtc": timestamp(),
-             "steps": [], "artifacts": {}, "previous": {}, "reviewPlanDigests": {}, "reviewImages": {}}
-    journal = Path(args.journal)
+def snapshot(manifest, state):
+    required = {"server": {"apiImage", "webImage", "apiDigest", "webDigest",
+                            "apiImageId", "webImageId", "gateSshHost", "workerPath", "commit", "switchOwner"},
+                "gate": {"workerPath"}, "engine": {"engineVersion"},
+                "coding": {"agentHostRelease"},
+                "review": {"agentHostRelease", "image"}}
+    for host in manifest["hosts"]:
+        result = invoke(command(manifest, "snapshot", host["role"]),
+                        {**values(state), "host_id": host["id"], "host": host["target"]})
+        value = result.get("value") if isinstance(result, dict) else None
+        optional = {"gateSshHost", "workerPath", "switchOwner"} if host["role"] == "server" else set()
+        if not isinstance(value, dict) or not required[host["role"]].issubset(value) \
+                or any(not isinstance(value[key], str) or not value[key]
+                       for key in required[host["role"]] - optional) \
+                or any(value[key] is not None and (not isinstance(value[key], str) or not value[key])
+                       for key in optional):
+            raise DeployError(f"snapshot for {host['id']} needs {sorted(required[host['role']])}")
+        if host["role"] == "server" and (any(
+                not re.fullmatch(r"[0-9a-f]{64}", value[key])
+                for key in ("apiDigest", "webDigest")) or any(
+                not re.fullmatch(r"sha256:[0-9a-f]{64}", value[key])
+                for key in ("apiImageId", "webImageId"))):
+            raise DeployError("server snapshot needs valid image digests and IDs")
+        state["previous"][host["id"]] = {"role": host["role"], "target": host["target"],
+                                        "value": result["value"]}
+
+
+def initial_state(args):
+    return {"schema": 1, "id": uuid.uuid4().hex, "commit": args.commit,
+            "manifest": str(Path(args.manifest).resolve()), "manifestSha256": args.manifest_sha256,
+            "status": "running", "startedAtUtc": timestamp(),
+            "steps": [], "artifacts": {}, "previous": {}, "reviewPlanDigests": {}, "reviewImages": {},
+            "hostVersions": {}, "reviewHostsRolled": []}
+
+
+def deploy(args, manifest, journal):
+    state = initial_state(args)
     if journal.exists():
         raise DeployError(f"journal already exists: {journal}")
+    try:
+        run_deploy(args, manifest, state, journal)
+    finally:
+        finish_record(state, journal)
 
+
+def run_deploy(args, manifest, state, journal):
     def build():
         def build_one(name):
             started = utc()
@@ -440,7 +485,12 @@ def deploy(args, manifest):
                 record["durationSeconds"] = round((ended - started).total_seconds(), 3)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(ARTIFACTS)) as pool:
-            futures = {name: pool.submit(build_one, name) for name in ARTIFACTS}
+            candidate = state["operatorRequest"]["candidate"]
+            for name in ("api", "web"):
+                ref = candidate[name + "Image"]
+                state["artifacts"][name] = artifact(
+                    {"ref": ref, "commit": args.commit, "sha256": ref.rsplit("@sha256:", 1)[1]}, args.commit, name)
+            futures = {name: pool.submit(build_one, name) for name in ARTIFACTS if name not in ("api", "web")}
             first_error = None
             for name, future in futures.items():
                 item, record, error = future.result()
@@ -456,53 +506,60 @@ def deploy(args, manifest):
             if first_error is not None:
                 raise first_error
 
+    def read_plan():
+        plan, digest = private_json(args.plan_file)
+        request = plan.get("operatorRequest") if isinstance(plan, dict) else None
+        if isinstance(plan, dict) and identifier(plan.get("id")):
+            state["planId"] = plan["id"]
+        if isinstance(request, dict):
+            state["preflightReceipt"] = request.get("preflight")
+            state["requestId"] = request.get("requestId")
+            state["fromCommit"] = request.get("rollbackCommit")
+        accepted_at = utc()
+        state["operatorRequest"] = load_plan(args, manifest, state, check_plan, parse_utc, accepted_at, plan, digest)
+        state["planAcceptedAtUtc"] = accepted_at.isoformat()
+        state["evidenceStatus"] = "verified"
+
+    state["evidenceStatus"] = "unverified"
+    run_step(state, journal, "plan", read_plan)
     run_step(state, journal, "build", build)
 
-    def snapshot():
-        required = {"server": {"apiImage", "webImage", "apiDigest", "webDigest",
-                                "apiImageId", "webImageId", "gateSshHost", "workerPath"},
-                    "gate": {"workerPath"}, "engine": {"engineVersion"},
-                    "coding": {"agentHostRelease"},
-                    "review": {"agentHostRelease", "image"}}
-        for host in manifest["hosts"]:
-            values(state)
-            result = invoke(command(manifest, "snapshot", host["role"]),
-                            {"commit": args.commit, "host": host["target"], "host_id": host["id"],
-                             "manifest": state["manifest"],
-                             "adapter": str(Path(__file__).resolve().parent / "host_adapter.py")})
-            value = result.get("value") if isinstance(result, dict) else None
-            optional = {"gateSshHost", "workerPath"} if host["role"] == "server" else set()
-            if not isinstance(value, dict) or not required[host["role"]].issubset(value) \
-                    or any(not isinstance(value[key], str) or not value[key]
-                           for key in required[host["role"]] - optional) \
-                    or any(value[key] is not None and (not isinstance(value[key], str) or not value[key])
-                           for key in optional):
-                raise DeployError(f"snapshot for {host['id']} needs {sorted(required[host['role']])}")
-            if host["role"] == "server" and (any(
-                    not re.fullmatch(r"[0-9a-f]{64}", value[key])
-                    for key in ("apiDigest", "webDigest")) or any(
-                    not re.fullmatch(r"sha256:[0-9a-f]{64}", value[key])
-                    for key in ("apiImageId", "webImageId"))):
-                raise DeployError("server snapshot needs valid image digests and IDs")
-            state["previous"][host["id"]] = {"role": host["role"], "target": host["target"],
-                                            "value": result["value"]}
+    def capture():
+        snapshot(manifest, state)
+        actual = {host_id: entry["value"] for host_id, entry in state["previous"].items()}
+        if actual != state["operatorRequest"]["liveIdentities"]:
+            raise DeployError("live identities differ from the approved rollback and fleet snapshot")
 
-    run_step(state, journal, "snapshot", snapshot)
+    run_step(state, journal, "snapshot", capture)
 
     policy = quiet_policy(manifest)
     work_hosts = [host for host in manifest["hosts"] if host["role"] in WORK_ROLES]
 
     def preflight():
-        result = execute(manifest, "preflight", state)
-        if not isinstance(result, dict) or result.get("allowed") is not True or result.get("blockers"):
-            raise DeployError("OP-6 deploy preflight refused: " + ", ".join(
-                str(item.get("code", item)) for item in result.get("blockers", [])))
+        result = execute(manifest, "preflight", state, timeout=30)
+        state["operatorPreflight"] = result
+        if not isinstance(result, dict) or not isinstance(result.get("blockers"), list):
+            raise DeployError("unverified: operator preflight needs explicit blockers")
+        checked = parse_utc(result.get("checkedAtUtc"))
+        facts = result.get("facts")
+        if checked is None or not dt.timedelta(seconds=-5) <= utc() - checked <= dt.timedelta(minutes=1) \
+                or not isinstance(facts, dict) or any(not isinstance(facts.get(key), list)
+                    for key in ("pendingPushes", "activeCommits", "flights")):
+            raise DeployError("unverified: fresh operator preflight facts are required")
+        if result.get("allowed") is not True or result["blockers"] or facts["pendingPushes"] or facts["activeCommits"]:
+            blockers = [str(item.get("code", item)) if isinstance(item, dict) else str(item)
+                        for item in result["blockers"]]
+            raise DeployError("OP-6 deploy preflight refused: " + ", ".join(blockers))
 
     def read_work_state():
-        result = execute(manifest, "work_state", state)
-        if not isinstance(result, dict) or not isinstance(result.get("formedBatches"), list) \
-                or not isinstance(result.get("runningGates"), list):
-            raise DeployError("work state needs formedBatches and runningGates arrays")
+        result = execute(manifest, "work_state", state, timeout=30)
+        if not isinstance(result, dict) or any(not isinstance(result.get(key), list)
+                                               for key in ("formedBatches", "runningGates", "pendingPushes")):
+            raise DeployError("unverified: work state needs formedBatches, runningGates and pendingPushes arrays")
+        checked = parse_utc(result.get("checkedAtUtc"))
+        if checked is None or not dt.timedelta(seconds=-5) <= utc() - checked <= dt.timedelta(minutes=1):
+            raise DeployError("unverified: fresh integration state is required")
+        state["integrationState"] = result
         if result.get("flights") is not None and not isinstance(result["flights"], list):
             raise DeployError("work state flights must be an array")
         return result
@@ -512,10 +569,13 @@ def deploy(args, manifest):
         for host in work_hosts:
             statuses[host["id"]] = []
             for client in host["drainClients"]:
-                status = execute(manifest, "host_status", state, host, client_id=client)
-                if not isinstance(status, dict) or not isinstance(status.get("running", []), list):
-                    raise DeployError(f"host status of {client} needs a running array")
+                status = execute(manifest, "host_status", state, host, timeout=30, client_id=client)
+                require(status, "clientId", client)
+                require(status, "draining", True)
+                if not isinstance(status.get("running"), list):
+                    raise DeployError(f"unverified: host status of {client} needs a running array")
                 statuses[host["id"]].append(status)
+        state["drainState"] = statuses
         return statuses
 
     def blockers_now():
@@ -529,6 +589,10 @@ def deploy(args, manifest):
 
     def work_state():
         found = quiet_blockers(read_work_state(), host_statuses(), utc(), policy)
+        for host in host_of(manifest, "review"):
+            if not host["drainClients"]:
+                raise DeployError("unverified: review host must declare its runner identities")
+            require(execute(manifest, "review_idle", state, host), "idle", True)
         if found:
             raise DeployError("no quiet point: " + "; ".join(found))
 
@@ -563,41 +627,51 @@ def deploy(args, manifest):
     try:
         for host in work_hosts:
             for client in host["drainClients"]:
+                assert_window(state)
+                drained.append((host, client))
                 run_step(state, journal, f"host_drain:{host['id']}:{client}", lambda h=host, c=client: require(
                     execute(manifest, "host_drain", state, h, client_id=c), "draining", True))
-                drained.append((host, client))
         run_step(state, journal, "quiet_point", wait_for_quiet_point)
-        deploy_window(args, manifest, state, journal, preflight, work_state, drained, resume_drained)
+        deploy_window(args, manifest, state, journal, preflight, work_state, drained)
     except Exception:
         # Before the server switch nothing changed: give every drained host back.
-        if not any(step["step"] == "server_switch" for step in state["steps"]):
+        if not state.get("switchAttempted"):
+            if any(step["step"] == "drain" for step in state["steps"]):
+                try:
+                    run_step(state, journal, "resume_after_abort", lambda: require(
+                        execute(manifest, "resume", state, host_of(manifest, "server")[0]), "admitting", True))
+                except DeployError as error:
+                    print(f"resume_after_abort: {error}", file=sys.stderr)
             resume_drained("host_resume_after_abort")
         raise
     state["status"] = "passed"
-    state["endedAtUtc"] = timestamp()
-    save_json(journal, state)
+    observe_recovery(manifest, state)
 
 
-def deploy_window(args, manifest, state, journal, preflight, work_state, drained, resume_drained):
+def deploy_window(args, manifest, state, journal, preflight, work_state, drained):
     def resume_host(host):
         for drained_host, client in list(drained):
             if drained_host is host:
                 run_step(state, journal, f"host_resume:{host['id']}:{client}", lambda c=client: require(
-                    execute(manifest, "host_resume", state, host, client_id=c), "admitting", True))
+                    checked("host_resume", host, client_id=c), "admitting", True))
                 drained.remove((drained_host, client))
 
-    def plan():
-        result = execute(manifest, "plan", state)
-        state["planExpiresAtUtc"] = check_plan(result, args.commit)
-        state["planId"] = result.get("id")
-
-    run_step(state, journal, "plan", plan)
     gate = host_of(manifest, "gate")[0]
     server = host_of(manifest, "server")[0]
     engine = host_of(manifest, "engine")[0]
 
     def checked(name, host=None, **extra):
         assert_window(state)
+        if state.get("serverConfirmed") and name in (
+                "engine_switch", "coding_install", "review_copy", "review_recreate", "host_resume", "resume"):
+            # A healthy observation leases the server to this candidate until the plan expires,
+            # so the downstream command must end inside that lease.
+            require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
+            assert_window(state)
+            lease = (parse_utc(state["planExpiresAtUtc"]) - utc()).total_seconds()
+            if lease <= 0:
+                raise DeployError("candidate server lease expired")
+            return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
     run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
@@ -614,22 +688,20 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
     run_step(state, journal, "gate_publish", publish_gate)
     run_step(state, journal, "gate_verify", lambda: require(
         checked("gate_verify", gate), "sha256", state["artifacts"]["gate_worker"]["sha256"]))
+    state["hostVersions"][gate["id"]] = args.commit
     run_step(state, journal, "preflight_before_switch", preflight)
     run_step(state, journal, "work_state_before_switch", work_state)
     def health(name, host):
         result = checked(name, host)
         require(result, "healthy", True)
         require(result, "commit", args.commit)
-    def switch_server():
-        run_step(state, journal, "server_switch", lambda: checked("server_switch", server,
-            gate_worker_path=state["gateWorkerPath"]))
-        run_step(state, journal, "server_health", lambda: health("server_health", server))
-    availability_window(manifest, state, journal, "server_switch", switch_server)
-    record_convergence(state, journal, "server_switch", "server_switch", "server_health")
-    run_step(state, journal, "engine_switch", lambda: checked("engine_switch", engine))
+        state["hostVersions"][host["id"]] = args.commit
+
+    switch_and_confirm(manifest, state, journal, server)
+    run_step(state, journal, "engine_switch", lambda: require(checked("engine_switch", engine), "switched", True))
     run_step(state, journal, "engine_health", lambda: health("engine_health", engine))
     for host in host_of(manifest, "coding"):
-        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: checked("coding_install", h))
+        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: require(checked("coding_install", h), "installed", True))
         run_step(state, journal, f"coding_health:{host['id']}", lambda h=host: health("coding_health", h))
         run_step(state, journal, f"model_probe:{host['id']}", lambda h=host: require(checked("model_probe", h), "accepted", True))
         resume_host(host)
@@ -654,8 +726,8 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         run_step(state, journal, f"review_idle:{host['id']}",
                  lambda h=host: require(checked("review_idle", h), "idle", True))
         run_step(state, journal, f"review_recreate:{host['id']}",
-                 lambda h=host, d=digest, i=image_ref: checked("review_recreate", h,
-                     review_plan_digest=d, review_image_ref=i))
+                 lambda h=host, d=digest, i=image_ref: require(checked("review_recreate", h,
+                     review_plan_digest=d, review_image_ref=i), "recreated", True))
         def verify_review(h, d, i):
             result = checked("review_verify", h)
             require(result, "planDigest", d)
@@ -663,90 +735,244 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             require(result, "commit", args.commit)
         run_step(state, journal, f"review_verify:{host['id']}",
                  lambda h=host, d=digest, i=image_ref: verify_review(h, d, i))
+        state["hostVersions"][host["id"]] = state["commit"]
+        state["reviewHostsRolled"].append(host["id"])
         resume_host(host)
     run_step(state, journal, "resume", lambda: require(checked("resume", server), "admitting", True))
 
 
-def rollback(args, manifest):
-    journal = Path(args.journal)
-    state = read_json(journal)
+def require_candidate_health(result, state):
+    for key in ("owned", "healthy", "matched"):
+        if not isinstance(result, dict) or result.get(key) is not True:
+            raise DeployError(f"server readiness proof requires {key}=true")
+    require(result, "commit", state["commit"])
+
+
+def switch_and_confirm(manifest, state, journal, server):
+    deadline = utc() + dt.timedelta(seconds=state["operatorRequest"]["healthDeadlineSeconds"])
+    expiry = parse_utc(state["planExpiresAtUtc"])
+    if deadline >= expiry:
+        raise DeployError("plan window cannot contain the fixed health deadline")
+    state["switch"] = {"owner": state["id"], "deadlineUtc": deadline.timestamp(), "expiresUtc": expiry.timestamp(),
+                       "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
+                       "webImage": state["artifacts"]["web"]["ref"], "workerPath": state["gateWorkerPath"],
+                       "previous": state["previous"][server["id"]]["value"]}
+    monotonic_deadline = time.monotonic() + (deadline - utc()).total_seconds()
+
+    def remaining():
+        return min(monotonic_deadline - time.monotonic(), (deadline - utc()).total_seconds())
+
+    def switch():
+        def activate():
+            budget = remaining()
+            if budget <= 0:
+                raise DeployError("server health deadline expired before activation")
+            state["switchAttempted"] = True
+            save_json(journal, state)
+            require(execute(manifest, "server_switch", state, server, timeout=budget,
+                            gate_worker_path=state["gateWorkerPath"]), "switched", True)
+
+        def confirm():
+            while (budget := remaining()) > 0:
+                try:
+                    result = execute(manifest, "server_health", state, server, timeout=min(budget, 10))
+                except DeployError:
+                    result = None
+                if isinstance(result, dict):
+                    state["lastServerHealth"] = result
+                    save_json(journal, state)
+                    if result.get("owned") is False:
+                        raise DeployError("server switch ownership changed")
+                    if result.get("healthy") is True:
+                        require_candidate_health(result, state)
+                        if remaining() > 0:
+                            return
+                time.sleep(max(0, min(2, remaining())))
+            raise DeployError("server health deadline expired")
+
+        run_step(state, journal, "server_switch", activate)
+        run_step(state, journal, "server_health", confirm)
+
+    try:
+        availability_window(manifest, state, journal, "server_switch", switch)
+    except DeployError:
+        if state.get("switchAttempted"):
+            state["rollbackState"] = "approval-required" if not state["rollbackApproved"] else "pending"
+            if state.get("lastServerHealth", {}).get("owned") is False:
+                state["rollbackState"] = "ownership-lost"
+            save_json(journal, state)
+            if state["rollbackState"] == "pending":
+                time.sleep(max(0, remaining()))
+                try:
+                    restore_failed_server(manifest, state, journal, server)
+                except (DeployError, OSError, ValueError, TypeError, KeyError) as error:
+                    print(f"rollback: {error}", file=sys.stderr)
+        raise
+    state["serverConfirmed"] = True
+    state["hostVersions"][server["id"]] = state["commit"]
+    record_convergence(state, journal, "server_switch", "server_switch", "server_health")
+
+
+def restore_failed_server(manifest, state, journal, server):
+    if time.time() < state["switch"]["deadlineUtc"]:
+        raise DeployError("rollback is available after the fixed health deadline")
+    if utc() >= parse_utc(state["planExpiresAtUtc"]):
+        raise DeployError("rollback authority expired")
+    name = f"rollback:{server['id']}"
+
+    def restore():
+        result = invoke(command(manifest, "rollback", "server"), values(state, server), timeout=300)
+        if isinstance(result, dict) and result.get("owned") is False:
+            state["rollbackState"] = "ownership-lost"
+            raise DeployError("rollback stopped because server switch ownership changed")
+        require(result, "restored", True)
+        state["hostVersions"][server["id"]] = state["switch"]["previous"]["commit"]
+        state["rollbackState"] = "restored"
+
+    try:
+        availability_window(manifest, state, journal, "server_rollback",
+                            lambda: run_step(state, journal, name, restore))
+    except Exception:
+        if state.get("rollbackState") not in ("ownership-lost", "restored"):
+            state["rollbackState"] = "restore-unconfirmed"
+        raise
+    state["status"] = "rolled-back"
+    record_convergence(state, journal, "server_rollback", name, name)
+
+
+def rollback(args, manifest, journal):
+    state, _ = private_json(journal)
     state["manifest"] = str(Path(args.manifest).resolve())
     values(state)
-    if state.get("status") == "rolled-back" or not state.get("previous"):
-        raise DeployError("journal has no rollback state")
     if state.get("commit") != args.commit:
         raise DeployError("rollback commit does not match journal")
-    for host in manifest["hosts"]:
-        captured = state["previous"].get(host["id"])
-        if captured is None or captured.get("role") != host["role"] \
-                or captured.get("target") != host["target"]:
-            raise DeployError(f"rollback host differs from captured snapshot: {host['id']}")
-    touched = set()
-    for step in state.get("steps", []):
-        name = step.get("step", "")
-        if name == "server_switch":
-            touched.update(host["id"] for host in host_of(manifest, "server"))
-        elif name == "engine_switch":
-            touched.update(host["id"] for host in host_of(manifest, "engine"))
-        elif name == "gate_publish":
-            touched.update(host["id"] for host in host_of(manifest, "gate"))
-        elif name.startswith("coding_install:") or name.startswith("review_recreate:"):
-            touched.add(name.split(":", 1)[1])
-    if not touched:
-        raise DeployError("no release-changing step reached; rollback is unnecessary")
-    if args.dry_run:
-        for role in ("review", "coding", "engine", "server", "gate"):
-            for host in reversed(host_of(manifest, role)):
-                if host["id"] in touched:
-                    print(f"rollback {host['role']} {host['id']}")
+    if state.get("rollbackState") == "restored":
+        if state["status"] != "rolled-back" and not args.dry_run:
+            state["status"] = "rolled-back"
+            finish_record(state, journal)
+        print("the captured server release was already restored")
         return
-    # Recheck the authority immediately before changing any installed release.
-    def rollback_preflight():
-        result = execute(manifest, "preflight", state)
-        if result.get("allowed") is not True or result.get("blockers"):
-            raise DeployError("OP-6 deploy preflight refused rollback")
-    run_step(state, journal, "rollback_preflight", rollback_preflight)
-    def rollback_work_state():
-        work = execute(manifest, "work_state", state)
-        if not isinstance(work, dict):
-            raise DeployError("formed batches or running gates block rollback")
-        found = quiet_blockers(work, {}, utc(), quiet_policy(manifest))
-        if found:
-            raise DeployError("formed batches or running gates block rollback: " + "; ".join(found))
-    run_step(state, journal, "rollback_work_state", rollback_work_state)
+    if not state.get("switchAttempted") or state.get("serverConfirmed") or state.get("rollbackState") == "ownership-lost":
+        raise DeployError("journal has no failed server switch eligible for rollback")
+    # A durable successful health step also closes rollback after an interruption.
+    if any(step["step"] == "server_health" and step["status"] == "passed" for step in state["steps"]):
+        raise DeployError("the candidate server already passed its health deadline")
+    # An interrupted coordinator may have activated the switch without recording its outcome;
+    # the deadline, the approved plan and the remote ownership check still guard the restore.
+    if state.get("lastServerHealth", {}).get("owned") is False:
+        raise DeployError("the candidate no longer owns the server switch")
+    if args.dry_run:
+        print(f"Restore {state['switch']['previous']['commit']} if switch {state['id']} still owns the server")
+        return
+    original_digest = state["planSha256"]
+    observed = load_plan(args, manifest, state, check_plan, parse_utc,
+                         parse_utc(state["planAcceptedAtUtc"]), *private_json(args.plan_file))
     server = host_of(manifest, "server")[0]
-    run_step(state, journal, "rollback_drain", lambda: require(
-        execute(manifest, "drain", state, server), "drained", True))
-    for role in ("review", "coding", "engine", "server", "gate"):
-        for host in reversed(host_of(manifest, role)):
-            if host["id"] not in touched:
-                continue
-            if role == "review":
-                run_step(state, journal, f"rollback_review_idle:{host['id']}",
-                         lambda h=host: require(execute(manifest, "review_idle", state, h), "idle", True))
-            def restore(h=host):
-                run_step(state, journal, f"rollback:{h['id']}", lambda: require(
-                    invoke(command(manifest, "rollback", h["role"]), values(state, h)), "restored", True))
-            if role == "server":
-                availability_window(manifest, state, journal, "server_rollback", restore)
-                record_convergence(state, journal, "server_rollback",
-                                   f"rollback:{host['id']}", f"rollback:{host['id']}")
+    fence = state["switch"]
+    if state["planSha256"] != original_digest or observed != state["operatorRequest"] \
+            or not state["rollbackApproved"] or fence["owner"] != state["id"] \
+            or fence["previous"] != observed["liveIdentities"][server["id"]] \
+            or any(fence[key] != observed["candidate"][key] for key in ("apiImage", "webImage", "commit")):
+        raise DeployError("rollback needs human approval of the original exact plan")
+    try:
+        restore_failed_server(manifest, state, journal, server)
+    finally:
+        finish_record(state, journal)
+
+
+def observe_recovery(manifest, state):
+    result = {"status": "pending", "postMerge": "pending"}
+    state["recovery"] = result
+    if "recovery_observation" not in manifest["commands"]:
+        return
+    server = host_of(manifest, "server")[0]
+    try:
+        require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
+        receipt = execute(manifest, "recovery_observation", state, timeout=30)
+        require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
+        require(receipt, "source", "observed")
+        require(receipt, "commit", state["commit"])
+        checked = parse_utc(receipt.get("checkedAtUtc"))
+        confirmation = next(step for step in state["steps"] if step["step"] == "server_health")
+        if checked is None or not parse_utc(confirmation["endedAtUtc"]) <= checked <= utc() \
+                or utc() - checked > dt.timedelta(minutes=5):
+            raise DeployError("recovery observation is stale")
+        for key in ("runnerMode", "strategy"):
+            if not identifier(receipt.get(key)):
+                raise DeployError(f"unverified {key}")
+            result[key] = receipt[key]
+        for key in ("reattachments", "firstClaims"):
+            items = receipt.get(key)
+            if not isinstance(items, list) or not all(identifier(item) for item in items):
+                raise DeployError(f"unverified {key}")
+            result[key] = items
+        rejections = receipt.get("dispatchRejections")
+        if type(rejections) is not int or rejections < 0:
+            raise DeployError("unverified dispatch rejections")
+        result["dispatchRejections"] = rejections
+        post_merge = receipt.get("firstPostMergeReceipt")
+        if post_merge is not None:
+            require(post_merge, "commit", state["commit"])
+            at = parse_utc(post_merge.get("checkedAtUtc"))
+            if not identifier(post_merge.get("id")) or at is None or not parse_utc(
+                    confirmation["startedAtUtc"]) <= at <= checked:
+                raise DeployError("unverified post-merge receipt")
+            result["postMerge"] = post_merge["id"]
+        if result["runnerMode"] != state["operatorRequest"]["runnerMode"]:
+            result["status"] = "mode-mismatch"
+        elif post_merge and result["firstClaims"]:
+            if receipt.get("hostVersions") == state["hostVersions"]:
+                result["status"] = "verified"
             else:
-                restore()
-    run_step(state, journal, "rollback_resume", lambda: require(
-        execute(manifest, "resume", state, server), "admitting", True))
-    for host in manifest["hosts"]:
-        for client in host.get("drainClients", []) if host["role"] in WORK_ROLES else []:
-            run_step(state, journal, f"rollback_host_resume:{host['id']}:{client}", lambda h=host, c=client: require(
-                execute(manifest, "host_resume", state, h, client_id=c), "admitting", True))
-    state["status"] = "rolled-back"
-    state["endedAtUtc"] = timestamp()
+                result["detail"] = "Current host versions are missing or differ from the rollout"
+    except (DeployError, OSError, ValueError, TypeError, KeyError) as error:
+        result["status"] = "unverified"
+        result["detail"] = str(error)
+
+
+def finish_record(state, journal, close=True):
+    """Project the cumulative journal to the existing AGT-4254 report contract."""
+    if state["status"] == "running":
+        state["status"] = "failed"
+    if close:
+        state["endedAtUtc"] = timestamp()
+    state["durationSeconds"] = round((parse_utc(state["endedAtUtc"]) -
+                                      parse_utc(state["startedAtUtc"])).total_seconds(), 3)
+    outcome = {"passed": "succeeded", "rolled-back": "rolled-back"}.get(state["status"])
+    if outcome is None:
+        outcome = "partial" if state.get("switchAttempted") or any(
+            step["step"] == "gate_publish" for step in state["steps"]) else "stopped-before-switch"
+    from_commit = state.get("fromCommit")
+    # Keep copy/verification details in the private journal, including failed receipts.
+    receipt = state.get("preflightReceipt")
+    recovery = state.get("recovery", {"status": "pending", "postMerge": "pending"})
+    state["deployRecord"] = {
+        "id": state["id"], "startedAtUtc": state["startedAtUtc"], "endedAtUtc": state["endedAtUtc"],
+        "fromCommit": from_commit if hex_value(from_commit, 40) else None, "toCommit": state["commit"],
+        "outcome": outcome, "machines": list(state["previous"]),
+        "externalAvailability": state.get("externalAvailability"), "hostConvergence": state.get("hostConvergence"),
+        "steps": [{"name": step["step"], "startedAtUtc": step["startedAtUtc"], "endedAtUtc": step.get("endedAtUtc"),
+                   "outcome": {"passed": "succeeded", "running": "skipped"}.get(step["status"], step["status"]),
+                   "note": step.get("error")} for step in state["steps"]],
+        "rollout": {"planId": state.get("planId"), "requestId": state.get("requestId"),
+                    "durationSeconds": state["durationSeconds"], "evidenceStatus": state.get("evidenceStatus"),
+                    "preflightResult": receipt.get("result") if isinstance(receipt, dict)
+                    and identifier(receipt.get("result")) else None,
+                    "preflightSeconds": receipt["seconds"] if isinstance(receipt, dict)
+                    and type(receipt.get("seconds")) is int and receipt["seconds"] >= 0 else None,
+                    "rollbackState": state.get("rollbackState"), "hostVersions": state["hostVersions"],
+                    "reviewHostsRolled": state["reviewHostsRolled"], "recoveryStatus": recovery["status"],
+                    "runnerMode": recovery.get("runnerMode"), "strategy": recovery.get("strategy"),
+                    "dispatchRejections": recovery.get("dispatchRejections"), "reattachments": recovery.get("reattachments"),
+                    "firstClaims": recovery.get("firstClaims"), "firstPostMergeReceipt": recovery["postMerge"]},
+    }
     save_json(journal, state)
 
 
 def print_dry_run(commit, manifest):
     print(f"Deploy {commit}:")
-    for artifact_name in ARTIFACTS:
+    print("  verify exact operator plan, approval, and API/web preflight")
+    for artifact_name in ARTIFACTS[2:]:
         print(f"  build {artifact_name} (parallel)")
     for host in manifest["hosts"]:
         print(f"  snapshot {host['role']} {host['id']}")
@@ -755,7 +981,7 @@ def print_dry_run(commit, manifest):
             print(f"  host_drain {host['id']} {client}")
     policy = quiet_policy(manifest)
     print(f"  quiet_point (preflight, work_state, host_status; deadline {policy['deadlineSeconds']} s)")
-    for name in ("plan", "drain", "preflight_after_drain",
+    for name in ("drain", "preflight_after_drain",
                  "work_state_after_drain", "gate_publish", "gate_verify",
                  "preflight_before_switch", "work_state_before_switch", "server_switch", "server_health",
                  "engine_switch", "engine_health"):
@@ -772,23 +998,54 @@ def print_dry_run(commit, manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("deploy", "rollback"))
+    parser.add_argument("operation", choices=("snapshot", "deploy", "rollback", "observe"))
     parser.add_argument("commit", help="full Git commit SHA")
     parser.add_argument("--manifest", required=True, help="operator-owned local JSON manifest")
-    parser.add_argument("--journal", required=True, help="owner-only duration and rollback JSON")
+    parser.add_argument("--journal", help="owner-only duration and rollback JSON")
+    parser.add_argument("--plan-file", help="private copy of the exact operator deploy plan")
+    parser.add_argument("--approval", help="private human approval of the plan SHA-256")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
         if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
             raise DeployError("commit must be a full lowercase Git SHA")
-        manifest = read_json(args.manifest)
+        payload = Path(args.manifest).read_bytes()
+        manifest = json.loads(payload)
+        args.manifest_sha256 = hashlib.sha256(payload).hexdigest()
         validate(manifest)
-        if args.operation == "rollback":
-            rollback(args, manifest)
-        elif args.dry_run:
+        if args.operation == "snapshot":
+            state = initial_state(args)
+            snapshot(manifest, state)
+            print(json.dumps({"manifestSha256": state["manifestSha256"],
+                              "environment": manifest.get("targetEnvironment"),
+                              "liveIdentities": {key: item["value"] for key, item in state["previous"].items()}}))
+        elif args.operation == "deploy" and args.dry_run:
             print_dry_run(args.commit, manifest)
         else:
-            deploy(args, manifest)
+            if not args.journal:
+                raise DeployError("--journal is required")
+            journal = Path(args.journal)
+            journal.parent.mkdir(parents=True, exist_ok=True)
+            with journal.with_name(journal.name + ".lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as error:
+                    raise DeployError("the journal is in use") from error
+                if args.operation == "rollback":
+                    rollback(args, manifest, journal)
+                elif args.operation == "observe":
+                    state, _ = private_json(journal)
+                    state["manifest"] = str(Path(args.manifest).resolve())
+                    values(state)
+                    if args.dry_run:
+                        raise DeployError("observe refreshes the journal and does not have a dry run")
+                    if state.get("commit") != args.commit or state.get("status") != "passed":
+                        raise DeployError("observation needs the journal of a completed candidate rollout")
+                    observe_recovery(manifest, state)
+                    finish_record(state, journal, close=False)
+                    print(json.dumps(state["deployRecord"]))
+                else:
+                    deploy(args, manifest, journal)
     except (DeployError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1

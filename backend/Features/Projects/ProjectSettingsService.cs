@@ -1936,6 +1936,28 @@ public partial class ProjectSettingsService
             policy is null ? "cleared" : "updated", projectName);
     }
 
+    public StackedIntegrationQueueSettings SetStackedIntegrationQueue(
+        string projectName, StackedIntegrationQueueSettings value)
+    {
+        if (value.Width is < 1 or > StackedIntegrationQueueSettings.MaxWidth)
+            throw new ArgumentOutOfRangeException(nameof(value), "Stacked integration queue width must be between 1 and 64.");
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var prior = _cache.GetValueOrDefault(key);
+            _cache[key] = (prior ?? new ProjectSettings()) with { StackedIntegrationQueue = value };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
+        }
+        return value;
+    }
+
     /// <summary>
     /// AGT-3965: stores <c>testing.strategy</c>. A known strategy is stored as
     /// chosen, fast included, so a later default change does not move it. Null

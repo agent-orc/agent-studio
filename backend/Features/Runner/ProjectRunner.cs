@@ -3768,6 +3768,16 @@ public class ProjectRunner
                 execution.StartedAt,
                 _logger);
 
+            try
+            {
+                if (admissionPlan.CliType == cli.CliType)
+                    _modelSelection?.RecordCodingStart(admissionPlan.SelectionEventId, execution.StartedAt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Recording the quota start receipt failed for {JobId}", jobId);
+            }
+
             // Mirror run-start onto the bus. Existing canonical signals
             // (session-events.jsonl + cli-output.log "[taskboard] Started ..."
             // marker) stay; the bus message is a typed projection so the

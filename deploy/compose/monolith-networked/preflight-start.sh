@@ -2,7 +2,7 @@
 set -eu
 if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
     cat <<'HELP'
-Usage: preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS]
+Usage: preflight-start.sh IMAGE-TAG-OR-DIGEST [DEADLINE-SECONDS]
 Start a locally installed release on isolated overlays. Default deadline: 240s.
 Print the health result and elapsed seconds after cleanup.
 STUDIO_STACK_DIR selects the installed Compose directory (default: beside this tool).

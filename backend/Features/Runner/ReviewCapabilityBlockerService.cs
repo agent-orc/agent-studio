@@ -132,12 +132,24 @@ public sealed class ReviewCapabilityBlockerService(
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 || catalogue[command.StepId].FirstOrDefault() is not { } step) continue;
             var (route, _) = PipelineStepModelDefaults.ResolveRoute(projectSettings, step, configuration);
+            ReviewFindingVerifierRoute? verifier = null;
+            var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
+            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
+                && PipelineStepConfigResolver.IsEnabled(projectSettings, verifierStep))
+            {
+                var (verificationRoute, _) = PipelineStepModelDefaults.ResolveRoute(
+                    projectSettings, verifierStep, configuration);
+                var enabled = command.FindingVerifier?.Enabled
+                    ?? PipelineStepConfigResolver.ResolveCondition(projectSettings, verifierStep) is null;
+                verifier = new(verificationRoute.CliType, verificationRoute.Model, verificationRoute.ThinkingLevel, enabled);
+            }
             routes.Add(command with
             {
                 CliType = route.CliType,
                 FileName = route.CliType,
                 Model = route.Model,
                 ThinkingLevel = route.ThinkingLevel,
+                FindingVerifier = verifier,
             });
         }
         return routes.Count == 0 ? null : plan with { Commands = routes };
