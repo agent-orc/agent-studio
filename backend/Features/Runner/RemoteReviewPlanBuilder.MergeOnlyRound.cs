@@ -135,7 +135,7 @@ public sealed partial class RemoteReviewPlanBuilder
         foreach (var command in plan.Commands)
         {
             var isAgent = Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind);
-            if (isAgent
+            if (isAgent && command.NonBlockingReviewer is null
                 && decisions.TryGetValue(command.Aspect, out var decision) && !decision.Run
                 && !string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
                 && verdicts.TryGetValue(command.Aspect, out var prior))
@@ -143,6 +143,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 carried.Add(prior with
                 {
                     Classification = "carried-over",
+                    NonBlockingReview = null,
                     CarriedOverFrom = previous.AttemptId,
                 });
                 continue;
