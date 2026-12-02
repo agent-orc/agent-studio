@@ -115,6 +115,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private readonly Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? _precheck;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _precheckGates =
         new(StringComparer.OrdinalIgnoreCase);
+    private TaskCompletionSource? _startupHold;
+    private DateTimeOffset _startupHoldUntil;
 
     /// <summary>Lane row of one read-only conflict check of a queued delivery against a published tip (AGT-4657).</summary>
     public const string ConflictPrecheckEvent = "conflict-precheck";
@@ -342,6 +344,77 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         return result is not null;
     }
 
+    /// <summary>
+    /// AGT-4693: the pending queue lives only in memory, so a restart loses
+    /// every delivery that waited for the lane. Until
+    /// <see cref="ReleaseStartupRecovery"/> (or <paramref name="maxHold"/>),
+    /// no project queue picks its first delivery. Recovery paths that rebuild
+    /// the queue at boot (the stranding watchdog from the durable settlement
+    /// records, the engine's applying decisions) can then enqueue in any
+    /// order, and the lane still starts with the oldest delivery.
+    /// </summary>
+    public void HoldForStartupRecovery(TimeSpan maxHold)
+    {
+        lock (_gate)
+        {
+            if (_startupHold is not null) return;
+            _startupHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _startupHoldUntil = DateTimeOffset.UtcNow + maxHold;
+        }
+    }
+
+    /// <summary>Ends the hold of <see cref="HoldForStartupRecovery"/>; idempotent.</summary>
+    public void ReleaseStartupRecovery()
+    {
+        TaskCompletionSource? hold;
+        lock (_gate)
+        {
+            hold = _startupHold;
+            _startupHold = null;
+        }
+        hold?.TrySetResult();
+    }
+
+    /// <summary>
+    /// AGT-4693: true while a delivery of this card waits in the lane or is
+    /// being integrated. That queued request owns the card in Auto Review.
+    /// </summary>
+    public bool HoldsDelivery(string project, string jobId)
+    {
+        lock (_gate)
+            return _deliveryReplays.Values.Any(replay => replay.CompletedAtUtc is null
+                && string.Equals(replay.Request.Project, project, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(replay.Request.JobId, jobId, StringComparison.Ordinal));
+    }
+
+    private async Task WaitForStartupRecoveryAsync(string project)
+    {
+        Task hold;
+        TimeSpan remaining;
+        lock (_gate)
+        {
+            if (_startupHold is null) return;
+            hold = _startupHold.Task;
+            remaining = _startupHoldUntil - DateTimeOffset.UtcNow;
+        }
+        try
+        {
+            if (remaining > TimeSpan.Zero)
+            {
+                await hold.WaitAsync(remaining).ConfigureAwait(false);
+                return;
+            }
+        }
+        catch (TimeoutException ex)
+        {
+            AgentStudio.Diagnostics.SilentCatch.Note(ex, "RemoteDeliveryIntegrationCoordinator: the startup hold expired.");
+        }
+        _logger.LogWarning(
+            "remote-delivery-integration startup hold expired project={Project}; the lane starts without a completed queue rebuild",
+            project);
+        ReleaseStartupRecovery();
+    }
+
     private Task<MergeIntoIntegrationResult>? Enqueue(
         RemoteDeliveryIntegrationRequest request,
         bool discardCompletedReplay,
@@ -435,6 +508,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
 
     private async Task DrainProjectAsync(string project, ProjectQueue projectQueue)
     {
+        await WaitForStartupRecoveryAsync(project).ConfigureAwait(false);
         while (true)
         {
             QueuedDelivery? delivery;
