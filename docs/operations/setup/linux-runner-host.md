@@ -497,6 +497,26 @@ before using the replacement. If the operation was consumed and its local
 receipt or credential is lost, the Owner must recover the same principal
 through credential management. Preserve the existing review and gate data.
 
+#### Verify coding readiness
+
+Open Settings, then Environment, and select the machine. The
+**Coding readiness** block on the host detail shows, for the machine's coding
+role only, whether each proof is proved, missing, failed, stale or unknown:
+coding identity (join exchanged and connected), coding executor, repository
+push with every project origin preflight, provider login and a named-model
+acceptance. Proofs of a review or gate role on the same machine never count
+for coding. The block reports "Coding claims closed" until every proof is fresh
+and passed and host admission is open. The Task Server placement gates still
+decide claims; the block only projects them.
+
+For the Owner, the block offers the smallest missing Owner step through
+existing Owner routes: issue a coding join (first-run checklist), authorize
+repository access (GitHub settings), open the failing project's Git setup, or
+start the native device login on the coding role. An operator sees the same
+states and reasons, plus which step waits for the Owner, without action
+controls. A stale proof has no Owner step; the role refreshes it on its next
+advertisement.
+
 #### Coding attachment API contract
 
 The installer and issuer above wrap these Task Server contracts
