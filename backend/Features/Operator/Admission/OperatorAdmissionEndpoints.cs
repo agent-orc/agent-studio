@@ -6,12 +6,14 @@ namespace AgentStudio.Operator;
 
 internal static class OperatorAdmissionEndpoints
 {
-    internal static IServiceCollection AddOperatorAdmission(this IServiceCollection services)
+    internal static IServiceCollection AddOperatorAdmission(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton<OperatorAdmissionJournal>();
         services.AddSingleton<OperatorAdmissionCases>();
         services.AddSingleton<OperatorFamilyAuthority>();
         services.AddSingleton<OperatorFamilyEffects>();
+        if (ArtifactRetryEffect.ConfiguredDirectory(config) is not null)
+            services.AddSingleton<IOperatorFamilyEffect, ArtifactRetryEffect>();
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
         services.AddSingleton<CapacityTrialAdapter>();

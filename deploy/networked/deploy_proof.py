@@ -13,12 +13,13 @@ class DeployError(Exception):
     pass
 
 
-def private_json(path):
+def private_json(path, *, private_directory=False):
     if not path:
         raise DeployError("unverified: a private plan and exact operator approval are required")
     with Path(path).open("rb") as stream:
         mode = os.fstat(stream.fileno())
-        if not stat.S_ISREG(mode.st_mode) or mode.st_uid != os.geteuid() or mode.st_mode & 0o077:
+        forbidden = 0o022 if private_directory else 0o077
+        if not stat.S_ISREG(mode.st_mode) or mode.st_uid != os.geteuid() or mode.st_mode & forbidden:
             raise DeployError("plan and approval files must be owned by the operator and private")
         payload = stream.read()
     return json.loads(payload), hashlib.sha256(payload).hexdigest()

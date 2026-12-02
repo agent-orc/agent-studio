@@ -1340,7 +1340,16 @@ receiver has committed; a change saved between check and fence repeats the
 check. The receiver
 returns its durable receipt and post-effect revision. Compensation compares
 that exact post-effect revision with the live target and rechecks case, grant,
-lease, attention and bounds. The production registry ships without handlers.
+lease, attention and bounds.
+
+The optional `artifact-retry` handler uses this admission path for a build
+permission. A prospective `fleet.deploy` case names the original deploy request
+as its generation. The handler matches its scope, host and exact artifact
+arguments to a failed build offer in the private deploy journal. It commits one
+permission under the journal lock and reconciles the permission receipt by write
+key. The [build coordinator](../../operations/setup/networked-deploy.md#retry-one-artifact-build)
+consumes or cancels that permission and records the build outcome. The deploy
+plan and switch approval retain their own authority.
 
 ### Confirmed runner capacity trial (AGT-4294)
 

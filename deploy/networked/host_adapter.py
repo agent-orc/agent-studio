@@ -14,6 +14,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+
+from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, transport_evidence
+from deploy_proof import DeployError, hex_value
 
 
 class AdapterError(Exception):
@@ -36,17 +40,37 @@ def sha(path):
 
 
 def exact_source(repo, commit, target):
-    run(["git", "-C", repo, "cat-file", "-e", f"{commit}^{{commit}}"])
-    source = subprocess.run(["git", "-C", repo, "archive", "--format=tar", commit], capture_output=True, check=True).stdout
+    git = ["git", "--no-replace-objects", "-C", repo]
+    run([*git, "cat-file", "-e", f"{commit}^{{commit}}"])
+    source = subprocess.run([*git, "archive", "--format=tar", commit], capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(source)) as archive:
         archive.extractall(target, filter="data")
 
 
-def build(config, action, commit):
+class BuildToolFailure(AdapterError):
+    def __init__(self, tool, result):
+        super().__init__(f"{tool} exited {result.returncode}")
+        self.evidence = transport_evidence(result.stdout, result.stderr)
+
+
+def run_build(argv, source, retry):
+    if retry is None:
+        return run(argv, cwd=source)
+    deadline = retry.get("deadline")
+    if deadline is not None and time.time() >= deadline:
+        raise AdapterError("artifact retry permission expired before builder started")
+    result = subprocess.run(argv, capture_output=True, cwd=source)
+    if result.returncode:
+        raise BuildToolFailure(argv[0], result)
+
+
+def build(config, action, commit, retry=None):
     name = action.removeprefix("build-").replace("-", "_")
     if name not in ("api", "web", "engine", "agent_host", "gate_worker"):
         raise AdapterError(f"unknown build: {name}")
     base = Path(config["artifactDirectory"]).expanduser().resolve() / commit
+    if retry is not None:
+        base = base / retry["stage"]
     base.mkdir(parents=True, exist_ok=True)
     if name in ("agent_host", "gate_worker"):
         existing = base / f"{name}.tar.gz"
@@ -67,9 +91,12 @@ def build(config, action, commit):
             dockerfile = {"api": "backend/Dockerfile", "web": "frontend/Dockerfile",
                           "engine": "orchestrator-engine/Dockerfile"}[name]
             metadata = Path(scratch) / "metadata.json"
-            run(["docker", "buildx", "build", "--push", "--metadata-file", str(metadata),
-                 "--build-arg", f"SHA={commit}", "--tag", f"{image}:{commit}",
-                 "-f", dockerfile, "."], cwd=source)
+            tag = retry["stage"] if retry is not None else commit
+            argv = ["docker", "buildx", "build", "--push", "--metadata-file", str(metadata),
+                    "--build-arg", f"SHA={commit}", "--tag", f"{image}:{tag}"]
+            if retry is not None:
+                argv += ["--build-arg", f"VERSION={retry['version']}"]
+            run_build([*argv, "-f", dockerfile, "."], source, retry)
             digest = json.loads(metadata.read_text())["containerimage.digest"]
             if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise AdapterError("buildx did not report an immutable image digest")
@@ -80,7 +107,7 @@ def build(config, action, commit):
                    f"-p:SourceRevisionId={commit}"]
         if name == "gate_worker":
             publish.append("/p:UseAppHost=false")
-        run(publish, cwd=source)
+        run_build(publish, source, retry)
         if name == "agent_host":
             shutil.copytree(source / "deploy/agent-host", output / "deploy/agent-host")
             (output / "scripts").mkdir(exist_ok=True)
@@ -170,11 +197,28 @@ def main():
     parser.add_argument("args", nargs="*")
     args = parser.parse_args()
     try:
-        config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        payload = Path(args.config).read_bytes()
+        config = json.loads(payload)
         if args.action.startswith("build-"):
-            if len(args.args) != 1 or not re.fullmatch(r"[0-9a-f]{40}", args.args[0]):
+            if len(args.args) not in (1, 2) or not hex_value(args.args[0], 40):
                 raise AdapterError("build needs a full commit SHA")
-            result = build(config, args.action, args.args[0])
+            commit = args.args[0]
+            retry = None
+            if len(args.args) == 2:
+                retry = json.loads(args.args[1])
+                name = args.action.removeprefix("build-").replace("-", "_")
+                if (name not in BUILD_ARTIFACTS or not hex_value(retry["plan"], 64)
+                        or not re.fullmatch(r"op-build-[a-f0-9]{64}", retry["stage"])):
+                    raise AdapterError("invalid staged build request")
+                actual = build_inputs(config, digest(payload), Path(__file__).resolve(), args.config,
+                                      name, commit, retry["plan"])
+                if any(retry.get(key) != value for key, value in actual.items()):
+                    raise AdapterError("verified build inputs changed")
+            try:
+                result = build(config, args.action, commit, retry)
+            except BuildToolFailure as error:
+                print(json.dumps({"error": str(error), "buildFailure": error.evidence}))
+                return 1
         elif args.action == "work-state":
             response = json.loads(run(["studio-op", "triage", "--json"]))
             result = work_state(response)
@@ -210,7 +254,7 @@ def main():
                 fields = [f"/tmp/networked-{fields[0]}.tar.gz", fields[0], fields[1]]
             result = remote(config, host, action, fields)
         print(json.dumps(result, separators=(",", ":")))
-    except (AdapterError, OSError, ValueError, KeyError, IndexError, subprocess.CalledProcessError) as error:
+    except (AdapterError, DeployError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
         print(f"host-adapter: {error}", file=sys.stderr)
         return 1
     return 0
