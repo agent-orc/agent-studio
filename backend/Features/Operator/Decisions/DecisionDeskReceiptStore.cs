@@ -6,10 +6,15 @@ using AgentStudio.Tasks;
 namespace AgentStudio.Operator;
 
 internal sealed record DecisionDeskActionRequest(string? OccurrenceId, string? Revision, string? Reason,
-    string? IdempotencyKey, string? Instruction = null, DeskGapRequest? Gap = null);
+    string? IdempotencyKey, string? Instruction = null, AcceptanceException? Acceptance = null,
+    DeskGapRequest? Gap = null);
 
 internal sealed record DecisionDeskIntent(string Project, string SubjectKey, string OccurrenceId,
-    string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction);
+    string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AcceptanceException? Acceptance { get; init; }
+}
 
 internal sealed record DecisionDeskEffect(string Lane, string? FollowUp = null, string? NextRoundId = null);
 

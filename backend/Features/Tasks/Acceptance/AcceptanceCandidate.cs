@@ -28,6 +28,7 @@ public sealed record AcceptanceCandidate(
     AcceptanceEvidenceRequest? EvidenceRequest)
 {
     public string? HandoffStatus { get; init; }
+    public string? ResultDigest { get; init; }
 
     internal string? EvidenceFingerprint { get; init; }
 
@@ -45,7 +46,7 @@ public sealed record AcceptanceCandidate(
             HandoffStatus = string.IsNullOrWhiteSpace(expected) ? null : Status switch
             {
                 "missed" or "unavailable" or "completed" => Status,
-                "available" when id == expected => "current",
+                "available" or "waiting" when id == expected => "current",
                 _ => "superseded",
             },
         };

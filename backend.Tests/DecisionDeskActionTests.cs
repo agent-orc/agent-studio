@@ -22,7 +22,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class DecisionDeskActionTests : IDisposable
+public sealed partial class DecisionDeskActionTests : IDisposable
 {
     internal const string Project = "alpha";
     internal const string Key = "ALPHA-1";
@@ -401,14 +401,14 @@ public sealed class DecisionDeskActionTests : IDisposable
     }
 
     internal void WriteCard(string mode = TaskModes.Research, string content = "pass", bool report = true, string? sha = null,
-        bool flat = true, string key = Key)
+        bool flat = true, string key = Key, string state = TaskStates.HumanReview)
     {
         TaskStorageLayout.TryParseKeyNumber(key, out var number);
-        var folder = flat ? TaskStorageLayout.JobDir(Store, number, key) : Path.Combine(Store, TaskStates.HumanReview, key);
+        var folder = flat ? TaskStorageLayout.JobDir(Store, number, key) : Path.Combine(Store, state, key);
         Directory.CreateDirectory(Path.Combine(folder, "results"));
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
-            id = key, key, title = key, state = TaskStates.HumanReview, mode, kind = "task",
+            id = key, key, title = key, state, mode, kind = "task",
             requiresIntegration = sha is not null, enteredLaneAt = _clock.GetUtcNow(),
             commits = sha is null ? [] : new[] { new TaskCommitInfo { Sha = sha } },
         }, Json));
