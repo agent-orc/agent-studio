@@ -113,6 +113,7 @@ public sealed partial class TaskServerStore
         new Dictionary<string, int>(StringComparer.Ordinal);
     private readonly TaskServerModelSelectionPoster? _selectionPoster;
     private readonly IModelRouteAdmission? _modelRouteAdmission;
+    private readonly AgentStudio.Tokens.ITokenPricing? _reviewPricing;
 
     public TaskServerStore(IOptions<TaskServerOptions> options, TimeProvider clock)
         : this(
@@ -141,10 +142,12 @@ public sealed partial class TaskServerStore
         IWorkspaceQuotaAdmission? workspaceQuota = null,
         TaskServerModelSelectionPoster? selectionPoster = null,
         IModelRouteAdmission? modelRouteAdmission = null,
-        IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null)
+        IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null,
+        AgentStudio.Tokens.ITokenPricing? reviewPricing = null)
     {
         _options = options.Value;
         _authorCheckOptions = authorCheckOptions;
+        _reviewPricing = reviewPricing;
         _clock = clock;
         _resultSummaries = resultSummaries;
         _operationalEvents = operationalEvents;

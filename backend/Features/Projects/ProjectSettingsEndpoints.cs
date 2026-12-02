@@ -508,8 +508,11 @@ public static class ProjectSettingsEndpoints
                     .Concat(p.Post.Select(s => (Step: s, Phase: PhaseForPostStep(s), PipelineId: p.Id))))
                 .Append((Step: PipelineCatalogue.RemoteConceptFitStep,
                     Phase: "aspect", PipelineId: PipelineCatalogue.ConceptPipelineId))
+                .Append((Step: PipelineCatalogue.CodeQualityVerifierStep,
+                    Phase: "aspect", PipelineId: PipelineCatalogue.StandardPipelineId))
                 .Where(item => type != PipelineTypes.Planning
-                    || item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId)
+                    || (item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId
+                        && item.Step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id))
                 .GroupBy(x => x.Step.Id, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
                 .ToList();
@@ -538,7 +541,7 @@ public static class ProjectSettingsEndpoints
                 var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
                         projectSettings, s, cliType, resolved.Route.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s)).Source;
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s, projectSettings)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -567,10 +570,11 @@ public static class ProjectSettingsEndpoints
                     // the runtime actually resolves through PipelineStepConfigResolver
                     // expose the shared CLI/model/thinking controls.
                     usesModel = PipelineStepModelDefaults.UsesModel(s),
-                    supportsEconomyModel = s.Kind == StepKind.Aspect,
+                    supportsEconomyModel = s.Kind == StepKind.Aspect && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id,
                     // The Result summary renders its runtime prompt with typed
                     // evidence slots, so a free-text override would drop them.
                     usesPrompt = PipelineStepModelDefaults.UsesModel(s)
+                        && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id
                         && !string.Equals(s.Id, PipelineCatalogue.SummaryAssessmentStepId, StringComparison.OrdinalIgnoreCase),
                     supportsMode = s.Kind is StepKind.Tool or StepKind.Orchestrator,
                     cliType,
@@ -582,8 +586,7 @@ public static class ProjectSettingsEndpoints
                     // opt-out toggle - making it disable-able would let a project
                     // hide a loop the breaker still acts on.
                     canDisable = PipelineStepConfigResolver.CanDisable(s),
-                    // The drift post-steps default off (opt-in); every other step
-                    // defaults on. The Settings UI uses this to render the toggle's
+                    // The Settings UI uses the catalogue default to render the toggle's
                     // initial state when the project has no explicit override.
                     defaultEnabled = s.DefaultEnabled,
                     supportsCondition = s.Kind is not (StepKind.Core or StepKind.Analysis),
@@ -2191,7 +2194,7 @@ public static class ProjectSettingsEndpoints
             .Append(PipelineCatalogue.AbortReviewStep);
         return PipelineTypes.Normalize(pipelineType) == PipelineTypes.Planning
             ? steps
-            : steps.Append(PipelineCatalogue.RemoteConceptFitStep);
+            : steps.Append(PipelineCatalogue.RemoteConceptFitStep).Append(PipelineCatalogue.CodeQualityVerifierStep);
     }
 
     private static string CacheVariable(string block) => block switch

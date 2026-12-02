@@ -155,7 +155,7 @@ public static class ReviewFindingIdentity
         return new ReviewFindingClaim(subject, contract, violation, claim.Evidence.Trim()) { Id = id };
     }
 
-    private static bool Valid(ReviewFindingClaim? item)
+    internal static bool Valid(ReviewFindingClaim? item)
         => item is not null && ValidField(item.Subject) && ValidField(item.Contract)
             && ValidField(item.Violation) && ValidField(item.Evidence);
 
