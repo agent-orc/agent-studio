@@ -95,6 +95,30 @@ public sealed record WorkerResourceEnvelope(
     /// </summary>
     public const double MinimumCoresPerSlot = 1.0;
 
+    /// <summary>cgroup v2 bounds of <c>cpu.weight</c>; a boost outside them is refused, never clamped.</summary>
+    public const int MinimumCpuWeight = 1;
+    public const int MaximumCpuWeight = 10_000;
+
+    /// <summary>
+    /// CPU ceiling in percent of one core encoded by a cgroup v2 <c>cpu.max</c>
+    /// value, or <c>null</c> for <c>max</c> (unlimited) and unparseable text.
+    /// </summary>
+    public static int? ParseCpuMaxPercent(string? cpuMax)
+    {
+        var parts = cpuMax?.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts is not { Length: 2 }
+            || !long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var quota)
+            || !long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var period)
+            || quota <= 0 || period <= 0)
+            return null;
+        return (int)Math.Min(int.MaxValue, quota * 100 / period);
+    }
+
+    /// <summary><c>cpu.max</c> text for a percentage ceiling at the kernel default period.</summary>
+    public static string FormatCpuMax(int cpuPercent) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{(long)cpuPercent * CpuPeriodMicroseconds / 100} {CpuPeriodMicroseconds}");
+
     /// <summary>cgroup v2 <c>cpu.max</c> value, for example <c>600000 100000</c> for 600%.</summary>
     public string CpuMax => string.Create(
         CultureInfo.InvariantCulture,
