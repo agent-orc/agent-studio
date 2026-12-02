@@ -772,6 +772,7 @@ builder.Services.AddSingleton<ProjectGitGraphService>();
 // Git state index and read by every integration lookup.
 builder.Services.AddSingleton<GitOriginStore>();
 builder.Services.AddSingleton<TaskIntegrationStatusService>();
+builder.Services.AddSingleton<AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler>();
 builder.Services.AddSingleton<TaskIntegrationRecoveryService>();
 builder.Services.AddSingleton<SupersededCommitSweep>();
 builder.Services.AddSingleton<RemoteTokenReceiptService>();
