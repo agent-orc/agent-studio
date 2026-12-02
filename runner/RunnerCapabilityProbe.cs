@@ -253,6 +253,7 @@ internal static class RunnerCapabilityProbe
             list.Add(Capability(ReviewCapabilities.BaselineComparison, "review", null, "merge-base"));
             list.Add(Capability(ReviewCapabilities.DependencyPreparation, "review", null, "build-profile"));
             list.Add(Capability(ReviewCapabilities.LibraryStepV1, "review", "1", "review-library"));
+            list.Add(Capability(ReviewCapabilities.ToolStepDependencies, "review", null, "tool-step-scheduler"));
             // AGT-3077: the status is the last credentialed ls-remote, not the
             // presence of a line in the credentials file.
             foreach (var (key, proof) in (repositoryRead ?? ReviewRepositoryReadProbe.Shared).Proofs
@@ -332,6 +333,7 @@ internal static class RunnerCapabilityProbe
             ReviewCapabilities.BaselineComparison,
             ReviewCapabilities.DependencyPreparation,
             ReviewCapabilities.LibraryStepV1,
+            ReviewCapabilities.ToolStepDependencies,
         }
         .Concat(options.RequiredCapabilities)
         .Concat(WorkContainers.AttemptContainmentCapability.Requirement(options))

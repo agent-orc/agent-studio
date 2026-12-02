@@ -93,6 +93,32 @@ public sealed class DetachedReviewWorkerOptionsTests
         }
     }
 
+    [Fact]
+    public void Tool_step_parallelism_travels_with_the_spec_and_falls_back_to_the_environment()
+    {
+        var restored = JsonSerializer.Deserialize<DetachedReviewSpec>(
+            JsonSerializer.Serialize(Spec(null, null) with { ReviewToolStepParallelism = 1 }, JsonOptions),
+            JsonOptions)!;
+        Assert.Equal(1, DurableReviewProcess.WorkerOptions(restored).ReviewToolStepParallelism);
+        Assert.Equal(ReviewToolStepLanes.MaximumLanes, DurableReviewProcess.WorkerOptions(
+            Spec(null, null) with { ReviewToolStepParallelism = 99 }).ReviewToolStepParallelism);
+
+        var previous = Environment.GetEnvironmentVariable("RUNNER_REVIEW_TOOL_STEP_PARALLELISM");
+        try
+        {
+            Environment.SetEnvironmentVariable("RUNNER_REVIEW_TOOL_STEP_PARALLELISM", "1");
+            Assert.Equal(1, DurableReviewProcess.WorkerOptions(Spec(null, null)).ReviewToolStepParallelism);
+
+            Environment.SetEnvironmentVariable("RUNNER_REVIEW_TOOL_STEP_PARALLELISM", null);
+            Assert.Equal(RunnerOptions.DefaultReviewToolStepParallelism,
+                DurableReviewProcess.WorkerOptions(Spec(null, null)).ReviewToolStepParallelism);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RUNNER_REVIEW_TOOL_STEP_PARALLELISM", previous);
+        }
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     internal static DetachedReviewSpec Spec(
