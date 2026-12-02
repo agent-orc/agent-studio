@@ -75,6 +75,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(1, false)]
     [InlineData(ReviewBaseChecks.ReaderVersion, true)]
     public async Task Incompatible_reader_holds_claim_and_due_retries_across_restart_until_compatible(
@@ -237,6 +238,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Resumed_plan_uses_the_inventory_snapshot_even_if_the_file_is_replaced_and_restored()
     {
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
@@ -285,6 +287,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Additive_member_beside_required_classes_warns_and_claims_with_the_required_checks()
     {
         SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
@@ -306,6 +309,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Unresolved_routine_suite_holds_claim_and_due_retry_until_the_definition_resolves_it()
     {
         const string retryTask = "AGT-SUITE-RETRY";
