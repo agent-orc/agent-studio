@@ -166,7 +166,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
 
     private static string? RestoreRefusal(ModelSelectionPolicy policy, QuotaChangeRecord original, WindowReading reading) =>
         AiOperatorDecisionGateway.ConfirmExactOperatorChange(new(
-            RevisionMatches: policy.Revision == original.Applied?.PolicyRevision,
+            RevisionMatches: StillApplied(policy, original),
             WindowMatches: !reading.WindowChanged,
             EvidenceCurrent: reading.Evidence is not null,
             EvidenceMatches: true,
@@ -177,13 +177,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
         QuotaWindowIdentity identity, DateTimeOffset deadline, string reason, string actor, QuotaSetting requested,
         int? plannedStarts, DateTimeOffset now, WindowReading reading, QuotaRestoreCondition? restore)
     {
-        var baseline = field switch
-        {
-            Reserve => new QuotaSetting(policy.ShortStepReservePoints),
-            Cap => new QuotaSetting(policy.ConfiguredCap(identity.Provider, identity.Window, identity.SubscriptionKey, identity.ResetAt)),
-            _ => new QuotaSetting(null, policy.WindowPaces.FirstOrDefault(entry =>
-                entry.Matches(identity.Provider, identity.Window))?.Pace),
-        };
+        var baseline = Current(policy, field, identity);
         var affected = Set(policy, field, identity, requested);
         var plan = new QuotaChangePlan(id, restores, field, field switch
         {
@@ -195,6 +189,19 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
             Earlier(deadline, now + OperatorAdmissionPolicy.PermitLifetime), restore);
         return new(plan, OperatorAdmissionJournal.Digest(plan));
     }
+
+    private static QuotaSetting Current(ModelSelectionPolicy policy, string field, QuotaWindowIdentity identity) => field switch
+    {
+        Reserve => new QuotaSetting(policy.ShortStepReservePoints),
+        Cap => new QuotaSetting(policy.ConfiguredCap(identity.Provider, identity.Window, identity.SubscriptionKey, identity.ResetAt)),
+        _ => new QuotaSetting(null, policy.WindowPaces.FirstOrDefault(entry =>
+            entry.Matches(identity.Provider, identity.Window))?.Pace),
+    };
+
+    // Restoring is safe while the changed setting still holds the approved value; edits to
+    // unrelated settings advance the shared revision but neither end the change nor block its restore.
+    private static bool StillApplied(ModelSelectionPolicy policy, QuotaChangeRecord record) =>
+        record.Applied is not null && Current(policy, record.Plan.Field, record.Plan.Window) == record.Plan.Requested;
 
     private static ModelSelectionPolicy Set(ModelSelectionPolicy policy, string field, QuotaWindowIdentity window,
         QuotaSetting value) => field switch
@@ -245,7 +252,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
 
     // A change stays effective until its restore is applied; its deadline only makes the restore due.
     // A subscription-window cap stops affecting admission once its approved window has reset.
-    // A change whose restore can never pass (window reset or policy revision moved) stops fencing:
+    // A change whose restore can never pass (window reset or its setting was edited away) stops fencing:
     // PendingRestore keeps raising its named restore request for the restore authority instead.
     private static bool ActiveOverlap(ModelSelectionPolicy policy, string field, QuotaWindowIdentity identity,
         DateTimeOffset now, Guid? restoring) =>
@@ -260,7 +267,7 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
                         || record.Plan.Window.SubscriptionKey == identity.SubscriptionKey))));
 
     private static bool RestoreImpossible(ModelSelectionPolicy policy, QuotaChangeRecord record, DateTimeOffset now) =>
-        now >= record.Plan.Window.ResetAt || policy.Revision != record.Applied?.PolicyRevision;
+        now >= record.Plan.Window.ResetAt || !StillApplied(policy, record);
 
     private static QuotaWindowIdentity ValidateWindow(QuotaWindowIdentity? window)
     {
