@@ -84,6 +84,9 @@
     }
     @if (!loading() && cards().length === 0) { <p class="team-message">No personas are active in this workspace.</p> }
   } @else if (current(); as person) {
+    @if (person.activation?.roleId === 'fleet-operator') {
+      <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
+    }
     <nav class="team-tabs" aria-label="Persona sections" data-testid="persona-tabs">
       <app-segmented-control [options]="tabOptions" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
     </nav>

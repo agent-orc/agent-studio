@@ -13,6 +13,8 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     long TokensUsed, int SessionsUsed)
 {
     public IReadOnlyList<string> Coverage { get; init; } = [];
+    /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
+    public IReadOnlyList<string> ReportRefs { get; init; } = [];
     internal bool IsCompleted => State is "published" or "shadow";
 }
 
@@ -105,6 +107,16 @@ public sealed class PersonaReportStore
             template?.SourceKinds.Where(kind => !kinds.Contains(kind)).ToArray() ?? [],
             receipt.Tokens, 1) { Coverage = coverage };
     }
+
+    /// <summary>The operator's contribution to the team issue: brief items plus the published article ref.</summary>
+    internal static PersonaReportRecordV1 BuildOperatorBrief(PersonaOccurrenceReceipt receipt,
+        OperatorBriefDocument brief, string reportRef, DateTime now)
+        => new("prp_" + Guid.CreateVersion7().ToString("N"), receipt.PersonaId, FleetOperatorPolicy.RoleId,
+            receipt.Key, FleetOperatorPolicy.ReportTemplate, "published", brief.NoCall ? "no-call" : "completed", now,
+            brief.Items, [.. brief.Sources.Select(s => s.Kind + ":" + s.Ref)], [], receipt.Tokens, 1)
+        {
+            ReportRefs = [reportRef],
+        };
 
     internal PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaReportRecordV1 report)
     {
