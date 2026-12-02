@@ -54,6 +54,8 @@ internal sealed record FleetDiagnosisPublication(PersonaReportRecordV1 Report, P
 
 public sealed record PersonaNoCallAttempt(DateTime AtUtc, string Reason);
 
+internal sealed record PersonaReportPublication(PersonaActivationV1 Activation, PersonaOccurrenceResponseV1 Response);
+
 public sealed record PersonaBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
     long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, PersonaBudgetPersona> Personas);
 public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSessions,
@@ -75,7 +77,8 @@ public sealed class PersonaSchedulingService
     public const string ManualRunTrigger = "manual.run";
 
     private sealed record State(long? PoolOverride, int MaxOpenPerWorkspace,
-        IReadOnlyList<PersonaOccurrenceReceipt> Receipts)
+        IReadOnlyList<PersonaOccurrenceReceipt> Receipts,
+        IReadOnlyDictionary<string, PersonaReportPublication>? PendingReports = null)
     {
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
@@ -504,18 +507,25 @@ public sealed class PersonaSchedulingService
         string? actualModel = null, long cacheRead = 0, long cacheWrite = 0,
         bool? usageMetered = null, DateTime? finishedAt = null)
         => FinishLease(workspaceId, key, hostId, claimToken, success, reason, input, output, project,
-            actualModel, cacheRead, cacheWrite, usageMetered, finishedAt ?? DateTime.UtcNow, null);
+            actualModel, cacheRead, cacheWrite, usageMetered, finishedAt ?? DateTime.UtcNow, null, null);
 
     internal PersonaOccurrenceReceipt? StageFleetCompletion(PersonaLeaseCompletion completion, DateTime now,
         Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication> preparePublication)
         => FinishLease(completion.WorkspaceId, completion.Key, completion.RunnerId, completion.ClaimToken,
             true, null, completion.InputTokens, completion.OutputTokens, null, completion.Model,
-            completion.CacheReadTokens, completion.CacheWriteTokens, true, now, preparePublication);
+            completion.CacheReadTokens, completion.CacheWriteTokens, true, now, preparePublication, null);
+
+    internal PersonaOccurrenceReceipt? FinishWithPublication(PersonaLeaseCompletion completion, string? project,
+        PersonaReportPublication publication, DateTime now)
+        => FinishLease(completion.WorkspaceId, completion.Key, completion.RunnerId, completion.ClaimToken,
+            true, null, completion.InputTokens, completion.OutputTokens, project, completion.Model,
+            completion.CacheReadTokens, completion.CacheWriteTokens, null, now, null, publication);
 
     private PersonaOccurrenceReceipt? FinishLease(string workspaceId, string key, string hostId,
         string claimToken, bool success, string? reason, long input, long output, string? project,
         string? actualModel, long cacheRead, long cacheWrite, bool? usageMetered, DateTime finishedAt,
-        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication>? preparePublication)
+        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication>? preparePublication,
+        PersonaReportPublication? publication)
     {
         lock (_gate)
         {
@@ -538,8 +548,36 @@ public sealed class PersonaSchedulingService
             if (preparePublication is not null)
                 finished = finished with { State = PersonaOccurrenceStates.Claimed, FinishedAtUtc = null,
                     PendingFleetReport = preparePublication(finished) };
-            Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray() });
+            var pending = state.PendingReports;
+            if (publication is not null)
+            {
+                var next = pending?.ToDictionary() ?? new Dictionary<string, PersonaReportPublication>();
+                next.Add(key, publication);
+                pending = next;
+            }
+            Save(workspaceId, state with
+            {
+                Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray(),
+                PendingReports = pending,
+            });
             return finished;
+        }
+    }
+
+    internal IReadOnlyDictionary<string, PersonaReportPublication> PendingReports(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).PendingReports ?? new Dictionary<string, PersonaReportPublication>();
+    }
+
+    internal void MarkReportPublished(string workspaceId, string key)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.PendingReports is not { } pending || !pending.ContainsKey(key)) return;
+            var remaining = pending.ToDictionary();
+            remaining.Remove(key);
+            Save(workspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });
         }
     }
 

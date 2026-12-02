@@ -91,6 +91,7 @@
 /api/diagnostics/last-crash	free	-	-	-
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
+/api/diagnostics/memory-footprint	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
 /api/drift/{project}/actions/docs-marketing-drift/prompt	free	-	-	-
@@ -119,6 +120,7 @@
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
+/api/gate-economics/lane-hours	free	-	-	-
 /api/git/branch-sweep/history	free	-	-	-
 /api/git/branch-sweep/latest	free	-	-	-
 /api/git/branch-sweep/plan	reachable	gap	AGT-3017 route ownership	AGT-3017 project views and maintenance
@@ -150,6 +152,7 @@
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
 /api/orchestration/decision-receipts/spend	free	-	-	-
