@@ -136,7 +136,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
     DeliveryIntegrationQueueBoard deliveryQueue,
     BatchIntegrationReservationService reservations,
     TimeProvider time,
-    ILogger<MonolithOrchestrationRecoveryService> logger) : BackgroundService
+    ILogger<MonolithOrchestrationRecoveryService> logger,
+    PipelineHealthService? pipelineHealth = null) : BackgroundService
 {
     internal static readonly TimeSpan ApplicationWaitThreshold = TimeSpan.FromMinutes(15);
     private readonly Dictionary<string, string> _loggedApplicationWaits = new(StringComparer.Ordinal);
@@ -169,6 +170,11 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
             {
                 // Each recovery step fails alone so a pending activation cannot
                 // prevent the canary's applying recovery pass from running.
+                try { await store.RecoverApplyingAsync(stoppingToken, waitForApplications: false); }
+                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(exception, "orchestration-application-retry-pending");
+                }
                 try { aiOperator.RecoverPending(); }
                 catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
                 {
@@ -178,11 +184,6 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                 catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(exception, "orchestration-activation-recovery-pending");
-                }
-                try { await store.RecoverApplyingAsync(stoppingToken, waitForApplications: false); }
-                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
-                {
-                    logger.LogWarning(exception, "orchestration-application-retry-pending");
                 }
                 try { AlertFailedApplications(); }
                 catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
@@ -198,9 +199,17 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                 {
                     logger.LogWarning(exception, "orchestration-shadow-comparison-retry-pending");
                 }
-                RecoverRolledBack(stoppingToken);
+                try { RecoverRolledBack(stoppingToken); }
+                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(exception, "orchestration-rollback-recovery-pending");
+                }
                 StartRearmPass(stoppingToken);
-                AlertLongWaits();
+                try { AlertLongWaits(); }
+                catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(exception, "orchestration-wait-alert-pending");
+                }
                 await Task.Delay(PreparationGrace, time, stoppingToken);
             }
         }
@@ -490,6 +499,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
 
     internal void AlertFailedApplications()
     {
+        pipelineHealth?.ObserveOverdueOrchestrationApplications(store.OverdueUnattemptedApplications(),
+            time.GetUtcNow().UtcDateTime);
         var applying = store.List(null, "applying");
         var activeIds = applying.Select(run => run.RunId).ToHashSet(StringComparer.Ordinal);
         foreach (var runId in _loggedApplicationWaits.Keys.Where(id => !activeIds.Contains(id)).ToArray())
@@ -561,7 +572,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
     }
 
     internal static DateTime SubmittedAt(MonolithOrchestrationOccurrence occurrence)
-        => occurrence.ApplicationSubmittedAt ?? occurrence.Run.UpdatedAt;
+        => MonolithOrchestrationStore.SubmittedAt(occurrence);
 
     internal static bool IsLongApplicationWait(MonolithOrchestrationOccurrence occurrence, DateTime now)
         => now - SubmittedAt(occurrence) >= ApplicationWaitThreshold;

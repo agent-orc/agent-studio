@@ -312,6 +312,12 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     /// </summary>
     /// <returns>The number of deliveries this call enqueued.</returns>
     public int RebuildIntegrationQueue(CancellationToken ct = default)
+        => RebuildIntegrationQueue(ct, previouslyEnqueuedOnly: false);
+
+    internal int RecoverPreviouslyEnqueuedDeliveries(CancellationToken ct)
+        => RebuildIntegrationQueue(ct, previouslyEnqueuedOnly: true);
+
+    private int RebuildIntegrationQueue(CancellationToken ct, bool previouslyEnqueuedOnly)
     {
         if (_integration is null) return 0;
         var monolithOwned = MonolithTransitionSwitch.OwnsAutoReview(_configuration);
@@ -322,6 +328,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             ct.ThrowIfCancellationRequested();
             try
             {
+                if (_integration.HoldsDelivery(card.ProjectName, card.Id)) continue;
                 var key = CardKey(card);
                 var projection = _authority.GetTaskProjection(key);
                 var run = projection.CurrentRunAttempt;
@@ -332,6 +339,13 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId)
                     || settlement is not { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending })
                     continue;
+                if (previouslyEnqueuedOnly)
+                {
+                    var last = IntegrationLaneEvents.Read(card.FolderPath)
+                        .LastOrDefault(entry => entry.Kind != RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent);
+                    if (last is not { Kind: "enqueued" or "agent-round-re-entry" }
+                        || last.DeliveredAtUtc != settlement.DeliveredAtUtc) continue;
+                }
                 // An open gate journal belongs to the gate recovery, a batch to the batch gate.
                 if (IntegrationGateJournal.Read(card.FolderPath) is not null
                     || IsBatchMember(_batches, card.ProjectName, key, run, review.AttemptId)
@@ -360,7 +374,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     ? PipelineTypes.Resolve(card) : settlement.PipelineType,
                 settlement.DeliveredAtUtc, review.AttemptId, review.Subject.ExpectedResultSha,
                 MonolithOwnedResume: monolithOwned);
-            if (!_integration.TryEnqueueUnlessInFlight(request, settlement.DiscardCompletedReplay, out var started))
+            if (!_integration.TryEnqueueUnlessInFlight(request, discardCompletedReplay: false, out var started,
+                discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null))
                 continue;
             count++;
             _logger.LogInformation(
@@ -991,6 +1006,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         using var timer = new PeriodicTimer(Interval);
         while (!stoppingToken.IsCancellationRequested)
         {
+            try { RecoverPreviouslyEnqueuedDeliveries(stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex) { _logger.LogWarning(ex, "auto-review-integration-queue-rebuild-failed"); }
             try { await RunOnceAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _logger.LogWarning(ex, "auto-review-stranding-watchdog-failed"); }
