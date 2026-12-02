@@ -148,6 +148,9 @@ public sealed class AiOperatorDecisionGateway
     internal OperatorAdmissionDecision AdmitOperatorRequest(OperatorAdmissionFacts facts)
         => MonolithTransitionAdapter.OperatorAdmission(facts);
 
+    internal static string? ConfirmExactOperatorChange(OperatorExactChangeFacts facts)
+        => MonolithTransitionAdapter.ConfirmExactOperatorChange(facts);
+
     internal OperatorReviewScore ReviewOperatorFamily(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
         => MonolithTransitionAdapter.OperatorFamilyReview(cases, now);
 

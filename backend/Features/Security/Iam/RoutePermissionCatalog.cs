@@ -418,6 +418,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/path-import");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/projects");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/model-selection/policy/pace");
+        Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
+        Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
             "/api/cli/quota/caps", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",

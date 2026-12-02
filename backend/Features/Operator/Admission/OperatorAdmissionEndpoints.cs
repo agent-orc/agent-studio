@@ -1,3 +1,4 @@
+using AgentStudio.Cli;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
@@ -14,6 +15,9 @@ internal static class OperatorAdmissionEndpoints
         services.AddSingleton<OperatorFamilyEffects>();
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
+        services.AddSingleton<IQuotaChangePolicyStore>(sp => sp.GetRequiredService<ModelSelectionPolicyStore>());
+        services.AddSingleton<IQuotaChangeEvidence>(sp => sp.GetRequiredService<QuotaService>());
+        services.AddSingleton<QuotaChangeAdapter>();
         services.AddSingleton<CapacityTrialAdapter>();
         services.AddSingleton<CapacityTrialEvidence>();
         services.AddHostedService<CapacityTrialMonitor>();

@@ -562,6 +562,9 @@ public static class MonolithTransitionAdapter
     internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
         => OperatorAdmissionPolicy.Decide(facts);
 
+    internal static string? ConfirmExactOperatorChange(OperatorExactChangeFacts facts)
+        => OperatorAdmissionPolicy.ConfirmExactChange(facts);
+
     internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
         => OperatorAdmissionPolicy.Review(cases, now);
 
