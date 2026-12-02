@@ -2686,3 +2686,17 @@ failures retain the existing failure-name comparison against the baseline.
 On an eligible Human Review delivery, **Accept and move gap** previews the finding and its reviewed result, the same-project destination, the remaining work, the acceptance criterion and the reason for accepting now. An operator can create a task in Preparation or select a queued card. An exact settlement link is reused when available. The destination shows the source obligation in Evidence, and a new card also includes it in its prompt.
 
 The Decision Desk records both task links before it revalidates the delivery and asks DD-03 to complete it. A requirement-fit or concept-fit exception requires authorized override. A delivery that needs integration must have covering publication verification. If completion is held, the receipt links to the follow-up and Refresh and retry gap transfer reloads the same obligation.
+
+## Non-blocking reviewers
+
+In Deploy / Run steps, open a delivery review aspect and choose a model under
+**Non-blocking reviewer** for the selected pipeline type. The setting defaults
+to **Off**. The review plan freezes both model routes. The additional model
+reviews the same delivery material in the aspect's worker slot. If an aspect
+has an additional reviewer, the pair runs again when a new review would
+otherwise carry the aspect forward.
+
+The settled report and the card's Result view identify both reviewers. An
+additional reviewer's block appears as a concern. Its findings and execution
+errors are informational. Only the primary aspect verdict feeds grading,
+delivery admission, and automatic fix rounds.
