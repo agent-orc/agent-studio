@@ -1,3 +1,7 @@
+@if (openedUnconfirmed()) { <p role="alert">This receipt has no confirmed outcome.</p> }
+@for (entry of recentAnswers(); track entry.receipt.id) {
+  <div class="journal-entry"><app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" /></div>
+}
 @if (error()) {
   <p role="status">The decision journal is unavailable. Use Refresh to try again.</p>
 } @else if (!entries()) {

@@ -17,12 +17,8 @@
   @if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
-      @if (receiptLoading()) { <p role="status">Loading receipt…</p> }
-      @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @for (entry of recentAnswers(); track entry.receipt.id) {
-        <div class="desk-answer"><app-decision-receipt [entry]="entry" [linkTemplate]="evidenceLink" /></div>
-      }
-      <app-decision-history [entries]="journalEntries()" [error]="journalError()" />
+      @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
+      @defer (on immediate) { <app-decision-history [reload]="retry()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {
@@ -52,7 +48,7 @@
             </article>
           }
         } @empty {
-          @if (journalEntries()?.length === 0 && !journalError() && !recentAnswers().length && !receiptLoading() && !receiptError()) {
+          @if (journalEmpty() && !receiptLoading() && !receiptError()) {
             <p role="status">No recorded answers available.</p>
           }
         }
