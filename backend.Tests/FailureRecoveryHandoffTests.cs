@@ -45,6 +45,7 @@ public sealed class FailureRecoveryHandoffTests : IDisposable
     private readonly IntegrationLeaseService _integration = new(NullLogger<IntegrationLeaseService>.Instance);
     private OperatorFamilyScope Scope => new(_project.WorkspaceId, _project.Id);
     private int _reviewCalls;
+    private CancellationTokenSource? _interrupt;
 
     public FailureRecoveryHandoffTests()
     {
@@ -77,6 +78,7 @@ public sealed class FailureRecoveryHandoffTests : IDisposable
             VerdictRetryBackoff = _ => TimeSpan.Zero,
             CliRunner = (_, _, _, _, _, _) =>
             {
+                if (_interrupt is { } stop) { _interrupt = null; stop.Cancel(); stop.Token.ThrowIfCancellationRequested(); }
                 _reviewCalls++;
                 return Task.FromResult("""
                     Checked results/report.html.
@@ -247,6 +249,64 @@ public sealed class FailureRecoveryHandoffTests : IDisposable
         Assert.Equal(card.ThinkingLevel, queued.ThinkingLevel);
         Assert.Equal("queued", (await Handoff().ObserveAsync(Scope, request, Actor, default)).Status);
         Assert.Equal(1, CardRoundBudget.CountRoundsUsed([], _timeline.ReadAll(queued.FolderPath), queued.Id));
+    }
+
+    [Fact]
+    public async Task An_interrupted_review_dispatch_is_started_again_by_the_same_key()
+    {
+        var card = SetupCard(TaskModes.Research);
+        var report = Path.Combine(card.FolderPath, "results", "report.html");
+        Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+        File.WriteAllText(report, "<html><body><h1>Recovery evidence</h1><p>Retained.</p></body></html>");
+        var run = Acquire(card);
+        Settle(run);
+        var observed = Request(card, run, FailureRecoveryKind.ReportReview, run.AttemptId);
+        Assert.NotNull(_attention.Acquire(card.TaskKey, Actor, owner: true));
+        using var restart = new CancellationTokenSource();
+        _interrupt = restart;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handoff().ObserveAsync(Scope, observed, Actor, restart.Token));
+        Assert.Equal(0, _reviewCalls);
+        var reviewed = await Handoff().ObserveAsync(Scope, observed, Actor, default);
+        Assert.True(reviewed.Status == "reviewed", reviewed.Reason);
+        Assert.Equal(1, _reviewCalls);
+    }
+
+    [Fact]
+    public async Task A_passing_test_with_an_open_repair_is_not_a_confirmed_red()
+    {
+        var card = SetupCard(TaskModes.Coding);
+        var run = Acquire(card);
+        Settle(run);
+        var at = _clock.GetUtcNow();
+        var first = new PostMergeRunRecord("first-red", _project.Id, "window", Sha, null, at, at, 1,
+            ["dotnet test"], [new("dotnet test", 1, false, "Named assertion failed.", [Test])], "red", at, at,
+            Failure: new("red", [Test], "Named assertion failed.", [], [], null, false, false));
+        _postMerge.Record(_project.Id, first with { Status = "running", FinishedAtUtc = null });
+        _postMerge.Record(_project.Id, first);
+        _guardian.Apply(_project, first);
+        Assert.Single(_postMerge.Read(_project.Id).Incidents!);
+        const string other = "Fixture.Tests.OtherFailure";
+        var second = new PostMergeRunRecord("other-red", _project.Id, "window", Sha, null, at, at, 1,
+            ["dotnet test"], [new("dotnet test", 1, false, "Other assertion failed.", [other])], "red", at, at,
+            Failure: new("red", [other], "Other assertion failed.", [], [], null, false, false))
+        {
+            TestVerdicts = [new(Test, "suite", "base", [new(PostMergeRunPhases.Repeat, PostMergeTestResults.Pass, 10, Sha)], "flaky")],
+        };
+        _postMerge.Record(_project.Id, second with { Status = "running", FinishedAtUtc = null });
+        _postMerge.Record(_project.Id, second);
+
+        var receipt = await Handoff().ObserveAsync(Scope, Request(card, run, FailureRecoveryKind.DevelopRed, second.Id), Actor, default);
+        Assert.Equal("evidence-requested", receipt.Status);
+    }
+
+    [Fact]
+    public void Active_recovery_keeps_ownership_after_the_repeat_threshold()
+    {
+        var facts = new FailureRecoveryFacts(FailureRecoveryKind.Coding, 5, true, RecoveryOwned: true, false, false, false,
+            false, false, false, false);
+        Assert.Equal(FailureRecoveryAction.LinkOwner, FailureRecoveryPolicy.Decide(facts));
+        Assert.Equal(FailureRecoveryAction.Escalate, FailureRecoveryPolicy.Decide(facts with { RecoveryOwned = false }));
     }
 
     [Theory]

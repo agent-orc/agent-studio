@@ -471,7 +471,11 @@ public sealed partial class PostMergeIncidentService
 
         var test = run.TestVerdicts?.FirstOrDefault(item => item.Test == name);
         if (test?.Quarantined == true) return null;
-        var named = test is not null || run.Failure?.FailingTests.Contains(name) == true;
+        // Only a test that failed on this tip of the current run is named
+        // evidence; a verdict whose attempts all passed is not.
+        var named = test?.Attempts.Any(item => item.Result == PostMergeTestResults.Fail
+                && (item.Sha is null || string.Equals(item.Sha, run.TipSha, StringComparison.OrdinalIgnoreCase))) == true
+            || run.Failure?.FailingTests.Contains(name) == true;
         var repair = (state.Incidents ?? []).LastOrDefault(item => item.ResolvedAtUtc is null
             && (item.TestId == name || item.TestId is null && item.FailingTests.Contains(name))
             && _scanner.FindJob(item.RepairCardId, project.StorageLocation) is { } card

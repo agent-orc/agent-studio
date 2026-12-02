@@ -20,9 +20,9 @@ public static class FailureRecoveryPolicy
         if (!facts.CurrentGeneration) return FailureRecoveryAction.Supersede;
         if (facts.Kind == FailureRecoveryKind.DevelopRed && !facts.ConfirmedRed)
             return FailureRecoveryAction.GatherEvidence;
+        if (facts.RecoveryOwned) return FailureRecoveryAction.LinkOwner;
         if (facts.UnchangedReceipts >= (facts.Kind == FailureRecoveryKind.Conflict ? 2 : 3))
             return FailureRecoveryAction.Escalate;
-        if (facts.RecoveryOwned) return FailureRecoveryAction.LinkOwner;
         if (facts.Kind == FailureRecoveryKind.DevelopRed)
             return FailureRecoveryAction.RepairFirst;
         if (facts.ReportOnly)

@@ -67,9 +67,12 @@ internal sealed class FailureRecoveryHandoff(
         {
             var verdict = reviews.CurrentVerdict(card);
             if (verdict is not null) return Save("reviewed", "review-results", "verdict-retained", target.ResultRef);
-            return action == FailureRecoveryAction.Escalate
-                ? Save("escalated", "project-owner", "review-outcome-unknown", target.ResultRef)
-                : journal.Save(scope, entry);
+            if (action == FailureRecoveryAction.Escalate)
+                return Save("escalated", "project-owner", "review-outcome-unknown", target.ResultRef);
+            // An interruption between saving review-running and the reviewer
+            // call leaves no verdict; dispatch again under the card admission
+            // lease, which refuses while a review is still in progress.
+            if (action != FailureRecoveryAction.ReviewResults) return journal.Save(scope, entry);
         }
 
         switch (action)
