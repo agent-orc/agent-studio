@@ -108,8 +108,7 @@
                   }
                 </span>
                 <app-pipeline-step-row-state
-                  [stepId]="step.id"
-                  [framework]="step.framework ?? ''"
+                  [stepId]="step.id" [framework]="step.framework ?? ''"
                   [enabled]="step.enabled"
                   [canDisable]="step.canDisable"
                   [disabled]="!!stepBusy[step.id]"
@@ -169,8 +168,7 @@
                       <span class="pp__settings-label" role="cell">Model</span>
                       <span class="pp__settings-value pp__setting-stack" role="cell">
                       <app-cli-model-selector
-                        [cliType]="asCliType(step.effectiveCliType)"
-                        [model]="step.effectiveModel || step.model"
+                        [cliType]="asCliType(step.effectiveCliType)" [model]="step.effectiveModel || step.model"
                         [thinkingLevel]="step.effectiveThinkingLevel || null"
                         [disabled]="!step.enabled || !!stepBusy[step.id]"
                         [disabledReason]="!step.enabled ? 'Enable this step before changing its agent.' : 'Pipeline step update in progress.'"
@@ -179,6 +177,9 @@
                         [triggerTestid]="'pipeline-step-agent-' + step.id"
                         [pickerTestidPrefix]="'pipeline-step-agent-picker-' + step.id"
                         (commit)="onStepAgentCommit(step.id, $event)" />
+                      @if (pipelineType() !== 'planning' && kindKey(step.kind) === 'aspect' && step.id !== 'aspect-concept-fit') {
+                        <app-non-blocking-reviewer [stepId]="step.id" [reviewer]="overrides()[step.id]?.nonBlockingReviewer" [disabled]="!step.enabled || !!stepBusy[step.id]" (reviewerChange)="writeStep(step.id, { nonBlockingReviewer: $event })" />
+                      }
                       @if (step.model || step.thinkingLevel || step.cliType) {
                         <select [value]="step.pinMode ?? 'preference'" [attr.aria-label]="'Pin mode for ' + step.displayName" [attr.data-testid]="'pipeline-step-pin-mode-' + step.id"
                                 [disabled]="!step.enabled || !!stepBusy[step.id]" (change)="onStepPinModeChange(step.id, $any($event.target).value)">
@@ -280,7 +281,6 @@
                       <span class="pp__settings-note" role="cell">{{ conditionExplanation(step) }}</span>
                     </div>
                   }
-
                   <div class="pp__settings-row"
                        role="row"
                        [attr.data-testid]="'pipeline-step-setting-retry-' + step.id">

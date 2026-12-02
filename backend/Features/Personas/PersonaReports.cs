@@ -2,7 +2,10 @@ using System.Text.Json;
 
 namespace AgentStudio.Personas;
 
-public sealed record PersonaReportItemV1(string ItemId, string Title, int Importance);
+public sealed record PersonaReportItemV1(string ItemId, string Title, int Importance)
+{
+    public string? Body { get; init; }
+}
 public sealed record PersonaReportRecordV1(string Id, string PersonaId, string RoleId,
     string OccurrenceKey, string Template, string State, string Reason, DateTime PublishedAtUtc,
     IReadOnlyList<PersonaReportItemV1> OpenItems,
@@ -10,15 +13,16 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     long TokensUsed, int SessionsUsed)
 {
     public IReadOnlyList<string> Coverage { get; init; } = [];
+    internal bool IsCompleted => State is "published" or "shadow";
 }
 
-/// <summary>Application-owned reports keyed by occurrence. A fleet stub can receive its completed report.</summary>
+/// <summary>Application-owned workspace reports and staged fleet diagnosis reports.</summary>
 public sealed class PersonaReportStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
     private readonly string? _root;
-    private readonly Dictionary<string, List<PersonaReportRecordV1>> _states = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<PersonaReportRecordV1>> _states = new(StringComparer.Ordinal);
 
     public PersonaReportStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -46,7 +50,8 @@ public sealed class PersonaReportStore
         lock (_gate)
         {
             var reports = Load(workspaceId);
-            var existing = reports.FirstOrDefault(r => r.OccurrenceKey == receipt.Key);
+            var existing = reports.FirstOrDefault(r => r.OccurrenceKey == receipt.Key &&
+                (r.State == "stub" || template == FleetOperatorPolicy.ReportTemplate));
             if (existing is not null) return existing;
             var start = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
             var week = receipts.Where(r => r.PersonaId == receipt.PersonaId
@@ -67,25 +72,35 @@ public sealed class PersonaReportStore
 
     public PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds,
-        IReadOnlyList<PersonaItemV1> items, DateTime now)
-        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now));
+        IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportItemV1> completionItems,
+        DateTime now)
+        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems));
 
     internal static PersonaReportRecordV1 BuildCompleted(PersonaOccurrenceReceipt receipt,
-        PersonaActivationV1 activation, PersonaGroundsV1 grounds, IReadOnlyList<PersonaItemV1> items, DateTime now)
+        PersonaActivationV1 activation, PersonaGroundsV1 grounds, IReadOnlyList<PersonaItemV1> items,
+        DateTime now, IReadOnlyList<PersonaReportItemV1>? completionItems = null)
     {
         var template = PersonaReportTemplates.Find(activation.Descriptor.Report.Template);
-        var kinds = grounds.Sources.Select(s => s.Kind).ToHashSet(StringComparer.Ordinal);
+        var kinds = grounds.Sources.Select(s => s.Kind).Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         var coverage = template?.Anchors.Select(anchor => anchor + ":" +
             (grounds.Sources.Any(s => s.Summary.Contains(anchor.Replace('-', ' '), StringComparison.OrdinalIgnoreCase)
                 || s.Summary.Contains(anchor, StringComparison.OrdinalIgnoreCase))
                 ? "observed" : "no-evidence")).ToArray() ?? [];
+        var completedById = completionItems?.ToDictionary(i => i.ItemId, StringComparer.Ordinal);
+        var reportItems = items.Where(i => completionItems is null || !PersonaFingerprint.IsRefusal(i))
+            .Select(i => (Item: i, Completion: completedById?.GetValueOrDefault(i.Id)))
+            .Where(entry => entry.Completion is not null || entry.Item.State is "open" or "draft")
+            .OrderByDescending(entry => entry.Completion is not null)
+            .ThenByDescending(entry => entry.Completion?.Importance ?? entry.Item.Importance)
+            .Take(activation.Descriptor.Report.MaxItems)
+            .Select(entry => entry.Completion ??
+                new PersonaReportItemV1(entry.Item.Id, entry.Item.Title, entry.Item.Importance)
+                { Body = completionItems is null ? null : entry.Item.Body }).ToArray();
         return new PersonaReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
             activation.PersonaId, activation.RoleId ?? activation.Descriptor.Id, receipt.Key,
             activation.Descriptor.Report.Template,
             receipt.WindowEndUtc <= activation.ShadowUntil ? "shadow" : "published", "completed", now,
-            items.Where(i => i.State is "open" or "draft")
-                .OrderByDescending(i => i.Importance).Take(activation.Descriptor.Report.MaxItems)
-                .Select(i => new PersonaReportItemV1(i.Id, i.Title, i.Importance)).ToArray(),
+            reportItems,
             grounds.Sources.Select(s => s.Ref).ToArray(),
             template?.SourceKinds.Where(kind => !kinds.Contains(kind)).ToArray() ?? [],
             receipt.Tokens, 1) { Coverage = coverage };
@@ -96,28 +111,40 @@ public sealed class PersonaReportStore
         lock (_gate)
         {
             var reports = Load(workspaceId);
-            var existing = reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey);
-            if (existing is not null && !(report.Template == FleetOperatorPolicy.ReportTemplate && existing.State == "stub"))
-                return existing;
-            if (existing is not null) report = report with { Id = existing.Id };
-            Save(workspaceId, [.. reports.Where(row => row.OccurrenceKey != report.OccurrenceKey), report]);
+            var existing = reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey && r.IsCompleted);
+            if (existing is not null) return existing;
+            if (report.Template == FleetOperatorPolicy.ReportTemplate &&
+                reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey && r.State == "stub") is { } stub)
+            {
+                report = report with { Id = stub.Id };
+                Save(workspaceId, [.. reports.Where(row => row.Id != stub.Id), report]);
+            }
+            else
+                Save(workspaceId, [.. reports, report]);
             return report;
         }
     }
 
-    private void Save(string workspaceId, List<PersonaReportRecordV1> reports)
+    private void Save(string workspaceId, IReadOnlyList<PersonaReportRecordV1> reports)
     {
         if (PathFor(workspaceId) is { } path)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(reports, Json));
-            File.Move(temp, path, true);
+            try
+            {
+                File.WriteAllText(temp, JsonSerializer.Serialize(reports, Json));
+                File.Move(temp, path, true);
+            }
+            finally
+            {
+                File.Delete(temp);
+            }
         }
         _states[workspaceId] = reports;
     }
 
-    private List<PersonaReportRecordV1> Load(string workspaceId)
+    private IReadOnlyList<PersonaReportRecordV1> Load(string workspaceId)
     {
         if (_states.TryGetValue(workspaceId, out var reports)) return reports;
         var path = PathFor(workspaceId);
