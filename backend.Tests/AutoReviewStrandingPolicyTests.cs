@@ -18,6 +18,18 @@ public sealed class AutoReviewStrandingPolicyTests
         => Assert.Equal(AutoReviewStrandingAction.Leave,
             AutoReviewStrandingPolicy.Decide(Stranded() with { HostCapacityHeld = true }));
 
+    /// <summary>AGT-4693: a delivery waiting in the integration lane owns its card.</summary>
+    [Fact]
+    public void Queued_delivery_integration_owns_a_settled_review_card()
+    {
+        var settled = Stranded() with { HasReview = true, PassedReview = true };
+        Assert.Equal(AutoReviewStrandingAction.Leave,
+            AutoReviewStrandingPolicy.Decide(settled with { QueuedIntegration = true }));
+        Assert.Equal(AutoReviewStrandingAction.ReenterBatch, AutoReviewStrandingPolicy.Decide(settled));
+        Assert.Equal(AutoReviewStrandingAction.IntegratePerTask, AutoReviewStrandingPolicy.RouteBatch(
+            AutoReviewStrandingPolicy.Decide(settled), settled, new AutoReviewBatchRouteFacts(false)));
+    }
+
     [Fact]
     public void Gate_host_wait_escalates_after_threshold_even_for_a_passed_review()
     {

@@ -2688,6 +2688,8 @@ export class TaskService {
       enabled?: boolean | null;
       economyModel?: boolean | null;
       maxIterations?: number | null;
+      nonBlockingReviewer?: PipelineStepSetting['nonBlockingReviewer'];
+      clearNonBlockingReviewer?: boolean;
       mode?: string | null;
       cliType?: string | null;
       model?: string | null;

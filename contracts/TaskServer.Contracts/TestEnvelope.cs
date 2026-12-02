@@ -132,14 +132,21 @@ public sealed class TestCommandEnvelope : IDisposable
     private string? _sdkVersion;
     public string CgroupKind => _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
 
+    /// <param name="processorCount">
+    /// AGT-4654: the cores of the envelope this command holds when review
+    /// steps share one attempt's envelope. Null gives the whole envelope
+    /// (<see cref="TestEnvelope.ProcessorCount"/>); larger values are clamped to it.
+    /// </param>
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
         string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
-        string? reservedCgroup = null)
-        : this(declared, log, home, temp, definition, null, null, reservedCgroup) { }
+        string? reservedCgroup = null, int? processorCount = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
-        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup, string? reservedCgroup = null)
+        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
+        string? reservedCgroup = null, int? processorCount = null)
     {
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
         _log = log;
         _peakLoad = _startLoad;
         _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
@@ -150,13 +157,15 @@ public sealed class TestCommandEnvelope : IDisposable
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
-        _cgroup = reservedCgroup ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup);
+        Environment["DOTNET_PROCESSOR_COUNT"] = cores.ToString(CultureInfo.InvariantCulture);
+        _cgroup = reservedCgroup
+            ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup, $"{(long)cores * 100000} 100000");
         _ownsCgroup = reservedCgroup is null;
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
 
-    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup)
+    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup, string cpuMax)
     {
         if (!OperatingSystem.IsLinux()) return null;
         string? leaf = null;
@@ -172,7 +181,7 @@ public sealed class TestCommandEnvelope : IDisposable
             leaf = Path.Combine(service.FullName, "worker-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(leaf);
             if (!File.Exists(Path.Combine(leaf, "cpu.max"))) throw new IOException("CPU controller unavailable.");
-            File.WriteAllText(Path.Combine(leaf, "cpu.max"), TestEnvelope.CpuMax);
+            File.WriteAllText(Path.Combine(leaf, "cpu.max"), cpuMax);
             if (File.Exists(Path.Combine(leaf, "pids.max"))) File.WriteAllText(Path.Combine(leaf, "pids.max"), "4096");
             return leaf;
         }
