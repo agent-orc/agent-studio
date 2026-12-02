@@ -142,14 +142,14 @@
     @if (latestAspectVerdicts().length > 0) {
       <section class="result__aspect-table" data-testid="result-aspect-verdicts">
         <h4>Aspect results</h4>
-        @for (aspect of latestAspectVerdicts(); track aspect.aspect) {
+        @for (aspect of latestAspectVerdicts(); track aspect.aspect + (aspect.reviewer ?? '')) {
           <button type="button"
                   class="result__aspect-row"
                   [attr.data-status]="aspect.status"
                   [cacTooltip]="aspect.summary"
-                  (click)="openDocument.emit('aspect-' + aspect.aspect + '.md')">
+                  (click)="openDocument.emit(aspect.reviewer ? detail().info.reviewProjection!.attempts[0].reportRef : 'aspect-' + aspect.aspect + '.md')">
             <app-status-indicator [tone]="aspectTone(aspect.status)" [label]="aspect.status" [compact]="true" testId="result-aspect-status" />
-            <span class="result__aspect-name">{{ aspect.aspect }}</span>
+            <span class="result__aspect-name">{{ aspect.aspect }} @if (aspect.reviewer) { · {{ aspect.reviewer }} }</span>
             <span class="result__aspect-summary">{{ aspect.summary }}</span>
             <span>Report</span>
           </button>
