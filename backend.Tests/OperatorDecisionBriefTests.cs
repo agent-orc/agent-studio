@@ -187,6 +187,17 @@ public sealed class OperatorDecisionBriefTests : IDisposable
         Assert.Equal(5, twice.Single().Decisions);
         Assert.Equal(4, twice.Single().Applied);
         Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@2"], twice.Single().ReportRefs);
+
+        // A correction that drops decisions replaces the night's earlier contribution.
+        var corrected = night with { Decisions = [] };
+        var correctedBrief = OperatorDecisionBrief.Render(corrected, Audience);
+        var fixedWeek = OperatorWeeklyAggregates.Fold(twice, corrected, correctedBrief,
+            OperatorDecisionBrief.ReportRef(Workspace, correctedBrief.Slug, 3)).Single();
+        Assert.Equal(0, fixedWeek.Decisions);
+        Assert.Equal(0, fixedWeek.Applied);
+        Assert.Equal(correctedBrief.Items.Count, fixedWeek.OpenActions);
+        Assert.Equal(correctedBrief.NoCall ? 1 : 0, fixedWeek.NoCallNights);
+        Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@3"], fixedWeek.ReportRefs);
     }
 
     [Fact]
