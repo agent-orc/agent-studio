@@ -78,7 +78,7 @@ public sealed class ModelQualificationTests
 
         var result = service.Qualify(task, "Add a bounded settings panel.", Catalogue, []);
 
-        Assert.Equal("2026-11-29", result.PolicyVersion);
+        Assert.Equal("2026-12-01", result.PolicyVersion);
         Assert.Equal("sol-medium", result.PolicyTier);
         Assert.Equal(ModelIds.Gpt62Sol, result.RecommendedModel);
         Assert.Equal("medium", result.RecommendedThinkingLevel);
@@ -154,6 +154,24 @@ public sealed class ModelQualificationTests
         Assert.Equal("xhigh", result.SelectedThinkingLevel);
         Assert.Equal("task-override", result.SelectionSource);
         Assert.Contains("card override wins", result.Reason);
+    }
+
+    [Fact]
+    public void Large_card_routes_to_sol_high_and_an_explicit_astra_pin_still_wins()
+    {
+        var large = Task("large-feature", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
+        { EstimatedSize = ModelRoutingPolicyRegistry.LargeEstimate };
+        var routed = Service(economyMode: false).Qualify(large, "Add a bounded settings panel.", Catalogue, []);
+        Assert.Equal("sol-high", routed.PolicyTier);
+        Assert.Equal(ModelIds.Gpt62Sol, routed.SelectedModel);
+        Assert.Equal("high", routed.SelectedThinkingLevel);
+
+        var pinned = large with
+        { Id = "pinned", Model = ModelIds.Gpt62Astra, ThinkingLevel = "high", ModelExplicit = true, ThinkingLevelExplicit = true };
+        var owner = Service(economyMode: false).Qualify(pinned, "Add a bounded settings panel.", Catalogue, []);
+        Assert.Equal(ModelIds.Gpt62Astra, owner.SelectedModel);
+        Assert.Equal("high", owner.SelectedThinkingLevel);
+        Assert.Equal("task-override", owner.SelectionSource);
     }
 
     private static ModelQualificationService Service(bool economyMode) => new(

@@ -28,6 +28,14 @@ namespace AgentStudio.Git;
 public static class GitProcessTelemetry
 {
     private static readonly AsyncLocal<GitRequestScope?> _current = new();
+    private static long _completedSpawns;
+    private static long _slowSpawns;
+
+    internal static GitSpawnCounters GetSpawnCounters()
+    {
+        var slowSpawns = Interlocked.Read(ref _slowSpawns);
+        return new(Interlocked.Read(ref _completedSpawns), slowSpawns);
+    }
 
     /// <summary>
     /// A single git spawn slower than this is logged at Warning even when no
@@ -70,9 +78,11 @@ public static class GitProcessTelemetry
     internal static void Record(string command, long elapsedMs, int exitCode, bool timedOut = false,
         string? processFailure = null)
     {
+        Interlocked.Increment(ref _completedSpawns);
         _current.Value?.Add(command, elapsedMs, timedOut, processFailure);
         if (elapsedMs >= SlowSpawnWarnMs)
         {
+            Interlocked.Increment(ref _slowSpawns);
             Logger?.LogWarning(
                 "git slow-spawn command={Command} elapsedMs={ElapsedMs} exit={Exit}",
                 command, elapsedMs, exitCode);
@@ -406,3 +416,5 @@ public sealed record EndpointStats(
     int TotalSpawns,
     double SpawnsPerMinute,
     int PercentileSampleCount);
+
+internal sealed record GitSpawnCounters(long CompletedSpawns, long SlowSpawns);
