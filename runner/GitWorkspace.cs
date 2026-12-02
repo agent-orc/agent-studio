@@ -704,7 +704,7 @@ public sealed partial class GitWorkspace
         }
         var probes = new PendingGitProbeCleanup(projectPath, expected,
             $"refs/heads/runner/{SafeSegment(options.RunnerId)}/delivery-preflight-", deadlines,
-            (args, token) => ProjectGit(args, sharedRepoPath, token));
+            (args, token, onTerminationPending) => ProjectGit(args, sharedRepoPath, token, onTerminationPending));
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
 
@@ -754,8 +754,7 @@ public sealed partial class GitWorkspace
                     $"target branch '{defaultBranch.Trim()}' does not exist on the registered repository");
             pendingProbe = probes.Track();
             var probeRef = pendingProbe.Reference;
-            var writable = await ProjectGit(["push", "origin", $"{sourceRef}:{probeRef}"], sharedRepoPath, ct,
-                pendingProbe.RecordTermination);
+            var writable = await probes.PublishAsync(pendingProbe, sourceRef, ct);
             if (!writable.Success)
                 return Failed("write probe", writable, fetchUrl, pushUrl);
 

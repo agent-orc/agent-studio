@@ -231,17 +231,21 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         Assert.Null(claim.MissingCapabilities);
     }
 
+    /// <summary>
+    /// AGT-4653: a checkout-read failure used to pause the whole executor until
+    /// the stagnation watchdog scoped it 20 minutes later (runner_5fcea8 idled
+    /// 449 min on 2026-11-30). It now holds only the reviews that need checkout
+    /// reads, at once and across a same-instance registration.
+    /// </summary>
     [Fact]
-    public async Task Stalled_checkout_failures_release_safe_reviews_after_same_instance_registration()
+    public async Task Checkout_failure_holds_only_reviews_that_need_checkout_reads()
     {
         SeedTask("AGT-7");
         SeedTask("AGT-8");
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
-        var logs = new CapturingLoggerProvider();
-        using var factory = BuildFactory(logs, time);
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
         using var http = factory.CreateClient();
-        var services = factory.Services;
-        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), DotNetPlan());
         time.Advance(TimeSpan.FromSeconds(5));
         var checkoutPlan = new Contract.ReviewPlanDto(
@@ -252,136 +256,122 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         CreatePendingReviewAttempt(authority, "AGT-8", new string('8', 40), checkoutPlan);
         Assert.True(authority.SetReviewPriority("AGT-8", "urgent"));
 
-        var runners = new[] { RunnerId, RunnerId + "-2", RunnerId + "-3" };
+        var runners = new[] { RunnerId, RunnerId + "-2" };
         foreach (var runner in runners)
         {
-            await RegisterAsync(runner);
+            await RegisterAsync(http, runner);
             var failed = await http.PostAsJsonAsync($"/api/v1/runners/{runner}/capability-failures",
                 new Contract.CapabilityFailureRequest(runner, Instance, Contract.ReviewCapabilities.CodexCheckoutRead,
                     Contract.ReviewCheckoutReadPolicy.FailureClassification, "The Codex sandbox could not start.",
                     time.GetUtcNow().UtcDateTime, "checkout-failure"));
             failed.EnsureSuccessStatusCode();
+            var response = (await failed.Content.ReadFromJsonAsync<Contract.CapabilityFailureResponse>())!;
+            Assert.Equal(Contract.CapabilityHealthStates.Draining, response.HealthState);
+            Assert.StartsWith("Only attempts that need this capability", response.Message);
         }
         // Containers can restart as the same PID. Full registration then
         // keeps the checkout failure of the existing instance.
-        await RegisterAsync(runners[2]);
+        await RegisterAsync(http, runners[1]);
 
-        var watchdog = services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-        watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-
-        time.Advance(TimeSpan.FromMinutes(21));
-        var now = time.GetUtcNow().UtcDateTime;
-        // An old answer without a fresh poll may not cause repair.
-        watchdog.RefreshAndRepair(now);
-        foreach (var runner in runners)
-        {
-            var empty = await ClaimAsync(http, runner);
-            Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, empty.Reason);
-            Assert.Equal(Contract.ReviewCapabilities.CodexCheckoutRead, empty.AdmissionReason);
-        }
-
-        var snapshot = watchdog.Refresh(now);
-        Assert.True(snapshot.ReviewClaimStagnant);
-        Assert.Equal("AGT-8", snapshot.OldestPendingTaskKey);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, snapshot.StagnationCause);
-        Assert.Equal(runners, snapshot.LastEmptyReviewClaims.Select(answer => answer.ExecutorId));
-        Assert.Contains(logs.Messages.Select(message => message.Replace("\"", "")),
-            message => message.Contains("auto-review-queue-stagnant", StringComparison.Ordinal)
-                && message.Contains("cause=executor-paused", StringComparison.Ordinal)
-                && runners.All(runner => message.Contains(runner + "=executor-paused", StringComparison.Ordinal)));
-        var health = services.GetRequiredService<PipelineHealthService>();
-        await health.EvaluateAsync(now);
-        var alert = Assert.Single(health.Snapshot(ProjectName, now)!.Alerts,
-            item => item.Kind == "lane-drain-stalled" && item.JobId == "AGT-8");
-        Assert.Contains("Last empty claim answers:", alert.Detail, StringComparison.Ordinal);
-        Assert.Contains("executor-paused", alert.Detail, StringComparison.Ordinal);
-
-        watchdog.RefreshAndRepair(now);
-        watchdog.RefreshAndRepair(now);
         var claim = await ClaimAsync(http);
         Assert.Equal("claimed", claim.Status);
         Assert.Equal("AGT-7", claim.Subject!.TaskId);
-        var blocked = await ClaimAsync(http, runners[2]);
+        var blocked = await ClaimAsync(http, runners[1]);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements, blocked.Reason);
         Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, blocked.MissingCapabilities!);
         Assert.Equal("AGT-8", Assert.Single(authority.ListPendingReviewAttempts()).TaskKey);
-        Assert.False(watchdog.Refresh(now).ReviewClaimStagnant);
-
-        var timeline = services.GetRequiredService<TimelineLog>();
-        var receipt = Assert.Single(timeline.ReadAll(Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7")),
-            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
-        Assert.Equal(claim.Attempt!.AttemptId, receipt.RunId);
-        var operation = Assert.Single(services.GetRequiredService<OrchestratorLog>().Read(_watchPath),
-            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == receipt.Summary);
-        Assert.Equal("AGT-7", operation.JobId);
-
-        async Task RegisterAsync(string runner)
-        {
-            var registration = await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
-                new Contract.RegisterRunnerRequest(runner, "review-host", Instance, "1.0.0",
-                    Contract.TaskServerProtocol.Current,
-                    [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
-                        Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.LibraryStepV1,
-                        Contract.ReviewCapabilities.GitMaterialization, Contract.CapabilityProtocol.DotNet]));
-            registration.EnsureSuccessStatusCode();
-        }
     }
 
+    /// <summary>
+    /// AGT-4653 acceptance: a drained Codex capability blocks only the reviews
+    /// that would launch Codex. The executor keeps claiming Claude-planned
+    /// reviews instead of answering executor-paused for every claim.
+    /// </summary>
     [Fact]
-    public async Task Checkout_pause_repair_replays_the_missing_operations_entry_after_server_restart()
+    public async Task Drained_codex_capability_still_lets_the_executor_claim_claude_planned_reviews()
     {
         SeedTask("AGT-7");
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
-        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
-        var operationsPath = Path.Combine(_watchPath, ".orchestrator", "orchestrator.jsonl");
-        TimelineEvent receipt;
-        using (var factory = BuildFactory(new CapturingLoggerProvider(), time))
-        using (var http = factory.CreateClient())
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), new Contract.ReviewPlanDto(
+            [new Contract.ReviewCommandDto("concept-fit", "concept-fit", "claude", [],
+                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect, CliType: "claude")],
+            ["concept-fit"]));
+        var codex = Contract.CapabilityProtocol.CliExecution("codex");
+        await RegisterAsync(http, RunnerId, Contract.ReviewCapabilities.SemanticReview,
+            Contract.CapabilityProtocol.CliExecution("claude"), codex);
+        Contract.CapabilityFailureResponse? response = null;
+        for (var attempt = 1; attempt <= 2; attempt++)
         {
-            var services = factory.Services;
-            CreatePendingReviewAttempt(services.GetRequiredService<AttemptAuthorityService>(),
-                "AGT-7", new string('7', 40), DotNetPlan());
-            using var registration = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}",
-                new Contract.RegisterRunnerRequest(RunnerId, "review-host", Instance, "1.0.0",
-                    Contract.TaskServerProtocol.Current,
-                    [.. RunnerProbe.ReviewRegistrationCapabilities(ReviewOptions(), onPath: _ => true)]));
-            registration.EnsureSuccessStatusCode();
-            using var failure = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/capability-failures",
-                new Contract.CapabilityFailureRequest(RunnerId, Instance, Contract.ReviewCapabilities.CodexCheckoutRead,
-                    Contract.ReviewCheckoutReadPolicy.FailureClassification, "The Codex sandbox could not start.",
-                    time.GetUtcNow().UtcDateTime, "checkout-failure"));
-            failure.EnsureSuccessStatusCode();
-
-            time.Advance(TimeSpan.FromMinutes(21));
-            Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-            Directory.CreateDirectory(operationsPath);
-            services.GetRequiredService<AutoReviewQueueStagnationWatchdog>()
-                .RefreshAndRepair(time.GetUtcNow().UtcDateTime);
-            receipt = Assert.Single(services.GetRequiredService<TimelineLog>().ReadAll(folder),
-                item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
-            Assert.False(File.Exists(operationsPath));
-            Assert.Equal("claimed", (await ClaimAsync(http)).Status);
+            var failed = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/capability-failures",
+                new Contract.CapabilityFailureRequest(RunnerId, Instance, codex, "ProcessStartFailed",
+                    "codex exited before its first event.", time.GetUtcNow().UtcDateTime, $"codex-failure-{attempt}"));
+            failed.EnsureSuccessStatusCode();
+            response = await failed.Content.ReadFromJsonAsync<Contract.CapabilityFailureResponse>();
+            time.Advance(TimeSpan.FromSeconds(1));
         }
+        Assert.Equal(Contract.CapabilityHealthStates.Draining, response!.HealthState);
 
-        Directory.Delete(operationsPath);
-        File.WriteAllText(operationsPath, "{\"interrupted\":");
-        using var replacement = BuildFactory(new CapturingLoggerProvider(), time);
-        using var replacementClient = replacement.CreateClient();
-        var watchdog = replacement.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
+        var claim = await ClaimAsync(http);
+
+        Assert.NotEqual(Contract.ReviewClaimEmptyReasons.ExecutorPaused, claim.Reason);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal("AGT-7", claim.Subject!.TaskId);
+    }
+
+    /// <summary>
+    /// Releases before AGT-4653 journaled a receipt when they lifted a
+    /// checkout pause. A receipt left on disk is still published once to the
+    /// card timeline and the operations feed after the upgrade.
+    /// </summary>
+    [Fact]
+    public async Task A_journaled_checkout_pause_receipt_is_replayed_once_after_upgrade()
+    {
+        SeedTask("AGT-7");
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
+        var receiptDirectory = Path.Combine(_workspace, ".metadata", "review-claim-recovery");
+        Directory.CreateDirectory(receiptDirectory);
+        var at = new DateTime(2026, 11, 30, 17, 49, 0, DateTimeKind.Utc);
+        const string summary = "Lifted the review claim pause on runner_5fcea8 after the queue passed "
+            + "20 minutes without a claim. Codex checkout reads remain blocked on those executors.";
+        File.WriteAllText(Path.Combine(receiptDirectory, "receipt-1.json"), JsonSerializer.Serialize(new
+        {
+            id = "receipt-1", taskKey = "AGT-7", attemptId = "review_legacy", watchPath = _watchPath,
+            jobId = "AGT-7", at, summary,
+        }, JsonSerializerOptions.Web));
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 6, 0, 0, TimeSpan.Zero));
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var watchdog = factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
         watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
         watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
 
-        var feed = await replacementClient.GetFromJsonAsync<JsonElement>($"/api/runner/{ProjectName}/orchestrator-log");
+        var receipt = Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(folder),
+            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
+        Assert.Equal("review_legacy", receipt.RunId);
+        var feed = await http.GetFromJsonAsync<JsonElement>($"/api/runner/{ProjectName}/orchestrator-log");
         var entries = feed.GetProperty("entries").Deserialize<OrchestratorLogEntry[]>(JsonSerializerOptions.Web)!;
         var replayed = Assert.Single(entries,
-            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == receipt.Summary);
+            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == summary);
         Assert.Equal("AGT-7", replayed.JobId);
-        Assert.Equal(receipt.Ts, replayed.Ts);
-        Assert.Equal(receipt.Details!["receiptId"], replayed.ReceiptId);
-        Assert.Single(replacement.Services.GetRequiredService<TimelineLog>().ReadAll(folder),
-            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
+        Assert.Equal("receipt-1", replayed.ReceiptId);
+        Assert.Empty(Directory.EnumerateFiles(receiptDirectory));
+    }
+
+    private static async Task RegisterAsync(HttpClient http, string runner, params string[] extra)
+    {
+        var registration = await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
+            new Contract.RegisterRunnerRequest(runner, "review-host", Instance, "1.0.0",
+                Contract.TaskServerProtocol.Current,
+                [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
+                    Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.LibraryStepV1,
+                    Contract.ReviewCapabilities.ToolStepDependencies,
+                    Contract.ReviewCapabilities.GitMaterialization, Contract.CapabilityProtocol.DotNet,
+                    .. extra]));
+        registration.EnsureSuccessStatusCode();
     }
 
     [Fact]

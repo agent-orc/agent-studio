@@ -479,8 +479,10 @@ MCP server is out of scope; one may wrap this CLI later.
 
 ## Verification
 
-`node --test tools/studio-op/test/*.test.mjs` runs the unit and fake-Studio
-tests (`npm --prefix frontend run lint:studio-op` in the lint chain). The
-end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
+Run `node tools/studio-op/tools-contract.mjs` from the repository root, or
+`npm --prefix frontend run tools-contract`. The named check runs the declared
+file list serially with a 60-second per-test timeout. The broader
+`node --test tools/studio-op/test/*.test.mjs` command also runs the routing drill.
+The end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
 every working-set operation against the prebuilt networked stack in its own
 `operator-cli` profile: `npm --prefix frontend run e2e -- e2e/operator/studio-op-operator-cli.spec.ts`.
