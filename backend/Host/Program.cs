@@ -1641,7 +1641,7 @@ if (!publicDemoExecutionProfile)
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
-builder.Services.AddOperatorAdmission();
+builder.Services.AddOperatorAdmission(builder.Configuration);
 builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
     () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));

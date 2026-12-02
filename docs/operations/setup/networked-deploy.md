@@ -273,9 +273,10 @@ bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journa
   --plan-file "$plan" --approval "$approval"
 ```
 
-The live run requires a fresh journal and rechecks the approved live identities.
-It drains the listed runner identities, waits for a quiet point, then checks
-pending pushes, publishing, active commits, integration gates, drain and review
+The live run starts with a fresh journal, or continues a journal whose artifact
+retry completed. It rechecks the approved live identities, drains the listed
+runner identities, waits for a quiet point, then checks pending pushes,
+publishing, active commits, integration gates, drain and review
 occupancy after server drain and immediately before the switch. The server lock
 fences activation against the captured release. Within the fixed deadline, the
 health reply must confirm the same switch owner, both pinned images and the
@@ -314,6 +315,46 @@ this record.
 ```sh
 bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
 ```
+
+## Retry one artifact build
+
+FO-D7 option B allows a single retry of one failed engine, agent-host or
+gate-worker build. It is off by default. An installation can opt in with an
+`artifactRetry` manifest object containing `directory`, `workspace`, `project`,
+`host` (the registered build host), and `inputFiles` (absolute paths to the
+external build inputs such as package-source and builder configuration files).
+Use the repository-owned build commands and a dedicated mode-0700 directory on
+a local Linux filesystem. Point the backend's `OperatorArtifactRetry:Directory`
+at the same directory under the same trusted account. Keep this directory out of
+persona write access. Name the journal using the lowercase SHA-256 of the UTF-8
+request ID, followed by `.json`.
+
+The journal offers a retry only after exactly one build returns affirmative
+apt download transport evidence in a bounded log. It records the failure log
+digest, build duration, commit, committed VERSION, recipe and input digests.
+The other artifacts keep their original receipts. The coordinator compares the
+original manifest, verified plan, build tools, environment and declared input
+files before using the permission. It builds from the same commit using
+request-scoped staging references.
+
+Use a prospective `fleet.deploy` case with the request ID as
+`subjectGeneration` and the build host in the frozen facts. Use the journal's
+`artifactRetry.arguments` in advice for `operator-artifact.retry`. The Owner
+must qualify and enable the `artifact-retry` family for that scope and use the
+[OP-06 permit flow](../../system/contracts/orchestration-decisions.md#operator-family-admission-agt-4293)
+to issue a short-lived build permission.
+
+```sh
+bash deploy/networked/deploy.sh retry-build "$commit" --manifest "$manifest" --journal "$journal"
+```
+
+This command spends the permission in the journal before starting the builder
+and returns after recording the second result. If the result is unknown after
+a crash, the journal closes the retry without launching another build. Use
+`--cancel-retry` before the build starts to cancel an unused permission. The
+journal and staging references stay available for existing retention. To
+proceed with rollout after a successful retry, run the ordinary deploy command
+with the same journal, plan and human approval, within the original plan window.
 
 Run fake-host checks without contacting an installation:
 
