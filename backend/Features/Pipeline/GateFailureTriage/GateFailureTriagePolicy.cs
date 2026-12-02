@@ -28,6 +28,11 @@ public static class GateEnvironmentKinds
     public const string WorkerCrash = "worker-crash";
     public const string RunBudget = "run-budget";
     public const string Transport = "transport";
+    public const string OomKilled = GateEnvironmentRetryPolicy.OomKilled;
+    internal const string OomReasonPrefix = OomKilled + ": the cgroup recorded an out of memory kill during ";
+
+    internal static bool NamesOomKill(string? reason)
+        => reason?.Contains(OomReasonPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>The gate itself typed the failure as a toolchain crash before test discovery (CAC-18).</summary>
     public const string Toolchain = "toolchain";
@@ -152,6 +157,10 @@ public static partial class GateFailureTriagePolicy
         // outranks every experiment and marker, because no command ever ran.
         if (ProjectDefinitionIssueText.IsInvalidReason(log.Reason))
             return Definition(log.Reason);
+
+        if (string.Equals(log.FailureKind, nameof(BuildTestGateFailureKind.Environment), StringComparison.Ordinal)
+            && GateEnvironmentKinds.NamesOomKill(log.Reason))
+            return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
         var items = FailingItems(log.Output);
         var flakeClaim = GateFlakeLabelPolicy.Check(log.RetryPerformed, log.FlakyClassification, log.FlakyQuarantined);

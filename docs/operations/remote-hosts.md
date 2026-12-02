@@ -303,6 +303,25 @@ test counts under `--- test-shards.json ---`. The
 [pipeline domain map](../system/domains/pipeline.md#sharded-test-suites-in-the-gate-agt-3232)
 describes the planning and verdict rules.
 
+### Gate stage memory (AGT-4698)
+
+SSH and pull gate workers share a host memory budget in addition to the gate
+slots. They use the lowest visible cgroup v2 memory limit or the host's
+`MemTotal`, reserving 10% for other memory use. A frontend production build
+reserves 16 GiB. A .NET test stage initially reserves 16 GiB and uses the
+highest sampled process-tree RSS from successful runs of the same command
+once available, with 25% headroom and a 4 GiB minimum. Test shards share the
+suite's measured peak. Stages wait for a memory lease before starting and
+release it when the process tree finishes.
+
+The worker watches the cgroup's `oom_kill` counter during each shell stage.
+A new kill during an active stage stops its process tree and records
+`oom-killed` with the stage command. The shared counter reports the event at
+cgroup scope. The dispatcher immediately submits one
+replay of the exact candidate. Replay stages take an exclusive memory lease,
+waiting for existing stage leases to clear. A repeated OOM remains an
+environment failure and leaves the gate host eligible for other deliveries.
+
 ### Gate host disk: cache pruning and disk pressure (AGT-3866)
 
 The gate worker prunes the gate host's own caches before a run, at most once an

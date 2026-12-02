@@ -201,6 +201,7 @@ public static class RemoteGateWorker
             bareReady = sourceTimer.Elapsed;
             var runnerLogger = logging.CreateLogger<BuildTestGateRunner>();
             var runner = runnerFactory?.Invoke(runnerLogger) ?? new BuildTestGateRunner(runnerLogger);
+            runner.HostMemory ??= GateHostMemory.ForWorker(request.ReplayAfterOomKill);
             var previousArtifactDirectory = GateArtifactOutput.Current;
             GateArtifactOutput.Current = artifactDirectory;
             try

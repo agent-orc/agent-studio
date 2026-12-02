@@ -234,7 +234,7 @@ public sealed class GateFailureRouter
         var options = GateEnvironmentRetryOptions.FromConfiguration(_configuration);
         // The ladder sweep skips projects without automatic continuations, so a
         // replay promised there would never run.
-        if (!options.Enabled || deliverySha is null
+        if (!options.Enabled || GateEnvironmentRetryFactsReader.IsOomKilled(status) || deliverySha is null
             || !_settings.Get(card.ProjectName).AutomaticFailureContinuationsEnabled)
             return false;
         // A gate the service's own stop interrupted resumes without spending a rung.

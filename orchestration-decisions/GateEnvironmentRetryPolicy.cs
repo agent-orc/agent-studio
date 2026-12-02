@@ -137,7 +137,8 @@ public sealed record GateEnvironmentRetryFacts(
     bool HostRelocationSpent = false,
     bool ReviewAdmissionSatisfied = false,
     string? ReviewAdmissionRefusal = null,
-    bool HostReplayReserved = false);
+    bool HostReplayReserved = false,
+    bool OomKilled = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -160,6 +161,11 @@ public sealed record GateEnvironmentRetryOperatorFacts(
 /// </summary>
 public static class GateEnvironmentRetryPolicy
 {
+    public const string OomKilled = "oom-killed";
+
+    public static bool ShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => !alreadyReplayed && terminationSignal == OomKilled;
+
     public static GateEnvironmentRetryDecision Decide(GateEnvironmentRetryFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
@@ -171,6 +177,10 @@ public static class GateEnvironmentRetryPolicy
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
             return Ignore(GateEnvironmentRetryReasons.TransportAwaitsGateHost, spent, maximum);
+
+        // The remote gate runner already replayed the exact candidate once.
+        if (facts.OomKilled)
+            return new(GateEnvironmentRetryAction.Park, OomKilled, 1, 1, TimeSpan.Zero, DueAt: null);
 
         if (facts.HostReplayReserved)
             return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,

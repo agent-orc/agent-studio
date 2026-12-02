@@ -674,6 +674,9 @@ public static class MonolithTransitionAdapter
     public static string? GateEnvironmentRetryPolicyOperatorReplayRefusal(GateEnvironmentRetryFacts facts)
         => GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts);
 
+    public static bool GateEnvironmentRetryPolicyShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => GateEnvironmentRetryPolicy.ShouldReplayOomKill(terminationSignal, alreadyReplayed);
+
     public static string GateEnvironmentRetryPolicyParkedReason(int attempts, string integrationBranch, string? gateReason)
         => GateEnvironmentRetryPolicy.ParkedReason(attempts, integrationBranch, gateReason);
 

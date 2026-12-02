@@ -10,7 +10,7 @@ public sealed record GateShardHostResult(string Host, GateShardPart Part, BuildT
 ///   <item>Every shard must pass. A shard is green when its run passed, when
 ///   only actively quarantined tests failed, or when its one targeted re-run
 ///   passed (the names stay recorded as flaky).</item>
-///   <item>A shard hang prevents attribution, even when another shard reported
+///   <item>An OOM kill or shard hang prevents attribution, even when another shard reported
 ///   a red test. Other infrastructure failures do not hide a confirmed red.</item>
 ///   <item>Without a red test, any infrastructure failure (timeout,
 ///   cancellation, launch, toolchain, transport, incomplete shard evidence)
@@ -48,11 +48,12 @@ public static class GateShardVerdictPolicy
         var ordered = hosts.OrderBy(host => host.Part.Index).ToArray();
         var primary = ordered[0];
         var suites = MergeSuites(ordered);
-        var hung = ordered.FirstOrDefault(host => host.Result.TestShards
+        var oom = ordered.FirstOrDefault(host => host.Result.TerminationSignal == GateEnvironmentKinds.OomKilled);
+        var interrupted = oom ?? ordered.FirstOrDefault(host => host.Result.TestShards
             .SelectMany(suite => suite.Shards).Any(shard => shard.Hang is not null));
-        var codeRed = hung is null ? ordered.FirstOrDefault(host => IsCodeRed(host.Result)) : null;
+        var codeRed = interrupted is null ? ordered.FirstOrDefault(host => IsCodeRed(host.Result)) : null;
         // A share stopped because a sibling failed first is a consequence, not the cause.
-        var infra = hung ?? ordered.FirstOrDefault(host => host.Result.IsInfrastructureFailure
+        var infra = interrupted ?? ordered.FirstOrDefault(host => host.Result.IsInfrastructureFailure
                         && host.Result.FailureKind != BuildTestGateFailureKind.Cancellation)
                     ?? ordered.FirstOrDefault(host => host.Result.IsInfrastructureFailure);
         // A share that is neither green nor classified fails the run all the same.
