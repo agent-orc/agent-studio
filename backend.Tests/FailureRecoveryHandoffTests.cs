@@ -236,7 +236,7 @@ public sealed class FailureRecoveryHandoffTests : IDisposable
             OperatorTier.T1, Guid.NewGuid(), 1, 2, "facts", ready.Generation, arguments, new(Actor, null),
             facts, attention, 1, _clock.GetUtcNow().AddMinutes(5), null, null, null, null, "none", "digest");
         var command = new OperatorKeyedCommand("fixture-diagnostic-write", permit, facts, false, null, Actor);
-        var result = await handler.ApplyAsync(command, (write, ct) => write(_ => Task.FromResult<string?>(null), ct), default);
+        var result = await handler.ApplyAsync(command, (write, ct) => write((mutate, _) => mutate(), ct), default);
         Assert.True(result.Status == OperatorKeyedStatus.Applied,
             $"Observed {result.Status} ({result.Refusal}) in {Current().State} with pending intent {Current().PendingIntent?.IntentId}.");
         Assert.Equal(result, await Handoff().ReconcileAsync(command, default));

@@ -188,7 +188,9 @@ internal sealed class FailureRecoveryHandoff(
     }
 
     public Task<OperatorKeyedResult> ApplyAsync(OperatorKeyedCommand command, OperatorEffectCommit commit, CancellationToken ct)
-        => commit(async (admit, token) =>
+        => commit((admit, token) => Task.FromResult(ApplyAdmitted(command, admit, token)), ct);
+
+    private OperatorKeyedResult ApplyAdmitted(OperatorKeyedCommand command, OperatorEffectAdmit admit, CancellationToken token)
         {
             var scope = command.Permit.Scope;
             var key = command.Expected.Revision.FactsRevision;
@@ -204,8 +206,11 @@ internal sealed class FailureRecoveryHandoff(
             if (cardAdmission is null) return new(OperatorKeyedStatus.Unknown);
             using var lane = lanes.TryAcquireStrict(card.WatchPath, TimeSpan.Zero);
             if (lane is null) return new(OperatorKeyedStatus.Unknown);
-            if (await admit(token) is { } refusal) return new(OperatorKeyedStatus.NotApplied, Refusal: refusal);
-            var current = await ReadAsync(scope, command.Permit.Arguments, token);
+            // ReadAsync completes synchronously; the check and the queue write
+            // run inside the admission fence.
+            return admit(() =>
+            {
+            var current = ReadAsync(scope, command.Permit.Arguments, token).GetAwaiter().GetResult();
             if (current != command.Expected || current is not { LeaseCurrent: true } ||
                 attention.Current(card.TaskKey) != command.Permit.Attention)
                 return new(OperatorKeyedStatus.NotApplied, Refusal: "recovery-target-changed");
@@ -230,7 +235,8 @@ internal sealed class FailureRecoveryHandoff(
                     { Status = "conflict", Reason = OperatorCoordinationStore.Redact(ex.Message) } });
                 return new(OperatorKeyedStatus.NotApplied, Refusal: "diagnostic-queue-conflict");
             }
-        }, ct);
+            }, token);
+        }
 
     private OperatorKeyedResult Reconcile(OperatorFamilyScope scope, string key,
         OperatorKeyedCommand command, FailureRecoveryEntry entry)
