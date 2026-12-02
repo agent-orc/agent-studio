@@ -7,9 +7,11 @@ using AgentStudio.Persistence;
 namespace AgentStudio.Pipeline;
 
 /// <summary>Memory admission shared by the independent worker processes on one gate host.</summary>
-internal sealed class GateHostMemory(string lockPrefix, long limitBytes, IReadOnlyList<string> eventFiles)
+internal sealed class GateHostMemory(
+    string lockPrefix, long limitBytes, IReadOnlyList<GateHostMemory.Cgroup> groups, Func<string, string[]> read)
 {
     internal const long GiB = 1024L * 1024 * 1024;
+    internal const string FrontendGoMemoryLimit = "8GiB";
     private const int MaximumUnits = 64;
     private const long FrontendBuildBytes = 16 * GiB;
     private const long UnmeasuredTestBytes = 16 * GiB;
@@ -23,44 +25,55 @@ internal sealed class GateHostMemory(string lockPrefix, long limitBytes, IReadOn
     private readonly long _unit = Math.Max(GiB, (limitBytes - limitBytes / 10 + MaximumUnits - 1) / MaximumUnits);
     private readonly MachineGateSlots _units = new(lockPrefix);
     private int Capacity => (int)Math.Clamp((limitBytes - limitBytes / 10) / _unit, 1, MaximumUnits);
-    internal bool CanWatchOom => eventFiles.Count > 0;
+    internal bool CanWatchOom => groups.Any(group => group.WatchOom);
     internal bool IsReplay { get; init; }
 
-    internal static GateHostMemory ForWorker(bool replay)
+    internal sealed record Cgroup(string Directory, long? Limit, bool WatchOom)
+    {
+        internal string File(string name) => Path.Combine(Directory, name);
+    }
+
+    internal static GateHostMemory ForWorker(
+        bool replay, Func<string, string[]>? read = null, string? lockPrefix = null)
+    {
+        read ??= ReadLines;
+        lockPrefix ??= BuildTestGateRunner.MachineGateLockPath + ".memory";
+        var groups = OperatingSystem.IsLinux() ? ReadCgroups(read) : [];
+        var limit = groups.Min(group => group.Limit);
+        if (limit is null)
+        {
+            var total = ReadField(read("/proc/meminfo"), "MemTotal:");
+            limit = total is > 0 && total <= long.MaxValue / 1024
+                ? total * 1024 : Math.Max(GiB, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+        }
+        return new GateHostMemory(lockPrefix, limit.Value, groups, read) { IsReplay = replay };
+    }
+
+    private static List<Cgroup> ReadCgroups(Func<string, string[]> read)
     {
         const string root = "/sys/fs/cgroup";
-        var membership = ReadLines("/proc/self/cgroup")
+        var membership = read("/proc/self/cgroup")
             .FirstOrDefault(line => line.StartsWith("0::/", StringComparison.Ordinal));
         var directory = Path.GetFullPath(Path.Combine(root, membership?[4..] ?? ""));
         if (!directory.StartsWith(root + "/", StringComparison.Ordinal)) directory = root;
-        var events = new List<string>();
-        var limit = long.MaxValue;
+        var groups = new List<Cgroup>();
         while (true)
         {
-            if (ReadNumber(Path.Combine(directory, "memory.max")) is > 0 and var max)
-                limit = Math.Min(limit, max);
-            var path = Path.Combine(directory, "memory.events");
-            if (File.Exists(path)) events.Add(path);
+            var limit = ParseNumber(read(Path.Combine(directory, "memory.max")).FirstOrDefault());
+            var watchOom = ReadField(read(Path.Combine(directory, "memory.events")), "oom_kill") is not null;
+            if (limit is > 0 || watchOom)
+                groups.Add(new Cgroup(directory, limit is > 0 ? limit : null, watchOom));
             if (directory == root) break;
             directory = Path.GetDirectoryName(directory)!;
         }
-        if (limit == long.MaxValue)
-        {
-            var total = ReadLines("/proc/meminfo").FirstOrDefault(line => line.StartsWith("MemTotal:", StringComparison.Ordinal));
-            limit = total?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [_, var kib, ..]
-                && long.TryParse(kib, CultureInfo.InvariantCulture, out var value) && value > 0
-                ? value * 1024 : Math.Max(GiB, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
-        }
-        return new GateHostMemory(BuildTestGateRunner.MachineGateLockPath + ".memory", limit, events) { IsReplay = replay };
+        return groups;
     }
 
     internal static bool IsFrontendBuild(string command) => FrontendBuild.IsMatch(command);
 
     internal long?[] ReadOomKills()
-        => eventFiles.Select(path => ReadLines(path)
-            .FirstOrDefault(line => line.StartsWith("oom_kill ", StringComparison.Ordinal)) is { } line
-            && long.TryParse(line.AsSpan("oom_kill ".Length), CultureInfo.InvariantCulture, out var count)
-                ? (long?)count : null).ToArray();
+        => groups.Where(group => group.WatchOom)
+            .Select(group => ReadField(read(group.File("memory.events")), "oom_kill")).ToArray();
 
     internal bool OomKillSince(long?[] before)
     {
@@ -85,16 +98,51 @@ internal sealed class GateHostMemory(string lockPrefix, long limitBytes, IReadOn
                     : frontend ? FrontendBuildBytes
                     : peakPath is not null ? UnmeasuredTestBytes : GiB;
                 var needed = IsReplay ? Capacity : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
-                var leases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
-                if (leases.Count == needed) return new Lease(leases, peakPath, lockPrefix + ".admission.lock");
-                foreach (var lease in leases) lease.Dispose();
+                if (HasLiveHeadroom(Math.Min(estimate, Capacity * _unit)))
+                {
+                    var leases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
+                    if (leases.Count == needed) return new Lease(leases, peakPath, lockPrefix + ".admission.lock");
+                    foreach (var lease in leases) lease.Dispose();
+                }
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
     }
 
-    private static long? ReadNumber(string path)
-        => long.TryParse(ReadLines(path).FirstOrDefault(), CultureInfo.InvariantCulture, out var value) ? value : null;
+    private bool HasLiveHeadroom(long bytes)
+    {
+        foreach (var group in groups)
+        {
+            if (group.Limit is not { } limit
+                || ParseNumber(read(group.File("memory.current")).FirstOrDefault()) is not { } current)
+                continue;
+            // Idle file cache can be reclaimed as demand rises. Counting it
+            // against admission could keep an idle, warm host blocked.
+            var inactiveFile = ReadField(read(group.File("memory.stat")), "inactive_file") ?? 0;
+            var workingBytes = current - Math.Min(current, inactiveFile);
+            if (bytes > limit - limit / 10 - workingBytes) return false;
+        }
+        return true;
+    }
+
+    private static long? ReadField(string[] lines, string key)
+    {
+        foreach (var line in lines)
+        {
+            if (line.StartsWith(key, StringComparison.Ordinal) && line.Length > key.Length
+                && char.IsWhiteSpace(line[key.Length]))
+            {
+                var fields = line[key.Length..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                return ParseNumber(fields.FirstOrDefault());
+            }
+        }
+        return null;
+    }
+
+    private static long? ParseNumber(string? raw)
+        => long.TryParse(raw, CultureInfo.InvariantCulture, out var value) && value >= 0 ? value : null;
+
+    private static long? ReadNumber(string path) => ParseNumber(ReadLines(path).FirstOrDefault());
 
     private static string[] ReadLines(string path)
     {

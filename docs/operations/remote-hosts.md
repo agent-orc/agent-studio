@@ -307,11 +307,14 @@ describes the planning and verdict rules.
 
 SSH and pull gate workers share a host memory budget in addition to the gate
 slots. They use the lowest visible cgroup v2 memory limit or the host's
-`MemTotal`, reserving 10% for other memory use. A frontend production build
-reserves 16 GiB. A .NET test stage initially reserves 16 GiB and uses the
+`MemTotal`, reserving 10% for other memory use. Admission also checks
+`memory.current` for each constrained cgroup, allowing for reclaimable
+inactive file cache. A frontend production build reserves 16 GiB and receives
+`GOMEMLIMIT=8GiB`, a soft Go runtime memory limit inherited by esbuild.
+A .NET test stage initially reserves 16 GiB and uses the
 highest sampled process-tree RSS from successful runs of the same command
 once available, with 25% headroom and a 4 GiB minimum. Test shards share the
-suite's measured peak. Stages wait for a memory lease before starting and
+suite's measured peak. Stages wait within their run budget for a memory lease and
 release it when the process tree finishes.
 
 The worker watches the cgroup's `oom_kill` counter during each shell stage.

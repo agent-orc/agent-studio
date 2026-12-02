@@ -1085,7 +1085,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 var cleanupError = await workspaceLease.RemoveAsync(
                     infrastructureTimeout, CancellationToken.None).ConfigureAwait(false);
                 workspaceLease = null;
-                if (cleanupError is not null)
+                if (cleanupError is not null && completed.TerminationSignal == GateEnvironmentKinds.OomKilled)
+                {
+                    completed = completed with { Output = AppendOutput(completed.Output, cleanupError.Evidence) };
+                }
+                else if (cleanupError is not null)
                 {
                     var cleanupReason = BudgetFailureReason(
                         "exact review workspace cleanup",
@@ -1145,6 +1149,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : completed.Requirements,
             };
             if (!request.DisableVerdictCache && profileDigest is not null
+                && completed.TerminationSignal != GateEnvironmentKinds.OomKilled
                 && completed.VerdictSource == GateVerdictSource.Executed)
             {
                 using (await _verdictCache.AcquireAsync(cacheProject, ct).ConfigureAwait(false))
@@ -2710,26 +2715,44 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // command does needs an inherited listener, so the boundary is unconditional
         // and runs after every layer that builds this environment.
         HostListenerEnvironment.RemoveFrom(psi.Environment);
+        if (HostMemory is not null && GateHostMemory.IsFrontendBuild(command))
+            psi.Environment["GOMEMLIMIT"] = GateHostMemory.FrontendGoMemoryLimit;
         output.AppendLine($"> {fileName} {string.Join(' ', args)}");
 
         var queueClock = Stopwatch.StartNew();
-        using var memory = HostMemory is { } hostMemory
-            ? await hostMemory.AcquireAsync(command, measuredCommand ?? (reportPrefix is not null ? command : null), ct)
-                .ConfigureAwait(false)
-            : null;
-        if (memory is not null)
+        using var memory = await AcquireMemoryAsync().ConfigureAwait(false);
+        if (HostMemory is not null)
         {
             elapsedBefore += queueClock.Elapsed;
             if (queueClock.ElapsedMilliseconds >= 250)
                 output.AppendLine($"# host memory admission waited {queueClock.ElapsedMilliseconds}ms");
-            if (elapsedBefore >= budget.Limit)
+            if (memory is null || elapsedBefore >= budget.Limit)
                 return NewProcessEvidence(startedAt, command, fileName, args, workingDirectory, phase) with
                 {
                     CompletedAtUtc = DateTimeOffset.UtcNow,
                     TimedOut = true,
+                    TerminationSignal = "timeout",
                     ViolatedBudget = NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase),
                 };
         }
+
+        async Task<GateHostMemory.Lease?> AcquireMemoryAsync()
+        {
+            if (HostMemory is not { } hostMemory || budget.Limit <= elapsedBefore) return null;
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(budget.Limit - elapsedBefore);
+            try
+            {
+                return await hostMemory.AcquireAsync(
+                    command, measuredCommand ?? (reportPrefix is not null ? command : null), deadline.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return null;
+            }
+        }
+
         startedAt = DateTimeOffset.UtcNow;
         var oomBaseline = HostMemory?.ReadOomKills();
         Process? process;
