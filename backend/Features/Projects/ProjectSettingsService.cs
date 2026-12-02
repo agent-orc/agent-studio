@@ -1382,9 +1382,15 @@ public class ProjectSettingsService
             var existed = _cache.TryGetValue(key, out var stored);
             var current = stored ?? new ProjectSettings();
             var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
+            // Opting in must preserve the pipeline's existing reviewer and other
+            // legacy step overrides when this is its first typed setting.
+            var inherited = type != PipelineTypes.Planning && stepId == PipelineCatalogue.CodeQualityVerifierStep.Id
+                ? current.PipelineSteps : null;
             var map = byType.TryGetValue(type, out var existing)
                 ? new Dictionary<string, PipelineStepSetting>(existing, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);
+                : inherited is null
+                    ? new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, PipelineStepSetting>(inherited, StringComparer.OrdinalIgnoreCase);
 
             if (preserveNonBlockingReviewer && setting is not null)
                 setting = setting with

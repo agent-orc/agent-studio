@@ -11,6 +11,7 @@ namespace AgentStudio.Operator;
 internal static class DecisionDeskActionEndpoints
 {
     internal const string Prefix = "/api/operator/attention/";
+    internal const string AcceptanceDispositionPath = "/attention/acceptance-disposition";
     internal const string Accept = "accept";
     internal const string Override = "accept-with-reason";
     internal const string MoveGap = "accept-and-move-gap";
@@ -43,17 +44,30 @@ internal static class DecisionDeskActionEndpoints
                 .WithPublicDemoExecutionDenied(command.Action == SendBack
                     ? ExecutionAdmissionPath.Continue : ExecutionAdmissionPath.Start);
         }
+        group.MapPost(AcceptanceDispositionPath, (HttpContext context, AcceptanceDispositionRequest request,
+            DecisionDeskActions desk, CancellationToken ct) => desk.Disposition(context, request, ct))
+            .RequirePermission(IamPermissions.ProjectRead);
+        group.MapPost("/attention/{project}/receipts/{receiptId}/withdraw", (string project, string receiptId,
+            HttpContext context, DecisionDeskActions desk, CancellationToken ct) => desk.Withdraw(context, project, receiptId, ct))
+            .RequirePermission(IamPermissions.ProjectCardsOverride);
+        group.MapPost("/attention/{project}/receipts/{receiptId}/corrective-follow-up", (string project, string receiptId,
+            AcceptanceCorrection request, HttpContext context, DecisionDeskActions desk, CancellationToken ct) =>
+                desk.RecordCorrection(context, project, receiptId, request, ct))
+            .RequirePermission(IamPermissions.ProjectCardsOverride);
         group.MapGet("/attention/{project}/receipts/{receiptId}", (string project, string receiptId, HttpContext context,
             DecisionDeskActions desk, CancellationToken ct) => desk.Read(context, project, receiptId, ct))
             .RequirePermission(IamPermissions.ProjectRead);
     }
 }
 
+internal sealed record AcceptanceCorrection(string Reason, string FollowUp);
+
 internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, DecisionDeskReadModel desk,
     ProjectRegistry projects, TaskScannerService scanner, OperatorCoordinationStore attention, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
     AgentStudio.Pipeline.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
-    DecisionDeskGapTransfer gaps, AccessSecurityStore security, TimeProvider clock, ILogger<DecisionDeskActions> logger)
+    DecisionDeskGapTransfer gaps, AccessSecurityStore security, TimeProvider clock, ILogger<DecisionDeskActions> logger,
+    AcceptanceDispositionAdapter dispositions)
 {
     private static readonly object PreparedItem = new();
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
@@ -64,6 +78,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         internal IResult? Response { get; set; }
         internal string? Reason { get; set; }
         internal string? Instruction { get; set; }
+        internal bool RequiresExactApproval => Receipt?.Intent.Acceptance is not null;
         internal DeskGapRequest? Gap { get; set; }
         public void Dispose() => gate.Release();
     }
@@ -103,6 +118,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         if (request?.OccurrenceId is not { Length: > 0 and <= 512 } occurrence || string.IsNullOrWhiteSpace(occurrence)
             || request.Revision is not { Length: > 0 and <= 128 } revision || string.IsNullOrWhiteSpace(revision)
             || request.IdempotencyKey is not { Length: > 0 and <= 128 } key || string.IsNullOrWhiteSpace(key)
+            || (request.Acceptance is not null && command.Action != DecisionDeskActionEndpoints.Override)
             || (command.TransfersGap ? !DecisionDeskGapTransfer.Valid(request.Gap) : request.Gap is not null)
             || subjectKey is null || reason.Length > HumanReviewDecisionEndpoints.MaxNoteLength
             || (command.Action == DecisionDeskActionEndpoints.SendBack
@@ -112,7 +128,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
 
         var intent = new DecisionDeskIntent(project.Id, subjectKey.ToUpperInvariant(), occurrence, revision,
             context.Request.Headers.IfMatch.ToString(), command.Action, OperatorCoordinationStore.Redact(reason),
-            instruction is null ? null : OperatorCoordinationStore.Redact(instruction));
+            instruction is null ? null : OperatorCoordinationStore.Redact(instruction))
+        { Acceptance = request.Acceptance };
         var actor = OperatorEndpoints.Actor(context);
         var id = DecisionDeskReceiptStore.Id(actor, key);
         // Redacted receipt prose remains distinct when callers change the raw command.
@@ -154,6 +171,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         submission.Instruction = instruction;
         submission.Gap = request.Gap;
 
+        if (intent.Acceptance is not null && reason != intent.Reason)
+            return Finish(receipt, Results.BadRequest(new { error = "acceptance-reason-must-be-redacted" }));
         if (command.OverridesAcceptance && !CompletionContractPolicy.IsUsableReason(reason))
             return Finish(receipt, Results.BadRequest(new { error = TaskCrudEndpoints.OverrideReasonRequired }));
         if (reason.Length == 0)
@@ -170,7 +189,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         submission.Receipt = receipt with
         {
             SourceLane = card.State,
-            Evidence = verified!.Evidence.Take(12).ToArray(),
+            Evidence = verified?.Evidence.Take(12).ToArray() ?? [],
             Timeline = "/api/tasks/" + Uri.EscapeDataString(card.Id) + "/timeline?project=" + Uri.EscapeDataString(project.Id),
         };
         return null;
@@ -197,6 +216,9 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
             return Finish(receipt, refusal);
 
         var admission = context.Items[AccessSecurityMiddleware.OperatorPolicyItem] as OperatorPolicyDecision;
+        if (receipt.Intent.Acceptance is not null && !IsHuman(context)
+            && admission is not { Admitted: true, ApprovalId: not null, ApprovedBy: not null })
+            return Finish(receipt, Results.StatusCode(StatusCodes.Status403Forbidden));
         var accepted = receipt with
         {
             Status = "recorded",
@@ -231,8 +253,10 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 _ => await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(receipt.Intent.SubjectKey, project.StorageLocation,
                     new MoveJobRequest { TargetState = TaskStates.Completed, OperatorOverride = true, Reason = submission.Reason },
                     context, transitions, scanner, leases, authority, timeline, isolation, applying,
-                    expectedState: TaskStates.HumanReview, beforeMove: Begin, operationId: receipt.Id,
-                    requireCoveringPublicationProof: true, requireVerifiedPublication: command.TransfersGap),
+                    expectedState: receipt.Intent.Acceptance is null ? TaskStates.HumanReview : receipt.SourceLane,
+                    beforeMove: Begin, operationId: receipt.Id,
+                    requireCoveringPublicationProof: true, fenceSourceGeneration: receipt.Intent.Acceptance is not null,
+                    requireVerifiedPublication: command.TransfersGap),
             };
         }
         catch (Exception exception)
@@ -321,15 +345,104 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         CancellationToken ct, Action<DecisionDeskDetail>? onVerified = null)
     {
         var intent = receipt.Intent;
-        if (card.State != TaskStates.HumanReview || card.Fixture) return StaleEvidence();
+        if (card.Fixture) return StaleEvidence();
         if (TaskCrudEndpoints.CheckCardWriteCoordination(context, card, attention, requireRevision: true) is { } refusal)
             return refusal;
+        if (intent.Acceptance is { } exception)
+        {
+            var project = Project(intent.Project)!;
+            var fresh = dispositions.Evaluate(project, card,
+                new(intent.Project, intent.SubjectKey, intent.OccurrenceId, intent.Reason, exception.ResidualGap, exception.FollowUp),
+                ct, exception.ExpiresAtUtc, receipt.Id);
+            return fresh is { Kind: AcceptanceDispositionKind.DraftOverride, Command: { } command }
+                && command.Acceptance == exception && command.Revision == intent.SourceRevision
+                && fresh.CardRevision == intent.CardRevision ? null : StaleEvidence();
+        }
+        if (card.State != TaskStates.HumanReview) return StaleEvidence();
         var detail = await desk.Read(context, new DecisionDeskQuery(intent.OccurrenceId, "card", intent.SubjectKey, intent.Project), ct);
         if (detail?.Delivery is not { } delivery || detail.Revision != intent.SourceRevision
             || delivery.CardRevision != intent.CardRevision) return StaleEvidence();
         onVerified?.Invoke(detail);
         return null;
     }
+
+    internal IResult Disposition(HttpContext context, AcceptanceDispositionRequest request, CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (string.IsNullOrWhiteSpace(request.Project) || string.IsNullOrWhiteSpace(request.Card)
+            || request.OpportunityId is not { Length: > 0 and <= 128 })
+            return Results.BadRequest(new { error = "invalid-acceptance-opportunity" });
+        var project = Project(request.Project);
+        if (project is null || !CanRead(context, project)
+            || scanner.FindJob(request.Card, project.StorageLocation) is not { Fixture: false } card)
+            return Results.NotFound();
+        return Results.Ok(dispositions.Evaluate(project, card, request, ct));
+    }
+
+    internal async Task<IResult> Withdraw(HttpContext context, string project, string receiptId, CancellationToken ct)
+    {
+        var registered = Project(project);
+        if (registered is null || !CanRead(context, registered)) return Results.NotFound();
+        if (!IsHuman(context) || !ProjectAccessAuthorization.HoldsCardOverride(context, registered.Id))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        await store.Gate.WaitAsync(ct);
+        try
+        {
+            var receipt = store.Read(receiptId);
+            if (receipt?.Intent.Project != registered.Id || receipt.Intent.Acceptance is null)
+                return Results.NotFound();
+            var actor = OperatorEndpoints.Actor(context);
+            if (receipt.Status == "withdrawn") return Reply(receipt);
+            if (receipt is not { Status: "pending-approval", ApprovalId: { } id }
+                || !security.WithdrawPendingAcceptanceApproval(id, actor))
+                return Results.Conflict(new { error = "acceptance-exception-already-decided" });
+            return Persist(receipt with { Status = "withdrawn", ResolvedAtUtc = clock.GetUtcNow() });
+        }
+        finally { store.Gate.Release(); }
+    }
+
+    internal async Task<IResult> RecordCorrection(HttpContext context, string project, string receiptId,
+        AcceptanceCorrection request, CancellationToken ct)
+    {
+        var registered = Project(project);
+        if (registered is null || !CanRead(context, registered)) return Results.NotFound();
+        if (!IsHuman(context) || !ProjectAccessAuthorization.HoldsCardOverride(context, registered.Id))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        var reason = request.Reason?.Trim();
+        var followUp = request.FollowUp?.Trim();
+        if (!CompletionContractPolicy.IsUsableReason(reason) || reason!.Length > HumanReviewDecisionEndpoints.MaxNoteLength
+            || followUp is not { Length: > 0 and <= HumanReviewDecisionEndpoints.MaxNoteLength })
+            return Results.BadRequest(new { error = "correction-reason-and-follow-up-required" });
+        await store.Gate.WaitAsync(ct);
+        try
+        {
+            var receipt = store.Read(receiptId);
+            if (receipt?.Intent.Project != registered.Id || receipt.Intent.Action != DecisionDeskActionEndpoints.Override)
+                return Results.NotFound();
+            receipt = await Reconcile(registered, receipt, ct);
+            if (receipt.Status != "applied")
+                return Results.Conflict(new { error = "acceptance-exception-not-applied" });
+            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+            try
+            {
+                if (scanner.FindJob(receipt.Intent.SubjectKey, registered.StorageLocation) is not { } card)
+                    return Results.NotFound();
+                return AcceptanceRailReceipts.RecordCorrection(timeline, card, receipt.Id, TaskCrudEndpoints.OperatorActor(context),
+                    OperatorCoordinationStore.Redact(reason), OperatorCoordinationStore.Redact(followUp), clock.GetUtcNow())
+                    ? Results.Ok(new { receiptId, status = "corrective-follow-up-recorded" })
+                    : Results.StatusCode(StatusCodes.Status500InternalServerError);
+            }
+            finally { LeaseEndpoints.ClaimGate.Release(); }
+        }
+        finally { store.Gate.Release(); }
+    }
+
+    private static bool IsHuman(HttpContext context)
+        => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal
+            && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is null
+            && context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess
+                { Subject.Kind: IamPrincipalKind.ServiceAccount }
+            && context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is null;
 
     internal async Task<IResult> Read(HttpContext context, string project, string receiptId, CancellationToken ct)
     {
@@ -362,6 +475,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
             var approval = security.ListOperatorApprovals().FirstOrDefault(candidate => candidate.Id == id);
             var state = approval is null ? OperatorApprovalStates.Expired
                 : OperatorApprovalPolicy.State(approval, clock.GetUtcNow().UtcDateTime);
+            if (receipt.Intent.Acceptance is not null && approval?.CancelReason == AccessSecurityStore.AcceptanceWithdrawalReason)
+                return receipt with { Status = "withdrawn", ResolvedAtUtc = approval.CancelledAt };
             receipt = receipt with { ApprovedBy = approval is { Approved: true } ? approval.DecidedBy : null };
             return state is OperatorApprovalStates.Pending or OperatorApprovalStates.Approved ? receipt
                 : receipt with
