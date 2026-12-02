@@ -25,6 +25,7 @@ public sealed class PersonaReportStore
     private readonly object _gate = new();
     private readonly string? _root;
     private readonly Dictionary<string, IReadOnlyList<PersonaReportRecordV1>> _states = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<OperatorWeeklyAggregate>> _weeks = new(StringComparer.Ordinal);
 
     public PersonaReportStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -134,6 +135,35 @@ public sealed class PersonaReportStore
             else
                 Save(workspaceId, [.. reports, report]);
             return report;
+        }
+    }
+
+    /// <summary>Folds one published night into the workspace's retained weekly operator aggregates.</summary>
+    internal IReadOnlyList<OperatorWeeklyAggregate> FoldOperatorWeek(string workspaceId,
+        Func<IReadOnlyList<OperatorWeeklyAggregate>, IReadOnlyList<OperatorWeeklyAggregate>> fold)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(workspaceId) is { } reports ? Path.ChangeExtension(reports, ".operator-weeks.json") : null;
+            IReadOnlyList<OperatorWeeklyAggregate> weeks = _weeks.TryGetValue(workspaceId, out var cached) ? cached
+                : path is not null && File.Exists(path)
+                    ? JsonSerializer.Deserialize<List<OperatorWeeklyAggregate>>(File.ReadAllText(path), Json) ?? [] : [];
+            var next = fold(weeks);
+            if (path is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, JsonSerializer.Serialize(next, Json));
+                    File.Move(temp, path, true);
+                }
+                finally
+                {
+                    File.Delete(temp);
+                }
+            }
+            return _weeks[workspaceId] = next;
         }
     }
 

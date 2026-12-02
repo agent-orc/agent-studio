@@ -188,4 +188,25 @@ public sealed class OperatorDecisionBriefTests : IDisposable
         Assert.Equal(4, twice.Single().Applied);
         Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@2"], twice.Single().ReportRefs);
     }
+
+    [Fact]
+    public void PublishAndRecord_PublishesArticleAndFeedsTeamIssueOnceAcrossReplays()
+    {
+        var magazine = new MagazineStore(Path.Combine(_root, "magazine"), _clock);
+        var reports = new PersonaReportStore(Path.Combine(_root, "reports"));
+        var principal = new ServiceAccountPrincipal("sa-op", "fleet-operator", "tok", PersonaId: "fleet-operator");
+        var input = Night();
+        var brief = OperatorDecisionBrief.Render(input, Audience);
+
+        var first = OperatorBriefEndpoints.PublishAndRecord(Workspace, input, brief, Allowed, magazine, reports, principal, End);
+        var replay = OperatorBriefEndpoints.PublishAndRecord(Workspace, input, brief, Allowed, magazine, reports, principal, End);
+
+        Assert.Equal("created", first.Outcome);
+        Assert.Equal("unchanged", replay.Outcome);
+        Assert.NotNull(magazine.Get(Workspace, OperatorDecisionBrief.Slug(Start)));
+        var report = Assert.Single(new PersonaReportStore(Path.Combine(_root, "reports")).List("ws-demo"));
+        Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@1"], report.ReportRefs);
+        var week = Assert.Single(reports.FoldOperatorWeek("ws-demo", weeks => weeks));
+        Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@1"], week.ReportRefs);
+    }
 }
