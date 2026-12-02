@@ -15,6 +15,30 @@ namespace AgentStudio.Tests;
 
 public sealed partial class DecisionDeskActionTests
 {
+    [Fact]
+    public async Task AcceptanceDisposition_waits_without_immutable_result_identity()
+    {
+        WriteCard(content: "concerns", key: Key, state: TaskStates.HumanReview);
+        using var host = Build(networked: true);
+        var security = host.Services.GetRequiredService<AccessSecurityStore>();
+        var ownerSession = security.Bootstrap(new BootstrapRequest("desk.owner", Password, null));
+        var owner = security.AuthenticateSession(ownerSession.SessionToken)!;
+        var agent = security.CreateOperatorAgent(new CreateOperatorAgentRequest("desk operator", null,
+            [new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject(Project))]), owner.User.Id);
+        var session = security.StartOperatorSession(agent.Id, new StartOperatorSessionRequest(null, null), owner.User.Id);
+        using var client = Client(host, session.Secret);
+        var card = Find(host);
+        var report = Path.Combine(card.FolderPath, "results", "report.html");
+        Assert.True(File.Exists(report));
+        File.Delete(report);
+        Directory.CreateDirectory(report);
+
+        var disposition = await ReadDisposition(host, client, Key);
+
+        Assert.Equal(AcceptanceDispositionKind.Wait, disposition.Kind);
+        Assert.Null(disposition.Command);
+    }
+
     [Theory]
     [InlineData("withdraw")]
     [InlineData("approve")]

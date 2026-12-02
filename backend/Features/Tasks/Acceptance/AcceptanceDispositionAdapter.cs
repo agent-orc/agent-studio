@@ -77,6 +77,7 @@ internal sealed class AcceptanceDispositionAdapter(TaskScannerService scanner, A
             || string.IsNullOrWhiteSpace(candidate.BriefVersion)
             || string.IsNullOrWhiteSpace(candidate.ResultRef)
             || (AcceptanceIntegrationPolicy.IsIntegrationRequired(card) && !ReviewSubjectStore.IsValidResultSha(candidate.ResultSha))
+            || !HasImmutableResultIdentity(candidate)
             || !transitions.PreviewCandidateCompletion(card, reason!, ct).Accepted)
             return Wait();
 
@@ -100,6 +101,10 @@ internal sealed class AcceptanceDispositionAdapter(TaskScannerService scanner, A
         => ReviewSubjectStore.IsValidResultSha(candidate.ContainingPublication)
             && candidate.Verification?.UncoveredPublication is null
             && IntegrationVerificationStates.PermitsCompletion(candidate.Verification);
+
+    // The exception must bind to immutable reviewed content: a result SHA or a content digest, never a bare reference.
+    private static bool HasImmutableResultIdentity(AcceptanceCandidate candidate)
+        => ReviewSubjectStore.IsValidResultSha(candidate.ResultSha) || !string.IsNullOrWhiteSpace(candidate.ResultDigest);
 
     private static bool Usable(string? value) => value is { Length: > 0 and <= 750 };
     private static string? Redact(string? value)

@@ -1944,10 +1944,18 @@ request, an override draft, or a wait. With a current content concern, provide
 `reason`, `residualGap` and `followUp` to prepare a draft. The response
 provides the single-card route, body and card revision for the `If-Match`
 header. The reason, gap and follow-up are each limited to 750 characters.
+A draft binds to an immutable identity of the reviewed result: the result SHA
+or the SHA-256 digest of the named result file. A result with only a
+reference returns a wait, and a changed result file changes the evidence
+fingerprint so the draft no longer applies.
 The OP-06 `acceptance-exception` family requires a human confirmation.
 Operator sessions submit the draft through the existing exact T2 approval flow. The decision desk checks the opportunity, evidence, attention and
 expiry again under the runner claim gate before completion. A queued round
 that claims first closes that opportunity.
+
+Every decision desk accept-with-reason request for an integrated delivery
+requires covering publication proof, even when the OP-03 disposition payload
+is omitted; without it the completion admission refuses the override.
 
 An integrated delivery with missing publication proof routes a human
 verification request to the operator candidate endpoint. The request names
