@@ -117,7 +117,7 @@ public sealed class OperatorRetentionPlanTests
             ledger.ConfirmQuarantine(plan, inventory, "operator-a", "auth-q", Now).Status);
 
         Assert.Equal("deletion-needs-separate-authorization", Assert.Single(
-            ledger.AuthorizeDeletion(plan, "operator-a", "auth-q", Now).Refused).Reason);
+            ledger.AuthorizeDeletion(plan, inventory, "operator-a", "auth-q", Now).Refused).Reason);
 
         // Undo restores only still-owned entries; copy-1 lost its owner.
         var undoInventory = inventory with
@@ -128,13 +128,29 @@ public sealed class OperatorRetentionPlanTests
         Assert.DoesNotContain("copy-1", undo.EntryIds);
         Assert.Equal("no-longer-owned", Assert.Single(undo.Refused).Reason);
 
-        var delete = ledger.AuthorizeDeletion(plan, "operator-b", "auth-delete", Now.AddHours(2),
-            freeBytesBefore: 5 * GB, freeBytesAfter: 7 * GB, claimsResumedAtUtc: Now.AddHours(2).AddMinutes(7));
+        // Deletion rechecks a fresh inventory: copy-1 still has no known owner, so it is refused and stays quarantined.
+        var later = Now.AddHours(2);
+        var unowned = undoInventory with { MeasuredAtUtc = later, Generation = inventory.Generation + 1 };
+        var blocked = ledger.AuthorizeDeletion(plan, unowned, "operator-b", "auth-delete", later);
+        Assert.Equal(RetentionOutcomeStatus.Refused, blocked.Status);
+        Assert.Empty(blocked.EntryIds);
+        Assert.Equal("unknown-ownership", Assert.Single(blocked.Refused, r => r.Id == "copy-1").Reason);
+        var leased = inventory with
+        {
+            MeasuredAtUtc = later, Generation = inventory.Generation + 1,
+            Entries = inventory.Entries.Select(e => e.Id == "copy-1" ? e with { Leases = 1 } : e).ToArray(),
+        };
+        Assert.Equal("leased", Assert.Single(
+            ledger.AuthorizeDeletion(plan, leased, "operator-b", "auth-delete", later).Refused, r => r.Id == "copy-1").Reason);
+
+        var owned = inventory with { MeasuredAtUtc = later, Generation = inventory.Generation + 1 };
+        var delete = ledger.AuthorizeDeletion(plan, owned, "operator-b", "auth-delete", later,
+            freeBytesBefore: 5 * GB, freeBytesAfter: 7 * GB, claimsResumedAtUtc: later.AddMinutes(7));
         Assert.True(delete.Irreversible);
         Assert.Equal(["copy-1"], delete.EntryIds);
         Assert.Equal(2 * GB, delete.RestoredBytes);
         Assert.NotNull(delete.ClaimsResumedAtUtc);
-        var replay = ledger.AuthorizeDeletion(plan, "operator-b", "auth-delete", Now.AddHours(3));
+        var replay = ledger.AuthorizeDeletion(plan, owned, "operator-b", "auth-delete", Now.AddHours(3));
         Assert.Equal(RetentionOutcomeStatus.Replayed, replay.Status);
         Assert.Single(ledger.Receipts, r => r.Action == RetentionAction.Delete && r.Status == RetentionOutcomeStatus.Applied);
     }

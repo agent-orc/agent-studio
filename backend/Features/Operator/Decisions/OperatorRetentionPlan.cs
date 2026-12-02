@@ -214,8 +214,13 @@ public sealed class OperatorRetentionLedger(RetentionPlanLimits limits)
         }
     }
 
-    /// <summary>Permanent deletion of quarantined entries; requires its own authorization distinct from quarantine.</summary>
-    public RetentionReceipt AuthorizeDeletion(RetentionPlan plan, string actor, string deletionAuthorization,
+    /// <summary>
+    /// Permanent deletion of quarantined entries; requires its own authorization distinct from quarantine.
+    /// Every quarantined entry is rechecked against a fresh inventory immediately before purging:
+    /// an entry whose ownership became unknown, that gained a lease or reference, or that is now
+    /// protected stays quarantined and is refused with its reason.
+    /// </summary>
+    public RetentionReceipt AuthorizeDeletion(RetentionPlan plan, RetentionInventory fresh, string actor, string deletionAuthorization,
         DateTime nowUtc, long? freeBytesBefore = null, long? freeBytesAfter = null, DateTime? claimsResumedAtUtc = null)
     {
         lock (_gate)
@@ -225,16 +230,29 @@ public sealed class OperatorRetentionLedger(RetentionPlanLimits limits)
             var refusal = string.IsNullOrWhiteSpace(actor) || string.IsNullOrWhiteSpace(deletionAuthorization) ? "missing-attribution"
                 : quarantine is null ? "not-quarantined"
                 : string.Equals(quarantine.Authorization, deletionAuthorization, StringComparison.Ordinal) ? "deletion-needs-separate-authorization"
+                : !string.Equals(fresh.HostId, plan.HostId, StringComparison.Ordinal) || fresh.Generation < plan.Generation ? "inventory-mismatch"
                 : null;
-            var ids = refusal is null
-                ? _quarantined.Where(q => q.Value.PlanId == plan.PlanId).Select(q => q.Key).Where(id => !_purged.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToArray()
-                : [];
             if (refusal is not null)
                 return Record(plan, RetentionAction.Delete, RetentionOutcomeStatus.Refused, actor, deletionAuthorization, nowUtc,
                     [], [new(plan.PlanId, refusal)], irreversible: true, freeBytesBefore, freeBytesAfter, claimsResumedAtUtc, keep: false);
+            var current = OperatorRetentionPlanner.Build(fresh,
+                limits with { MaxCount = int.MaxValue, MaxBytes = long.MaxValue }, nowUtc, hostAuthorized: true);
+            var eligible = current.Candidates.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+            var reasons = current.Exclusions.ToDictionary(e => e.Id, e => e.Reason, StringComparer.Ordinal);
+            var ids = new List<string>();
+            var refused = new List<RetentionExclusion>();
+            foreach (var id in _quarantined.Where(q => q.Value.PlanId == plan.PlanId).Select(q => q.Key)
+                .Where(id => !_purged.Contains(id)).OrderBy(id => id, StringComparer.Ordinal).ToArray())
+            {
+                if (eligible.Contains(id)) ids.Add(id);
+                else refused.Add(new(id, reasons.GetValueOrDefault(id) ?? "no-longer-reported"));
+            }
+            if (ids.Count == 0)
+                return Record(plan, RetentionAction.Delete, RetentionOutcomeStatus.Refused, actor, deletionAuthorization, nowUtc,
+                    [], refused, irreversible: true, freeBytesBefore, freeBytesAfter, claimsResumedAtUtc, keep: false);
             foreach (var id in ids) { _purged.Add(id); _quarantined.Remove(id); }
-            return Record(plan, RetentionAction.Delete, ids.Length > 0 ? RetentionOutcomeStatus.Applied : RetentionOutcomeStatus.Refused,
-                actor, deletionAuthorization, nowUtc, ids, [], irreversible: true, freeBytesBefore, freeBytesAfter, claimsResumedAtUtc);
+            return Record(plan, RetentionAction.Delete, RetentionOutcomeStatus.Applied,
+                actor, deletionAuthorization, nowUtc, ids, refused, irreversible: true, freeBytesBefore, freeBytesAfter, claimsResumedAtUtc);
         }
     }
 
